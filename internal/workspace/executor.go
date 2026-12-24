@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,21 @@ func EffectiveParallelism(mode string, configured, projectCount int) int {
 		return defaultWorkspaceParallelismCap
 	}
 	return projectCount
+}
+
+// EffectiveLocalParallelism 计算纯本地静态并发数（按 CPU 核数），与 Agent 调用并发预算解耦。
+func EffectiveLocalParallelism(mode string, projectCount int) int {
+	if mode != domain.ModeWorkspace || projectCount <= 0 {
+		return 1
+	}
+	cpu := runtime.NumCPU()
+	if cpu < 1 {
+		cpu = 1
+	}
+	if projectCount < cpu {
+		return projectCount
+	}
+	return cpu
 }
 
 // ProjectTask 是一个子项目并发任务

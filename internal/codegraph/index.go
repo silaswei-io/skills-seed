@@ -72,6 +72,14 @@ func Scan(ctx context.Context, root string, paths []string, runtime string) (*In
 	return &index, nil
 }
 
+// NormalizeIndex 补齐 SDK 未标注的语言可见性元数据。
+func NormalizeIndex(index *Index) {
+	if index == nil {
+		return
+	}
+	normalizeGoExports(index)
+}
+
 // normalizeGoExports 补齐 SDK 未标注的 Go 导出方法，保持能力目录与语言可见性一致。
 func normalizeGoExports(index *Index) {
 	for i := range index.Nodes {

@@ -15,6 +15,6 @@ func (s *GeneratorService) patternGenerationInsights(_ context.Context, patterns
 }
 
 func rankPatternsForGeneration(patterns []domain.Pattern, insights map[string]domain.PatternInsight) []domain.Pattern {
-	patterns = domain.ActivePatterns(patterns)
+	patterns = domain.RetainedPatterns(patterns)
 	return domain.RankPatternsForGeneration(patterns, insights)
 }

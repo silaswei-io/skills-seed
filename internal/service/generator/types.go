@@ -1,8 +1,13 @@
 package generator
 
 import (
+	"context"
+	"sync"
+
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/knowledge"
+	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 )
 
@@ -14,10 +19,82 @@ type GenerateProgressHooks struct {
 	OnStepComplete func(label string)
 }
 
+// PrecomputedScan 保存学习阶段已经刷新的导航索引与文件变更快照，供 sync 生成阶段直接复用。
+type PrecomputedScan struct {
+	NavigationIndex *codegraph.Index
+	NavigationHash  string
+	FileChanges     *fileanalysis.FileChanges
+}
+
+// ScanCollector 在同一次 sync 的学习与生成阶段间安全传递预计算扫描结果，避免污染值语义请求结构。
+type ScanCollector struct {
+	mu   sync.Mutex
+	scan *PrecomputedScan
+}
+
+// Record 记录最新的预计算扫描结果。
+func (c *ScanCollector) Record(scan *PrecomputedScan) {
+	if c == nil || scan == nil {
+		return
+	}
+	c.mu.Lock()
+	c.scan = scan
+	c.mu.Unlock()
+}
+
+// Latest 返回最近记录的预计算扫描结果。
+func (c *ScanCollector) Latest() *PrecomputedScan {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scan
+}
+
+type precomputedScanKey struct{}
+type scanCollectorKey struct{}
+
+// WithScanCollector 创建并注入本次运行的扫描结果收集器。
+func WithScanCollector(ctx context.Context) (context.Context, *ScanCollector) {
+	collector := &ScanCollector{}
+	return context.WithValue(ctx, scanCollectorKey{}, collector), collector
+}
+
+// RecordPrecomputedScan 将学习阶段产出的扫描结果写入上下文收集器（若存在）。
+func RecordPrecomputedScan(ctx context.Context, scan *PrecomputedScan) {
+	if ctx == nil || scan == nil {
+		return
+	}
+	if collector, ok := ctx.Value(scanCollectorKey{}).(*ScanCollector); ok && collector != nil {
+		collector.Record(scan)
+	}
+}
+
+// WithPrecomputedScan 将学习阶段已刷新的扫描结果注入上下文。
+func WithPrecomputedScan(ctx context.Context, scan *PrecomputedScan) context.Context {
+	if scan == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, precomputedScanKey{}, scan)
+}
+
+// PrecomputedScanFromContext 从上下文读取可复用的学习扫描结果。
+func PrecomputedScanFromContext(ctx context.Context) *PrecomputedScan {
+	if ctx == nil {
+		return nil
+	}
+	scan, _ := ctx.Value(precomputedScanKey{}).(*PrecomputedScan)
+	return scan
+}
+
 // GenerateOptions 描述单次 Skill 生成的显式输入。
 type GenerateOptions struct {
-	Progress       GenerateProgressHooks
-	ProjectedRules []domain.Rule
+	Progress        GenerateProgressHooks
+	ProjectedRules  []domain.Rule
+	NavigationIndex *codegraph.Index
+	NavigationHash  string
+	FileChanges     *fileanalysis.FileChanges
 }
 
 type generationSummary struct {
@@ -64,8 +141,7 @@ type categoryPatternTemplateData struct {
 type businessIndexTemplateData struct {
 	PatternCount      int
 	LastUpdated       string
-	Groups            []businessResponsibilityGroup
-	Singles           []patternRenderModel
+	Modules           []businessModuleGroup
 	RelatedReferences []PatternReferenceLink
 }
 

@@ -3,20 +3,18 @@
 **模式数量**: {{.PatternCount}}
 **最后更新**: {{.LastUpdated}}
 
-本页是业务模式路由。按需求中的业务动作、状态、规则或改动路径定位条目，只读取相关详情页，再回到当前源码确认边界。
+本页是按模块聚合的业务模式路由。按需求中的模块目录、业务动作或改动路径定位对应模块页，只读取相关模块参考，再回到当前源码确认边界。
 
 {{if .RelatedReferences}}## 相关参考
 
 {{range .RelatedReferences}}- [{{.Title}}]({{.Path}}): {{.Reason}}
 {{end}}
 {{end}}
-{{if .Groups}}## 责任主题
+{{if .Modules}}## 模块路由
 
-{{range .Groups}}- [{{.Title}}]({{.ReferencePath}})（{{len .Items}}）
-{{end}}
-{{end}}
-{{if .Singles}}## 直接入口
+{{range .Modules}}### [{{.Title}}]({{.ReferencePath}})（{{len .Items}}）
 
-{{range .Singles}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}：`{{(index . 0).DisplayLocation}}`{{end}}
+{{range .Items}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}：`{{(index . 0).DisplayLocation}}`{{end}}
+{{end}}
 {{end}}
 {{end}}

@@ -3193,7 +3193,15 @@ other = "Will clear the runtime directory: {{.Path}}"
 other = "Runtime directory cleared: {{.Path}}"
 
 [LearnFlagSemantic]
-other = "Use AI analysis and review for the important scope selected by --focus"
+other = "Enable signature-level incremental semantic refinement (semantic.mode=signature); combine with --focus to narrow scope"
+[LearnFlagLocalOnly]
+other = "Run local static indexing and file tracking only without invoking an Agent (semantic.mode=off)"
+[SyncFlagLocalOnly]
+other = "Sync local CodeGraph index and generate skills only without invoking an Agent (semantic.mode=off)"
+[SyncFlagSemantic]
+other = "Enable signature-level incremental semantic refinement during sync (semantic.mode=signature)"
+[SemanticModeFlagsConflict]
+other = "--local-only and --semantic cannot be used together"
 [LearnSemanticFocusRequired]
 other = "Semantic learning requires --focus; default learn current automatically selects important semantic gaps"
 [LearnSemanticProjectRequired]

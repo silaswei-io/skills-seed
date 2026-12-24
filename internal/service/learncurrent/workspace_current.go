@@ -52,13 +52,14 @@ type learnWorkspaceCurrentRun struct {
 	opts learnCurrentOptions
 	ctx  context.Context
 
-	startedAt       time.Time
-	workspaceConfig config.WorkspaceConfig
-	projectRoot     string
-	workspaceName   string
-	parallelism     int
-	showDetails     bool
-	tracker         *progress.MultiTracker
+	startedAt        time.Time
+	workspaceConfig  config.WorkspaceConfig
+	projectRoot      string
+	workspaceName    string
+	parallelism      int
+	agentParallelism int
+	showDetails      bool
+	tracker          *progress.MultiTracker
 
 	consoleMu       sync.Mutex
 	resultMu        sync.Mutex
@@ -113,7 +114,7 @@ func (r *learnWorkspaceCurrentRun) execute() (domain.LearnCurrentResult, error) 
 		defer r.tracker.Stop()
 	}
 	r.logStart()
-	r.ctx = agent.WithCallBudget(r.ctx, r.parallelism)
+	r.ctx = agent.WithCallBudget(r.ctx, r.agentParallelism)
 	if err := workspacediscovery.RunProjectTasks(r.ctx, r.workspaceConfig.Projects, r.parallelism, r.runProject); err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
@@ -149,7 +150,8 @@ func (r *learnWorkspaceCurrentRun) prepare() error {
 	if err := r.prepareWorkspaceContext(); err != nil {
 		return err
 	}
-	r.parallelism = workspacediscovery.EffectiveParallelism(domain.ModeWorkspace, r.cont.ConfigRepo.GetAgentConfig().Parallelism, len(r.workspaceConfig.Projects))
+	r.parallelism = workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(r.workspaceConfig.Projects))
+	r.agentParallelism = agent.EffectiveParallelism(r.cont.ConfigRepo.GetAgentConfig().Parallelism)
 	r.showDetails = r.parallelism == 1
 	if !r.showDetails {
 		r.tracker = progress.NewMulti(commandutil.WorkspaceProjectProgressNames(r.workspaceConfig.Projects))
@@ -232,6 +234,9 @@ func (r *learnWorkspaceCurrentRun) runChild(ctx context.Context, childCont *cont
 		logPath = scopedLogPath
 		var err error
 		result, err = runLearnCurrentProjectWithOptions(scopedCtx, childCont, learnCurrentProjectOptions{
+			semantic:           r.opts.semantic,
+			localOnly:          r.opts.localOnly,
+			semanticMode:       r.opts.semanticMode,
 			showProgress:       r.showDetails,
 			showDetailedLogs:   r.showDetails,
 			onStepStart:        projectProgress.start,

@@ -137,7 +137,8 @@ func notifyProgress(callback func(string), label string) {
 func activeNormalizePatterns(patterns []domain.Pattern) []domain.Pattern {
 	out := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
-		if pattern.IsActive() {
+		status := domain.NormalizePatternStatus(pattern.Status)
+		if status == domain.PatternStatusActive || status == domain.PatternStatusStale {
 			out = append(out, pattern)
 		}
 	}

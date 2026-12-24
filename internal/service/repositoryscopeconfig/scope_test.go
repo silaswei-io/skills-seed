@@ -80,3 +80,32 @@ func TestKnowledgeScopeFallsBackWhenGitRepositoryIsUnavailable(t *testing.T) {
 	scope := KnowledgeScope(configRepo, filepath.Join(t.TempDir(), "missing"))
 	require.True(t, scope.AllowsKnowledge("ignored.go"))
 }
+
+func TestWorkspaceProjectDirsExcludedFromRootKnowledgeScope(t *testing.T) {
+	workspaceRoot := t.TempDir()
+	configRepo, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	cfg := configRepo.Get()
+	cfg.Project.Mode = "workspace"
+	cfg.Project.RootPath = workspaceRoot
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "backend", Path: "services/backend", Type: "backend", Language: "go"},
+		{ID: "frontend", Path: "web/frontend", Type: "frontend", Language: "typescript"},
+		{ID: "escape", Path: "../outside", Type: "library", Language: "go"},
+	}
+	require.NoError(t, configRepo.Update(cfg))
+
+	dirs := WorkspaceProjectDirs(configRepo, workspaceRoot)
+	require.Equal(t, []string{"services/backend", "web/frontend"}, dirs)
+
+	scope := KnowledgeScope(configRepo, workspaceRoot)
+	require.False(t, scope.AllowsKnowledge("services/backend"))
+	require.False(t, scope.AllowsKnowledge("services/backend/main.go"))
+	require.False(t, scope.AllowsKnowledge("web/frontend/src/app.ts"))
+	require.True(t, scope.AllowsKnowledge("scripts/deploy.go"))
+	require.True(t, scope.AllowsKnowledge("shared/contract.go"))
+
+	// 不同根目录（如子项目路径）不应被误排除。
+	childRoot := filepath.Join(workspaceRoot, "services", "backend")
+	require.Empty(t, WorkspaceProjectDirs(configRepo, childRoot))
+}

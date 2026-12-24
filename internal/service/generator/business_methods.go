@@ -16,10 +16,13 @@ type businessMethodIndex struct {
 }
 
 type businessMethodGroup struct {
-	ID      string
-	Title   string
-	Summary string
-	Methods []businessMethodView
+	ID            string
+	Slug          string
+	Title         string
+	Summary       string
+	ReferencePath string
+	OutputPath    string
+	Methods       []businessMethodView
 }
 
 type businessMethodView struct {
@@ -80,7 +83,6 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string) bu
 			BusinessMethod: method,
 			DisplayName:    strings.TrimSpace(method.Name),
 			Module:         module,
-			ReferencePath:  "./business-methods/" + businessMethodDetailName(method),
 		})
 	}
 
@@ -93,14 +95,32 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string) bu
 		}
 		return left.Title < right.Title
 	})
+	// 按稳定排序顺序分配模块文件名 slug，避免同一模块下的方法拆成哈希碎片文件。
+	slugOrder := append([]string(nil), order...)
+	sort.Strings(slugOrder)
+	usedSlugs := make(map[string]int, len(slugOrder))
+	slugByID := make(map[string]string, len(slugOrder))
+	for _, id := range slugOrder {
+		slugByID[id] = allocateStableSlug(stableModuleSlug(id), usedSlugs)
+	}
 	for _, id := range order {
 		group := groupsByID[id]
+		group.Slug = slugByID[id]
+		group.ReferencePath = "./business-methods/" + group.Slug + ".md"
+		group.OutputPath = filepath.ToSlash(filepath.Join("references", "business-methods", group.Slug+".md"))
 		sort.SliceStable(group.Methods, func(i, j int) bool {
 			if group.Methods[i].DisplayName != group.Methods[j].DisplayName {
 				return group.Methods[i].DisplayName < group.Methods[j].DisplayName
 			}
 			return group.Methods[i].DisplayLocation() < group.Methods[j].DisplayLocation()
 		})
+		for i := range group.Methods {
+			if anchor := stableHeadingAnchor(group.Methods[i].DisplayName); anchor != "" {
+				group.Methods[i].ReferencePath = group.ReferencePath + "#" + anchor
+			} else {
+				group.Methods[i].ReferencePath = group.ReferencePath
+			}
+		}
 		group.Summary = businessMethodGroupSummary(*group, locale)
 		index.Total += len(group.Methods)
 		index.Groups = append(index.Groups, *group)
@@ -108,8 +128,12 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string) bu
 	return index
 }
 
-func businessMethodDetailName(method domain.BusinessMethod) string {
-	return referenceFileID(method.DisplayLocation()+"\x00"+method.Function+"\x00"+method.Name) + ".md"
+func businessMethodModuleFileName(method domain.BusinessMethod) string {
+	module := businessMethodModule(method)
+	if module == "" {
+		module = "project"
+	}
+	return stableModuleSlug(module) + ".md"
 }
 
 func businessMethodGroupTitle(module, locale string) string {

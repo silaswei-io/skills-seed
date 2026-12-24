@@ -6,17 +6,18 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 )
 
 func runLearnCurrentProjectWithOptions(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions) (*learnCurrentProjectResult, error) {
-	if opts.semantic && len(opts.focusPaths) == 0 {
-		return nil, fmt.Errorf("%s", i18n.Get("LearnSemanticFocusRequired"))
+	if opts.localOnly && opts.semantic {
+		return nil, fmt.Errorf("%s", i18n.Get("SemanticModeFlagsConflict"))
 	}
 	started := time.Now()
 	project := cont.ConfigRepo.GetProjectConfig()
@@ -30,24 +31,31 @@ func runLearnCurrentProjectWithOptions(ctx context.Context, cont *container.Cont
 	}
 	steps := commandutil.NewConsoleStepRunner(commandutil.ConsoleStepRunnerOptions{TotalSteps: totalSteps, ShowProgress: opts.showProgress, OnStepStart: opts.onStepStart, OnStepComplete: opts.onStepComplete, OnStepUpdate: opts.onStepUpdate})
 	result := &learnCurrentProjectResult{projectName: project.Name}
-	var index *codegraph.Index
+	var refresh *navigation.RefreshResult
 	err := steps.Run(i18n.Get("LearnLocalIndex"), func() error {
-		var changed bool
 		var err error
-		index, changed, err = navigation.Refresh(ctx, cont.ConfigRepo, root)
+		refresh, err = navigation.RefreshWithDetails(ctx, cont.ConfigRepo, root)
 		if err != nil {
 			return err
 		}
-		result.navigationUpdated = changed || opts.force
+		result.navigationUpdated = refresh.Changed || opts.force
 		result.skipped = !result.navigationUpdated
-		result.skippedCount = len(index.Unindexed)
+		result.skippedCount = len(refresh.Index.Unindexed)
 		if opts.showDetailedLogs {
-			logger.Info(i18n.GetWithParams("LearnLocalComplete", map[string]interface{}{"Files": len(index.Files), "Symbols": len(index.Nodes), "Unindexed": len(index.Unindexed)}))
+			logger.Info(i18n.GetWithParams("LearnLocalComplete", map[string]interface{}{"Files": len(refresh.Index.Files), "Symbols": len(refresh.Index.Nodes), "Unindexed": len(refresh.Index.Unindexed)}))
 		}
 		return commandutil.LockConfiguredMode(ctx, cont)
 	})
+	var postChanges *fileanalysis.FileChanges
 	if err == nil {
-		err = supplementLocalProjectWithSteps(ctx, cont, opts, root, index, result, steps)
+		postChanges, err = supplementLocalProjectWithDetails(ctx, cont, opts, root, refresh.Index, refresh.Previous, refresh.Selection, result, steps)
+	}
+	if err == nil && refresh != nil {
+		generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{
+			NavigationIndex: refresh.Index,
+			NavigationHash:  refresh.Hash,
+			FileChanges:     postChanges,
+		})
 	}
 	result.duration = time.Since(started)
 	return result, err

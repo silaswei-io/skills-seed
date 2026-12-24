@@ -37,23 +37,28 @@ func TestGenerateSkillsSplitsUnfocusedBusinessRulesIntoIndividualReferences(t *t
 
 			index := readGeneratedFile(t, output, "references", "patterns", "business.md")
 			require.NoFileExists(t, filepath.Join(output, "references", "patterns", "business", "other.md"))
+			require.NoDirExists(t, filepath.Join(output, "references", "patterns", "business", "items"))
+			require.NoDirExists(t, filepath.Join(output, "references", "patterns", "business", "groups"))
+			modulePage := readGeneratedFile(t, output, "references", "modules", "internal-domain.md")
 			for _, pattern := range patterns {
-				detail := readGeneratedFile(t, output, "references", "patterns", "business", "items", referenceFileID(pattern.ID)+".md")
-				require.Contains(t, detail, strings.TrimSpace(pattern.Description))
+				require.Contains(t, modulePage, strings.TrimSpace(pattern.Description))
 				require.NotContains(t, index, strings.TrimSpace(pattern.Description))
 			}
-			require.Contains(t, index, "./business/items/")
+			require.Contains(t, index, "../modules/internal-domain.md")
 			assertNoBrokenMarkdownLinks(t, output)
 		})
 	}
 }
 
-func TestGenerateSkillsUsesResponsibilityThemeIndexWithoutMergingRules(t *testing.T) {
+func TestGenerateSkillsAggregatesBusinessRulesByStableModuleWithoutMergingRules(t *testing.T) {
 	patterns := []domain.Pattern{
 		*domain.NewPattern("template-create", "证书模板创建校验", domain.CategoryBusiness),
 		*domain.NewPattern("template-update", "证书模板更新保护", domain.CategoryBusiness),
 		*domain.NewPattern("admin-login", "管理员登录契约", domain.CategoryBusiness),
 	}
+	patterns[0].EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/template/create.go", Line: 10}}
+	patterns[1].EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/template/update.go", Line: 12}}
+	patterns[2].EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/admin/login.go", Line: 8}}
 	for i := range patterns {
 		patterns[i].SetDescription(patterns[i].Name + " 的独立条件")
 	}
@@ -63,17 +68,18 @@ func TestGenerateSkillsUsesResponsibilityThemeIndexWithoutMergingRules(t *testin
 	output := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), output))
 	index := readGeneratedFile(t, output, "references", "patterns", "business.md")
-	require.Contains(t, index, "证书模板")
+	require.Contains(t, index, "internal/template")
+	require.Contains(t, index, "internal/admin")
+	require.Contains(t, index, "证书模板创建校验")
 	require.Contains(t, index, "管理员登录契约")
-	require.NotContains(t, index, "证书模板创建校验")
-	group := readGeneratedFile(t, output, "references", "patterns", "business", "groups", referenceFileID("证书模板")[:16]+".md")
-	require.Contains(t, group, "证书模板创建校验")
-	require.Contains(t, group, "证书模板更新保护")
-	require.NotContains(t, group, "独立条件")
-	for _, pattern := range patterns {
-		page := readGeneratedFile(t, output, "references", "patterns", "business", "items", referenceFileID(pattern.ID)+".md")
-		require.Contains(t, page, pattern.Name+" 的独立条件")
-	}
+	require.NotContains(t, index, "独立条件")
+	require.NoDirExists(t, filepath.Join(output, "references", "patterns", "business", "groups"))
+	require.NoDirExists(t, filepath.Join(output, "references", "patterns", "business", "items"))
+	templatePage := readGeneratedFile(t, output, "references", "modules", "internal-template.md")
+	require.Contains(t, templatePage, "证书模板创建校验 的独立条件")
+	require.Contains(t, templatePage, "证书模板更新保护 的独立条件")
+	adminPage := readGeneratedFile(t, output, "references", "modules", "internal-admin.md")
+	require.Contains(t, adminPage, "管理员登录契约 的独立条件")
 	assertNoBrokenMarkdownLinks(t, output)
 }
 
@@ -109,8 +115,8 @@ func TestGenerateSkillsRendersBusinessPatternMapFromEvidenceLocations(t *testing
 	require.Contains(t, index, "业务模式地图")
 	require.Contains(t, index, "Order")
 	require.Contains(t, index, "`internal/service/order/transition.go:42`")
-	require.Contains(t, index, "直接入口")
-	detail := readGeneratedFile(t, tmpDir, "references", "patterns", "business", "items", referenceFileID(pattern.ID)+".md")
+	require.Contains(t, index, "模块路由")
+	detail := readGeneratedFile(t, tmpDir, "references", "modules", "internal-service-order.md")
 	require.Contains(t, detail, "适用边界")
 	require.Contains(t, detail, "订单状态流转必须经过订单服务的状态校验")
 	require.Contains(t, detail, "ApplyOrderTransition")
@@ -145,7 +151,7 @@ func TestGenerateSkillsRoutesReviewedBusinessRuleDirectly(t *testing.T) {
 
 	index := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	require.Contains(t, index, "Certificate Status Transition")
-	require.Contains(t, index, "./business/items/"+referenceFileID(pattern.ID)+".md")
+	require.Contains(t, index, "../modules/internal-certificate.md")
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "certificate-lifecycle.md"))
 }
 
@@ -198,7 +204,7 @@ func TestGenerateSkillsMarksHighRiskBusinessPatternsAsCheckpoints(t *testing.T) 
 
 	index := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	require.Contains(t, index, "Resource Destroy Command")
-	detail := readGeneratedFile(t, tmpDir, "references", "patterns", "business", "items", referenceFileID(pattern.ID)+".md")
+	detail := readGeneratedFile(t, tmpDir, "references", "modules", "tools-commands.md")
 	require.Contains(t, detail, "风险检查点")
 	require.Contains(t, detail, "不要把危险动作当作普通复用建议")
 }
@@ -424,18 +430,20 @@ func TestGenerateSkills_RendersBusinessIndexAndDomainDetails(t *testing.T) {
 
 	index := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	assert.Contains(t, index, "业务模式地图")
-	for _, pattern := range patterns {
-		assert.Contains(t, index, "./business/items/"+referenceFileID(pattern.ID)+".md")
-	}
+	assert.Contains(t, index, "../modules/internal-application-billing.md")
+	assert.Contains(t, index, "../modules/internal-application-notification.md")
 	assert.Contains(t, index, "Delivery Rule")
 	assert.NotContains(t, index, "func (s *Service)")
 	assert.NotContains(t, index, "#### ✅ 代码证据")
 
-	activationDetail := readGeneratedFile(t, tmpDir, "references", "patterns", "business", "items", referenceFileID(patterns[0].ID)+".md")
+	activationDetail := readGeneratedFile(t, tmpDir, "references", "modules", "internal-application-billing.md")
 	assert.Contains(t, activationDetail, "已验证入口")
 	assert.Contains(t, activationDetail, "internal/application/billing/service.go:10")
+	assert.Contains(t, activationDetail, "Renewal Rule")
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "billing.md"))
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "notification.md"))
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "items"))
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "groups"))
 
 	assertNoBrokenMarkdownLinks(t, tmpDir)
 }

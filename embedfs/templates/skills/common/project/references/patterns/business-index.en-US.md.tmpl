@@ -3,20 +3,18 @@
 **Pattern Count**: {{.PatternCount}}
 **Last Updated**: {{.LastUpdated}}
 
-Match the task's business action, state, rule, or changed path to an entry. Read only its relevant detail page, then confirm the boundary against current source.
+This page routes business rules by stable source module. Match the task's module, business action, or changed path, read only the relevant module reference, then confirm boundaries against current source.
 
 {{if .RelatedReferences}}## Related References
 
 {{range .RelatedReferences}}- [{{.Title}}]({{.Path}}): {{.Reason}}
 {{end}}
 {{end}}
-{{if .Groups}}## Responsibility Themes
+{{if .Modules}}## Module Index
 
-{{range .Groups}}- [{{.Title}}]({{.ReferencePath}}) ({{len .Items}})
-{{end}}
-{{end}}
-{{if .Singles}}## Direct Entries
+{{range .Modules}}### [{{.Title}}]({{.ReferencePath}}) ({{len .Items}})
 
-{{range .Singles}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}: `{{(index . 0).DisplayLocation}}`{{end}}
+{{range .Items}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}: `{{(index . 0).DisplayLocation}}`{{end}}
+{{end}}
 {{end}}
 {{end}}

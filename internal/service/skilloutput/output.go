@@ -10,12 +10,12 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 )
 
-// Replace 在 staging 目录完整生成 Skill，并事务性替换现有输出。
+// Replace 在 staging 目录完整生成 Skill，并增量同步更新目标目录（平滑清理旧孤立文件）。
 func Replace(outputPath string, build func(staging string) error) error {
-	return fileio.ReplaceDir(outputPath, build)
+	return fileio.SyncDirWithOptions(outputPath, fileio.ReplaceDirOptions{Mode: 0o755}, build)
 }
 
-// ReplaceWithinRoot 在构建前和发布前重新校验项目输出边界。
+// ReplaceWithinRoot 在构建前和发布前重新校验项目输出边界，并增量同步更新输出目录。
 func ReplaceWithinRoot(projectRoot, outputPath string, build func(staging string) error) error {
 	if strings.TrimSpace(projectRoot) == "" {
 		return Replace(outputPath, build)
@@ -34,7 +34,7 @@ func ReplaceWithinRoot(projectRoot, outputPath string, build func(staging string
 		}
 		return nil
 	}
-	return fileio.ReplaceDirWithOptions(canonicalTarget, fileio.ReplaceDirOptions{Mode: 0o755, Validate: validate}, build)
+	return fileio.SyncDirWithOptions(canonicalTarget, fileio.ReplaceDirOptions{Mode: 0o755, Validate: validate}, build)
 }
 
 // Remove 删除由配置指定的 skills-seed 输出目录。

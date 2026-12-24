@@ -8,11 +8,14 @@ import (
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
+	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
@@ -525,4 +528,68 @@ func TestLocalScanCannotConsumePendingGeneration(t *testing.T) {
 	// 查询预先更新了导航快照，后续无源码变化的 sync 仍须补生成。
 	require.NoError(t, os.WriteFile(navPath, []byte("new graph from query"), 0600))
 	require.True(t, syncGeneratedSkillMissing(cont))
+}
+
+func TestSyncWorkspaceLearnReusesPrecomputedScanInGenerateChild(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(opts container.AgentFactoryOptions) agent.Agent {
+		return &mocks.MockAgent{NameVal: "mock", AvailableVal: true}
+	})
+	t.Cleanup(restoreFactory)
+
+	workspaceRoot := t.TempDir()
+	project := config.WorkspaceProjectConfig{ID: "backend", Path: "backend", Type: "backend", Language: "go"}
+	cont := newSyncWorkspaceFlowTestContainer(t, workspaceRoot, []config.WorkspaceProjectConfig{project})
+	initSyncWorkspaceFlowChild(t, workspaceRoot, project)
+
+	wantIndex := &codegraph.Index{Files: []codegraph.File{{Path: "main.go", Language: "go"}}}
+	wantChanges := &fileanalysis.FileChanges{PreviousAnalyzedCount: 1, Unchanged: []string{"main.go"}}
+	var receivedOpts GenerateChildOptions
+
+	_, err := syncLearnWithSemanticMode(context.Background(), cont, "sync", "", syncRunAuto, config.SemanticModeOff, nil, Dependencies{
+		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			require.Equal(t, config.SemanticModeOff, req.SemanticMode)
+			generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{
+				NavigationIndex: wantIndex,
+				NavigationHash:  "nav-hash-123",
+				FileChanges:     wantChanges,
+			})
+			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NavigationUpdated: true}}, nil
+		},
+		GenerateChild: func(cont *container.Container, opts GenerateChildOptions) error {
+			receivedOpts = opts
+			return nil
+		},
+		LearnWorkspaceRelationships: func(cont *container.Container, userContext string) (bool, error) {
+			return false, nil
+		},
+		GenerateWorkspaceRoot: func(cont *container.Container) error {
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	require.Same(t, wantIndex, receivedOpts.NavigationIndex)
+	require.Equal(t, "nav-hash-123", receivedOpts.NavigationHash)
+	require.Same(t, wantChanges, receivedOpts.FileChanges)
+}
+
+func TestSyncSemanticModeFromFlags(t *testing.T) {
+	cmd := Cmd(&container.Container{})
+	require.NotNil(t, cmd.Flags().Lookup("local-only"))
+	require.NotNil(t, cmd.Flags().Lookup("semantic"))
+
+	mode, err := semanticModeFromFlags(false, false)
+	require.NoError(t, err)
+	require.Empty(t, mode)
+
+	mode, err = semanticModeFromFlags(true, false)
+	require.NoError(t, err)
+	require.Equal(t, config.SemanticModeOff, mode)
+
+	mode, err = semanticModeFromFlags(false, true)
+	require.NoError(t, err)
+	require.Equal(t, config.SemanticModeSignature, mode)
+
+	_, err = semanticModeFromFlags(true, true)
+	require.Error(t, err)
 }

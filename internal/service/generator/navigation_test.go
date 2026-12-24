@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
@@ -110,7 +111,59 @@ func TestLocalCapabilityLinksReviewedSemanticDetail(t *testing.T) {
 	nav := readGeneratedFile(t, output, "references", "code-navigation.md")
 	require.Contains(t, nav, "./business-methods.md")
 	methodIndex := readGeneratedFile(t, output, "references", "business-methods.md")
-	require.Contains(t, methodIndex, "./business-methods/"+businessMethodDetailName(*pattern.BusinessMethod))
+	require.Contains(t, methodIndex, "./business-methods/"+businessMethodModuleFileName(*pattern.BusinessMethod))
+	require.FileExists(t, filepath.Join(output, "references", "business-methods", "sm9.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "capabilities.md"))
+	assertNoBrokenMarkdownLinks(t, output)
+}
+
+func TestGenerateSkillsReusesPrecomputedScanAndRetainsStaleSignaturePatterns(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+	cfg, err := config.NewRepository(filepath.Join(root, ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	val := cfg.Get()
+	val.Project.RootPath = root
+	val.Project.Name = "reuse-demo"
+	val.CodeGraph.Runtime = "external" // 若触发重复 CodeGraph 扫描会直接失败，借此验证复用生效。
+	require.NoError(t, cfg.Update(val))
+
+	sourcePath := filepath.Join(root, "service.go")
+	require.NoError(t, os.WriteFile(sourcePath, []byte("package demo\nfunc Run() { _ = 2 }\n"), 0o600))
+
+	repo, err := boltdb.NewPatternRepository(filepath.Join(t.TempDir(), "store.db"))
+	require.NoError(t, err)
+	defer repo.Close()
+
+	// 模拟签名未变时被标为 stale 的旧模式（其历史 ContentHash 与当前文件体不同）。
+	stalePattern := domain.NewPattern("run-policy", "Run policy", domain.CategoryBusiness)
+	stalePattern.Status = domain.PatternStatusStale
+	stalePattern.StaleReason = "source modified without exported signature change"
+	stalePattern.SetDescription("Run enforces execution boundary")
+	stalePattern.SetRule("Inspect Run before modifying behavior")
+	stalePattern.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "service.go", Line: 2, ContentHash: "old-body-hash"}}
+	require.NoError(t, repo.Save(ctx, stalePattern))
+
+	precomputedIndex := &codegraph.Index{
+		Files: []codegraph.File{{Path: "service.go", Language: "go", Hash: "new-hash"}},
+		Nodes: []codegraph.Node{{ID: "run", Name: "Run", Kind: "function", Path: "service.go", Line: 2, EndLine: 2, Exported: true}},
+	}
+	precomputedChanges := &fileanalysis.FileChanges{
+		PreviousAnalyzedCount: 1,
+		Unchanged:             []string{"service.go"},
+	}
+
+	service := NewGeneratorService(repo, repo, nil, skills.NewLoader("en-US"), cfg, nil, nil)
+	output := filepath.Join(root, ".agents", "skills", "reuse-demo-dev")
+	require.NoError(t, service.GenerateSkillsWithOptions(ctx, output, GenerateOptions{
+		NavigationIndex: precomputedIndex,
+		NavigationHash:  "precomputed-nav-hash",
+		FileChanges:     precomputedChanges,
+	}))
+
+	// 复用生效且旧 stale 知识被保留投影到稳定模块文件。
+	moduleDoc := readGeneratedFile(t, output, "references", "modules", "service.md")
+	require.Contains(t, moduleDoc, "Run policy")
+	require.Contains(t, moduleDoc, "Run enforces execution boundary")
 	assertNoBrokenMarkdownLinks(t, output)
 }

@@ -250,7 +250,7 @@ func TestClaudeStageTimeoutDoesNotResetForRetry(t *testing.T) {
 	command := `#!/bin/sh
 if [ ! -f "$CLAUDE_TIMEOUT_ATTEMPT_PATH" ]; then
 	printf '%s\n' '1' > "$CLAUDE_TIMEOUT_ATTEMPT_PATH"
-	exec sleep 10
+	exec sleep 15
 fi
 printf '%s\n' '2' >> "$CLAUDE_TIMEOUT_ATTEMPT_PATH"
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":{"content":"ok"}}'
@@ -258,7 +258,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured
 	require.NoError(t, os.WriteFile(commandPath, []byte(command), 0o755))
 	t.Setenv("CLAUDE_TIMEOUT_ATTEMPT_PATH", attemptPath)
 
-	ag := New(commandPath, 2*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 4*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
 	output, err := ag.callClaude(context.Background(), "OptimizeRule", "prompt", aicontract.ContractOptimizeRule)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)

@@ -7,28 +7,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBusinessPatternItemsRouteEachReviewedRuleDirectly(t *testing.T) {
+func TestGroupBusinessPatternsByModuleUsesStableReadableSlugs(t *testing.T) {
 	first := domain.NewPattern("approval", "资源审批", domain.CategoryBusiness)
+	first.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/service/approval/handler.go", Line: 10}}
 	second := domain.NewPattern("renewal", "资源续期", domain.CategoryBusiness)
-	items := businessPatternItems([]domain.Pattern{*first, *second})
+	second.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/service/approval/renew.go", Line: 20}}
+	third := domain.NewPattern("audit", "审计日志", domain.CategoryBusiness)
+	third.ScopePath = "pkg/audit"
 
-	require.Len(t, items, 2)
-	require.Equal(t, "./business/items/"+referenceFileID(first.ID)+".md", items[0].ReferencePath)
-	require.Equal(t, "./business/items/"+referenceFileID(second.ID)+".md", items[1].ReferencePath)
+	groups := groupBusinessPatternsByModule([]domain.Pattern{*first, *second, *third})
+
+	require.Len(t, groups, 2)
+	require.Equal(t, "internal-service-approval", groups[0].Slug)
+	require.Equal(t, "../modules/internal-service-approval.md", groups[0].ReferencePath)
+	require.Equal(t, "references/modules/internal-service-approval.md", groups[0].OutputPath)
+	require.Len(t, groups[0].Items, 2)
+	require.Equal(t, "pkg-audit", groups[1].Slug)
+	require.Equal(t, "../modules/pkg-audit.md", groups[1].ReferencePath)
+	require.Len(t, groups[1].Items, 1)
 }
 
-func TestGroupBusinessResponsibilitiesKeepsDistinctRulesInSmallThemeIndex(t *testing.T) {
-	patterns := []domain.Pattern{
-		*domain.NewPattern("create", "证书模板创建校验", domain.CategoryBusiness),
-		*domain.NewPattern("update", "证书模板更新保护", domain.CategoryBusiness),
-		*domain.NewPattern("login", "管理员登录契约", domain.CategoryBusiness),
-	}
-	groups, singles := groupBusinessResponsibilities(businessPatternItems(patterns))
-	require.Len(t, groups, 1)
-	require.Equal(t, "证书模板", groups[0].Title)
-	require.Len(t, groups[0].Items, 2)
-	require.Equal(t, "../items/"+referenceFileID("create")+".md", groups[0].Items[0].ReferencePath)
-	require.Len(t, singles, 1)
-	require.Equal(t, "管理员登录契约", singles[0].Name)
-	require.Empty(t, sharedTitlePrefix("Rule 00", "Rule 01"))
+func TestStableModuleSlugDisambiguatesCollisionsWithoutHashes(t *testing.T) {
+	used := make(map[string]int)
+	require.Equal(t, "foo-bar", allocateStableSlug(stableModuleSlug("foo/bar"), used))
+	require.Equal(t, "foo-bar-2", allocateStableSlug(stableModuleSlug("foo_bar"), used))
+	require.Equal(t, "general", allocateStableSlug(stableModuleSlug(""), used))
 }

@@ -24,4 +24,10 @@ func TestCmd_CurrentIncludesFocusAndContextFlags(t *testing.T) {
 
 	forceFlag := currentCmd.Flags().Lookup("force")
 	require.NotNil(t, forceFlag)
+
+	semanticFlag := currentCmd.Flags().Lookup("semantic")
+	require.NotNil(t, semanticFlag)
+
+	localOnlyFlag := currentCmd.Flags().Lookup("local-only")
+	require.NotNil(t, localOnlyFlag)
 }

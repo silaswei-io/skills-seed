@@ -17,6 +17,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
@@ -148,55 +149,58 @@ func TestSemanticGapSelectionSkipsLocalOnlyPrivateCallChain(t *testing.T) {
 	require.Empty(t, selectSemanticGaps(index, map[string]bool{"helper.go": true}, nil, false))
 }
 
-func TestSemanticScreenRejectsUnknownPathAndProtectsExistingKnowledge(t *testing.T) {
-	index := &codegraph.Index{Nodes: []codegraph.Node{{ID: "entry", Path: "entry.go", Kind: "function", Name: "Entry", Exported: true}}}
-	called := false
-	screener := &mocks.MockAgent{ScreenSemanticGapsFn: func(_ context.Context, req *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
-		called = true
-		require.Equal(t, "entry.go", req.Candidates[0].Path)
-		return &agent.SemanticScreenResult{Skip: []agent.SemanticScreenDecision{{Path: "invented.go", Reason: "unknown"}}}, nil
+func TestLocalDeterministicScreenFiltersGeneratedAndProtectsRoutesAndExisting(t *testing.T) {
+	index := &codegraph.Index{Nodes: []codegraph.Node{
+		{ID: "gen", Path: "api/types_gen.go", Kind: "function", Name: "Encode", Exported: true},
+		{ID: "mock", Path: "mocks/repo_mock.go", Kind: "function", Name: "MockRepo", Exported: true},
+		{ID: "accessor", Path: "model/user.go", Kind: "method", Name: "GetName", Exported: true},
+		{ID: "route", Path: "api/routes_gen.go", Kind: "route", Name: "POST /orders", Exported: true},
+		{ID: "existing", Path: "legacy/types_gen.go", Kind: "function", Name: "Check", Exported: true},
+		{ID: "domain", Path: "service/order.go", Kind: "function", Name: "CreateOrder", Exported: true},
 	}}
-	_, err := screenCandidates(context.Background(), screener, index, []semanticGap{{Path: "entry.go", Symbols: []string{"entry"}}}, 1)
-	require.ErrorContains(t, err, "invalid path")
-	require.True(t, called)
-	called = false
-	skipped, err := screenCandidates(context.Background(), screener, index, []semanticGap{{Path: "entry.go", Symbols: []string{"entry"}, Existing: true}}, 1)
-	require.NoError(t, err)
-	require.Empty(t, skipped)
-	require.False(t, called)
+	gaps := []semanticGap{
+		{Path: "api/types_gen.go", Symbols: []string{"gen"}},
+		{Path: "mocks/repo_mock.go", Symbols: []string{"mock"}},
+		{Path: "model/user.go", Symbols: []string{"accessor"}},
+		{Path: "api/routes_gen.go", Symbols: []string{"route"}},
+		{Path: "legacy/types_gen.go", Symbols: []string{"existing"}, Existing: true},
+		{Path: "service/order.go", Symbols: []string{"domain"}},
+	}
+	skipped := screenCandidatesLocally(index, gaps, nil, config.SemanticConfig{MinExportedDelta: 1})
+	require.NotEmpty(t, skipped["api/types_gen.go"])
+	require.NotEmpty(t, skipped["mocks/repo_mock.go"])
+	require.NotEmpty(t, skipped["model/user.go"])
+	require.Empty(t, skipped["legacy/types_gen.go"], "existing knowledge must be protected")
+	require.Empty(t, skipped["service/order.go"], "domain entrypoint must be retained")
 }
 
-func TestSemanticScreenUsesConfiguredParallelism(t *testing.T) {
-	index := &codegraph.Index{}
-	var gaps []semanticGap
-	for i := range 4 {
-		path := fmt.Sprintf("candidate-%d.go", i)
-		id := fmt.Sprintf("symbol-%d", i)
-		index.Nodes = append(index.Nodes, codegraph.Node{ID: id, Path: path, Kind: "function", Signature: strings.Repeat("S", 24*1024)})
-		gaps = append(gaps, semanticGap{Path: path, Symbols: []string{id}})
+func TestLocalDeterministicScreenEnforcesExportedDeltaThreshold(t *testing.T) {
+	prev := &codegraph.Index{
+		Files: []codegraph.File{{Path: "service/a.go"}, {Path: "service/b.go"}},
+		Nodes: []codegraph.Node{
+			{ID: "a1", Path: "service/a.go", Kind: "function", Name: "Alpha", Signature: "func Alpha()", Exported: true},
+			{ID: "b1", Path: "service/b.go", Kind: "function", Name: "Beta", Signature: "func Beta()", Exported: true},
+		},
 	}
-	started := make(chan struct{}, 2)
-	release := make(chan struct{})
-	screener := &mocks.MockAgent{ScreenSemanticGapsFn: func(_ context.Context, req *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
-		started <- struct{}{}
-		<-release
-		return &agent.SemanticScreenResult{Skip: []agent.SemanticScreenDecision{}}, nil
-	}}
-	done := make(chan error, 1)
-	go func() {
-		_, err := screenCandidates(context.Background(), screener, index, gaps, 2)
-		done <- err
-	}()
-	for range 2 {
-		select {
-		case <-started:
-		case <-time.After(time.Second):
-			close(release)
-			t.Fatal("screen batches did not start concurrently")
-		}
+	curr := &codegraph.Index{
+		Files: []codegraph.File{{Path: "service/a.go"}, {Path: "service/b.go"}},
+		Nodes: []codegraph.Node{
+			{ID: "a1", Path: "service/a.go", Kind: "function", Name: "Alpha", Signature: "func Alpha(id string)", Exported: true},
+			{ID: "b1", Path: "service/b.go", Kind: "function", Name: "Beta", Signature: "func Beta()", Exported: true},
+		},
 	}
-	close(release)
-	require.NoError(t, <-done)
+	diff := codegraph.DiffExportedSignatures(prev, curr)
+	gaps := []semanticGap{
+		{Path: "service/a.go", Symbols: []string{"a1"}},
+		{Path: "service/b.go", Symbols: []string{"b1"}},
+	}
+	skipped := screenCandidatesLocally(curr, gaps, diff, config.SemanticConfig{MinExportedDelta: 1})
+	require.Empty(t, skipped["service/a.go"])
+	require.Contains(t, skipped["service/b.go"], "no exported signature")
+
+	// 阈值设为 2 时，单符号变更应被过滤。
+	skippedHigh := screenCandidatesLocally(curr, gaps, diff, config.SemanticConfig{MinExportedDelta: 2})
+	require.Contains(t, skippedHigh["service/a.go"], "below threshold")
 }
 
 func TestSemanticGapSelectionIncludesPublicCapabilityWithoutKnownCaller(t *testing.T) {
@@ -338,54 +342,166 @@ func TestLocalCoverageIsCheckpointedWithoutSuppressingExplicitSemanticLearning(t
 	require.Equal(t, "helper.go", status.Pending[0].Path)
 }
 
-func TestSupplementCapacityBlockPersistsForUnchangedSource(t *testing.T) {
+func TestSupplementOversizedSingleFileDegradesToSummaryWithoutBlocking(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cfg := cont.ConfigRepo.Get()
+	cfg.Semantic.Mode = config.SemanticModeSignature
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
-	cont.Agent.(*mocks.MockAgent).AvailableVal = false
-	root := cont.ConfigRepo.GetProjectConfig().RootPath
-	content := "package domain\nfunc Decide() { _ = \"" + strings.Repeat("x", supplementSingleSourceLimit) + "\" }\n"
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cfg.Project.RootPath
+
+	content := "// Package domain implements core rules.\npackage domain\n\n// Decide enforces order policy.\nfunc Decide(id string) error { _ = \"" + strings.Repeat("x", supplementSingleSourceLimit+2048) + "\"; return nil }\n"
 	writeLearnFile(t, root, "large.go", content)
+	writeLearnFile(t, root, "policy.go", "package domain\nfunc CheckPolicy() {}\n")
 	gitAddAll(t, root)
-	index := &codegraph.Index{Files: []codegraph.File{{Path: "large.go"}}, Nodes: []codegraph.Node{{
-		ID: "decision", Path: "large.go", Name: "Decide", Kind: "function", Line: 2, EndLine: 2, Exported: true,
-	}}}
-	run := func() supplementStatus {
-		t.Helper()
-		require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
-		data, err := os.ReadFile(filepath.Join(cont.SeedPath, "runtime", "local-supplement.json"))
-		require.NoError(t, err)
-		var status supplementStatus
-		require.NoError(t, json.Unmarshal(data, &status))
-		return status
+
+	index := &codegraph.Index{
+		Files: []codegraph.File{{Path: "large.go"}, {Path: "policy.go"}},
+		Nodes: []codegraph.Node{
+			{ID: "decision", Path: "large.go", Name: "Decide", Kind: "function", Signature: "func Decide(id string) error", Line: 5, EndLine: 5, Exported: true},
+			{ID: "policy", Path: "policy.go", Name: "CheckPolicy", Kind: "function", Signature: "func CheckPolicy()", Line: 2, EndLine: 2, Exported: true},
+		},
+		Calls: []codegraph.Call{{Source: "decision", Target: "policy"}},
 	}
-	first := run()
-	require.Len(t, first.Pending, 1)
-	require.NotEmpty(t, first.Blocked["large.go"].SourceHash)
-	require.NotEmpty(t, first.Blocked["large.go"].InputHash)
-	require.Contains(t, first.Blocked["large.go"].Reason, "safety limit")
-	second := run()
-	require.Equal(t, first.Blocked, second.Blocked)
-	require.Len(t, second.Pending, 1)
-	index.Nodes[0].Signature = "func Decide()"
-	third := run()
-	require.NotEqual(t, second.Blocked["large.go"].InputHash, third.Blocked["large.go"].InputHash)
+
+	var observedEvidence string
+	mock.ScreenSemanticGapsFn = func(context.Context, *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
+		t.Fatal("ScreenSemanticGaps Agent must never be called")
+		return nil, nil
+	}
+	mock.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		sup := agent.CurrentLearningSupplement(ctx)
+		require.NotNil(t, sup)
+		observedEvidence = sup.Evidence
+		pattern := admittedLearnCurrentPatternForTest("large-policy", "Order decision policy", domain.CategoryBusiness, "large.go")
+		pattern.EvidenceLocations[0].Line = 5
+		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+			FocusID:  req.Focuses[0].EvidenceFocus.ID,
+			Patterns: []domain.Pattern{*pattern},
+		}}}, nil
+	}
+
+	var result learnCurrentProjectResult
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &result))
+	require.Zero(t, result.pendingCount, "oversized single file must not permanently block as unresolved")
+	var decoded struct {
+		Sources map[string]string `json:"sources"`
+		Calls   []string          `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(observedEvidence), &decoded))
+	require.Contains(t, decoded.Sources["large.go"], "oversized-file-summary")
+	require.Contains(t, decoded.Sources["large.go"], "func Decide(id string) error")
+	require.Contains(t, decoded.Sources["large.go"], "Decide enforces order policy")
+	require.Contains(t, decoded.Calls, "large.go::Decide -> policy.go::CheckPolicy")
+	require.LessOrEqual(t, len(observedEvidence), supplementSingleSourceLimit)
+
+	stored, err := cont.PatternRepo.GetAll(context.Background())
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.Equal(t, "large-policy", stored[0].ID)
 }
 
-func TestSupplementInputHashTracksExistingKnowledge(t *testing.T) {
-	root := t.TempDir()
-	writeLearnFile(t, root, "flow.go", "package flow\nfunc Decide() {}\n")
-	index := &codegraph.Index{Nodes: []codegraph.Node{{ID: "decision", Path: "flow.go", Line: 2, EndLine: 4}}}
-	gap := semanticGap{Path: "flow.go", Symbols: []string{"decision"}, Existing: true}
-	pattern := admittedLearnCurrentPatternForTest("decision", "Decision", domain.CategoryBusiness, "flow.go")
-	pattern.EvidenceLocations[0].Line = 2
-	initial := supplementInputHash(root, index, gap, []domain.Pattern{*pattern})
-	pattern.EvidenceLocations[0].Line = 3
-	require.NotEqual(t, initial, supplementInputHash(root, index, gap, []domain.Pattern{*pattern}))
-	pattern.EvidenceLocations = append(pattern.EvidenceLocations, domain.PatternEvidenceLocation{Path: "related.go"})
-	writeLearnFile(t, root, "related.go", "package flow\nfunc Related() {}\n")
-	initial = supplementInputHash(root, index, gap, []domain.Pattern{*pattern})
-	writeLearnFile(t, root, "related.go", "package flow\nfunc Related() { panic(\"changed\") }\n")
-	require.NotEqual(t, initial, supplementInputHash(root, index, gap, []domain.Pattern{*pattern}), "related source changes must invalidate a capacity block")
+func TestSignatureModeSkipsBodyOnlyEditsAndRetainsStaleKnowledge(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cfg := cont.ConfigRepo.Get()
+	cfg.Semantic.Mode = config.SemanticModeSignature
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
+	cont.PatternReader = cont.PatternRepo
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cfg.Project.RootPath
+
+	writeLearnFile(t, root, "order.go", "package order\nfunc Submit(id string) error { return nil }\n")
+	gitAddAll(t, root)
+
+	prevIndex := &codegraph.Index{
+		Files: []codegraph.File{{Path: "order.go"}},
+		Nodes: []codegraph.Node{{
+			ID: "submit", Path: "order.go", Name: "Submit", Kind: "function",
+			Signature: "func Submit(id string) error", Exported: true, Line: 2, EndLine: 2,
+		}},
+	}
+	existing := admittedLearnCurrentPatternForTest("order-submit", "Order submission contract", domain.CategoryBusiness, "order.go")
+	existing.EvidenceLocations[0].Line = 2
+	require.NoError(t, cont.PatternRepo.Save(context.Background(), existing))
+
+	analyses := 0
+	mock.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		analyses++
+		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+			FocusID: req.Focuses[0].EvidenceFocus.ID,
+		}}}, nil
+	}
+
+	// 1. 仅修改函数体注释，导出签名不变：不得触发 AnalyzeCurrentFocusBatch，保留旧知识并标为 stale。
+	writeLearnFile(t, root, "order.go", "package order\nfunc Submit(id string) error { _ = id; return nil }\n")
+	currSameSig := &codegraph.Index{
+		Files: []codegraph.File{{Path: "order.go"}},
+		Nodes: []codegraph.Node{{
+			ID: "submit", Path: "order.go", Name: "Submit", Kind: "function",
+			Signature: "func Submit(id string) error", Exported: true, Line: 2, EndLine: 2,
+		}},
+	}
+	_, err := supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, currSameSig, prevIndex, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Zero(t, analyses, "body-only edit with unchanged exported signature must not invoke Agent")
+
+	stored, err := cont.PatternRepo.GetAll(context.Background())
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.Equal(t, domain.PatternStatusStale, stored[0].Status)
+	require.NotEmpty(t, stored[0].StaleReason)
+
+	// 2. 修改导出函数签名：应触发结构性增量分析。
+	writeLearnFile(t, root, "order.go", "package order\nfunc Submit(id string, dryRun bool) error { return nil }\n")
+	currChangedSig := &codegraph.Index{
+		Files: []codegraph.File{{Path: "order.go"}},
+		Nodes: []codegraph.Node{{
+			ID: "submit", Path: "order.go", Name: "Submit", Kind: "function",
+			Signature: "func Submit(id string, dryRun bool) error", Exported: true, Line: 2, EndLine: 2,
+		}},
+	}
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, currChangedSig, currSameSig, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, analyses, "exported signature change must trigger AnalyzeCurrentFocusBatch")
+}
+
+func TestSemanticModeOffMakesZeroAgentCalls(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cfg := cont.ConfigRepo.Get()
+	cfg.Semantic.Mode = config.SemanticModeOff
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
+	cont.PatternReader = cont.PatternRepo
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cfg.Project.RootPath
+	writeLearnFile(t, root, "service.go", "package service\nfunc Run() {}\n")
+	gitAddAll(t, root)
+	index := &codegraph.Index{
+		Files: []codegraph.File{{Path: "service.go"}},
+		Nodes: []codegraph.Node{{ID: "run", Path: "service.go", Name: "Run", Kind: "function", Exported: true, Line: 2, EndLine: 2}},
+	}
+	mock.AnalyzeCurrentBatchFn = func(context.Context, *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		t.Fatal("semantic.mode=off must never call Agent")
+		return nil, nil
+	}
+	mock.ScreenSemanticGapsFn = func(context.Context, *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
+		t.Fatal("semantic.mode=off must never call ScreenSemanticGaps")
+		return nil, nil
+	}
+	mock.ReviewKnowledgeFn = func(context.Context, *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
+		t.Fatal("semantic.mode=off must never call ReviewKnowledge")
+		return nil, nil
+	}
+
+	var result learnCurrentProjectResult
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &result))
+	require.Zero(t, result.pendingCount)
 }
 
 func TestLocalSupplementAutomaticReviewResumeAndUnchanged(t *testing.T) {
@@ -393,6 +509,8 @@ func TestLocalSupplementAutomaticReviewResumeAndUnchanged(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 			cfg := cont.ConfigRepo.Get()
+			cfg.Semantic.Mode = config.SemanticModeSignature
+			cfg.Semantic.AgentReview = failure == "review"
 			require.NoError(t, cont.ConfigRepo.Update(cfg))
 			cont.PatternReader = cont.PatternRepo
 			mock := cont.Agent.(*mocks.MockAgent)
@@ -477,9 +595,11 @@ func TestLocalSupplementAutomaticReviewResumeAndUnchanged(t *testing.T) {
 				status = run()
 			}
 			require.Empty(t, status.Pending, status.LastError)
-			require.Positive(t, reviews)
 			if failure == "review" {
+				require.Positive(t, reviews)
 				require.Equal(t, 1, analyses, "resume only missing review")
+			} else {
+				require.Zero(t, reviews, "default review must use local validator without Agent call")
 			}
 			before := analyses
 			require.Empty(t, run().Pending)
@@ -492,6 +612,10 @@ func TestSupplementPersistsOnlyReviewedCodeGraphCapability(t *testing.T) {
 	for _, reviewLine := range []int{2, 3} {
 		t.Run(fmt.Sprintf("review-line-%d", reviewLine), func(t *testing.T) {
 			cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+			cfg := cont.ConfigRepo.Get()
+			cfg.Semantic.Mode = config.SemanticModeSignature
+			cfg.Semantic.AgentReview = true
+			require.NoError(t, cont.ConfigRepo.Update(cfg))
 			cont.PatternReader = cont.PatternRepo
 			mock := cont.Agent.(*mocks.MockAgent)
 			cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
@@ -628,7 +752,7 @@ func TestSupplementCancellationResumesOnlyUnfinishedBatch(t *testing.T) {
 		}
 		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: []agent.AnalyzeCurrentEvidenceResult{{FocusID: req.Focuses[0].EvidenceFocus.ID}}}, nil
 	}
-	err := supplementLocalProject(ctx, cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{})
+	err := supplementLocalProject(ctx, cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &learnCurrentProjectResult{})
 	require.ErrorIs(t, err, context.Canceled)
 	data, err := os.ReadFile(filepath.Join(cont.SeedPath, "runtime", "local-supplement.json"))
 	require.NoError(t, err)
@@ -639,7 +763,7 @@ func TestSupplementCancellationResumesOnlyUnfinishedBatch(t *testing.T) {
 	require.Equal(t, 1, calls[paths[0]])
 
 	interrupt = false
-	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &learnCurrentProjectResult{}))
 	require.Equal(t, 1, calls[paths[0]])
 	require.Equal(t, 2, calls[paths[1]])
 }
@@ -697,7 +821,7 @@ func TestSupplementFailureDoesNotBlockIndependentBatches(t *testing.T) {
 		OnStepUpdate:   func(label string) { details = append(details, label) },
 	})
 	require.NoError(t, steps.Run(i18n.Get("LearnLocalIndex"), func() error { return nil }))
-	require.NoError(t, supplementLocalProjectWithSteps(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &result, steps))
+	require.NoError(t, supplementLocalProjectWithSteps(context.Background(), cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &result, steps))
 	require.Equal(t, []string{
 		i18n.Get("LearnLocalIndex"), i18n.Get("ProgressLearnCurrentDetectChanges"),
 		i18n.Get("LearnLocalPlan"), i18n.Get("LearnLocalCommitCoverage"),
@@ -728,14 +852,14 @@ func TestSupplementFailureDoesNotBlockIndependentBatches(t *testing.T) {
 
 func TestSupplementUsesConfiguredAgentParallelism(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
-	config := cont.ConfigRepo.Get()
-	config.Agent.Parallelism = 2
-	require.NoError(t, cont.ConfigRepo.Update(config))
+	cfg := cont.ConfigRepo.Get()
+	cfg.Agent.Parallelism = 2
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	mock := cont.Agent.(*mocks.MockAgent)
 	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
 	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
-	root := config.Project.RootPath
+	root := cfg.Project.RootPath
 	index := &codegraph.Index{}
 	paths := []string{"billing/create.go", "orders/create.go", "shipping/create.go"}
 	for _, path := range paths {
@@ -776,7 +900,7 @@ func TestSupplementUsesConfiguredAgentParallelism(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- supplementLocalProject(ctx, cont, learnCurrentProjectOptions{force: true}, root, index, &learnCurrentProjectResult{})
+		done <- supplementLocalProject(ctx, cont, learnCurrentProjectOptions{force: true, semanticMode: config.SemanticModeFull}, root, index, &learnCurrentProjectResult{})
 	}()
 	var observed []string
 	for len(observed) < 2 {
@@ -843,15 +967,15 @@ func TestSupplementCombinesBusinessCandidatesWithoutAINormalization(t *testing.T
 		t.Fatal("no extra AI merge")
 		return nil, nil
 	}
-	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &learnCurrentProjectResult{}))
 	require.Equal(t, 1, analyses)
-	require.Equal(t, 1, reviews)
+	require.Equal(t, 0, reviews, "default review must use local validator without extra Agent call")
 	stored, err := cont.PatternRepo.GetAll(context.Background())
 	require.NoError(t, err)
 	require.Len(t, stored, 2)
 	for _, pattern := range stored {
 		require.NotEmpty(t, pattern.EvidenceLocations[0].ContentHash)
 	}
-	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &learnCurrentProjectResult{}))
 	require.Equal(t, 1, analyses)
 }

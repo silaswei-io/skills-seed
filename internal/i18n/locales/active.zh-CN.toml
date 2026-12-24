@@ -3193,7 +3193,15 @@ other = "将要清理 runtime 目录：{{.Path}}"
 other = "runtime 目录已清理：{{.Path}}"
 
 [LearnFlagSemantic]
-other = "对 --focus 指定的重要范围补充 AI 语义分析与审查"
+other = "开启签名级增量语义精炼（semantic.mode=signature）；可配合 --focus 缩小范围"
+[LearnFlagLocalOnly]
+other = "仅执行本地静态索引与文件变更追踪，不调用 Agent（等价于 semantic.mode=off）"
+[SyncFlagLocalOnly]
+other = "仅执行本地 CodeGraph 索引与技能生成，不调用 Agent（等价于 semantic.mode=off）"
+[SyncFlagSemantic]
+other = "本次 sync 开启签名级增量语义精炼（等价于 semantic.mode=signature）"
+[SemanticModeFlagsConflict]
+other = "--local-only 与 --semantic 不能同时使用"
 [LearnSemanticFocusRequired]
 other = "语义学习需要 --focus 指定重要源码范围；默认 learn current 自动选择关键语义缺口"
 [LearnSemanticProjectRequired]

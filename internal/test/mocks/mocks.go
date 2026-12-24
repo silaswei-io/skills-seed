@@ -705,6 +705,7 @@ type MockConfigReader struct {
 	WorkspaceCfg config.WorkspaceConfig
 	AgentCfg     config.AgentConfig
 	CodeGraphCfg config.CodeGraphConfig
+	SemanticCfg  config.SemanticConfig
 	LearningCfg  config.LearningConfig
 	RuntimeCfg   config.RuntimeConfig
 	SkillsCfg    config.SkillsConfig
@@ -724,6 +725,9 @@ func (m *MockConfigReader) GetAgentConfig() config.AgentConfig { return m.AgentC
 
 // GetCodeGraphConfig 模拟获取 CodeGraph 运行时配置。
 func (m *MockConfigReader) GetCodeGraphConfig() config.CodeGraphConfig { return m.CodeGraphCfg }
+
+// GetSemanticConfig 模拟获取语义分析配置。
+func (m *MockConfigReader) GetSemanticConfig() config.SemanticConfig { return m.SemanticCfg }
 
 // GetLearningConfig 模拟获取学习配置
 func (m *MockConfigReader) GetLearningConfig() config.LearningConfig { return m.LearningCfg }

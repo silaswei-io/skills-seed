@@ -17,7 +17,12 @@ import (
 // EngineeringKnowledgeRevision 返回项目级权威工程知识的内容版本。
 // 空项目不产生版本，避免没有权威来源的已有画像发生无意义刷新。
 func EngineeringKnowledgeRevision(projectRoot string) (string, error) {
-	paths, err := EngineeringKnowledgePaths(projectRoot)
+	return EngineeringKnowledgeRevisionWithExcludes(projectRoot, nil)
+}
+
+// EngineeringKnowledgeRevisionWithExcludes 返回排除指定目录后的项目级权威工程知识版本。
+func EngineeringKnowledgeRevisionWithExcludes(projectRoot string, excludeDirs []string) (string, error) {
+	paths, err := EngineeringKnowledgePathsWithExcludes(projectRoot, excludeDirs)
 	if err != nil {
 		return "", err
 	}
@@ -72,6 +77,18 @@ func cleanEngineeringKnowledgePaths(paths []string) ([]string, error) {
 
 // EngineeringKnowledgePaths 返回必须直接读取的权威来源，不由 AI 重写规则。
 func EngineeringKnowledgePaths(projectRoot string) ([]string, error) {
+	return EngineeringKnowledgePathsWithExcludes(projectRoot, nil)
+}
+
+// EngineeringKnowledgePathsWithExcludes 返回排除指定子目录后的项目级权威来源。
+func EngineeringKnowledgePathsWithExcludes(projectRoot string, excludeDirs []string) ([]string, error) {
+	normalizedExcludes := make([]string, 0, len(excludeDirs))
+	for _, dir := range excludeDirs {
+		dir = strings.Trim(filepath.ToSlash(strings.TrimSpace(dir)), "/")
+		if dir != "" && dir != "." {
+			normalizedExcludes = append(normalizedExcludes, dir)
+		}
+	}
 	var paths []string
 	err := filepath.WalkDir(projectRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -83,7 +100,7 @@ func EngineeringKnowledgePaths(projectRoot string) ([]string, error) {
 		}
 		relative = filepath.ToSlash(relative)
 		if entry.IsDir() {
-			if relative != "." && skipEngineeringKnowledgeDir(relative) {
+			if relative != "." && (skipEngineeringKnowledgeDir(relative) || matchesExcludedDir(relative, normalizedExcludes)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -98,6 +115,16 @@ func EngineeringKnowledgePaths(projectRoot string) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
+}
+
+func matchesExcludedDir(relative string, excludeDirs []string) bool {
+	relative = strings.Trim(filepath.ToSlash(relative), "/")
+	for _, dir := range excludeDirs {
+		if relative == dir || strings.HasPrefix(relative, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func isProjectEngineeringAuthority(path string) bool {

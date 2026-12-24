@@ -21,11 +21,90 @@ type Config struct {
 	Workspace WorkspaceConfig `yaml:"workspace"`
 	Agent     AgentConfig     `yaml:"agent"`
 	CodeGraph CodeGraphConfig `yaml:"codegraph"`
+	Semantic  SemanticConfig  `yaml:"semantic"`
 	Learning  LearningConfig  `yaml:"learning"`
 	Runtime   RuntimeConfig   `yaml:"runtime"`
 	Skills    SkillsConfig    `yaml:"skills"`
 	Logging   LoggingConfig   `yaml:"logging"`
 	Exclude   ExcludeConfig   `yaml:"exclude"` // 全局排除配置
+}
+
+// SemanticMode 控制学习与同步阶段的语义分析策略。
+type SemanticMode string
+
+const (
+	// SemanticModeOff 仅执行本地静态索引、文件指纹与确定性生成，不调用外部 Agent。
+	SemanticModeOff SemanticMode = "off"
+	// SemanticModeSignature 仅在导出符号签名或结构发生变更时触发语义分析（默认）。
+	SemanticModeSignature SemanticMode = "signature"
+	// SemanticModeFull 对全部变更候选触发语义分析。
+	SemanticModeFull SemanticMode = "full"
+)
+
+// NormalizeSemanticMode 将配置或 CLI 中的 semantic.mode 归一化为受支持取值。
+// 默认值为 off（零 Agent 极速同步），通过配置或 --semantic 显式启用 signature / full。
+func NormalizeSemanticMode(mode string) SemanticMode {
+	switch SemanticMode(strings.ToLower(strings.TrimSpace(mode))) {
+	case SemanticModeSignature:
+		return SemanticModeSignature
+	case SemanticModeFull:
+		return SemanticModeFull
+	default:
+		return SemanticModeOff
+	}
+}
+
+// IsSupportedSemanticMode 判断 semantic.mode 取值是否合法（空值允许并回退默认值）。
+func IsSupportedSemanticMode(mode string) bool {
+	switch SemanticMode(strings.ToLower(strings.TrimSpace(mode))) {
+	case "", SemanticModeOff, SemanticModeSignature, SemanticModeFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// SemanticConfig 控制语义增量门控、本地筛选阈值与可选 Agent 复审。
+type SemanticConfig struct {
+	Mode             SemanticMode `yaml:"mode"`               // off / signature / full，默认 signature
+	AgentReview      bool         `yaml:"agent_review"`       // 是否显式开启 Agent 复审（ReviewKnowledge）；默认 false，走本地校验器
+	MinExportedDelta int          `yaml:"min_exported_delta"` // 本地筛选触发阈值，默认 1
+
+	defaultsApplied bool `yaml:"-"`
+}
+
+func defaultSemanticConfig() SemanticConfig {
+	return SemanticConfig{
+		Mode:             SemanticModeOff,
+		AgentReview:      false,
+		MinExportedDelta: 1,
+		defaultsApplied:  true,
+	}
+}
+
+// EffectiveMode 返回归一化后的语义模式。
+func (c SemanticConfig) EffectiveMode() SemanticMode {
+	return NormalizeSemanticMode(string(c.Mode))
+}
+
+// EffectiveMinExportedDelta 返回有效的导出符号变更阈值。
+func (c SemanticConfig) EffectiveMinExportedDelta() int {
+	if c.MinExportedDelta <= 0 {
+		return 1
+	}
+	return c.MinExportedDelta
+}
+
+// UnmarshalYAML 在应用默认值的同时保留显式设置的布尔值。
+func (c *SemanticConfig) UnmarshalYAML(value *yaml.Node) error {
+	type rawSemanticConfig SemanticConfig
+	defaults := rawSemanticConfig(defaultSemanticConfig())
+	if err := value.Decode(&defaults); err != nil {
+		return err
+	}
+	*c = SemanticConfig(defaults)
+	c.defaultsApplied = true
+	return nil
 }
 
 // CodeGraphConfig 控制本地结构索引使用的 SDK 来源。
@@ -593,10 +672,22 @@ func (r *Repository) defaultConfig(locale string) *Config {
 
 func (r *Repository) normalizeConfig(cfg *Config) {
 	normalizeExcludeConfig(cfg)
+	normalizeSemanticConfig(cfg)
 	normalizeLearningConfig(cfg)
 	normalizeAgentConfig(cfg)
 	normalizeSkillsConfig(cfg)
 	normalizeProjectConfig(cfg)
+}
+
+func normalizeSemanticConfig(cfg *Config) {
+	if !cfg.Semantic.defaultsApplied {
+		cfg.Semantic = defaultSemanticConfig()
+	}
+	cfg.Semantic.Mode = NormalizeSemanticMode(string(cfg.Semantic.Mode))
+	if cfg.Semantic.MinExportedDelta <= 0 {
+		cfg.Semantic.MinExportedDelta = 1
+	}
+	cfg.Semantic.defaultsApplied = true
 }
 
 func normalizeExcludeConfig(cfg *Config) {
@@ -728,6 +819,7 @@ func (r *Repository) fallbackDefaultConfig(locale string) *Config {
 			Parallelism:      0,
 		},
 		CodeGraph: CodeGraphConfig{Runtime: "auto"},
+		Semantic:  defaultSemanticConfig(),
 		Learning:  defaultLearningConfig(),
 		Runtime:   defaultRuntimeConfig(),
 		Skills: SkillsConfig{
@@ -753,6 +845,7 @@ type Reader interface {
 	GetWorkspaceConfig() WorkspaceConfig
 	GetAgentConfig() AgentConfig
 	GetCodeGraphConfig() CodeGraphConfig
+	GetSemanticConfig() SemanticConfig
 	GetLearningConfig() LearningConfig
 	GetRuntimeConfig() RuntimeConfig
 	GetCurrentLearningConfig() CurrentLearningConfig
@@ -787,6 +880,11 @@ func (r *Repository) GetAgentConfig() AgentConfig {
 // GetCodeGraphConfig 获取 CodeGraph 运行时选择。
 func (r *Repository) GetCodeGraphConfig() CodeGraphConfig {
 	return r.config.CodeGraph
+}
+
+// GetSemanticConfig 获取语义分析模式与复审配置。
+func (r *Repository) GetSemanticConfig() SemanticConfig {
+	return r.config.Semantic
 }
 
 // GetLearningConfig 获取学习配置

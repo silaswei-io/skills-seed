@@ -175,9 +175,10 @@ func TestReviewCurrentKnowledgeKeepsCompleteFocusInOneRequest(t *testing.T) {
 	}}
 
 	reviewed, err := service.ReviewCurrentKnowledge(context.Background(), ReviewRequest{
-		RuntimeLabel: "batch-005",
-		Focus:        focus,
-		Candidates:   candidates,
+		RuntimeLabel:   "batch-005",
+		Focus:          focus,
+		Candidates:     candidates,
+		UseAgentReview: true,
 	})
 
 	require.NoError(t, err)
@@ -186,6 +187,31 @@ func TestReviewCurrentKnowledgeKeepsCompleteFocusInOneRequest(t *testing.T) {
 	require.Equal(t, focus, receivedFocus)
 	require.Equal(t, "batch-005", receivedRuntimeLabel)
 	require.Equal(t, []string{"candidate-00", "candidate-01", "candidate-02"}, receivedIDs)
+}
+
+func TestReviewCurrentKnowledgeDefaultsToLocalValidatorWithoutAgentCall(t *testing.T) {
+	valid := currentPattern("valid-rule", 0.9, "src/valid.go")
+	valid.BusinessMethod = &domain.BusinessMethod{
+		Name: "IncompleteOnly",
+	}
+	placeholder := currentPattern("placeholder-rule", 0.9, "src/placeholder.go")
+	placeholder.GoodExample = "..."
+
+	calls := 0
+	service := NewService(&mocks.MockPatternRepository{})
+	service.reviewer = &mocks.MockAgent{ReviewKnowledgeFn: func(_ context.Context, _ *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
+		calls++
+		return nil, nil
+	}}
+
+	reviewed, err := service.ReviewCurrentKnowledge(context.Background(), ReviewRequest{
+		Candidates: []domain.Pattern{valid, placeholder},
+	})
+	require.NoError(t, err)
+	require.Zero(t, calls, "default ReviewCurrentKnowledge must use local validator without calling Agent")
+	require.Len(t, reviewed, 1)
+	require.Equal(t, "valid-rule", reviewed[0].ID)
+	require.Nil(t, reviewed[0].BusinessMethod, "local validator must strip incomplete business methods")
 }
 
 func TestReviewCurrentKnowledgeResetsInheritedSources(t *testing.T) {

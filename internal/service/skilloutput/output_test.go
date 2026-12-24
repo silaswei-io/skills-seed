@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/stretchr/testify/require"
@@ -219,6 +221,56 @@ func TestRemoveDeletesConfiguredDirectory(t *testing.T) {
 	require.NoError(t, Remove(root))
 	require.NoDirExists(t, root)
 	require.NoError(t, Remove(root))
+}
+
+func TestReplaceWithinRootIncrementalUpdateAndCleansOrphanHashFiles(t *testing.T) {
+	projectRoot := t.TempDir()
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+
+	// 预置旧版 64 位 SHA256 item 文件、16 位 group 哈希文件以及未变更文件。
+	legacyItemDir := filepath.Join(outputPath, "references", "patterns", "business", "items")
+	legacyGroupDir := filepath.Join(outputPath, "references", "patterns", "business", "groups")
+	legacyMethodDir := filepath.Join(outputPath, "references", "business-methods")
+	require.NoError(t, os.MkdirAll(legacyItemDir, 0o755))
+	require.NoError(t, os.MkdirAll(legacyGroupDir, 0o755))
+	require.NoError(t, os.MkdirAll(legacyMethodDir, 0o755))
+
+	legacyItem := filepath.Join(legacyItemDir, strings.Repeat("a", 64)+".md")
+	legacyGroup := filepath.Join(legacyGroupDir, strings.Repeat("b", 16)+".md")
+	legacyMethod := filepath.Join(legacyMethodDir, strings.Repeat("c", 64)+".md")
+	unchangedPath := filepath.Join(outputPath, "SKILL.md")
+	require.NoError(t, os.WriteFile(legacyItem, []byte("legacy item\n"), 0o644))
+	require.NoError(t, os.WriteFile(legacyGroup, []byte("legacy group\n"), 0o644))
+	require.NoError(t, os.WriteFile(legacyMethod, []byte("legacy method\n"), 0o644))
+	require.NoError(t, os.WriteFile(unchangedPath, []byte("same skill content\n"), 0o644))
+
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(unchangedPath, past, past))
+
+	err := ReplaceWithinRoot(projectRoot, outputPath, func(staging string) error {
+		if err := os.MkdirAll(filepath.Join(staging, "references", "modules"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("same skill content\n"), 0o644); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(staging, "references", "modules", "order-service.md"), []byte("# order\n"), 0o644)
+	})
+	require.NoError(t, err)
+
+	// 未变更文件保持原有 mtime 不被无谓重写。
+	info, err := os.Stat(unchangedPath)
+	require.NoError(t, err)
+	require.Equal(t, past.Unix(), info.ModTime().Unix())
+
+	// 新稳定模块文件存在，旧孤立哈希文件与空目录均被平滑清理。
+	require.FileExists(t, filepath.Join(outputPath, "references", "modules", "order-service.md"))
+	require.NoFileExists(t, legacyItem)
+	require.NoFileExists(t, legacyGroup)
+	require.NoFileExists(t, legacyMethod)
+	require.NoDirExists(t, legacyItemDir)
+	require.NoDirExists(t, legacyGroupDir)
+	require.NoDirExists(t, legacyMethodDir)
 }
 
 type controlledOutputFS struct {

@@ -12,10 +12,13 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
-// ReviewCurrentKnowledge 对一个完整证据焦点的候选知识执行独立审查。
-// 跨焦点合并留给后续全局规范化，避免审查阶段丢失证据边界。
+// ReviewCurrentKnowledge 对一个完整证据焦点的候选知识执行审查。
+// 默认走本地确定性校验器（validator.go）；仅当显式开启 UseAgentReview 时才调用外部 Agent 复审。
 func (s *Service) ReviewCurrentKnowledge(ctx context.Context, req ReviewRequest) ([]domain.Pattern, error) {
-	candidates := s.prepareCurrentCandidates(req.Candidates)
+	candidates := validateReviewedCandidatesLocally(s.prepareCurrentCandidates(req.Candidates))
+	if !req.UseAgentReview {
+		return candidates, nil
+	}
 	return s.reviewCurrentKnowledge(ctx, req, candidates)
 }
 

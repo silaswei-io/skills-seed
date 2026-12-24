@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -33,7 +35,8 @@ type FileChanges struct {
 }
 
 type CurrentChangeOptions struct {
-	Force bool
+	Force       bool
+	Preselected *FileSelection // 可选：复用同一次运行已完成的 SelectFiles 结果，避免重复遍历文件系统
 }
 
 func PrepareCurrentChanges(ctx context.Context, tracker domain.FileAnalysisTracker, configRepo config.Reader, repoRoot string, scanRoot string, scope domain.FileAnalysisScope, focusAbsPaths []string) (*FileChanges, error) {
@@ -59,13 +62,16 @@ func PrepareCurrentChangesWithOptions(ctx context.Context, tracker domain.FileAn
 	}
 
 	policy := NewConfiguredSelectionPolicy(configRepo, scanRoot)
-	selection, err := SelectFiles(SelectOptions{
-		Root:          scanRoot,
-		Policy:        policy,
-		FocusAbsPaths: focusAbsPaths,
-	})
-	if err != nil {
-		return nil, err
+	selection := opts.Preselected
+	if selection == nil || len(focusAbsPaths) > 0 {
+		selection, err = SelectFiles(SelectOptions{
+			Root:          scanRoot,
+			Policy:        policy,
+			FocusAbsPaths: focusAbsPaths,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	current := make(map[string]domain.FileAnalysisRecord)
 	changes := &FileChanges{
@@ -84,23 +90,63 @@ func PrepareCurrentChangesWithOptions(ctx context.Context, tracker domain.FileAn
 		skippedCurrent[filepath.ToSlash(filepath.Clean(skipped.Path))] = true
 	}
 
-	for _, file := range selection.Files {
+	type fingerprintResult struct {
+		relPath string
+		record  domain.FileAnalysisRecord
+		err     error
+		outOf   bool
+	}
+	results := make([]fingerprintResult, len(selection.Files))
+	candidateIndices := make([]int, 0, len(selection.Files))
+	for i, file := range selection.Files {
 		relPath := filepath.ToSlash(filepath.Clean(file.Path))
+		results[i].relPath = relPath
 		if !scope.ContainsPath(relPath, focusRelPaths) {
-			changes.addSkipped(relPath, SkipReasonOutOfFocus)
+			results[i].outOf = true
 			continue
 		}
-		record, err := fingerprintLearnFile(scanRoot, scope, relPath)
-		if err != nil {
-			changes.addSkipped(relPath, SkipReasonUnreadable)
+		candidateIndices = append(candidateIndices, i)
+	}
+	// 纯本地文件指纹计算按 CPU 核数并发，与 Agent 并发预算完全解耦。
+	workers := min(max(1, runtime.NumCPU()), len(candidateIndices))
+	if workers <= 1 || len(candidateIndices) <= 32 {
+		for _, idx := range candidateIndices {
+			results[idx].record, results[idx].err = fingerprintLearnFile(scanRoot, scope, results[idx].relPath)
+		}
+	} else {
+		jobs := make(chan int, len(candidateIndices))
+		for _, idx := range candidateIndices {
+			jobs <- idx
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					results[idx].record, results[idx].err = fingerprintLearnFile(scanRoot, scope, results[idx].relPath)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	for _, res := range results {
+		if res.outOf {
+			changes.addSkipped(res.relPath, SkipReasonOutOfFocus)
 			continue
 		}
-		current[relPath] = record
-		if prev, ok := previous[relPath]; opts.Force || !ok || prev.Hash != record.Hash {
-			changes.AddedOrModified = append(changes.AddedOrModified, relPath)
-			changes.Records = append(changes.Records, record)
+		if res.err != nil {
+			changes.addSkipped(res.relPath, SkipReasonUnreadable)
+			continue
+		}
+		current[res.relPath] = res.record
+		if prev, ok := previous[res.relPath]; opts.Force || !ok || prev.Hash != res.record.Hash {
+			changes.AddedOrModified = append(changes.AddedOrModified, res.relPath)
+			changes.Records = append(changes.Records, res.record)
 		} else {
-			changes.Unchanged = append(changes.Unchanged, relPath)
+			changes.Unchanged = append(changes.Unchanged, res.relPath)
 		}
 	}
 

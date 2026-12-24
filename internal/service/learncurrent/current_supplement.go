@@ -17,6 +17,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
@@ -28,8 +29,8 @@ const (
 	supplementSourceLimit = 64 * 1024
 	// supplementSingleSourceLimit 为单文件证据保留结构化请求和提示词空间。
 	supplementSingleSourceLimit = agent.SupplementInputLimit - 32*1024
-	// supplementEvidenceRevision 在证据选择策略变化后使旧的容量阻塞记录失效。
-	supplementEvidenceRevision = 2
+	// existingKnowledgePriorityBoost 在已有知识对应的文件确实发生结构变更时给予适度优先权，不再强置 1000000。
+	existingKnowledgePriorityBoost = 100
 )
 
 var errSupplementEvidenceCapacity = errors.New("supplement evidence exceeds safe capacity")
@@ -59,22 +60,14 @@ type supplementFailure struct {
 }
 
 type supplementStatus struct {
-	IndexedFiles       int                        `json:"indexed_files"`
-	UnindexedFiles     int                        `json:"unindexed_files"`
-	ChangedFiles       int                        `json:"changed_files"`
-	SemanticCandidates int                        `json:"semantic_candidates"`
-	ScreenedOut        int                        `json:"screened_out,omitempty"`
-	Screened           map[string]string          `json:"screened,omitempty"`
-	Blocked            map[string]supplementBlock `json:"blocked,omitempty"`
-	Pending            []semanticGap              `json:"pending"`
-	LastError          string                     `json:"last_error,omitempty"`
-}
-
-type supplementBlock struct {
-	SourceHash string `json:"source_hash"`
-	InputHash  string `json:"input_hash"`
-	Reason     string `json:"reason"`
-	Revision   int    `json:"revision"`
+	IndexedFiles       int               `json:"indexed_files"`
+	UnindexedFiles     int               `json:"unindexed_files"`
+	ChangedFiles       int               `json:"changed_files"`
+	SemanticCandidates int               `json:"semantic_candidates"`
+	ScreenedOut        int               `json:"screened_out,omitempty"`
+	Screened           map[string]string `json:"screened,omitempty"`
+	Pending            []semanticGap     `json:"pending"`
+	LastError          string            `json:"last_error,omitempty"`
 }
 
 func (s *supplementStatus) fail(paths []string, stage string, err error) {
@@ -89,69 +82,17 @@ func (s *supplementStatus) fail(paths []string, stage string, err error) {
 	s.LastError = fmt.Sprintf("%s: %s", strings.Join(paths, ", "), err)
 }
 
-func supplementInputHash(root string, index *codegraph.Index, gap semanticGap, patterns []domain.Pattern) string {
-	ids := append(append([]string(nil), gap.Symbols...), gap.Related...)
-	sort.Strings(ids)
-	wanted := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		wanted[id] = true
-	}
-	nodes := make(map[string]codegraph.Node, len(ids))
-	for _, node := range index.Nodes {
-		if wanted[node.ID] {
-			nodes[node.ID] = node
-		}
-	}
-	type symbol struct {
-		ID        string
-		Path      string
-		Signature string
-		Line      int
-		EndLine   int
-	}
-	selected := make([]symbol, 0, len(ids))
-	paths := map[string]bool{gap.Path: true}
-	for _, id := range ids {
-		node := nodes[id]
-		selected = append(selected, symbol{ID: id, Path: node.Path, Signature: node.Signature, Line: node.Line, EndLine: node.EndLine})
-		if node.Path != "" {
-			paths[node.Path] = true
-		}
-	}
-	related := make([]domain.Pattern, 0)
-	for _, pattern := range domain.ActivePatterns(patterns) {
-		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
-			continue
-		}
-		for _, evidence := range pattern.EvidenceLocations {
-			if evidence.Path == gap.Path {
-				related = append(related, pattern)
-				for _, source := range pattern.EvidenceLocations {
-					paths[source.Path] = true
-				}
-				break
-			}
-		}
-	}
-	sort.Slice(related, func(i, j int) bool { return related[i].ID < related[j].ID })
-	sources := make(map[string]string, len(paths))
-	for path := range paths {
-		digest, err := sourcecode.EvidenceDigest(root, path)
-		if err != nil {
-			digest = err.Error()
-		}
-		sources[path] = digest
-	}
-	data, _ := json.Marshal(struct {
-		Symbols  []symbol
-		Patterns []domain.Pattern
-		Sources  map[string]string
-	}{selected, related, sources})
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
 // selectSemanticGaps 选择图无法解释的行为边界与公开能力；后续增量复核调用实现。
 func selectSemanticGaps(index *codegraph.Index, changed map[string]bool, patterns []domain.Pattern, initial bool) []semanticGap {
+	return selectSemanticGapsWithOptions(index, changed, patterns, initial, nil, config.SemanticModeFull)
+}
+
+// selectSemanticGapsWithOptions 根据语义模式与新旧 CodeGraph 签名 diff 门控需要进入语义分析的文件。
+func selectSemanticGapsWithOptions(index *codegraph.Index, changed map[string]bool, patterns []domain.Pattern, initial bool, sigDiff *codegraph.SignatureDiff, mode config.SemanticMode) []semanticGap {
+	if mode == config.SemanticModeOff {
+		return nil
+	}
+	signatureGated := mode == config.SemanticModeSignature && sigDiff != nil && sigDiff.HasBaseline
 	gaps := make(map[string]semanticGap)
 	nodes := make(map[string]codegraph.Node, len(index.Nodes))
 	for _, node := range index.Nodes {
@@ -179,6 +120,9 @@ func selectSemanticGaps(index *codegraph.Index, changed map[string]bool, pattern
 		if !changed[node.Path] || node.DeclarationOnly || sourcecode.IsProcedureSource(node.Path) {
 			continue
 		}
+		if signatureGated && !sigDiff.HasStructuralChange(node.Path) {
+			continue
+		}
 		if node.Kind != "function" && node.Kind != "method" && node.Kind != "route" {
 			continue
 		}
@@ -202,19 +146,26 @@ func selectSemanticGaps(index *codegraph.Index, changed map[string]bool, pattern
 		gap.Related = append(gap.Related, witness...)
 		gaps[node.Path] = gap
 	}
-	for _, pattern := range domain.ActivePatterns(patterns) {
+	for _, pattern := range domain.RetainedPatterns(patterns) {
 		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
 			continue
 		}
 		for _, evidence := range pattern.EvidenceLocations {
-			if changed[evidence.Path] {
-				gap := gaps[evidence.Path]
-				gap.Path = evidence.Path
-				gap.Reason = "accepted knowledge has changed source evidence; verify, revise or retire its semantic claims"
-				gap.Priority = 1000000
-				gap.Existing = true
-				gaps[evidence.Path] = gap
+			if !changed[evidence.Path] {
+				continue
 			}
+			// signature 模式下仅在导出符号或结构发生变更时重跑已有知识；仅文件微调时保留旧知识，不强置高优先级重跑。
+			if signatureGated && !sigDiff.HasStructuralChange(evidence.Path) {
+				continue
+			}
+			gap := gaps[evidence.Path]
+			gap.Path = evidence.Path
+			gap.Reason = "accepted knowledge has changed structural evidence; verify, revise or retire its semantic claims"
+			if !gap.Existing {
+				gap.Priority += existingKnowledgePriorityBoost
+			}
+			gap.Existing = true
+			gaps[evidence.Path] = gap
 		}
 	}
 	result := make([]semanticGap, 0, len(gaps))
@@ -364,7 +315,7 @@ func supplementEvidence(root string, index *codegraph.Index, gaps []semanticGap,
 		symbols[gap.Path] = append(symbols[gap.Path], gap.Symbols...)
 	}
 	anchors := make(map[string][]int)
-	for _, pattern := range domain.ActivePatterns(patterns) {
+	for _, pattern := range domain.RetainedPatterns(patterns) {
 		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
 			continue
 		}
@@ -637,6 +588,27 @@ func supplementLocalProject(ctx context.Context, cont *container.Container, opts
 	return supplementLocalProjectWithSteps(ctx, cont, opts, root, index, result, nil)
 }
 
+func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, root string, index *codegraph.Index, result *learnCurrentProjectResult, steps *commandutil.ConsoleStepRunner) error {
+	_, err := supplementLocalProjectWithDetails(ctx, cont, opts, root, index, nil, nil, result, steps)
+	return err
+}
+
+func resolveEffectiveSemanticMode(cont *container.Container, opts learnCurrentProjectOptions) config.SemanticMode {
+	if opts.localOnly || opts.semanticMode == config.SemanticModeOff {
+		return config.SemanticModeOff
+	}
+	if opts.semanticMode != "" {
+		return config.NormalizeSemanticMode(string(opts.semanticMode))
+	}
+	if opts.semantic {
+		return config.SemanticModeSignature
+	}
+	if cont != nil && cont.ConfigRepo != nil {
+		return cont.ConfigRepo.GetSemanticConfig().EffectiveMode()
+	}
+	return config.SemanticModeOff
+}
+
 func runLocalStage(steps *commandutil.ConsoleStepRunner, label string, fn func() error) error {
 	if steps == nil {
 		return fn()
@@ -644,25 +616,32 @@ func runLocalStage(steps *commandutil.ConsoleStepRunner, label string, fn func()
 	return steps.Run(label, fn)
 }
 
-func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, root string, index *codegraph.Index, result *learnCurrentProjectResult, steps *commandutil.ConsoleStepRunner) error {
+func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, root string, index *codegraph.Index, previousIndex *codegraph.Index, preselected *fileanalysis.FileSelection, result *learnCurrentProjectResult, steps *commandutil.ConsoleStepRunner) (*fileanalysis.FileChanges, error) {
 	if cont.FileTracker == nil || cont.PatternReader == nil {
-		return nil
+		return nil, nil
 	}
 	ctx = agent.WithCallBudget(ctx, cont.ConfigRepo.GetAgentConfig().Parallelism)
 	baseCtx := ctx
+	semanticCfg := cont.ConfigRepo.GetSemanticConfig()
+	effectiveMode := resolveEffectiveSemanticMode(cont, opts)
+	sigDiff := codegraph.DiffExportedSignatures(previousIndex, index)
+
 	// 正常学习不设置总时长；单次 Agent 调用仍由 Agent 配置的 timeout 和重试策略保护。
 	var changes *fileanalysis.FileChanges
 	var patterns []domain.Pattern
 	if err := runLocalStage(steps, i18n.Get("ProgressLearnCurrentDetectChanges"), func() error {
 		var err error
-		changes, err = fileanalysis.PrepareCurrentChangesWithOptions(baseCtx, cont.FileTracker, cont.ConfigRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{Force: opts.force})
+		changes, err = fileanalysis.PrepareCurrentChangesWithOptions(baseCtx, cont.FileTracker, cont.ConfigRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{
+			Force:       opts.force,
+			Preselected: preselected,
+		})
 		if err != nil {
 			return err
 		}
 		patterns, err = cont.PatternReader.GetAll(baseCtx)
 		return err
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	var status supplementStatus
 	statusPath := filepath.Join(cont.SeedPath, "runtime", "local-supplement.json")
@@ -671,6 +650,7 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		_ = json.Unmarshal(data, &previous)
 	}
 	screenReasons := make(map[string]string)
+	signatureUnchangedPaths := make(map[string]bool)
 	save := func() error {
 		data, err := json.MarshalIndent(status, "", "  ")
 		if err != nil {
@@ -690,23 +670,28 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		for _, record := range changes.Records {
 			hashes[record.Path] = record.Hash
 		}
-		status = supplementStatus{
-			IndexedFiles: len(index.Files), UnindexedFiles: len(index.Unindexed),
-			ChangedFiles: len(changes.AddedOrModified), Pending: selectSemanticGaps(index, changed, patterns, changes.PreviousAnalyzedCount == 0),
-			Blocked: make(map[string]supplementBlock),
-		}
-		if !opts.force && !opts.semantic && len(opts.focusPaths) == 0 {
-			for _, gap := range status.Pending {
-				block := previous.Blocked[gap.Path]
-				if hashes[gap.Path] != "" && block.SourceHash == hashes[gap.Path] && block.InputHash == supplementInputHash(root, index, gap, patterns) && block.Revision == supplementEvidenceRevision {
-					status.Blocked[gap.Path] = block
-					status.fail([]string{gap.Path}, "evidence", errors.New(block.Reason))
+		if effectiveMode == config.SemanticModeSignature && sigDiff.HasBaseline && len(opts.focusPaths) == 0 && !opts.force && !opts.semantic {
+			for path := range changed {
+				if !sigDiff.HasStructuralChange(path) {
+					signatureUnchangedPaths[path] = true
 				}
 			}
+		} else if effectiveMode == config.SemanticModeOff {
+			for path := range changed {
+				signatureUnchangedPaths[path] = true
+			}
+		}
+
+		status = supplementStatus{
+			IndexedFiles:   len(index.Files),
+			UnindexedFiles: len(index.Unindexed),
+			ChangedFiles:   len(changes.AddedOrModified),
+			Pending:        selectSemanticGapsWithOptions(index, changed, patterns, changes.PreviousAnalyzedCount == 0, sigDiff, effectiveMode),
 		}
 		result.changedCount = len(changes.AddedOrModified)
 		result.deletedCount = len(changes.Deleted)
-		if len(opts.focusPaths) > 0 {
+
+		if len(opts.focusPaths) > 0 && effectiveMode != config.SemanticModeOff {
 			focuses, err := resolveFocusPaths(root, opts.focusPaths)
 			if err != nil {
 				return err
@@ -730,17 +715,15 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		if err := save(); err != nil {
 			return err
 		}
-		if len(opts.focusPaths) > 0 || opts.force {
+		if effectiveMode == config.SemanticModeOff || len(opts.focusPaths) > 0 || opts.force {
 			return nil
 		}
-		screener, ok := cont.Agent.(agent.SemanticScreener)
-		if !ok || !cont.Agent.IsAvailable() {
-			return nil
-		}
+
+		// 纯本地确定性筛选（零 Agent 调用）：排除生成产物/测试/mock/低阈值候选，保护已有知识与路由。
 		var unscreened []semanticGap
 		status.Screened = make(map[string]string)
 		for _, gap := range status.Pending {
-			if gap.Existing || status.Blocked[gap.Path].SourceHash != "" {
+			if gap.Existing {
 				continue
 			}
 			if hash := hashes[gap.Path]; hash != "" && previous.Screened[gap.Path] == hash {
@@ -752,14 +735,7 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		if len(unscreened) == 0 {
 			return save()
 		}
-		if batch, err := supplementBatch(root, index, unscreened, patterns); err == nil && len(batch.Focus.EntryPaths) == len(unscreened) {
-			return nil
-		}
-		skipped, err := screenCandidates(ctx, screener, index, unscreened, cont.ConfigRepo.GetAgentConfig().Parallelism)
-		if err != nil {
-			logger.Warn(err.Error())
-			return nil
-		}
+		skipped := screenCandidatesLocally(index, unscreened, sigDiff, semanticCfg)
 		remaining := status.Pending[:0]
 		for _, gap := range status.Pending {
 			if reason, skippedHere := skipped[gap.Path]; skippedHere && !gap.Existing {
@@ -777,15 +753,22 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		if err := save(); err != nil {
 			return err
 		}
-		logger.Info(i18n.GetWithParams("LearnLocalScreenComplete", map[string]interface{}{
-			"Reviewed": len(unscreened), "Skipped": len(skipped), "Retained": len(remaining),
-		}))
+		if len(skipped) > 0 {
+			logger.Info(i18n.GetWithParams("LearnLocalScreenComplete", map[string]interface{}{
+				"Reviewed": len(unscreened), "Skipped": len(skipped), "Retained": len(remaining),
+			}))
+		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	// 结构覆盖与语义确认分别记录；本地已判定无需 AI 的文件不在下次 sync 重复入选。
 	if err := runLocalStage(steps, i18n.Get("LearnLocalCommitCoverage"), func() error {
+		if len(signatureUnchangedPaths) > 0 {
+			if err := markPatternsStaleForRetainedPaths(baseCtx, cont, patterns, signatureUnchangedPaths, effectiveMode); err != nil {
+				return err
+			}
+		}
 		semanticPaths := make(map[string]bool, len(status.Pending))
 		for _, gap := range status.Pending {
 			semanticPaths[gap.Path] = true
@@ -797,24 +780,29 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 			}
 			record.AnalysisStatus = domain.FileAnalysisStatusSelectionSkipped
 			record.SelectionReason = "local scan found no automatic semantic gap"
-			if reason := screenReasons[record.Path]; reason != "" {
-				record.SelectionReason = "semantic screen: " + reason
+			if effectiveMode == config.SemanticModeOff {
+				record.SelectionReason = "semantic mode off; local scan only"
+			} else if signatureUnchangedPaths[record.Path] {
+				record.SelectionReason = "signature unchanged; retained existing knowledge"
+			} else if reason := screenReasons[record.Path]; reason != "" {
+				record.SelectionReason = "local screen: " + reason
 			}
 			localChanges.Records = append(localChanges.Records, record)
 		}
 		return fileanalysis.CommitCurrentChanges(ctx, cont.FileTracker, localChanges)
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	pending := make([]semanticGap, 0, len(status.Pending))
 	for _, gap := range status.Pending {
-		if status.Blocked[gap.Path].SourceHash == "" {
-			pending = append(pending, gap)
-		}
+		pending = append(pending, gap)
 	}
 	supplementLabel := i18n.Get("LearnLocalSupplement")
-	processed := len(status.Pending) - len(pending)
+	processed := 0
 	if err := runLocalStage(steps, supplementLabel, func() error {
+		if effectiveMode == config.SemanticModeOff && !opts.semantic {
+			return nil
+		}
 		var jobs []supplementJob
 		for len(pending) > 0 {
 			if err := ctx.Err(); err != nil {
@@ -824,25 +812,18 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 			input, err := supplementBatch(root, index, pending, patterns)
 			var parts []*agent.LearningSupplement
 			if errors.Is(err, errSupplementEvidenceCapacity) {
-				wholeErr := err
 				parts, err = supplementParts(root, index, pending[0], patterns)
 				if err == nil {
 					input = parts[0]
-				} else {
-					err = fmt.Errorf("%v; cannot assemble evidence parts: %w", wholeErr, err)
+				} else if errors.Is(err, errSupplementEvidenceCapacity) {
+					// 超大单文件或超大单符号自动降级为导出符号签名 + 注释 + 调用摘要，不再永久 block 卡死。
+					parts = nil
+					input, err = supplementOversizedSummary(root, index, pending[0], patterns)
 				}
 			}
 			if errors.Is(err, agent.ErrSupplementUnresolved) {
 				gap := pending[0]
 				status.fail([]string{gap.Path}, "evidence", err)
-				if errors.Is(err, errSupplementEvidenceCapacity) {
-					for _, record := range changes.Records {
-						if record.Path == gap.Path && record.Hash != "" {
-							status.Blocked[gap.Path] = supplementBlock{SourceHash: record.Hash, InputHash: supplementInputHash(root, index, gap, patterns), Reason: err.Error(), Revision: supplementEvidenceRevision}
-							break
-						}
-					}
-				}
 				pending = pending[1:]
 				processed++
 				continue
@@ -933,9 +914,9 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 		}
 		return saveErr
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	return runLocalStage(steps, i18n.Get("LearnLocalFinalize"), func() error {
+	if err := runLocalStage(steps, i18n.Get("LearnLocalFinalize"), func() error {
 		if err := save(); err != nil {
 			return err
 		}
@@ -947,5 +928,85 @@ func supplementLocalProjectWithSteps(ctx context.Context, cont *container.Contai
 			logger.Warn(i18n.GetWithParams("LearnLocalPending", map[string]interface{}{"Count": len(status.Pending), "Path": statusPath, "Reason": status.LastError}))
 		}
 		return nil
-	})
+	}); err != nil {
+		return nil, err
+	}
+	pendingSet := make(map[string]bool, len(status.Pending))
+	for _, gap := range status.Pending {
+		pendingSet[gap.Path] = true
+	}
+	return postCommitFileChanges(changes, pendingSet), nil
+}
+
+// markPatternsStaleForRetainedPaths 在仅文件微调但签名未变（或 off 模式）时保留既有语义知识，
+// 并将其标记为 stale，避免丢弃旧知识或触发冗余的 Agent 重跑。
+func markPatternsStaleForRetainedPaths(ctx context.Context, cont *container.Container, patterns []domain.Pattern, retainedPaths map[string]bool, mode config.SemanticMode) error {
+	if cont == nil || cont.PatternRepo == nil || len(retainedPaths) == 0 {
+		return nil
+	}
+	reason := "source modified without exported signature change"
+	if mode == config.SemanticModeOff {
+		reason = "source modified while semantic mode is off"
+	}
+	for _, pattern := range domain.RetainedPatterns(patterns) {
+		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
+			continue
+		}
+		touched := false
+		for _, evidence := range pattern.EvidenceLocations {
+			if retainedPaths[evidence.Path] {
+				touched = true
+				break
+			}
+		}
+		if !touched {
+			continue
+		}
+		if pattern.Status == domain.PatternStatusStale && pattern.StaleReason == reason {
+			continue
+		}
+		updated := pattern
+		updated.Status = domain.PatternStatusStale
+		updated.StaleReason = reason
+		if err := cont.PatternRepo.Save(ctx, &updated); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// postCommitFileChanges 根据提交结果推导生成阶段可直接复用的 FileChanges 快照，消除二次文件系统遍历。
+func postCommitFileChanges(changes *fileanalysis.FileChanges, pendingPaths map[string]bool) *fileanalysis.FileChanges {
+	if changes == nil {
+		return nil
+	}
+	unchangedSet := make(map[string]struct{}, len(changes.Unchanged)+len(changes.AddedOrModified))
+	for _, path := range changes.Unchanged {
+		unchangedSet[path] = struct{}{}
+	}
+	stillChanged := make([]string, 0, len(pendingPaths))
+	for _, path := range changes.AddedOrModified {
+		if pendingPaths[path] {
+			stillChanged = append(stillChanged, path)
+			continue
+		}
+		unchangedSet[path] = struct{}{}
+	}
+	unchanged := make([]string, 0, len(unchangedSet))
+	for path := range unchangedSet {
+		unchanged = append(unchanged, path)
+	}
+	sort.Strings(unchanged)
+	sort.Strings(stillChanged)
+	return &fileanalysis.FileChanges{
+		Scope:                      changes.Scope,
+		ScannedFileCount:           changes.ScannedFileCount,
+		SourceFileCount:            changes.SourceFileCount,
+		PreviousAnalyzedCount:      len(unchanged) + len(stillChanged),
+		AddedOrModified:            stillChanged,
+		Unchanged:                  unchanged,
+		Skipped:                    append([]string(nil), changes.Skipped...),
+		SkippedFiles:               append([]fileanalysis.SkippedFile(nil), changes.SkippedFiles...),
+		ExcludedGeneratedSkillDirs: append([]string(nil), changes.ExcludedGeneratedSkillDirs...),
+	}
 }

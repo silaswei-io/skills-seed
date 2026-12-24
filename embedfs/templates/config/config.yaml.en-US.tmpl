@@ -34,6 +34,15 @@ codegraph:
   runtime: "auto"
 
 ########################################################################
+# Semantic analysis policy
+########################################################################
+semantic:
+  # off: zero-Agent fast local sync (default); signature: incremental semantic refinement on exported signature/structural diffs; full: analyze all changed candidates
+  mode: "off"
+  # Explicitly enable Agent knowledge review (ReviewKnowledge); defaults to false (uses local deterministic validator)
+  agent_review: false
+
+########################################################################
 # Agent
 # Controls the Agent engine and concurrency used by learning and generation
 ########################################################################

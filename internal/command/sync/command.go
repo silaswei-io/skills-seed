@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -21,6 +22,8 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/interactive"
+	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
@@ -42,6 +45,7 @@ const (
 type Dependencies struct {
 	LearnCurrent                func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error)
 	Generate                    func(cont *container.Container) error
+	GenerateWithContext         func(ctx context.Context, cont *container.Container) error
 	GenerateChild               func(cont *container.Container, opts GenerateChildOptions) error
 	LearnWorkspaceRelationships func(cont *container.Container, userContext string) (bool, error)
 	GenerateWorkspaceRoot       func(cont *container.Container) error
@@ -56,11 +60,14 @@ type LearnCurrentOptions struct {
 	OnStepComplete func(label string)
 }
 
-// GenerateChildOptions 描述工作区同步时子项目生成阶段的进度回调。
+// GenerateChildOptions 描述工作区同步时子项目生成阶段的进度回调与可复用扫描快照。
 type GenerateChildOptions struct {
-	OnStepStart    func(label string)
-	OnStepUpdate   func(label string)
-	OnStepComplete func(label string)
+	OnStepStart     func(label string)
+	OnStepUpdate    func(label string)
+	OnStepComplete  func(label string)
+	NavigationIndex *codegraph.Index
+	NavigationHash  string
+	FileChanges     *fileanalysis.FileChanges
 }
 
 const syncWorkspaceChildStepTotal = 13 // 子项目 learn current 8 步 + 子项目 skill 生成 5 步。
@@ -76,6 +83,8 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 	resume := false
 	restart := false
 	noInteractive := false
+	localOnly := false
+	semantic := false
 
 	cmd := &cobra.Command{
 		Use:     "sync",
@@ -104,6 +113,10 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			semanticMode, err := semanticModeFromFlags(localOnly, semantic)
+			if err != nil {
+				return err
+			}
 			if shouldRunInteractiveSync(cmd, inputs.UserContext, noInteractive) {
 				mode, err := resolveInteractiveSync(ctx, cmd, cont, stateScope)
 				if err != nil {
@@ -129,7 +142,7 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 				}
 			}
 			change := changelog.Start(cont.SeedPath, "sync")
-			result, err := syncLearn(ctx, cont, stateScope, inputs.UserContext, resolvedMode, change, dependencies)
+			result, err := syncLearnWithSemanticMode(ctx, cont, stateScope, inputs.UserContext, resolvedMode, semanticMode, change, dependencies)
 			if err != nil {
 				return err
 			}
@@ -145,8 +158,23 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&resume, "resume", false, i18n.Get("SyncFlagResume"))
 	cmd.Flags().BoolVar(&restart, "restart", false, i18n.Get("SyncFlagRestart"))
 	cmd.Flags().BoolVar(&noInteractive, "no-interactive", false, i18n.Get("InteractiveFlagNoInteractive"))
+	cmd.Flags().BoolVar(&localOnly, "local-only", false, i18n.Get("SyncFlagLocalOnly"))
+	cmd.Flags().BoolVar(&semantic, "semantic", false, i18n.Get("SyncFlagSemantic"))
 
 	return cmd
+}
+
+func semanticModeFromFlags(localOnly, semantic bool) (config.SemanticMode, error) {
+	if localOnly && semantic {
+		return "", fmt.Errorf("%s", i18n.Get("SemanticModeFlagsConflict"))
+	}
+	if localOnly {
+		return config.SemanticModeOff, nil
+	}
+	if semantic {
+		return config.SemanticModeSignature, nil
+	}
+	return "", nil
 }
 
 func syncModeFromFlags(resume, restart bool) (syncRunMode, error) {
@@ -212,12 +240,16 @@ func clearSyncCommandStates(cont *container.Container, stateScope string) error 
 
 // syncLearn 路径 A：学习当前代码 → 生成 Skills。
 func syncLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, change *changelog.Builder, deps ...Dependencies) (domain.LearnCurrentResult, error) {
+	return syncLearnWithSemanticMode(ctx, cont, stateScope, userContext, mode, "", change, deps...)
+}
+
+func syncLearnWithSemanticMode(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, semanticMode config.SemanticMode, change *changelog.Builder, deps ...Dependencies) (domain.LearnCurrentResult, error) {
 	dependencies := Dependencies{}
 	if len(deps) > 0 {
 		dependencies = deps[0]
 	}
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
-		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, mode, change, dependencies)
+		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, mode, semanticMode, change, dependencies)
 	}
 	var learnCurrent syncflow.LearnCurrentFunc
 	if dependencies.LearnCurrent != nil {
@@ -226,7 +258,11 @@ func syncLearn(ctx context.Context, cont *container.Container, stateScope string
 		}
 	}
 	var generate syncflow.GenerateFunc
-	if dependencies.Generate != nil {
+	if dependencies.GenerateWithContext != nil {
+		generate = func(ctx context.Context) error {
+			return dependencies.GenerateWithContext(ctx, cont)
+		}
+	} else if dependencies.Generate != nil {
 		generate = func(ctx context.Context) error {
 			return dependencies.Generate(cont)
 		}
@@ -240,9 +276,10 @@ func syncLearn(ctx context.Context, cont *container.Container, stateScope string
 	}
 	result, err := service.Run(ctx, syncflow.Request{
 		Learn: syncflow.LearnCurrentRequest{
-			StateScope:  stateScope,
-			UserContext: userContext,
-			Force:       mode == syncRunRestart,
+			StateScope:   stateScope,
+			UserContext:  userContext,
+			Force:        mode == syncRunRestart,
+			SemanticMode: semanticMode,
 		},
 		Change: change,
 	})
@@ -252,7 +289,7 @@ func syncLearn(ctx context.Context, cont *container.Container, stateScope string
 	return result, nil
 }
 
-func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, change *changelog.Builder, dependencies Dependencies) (domain.LearnCurrentResult, error) {
+func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, semanticMode config.SemanticMode, change *changelog.Builder, dependencies Dependencies) (domain.LearnCurrentResult, error) {
 	if dependencies.LearnCurrent == nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("sync learn dependency is not configured")
 	}
@@ -280,12 +317,15 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 	}
 
-	parallelism := workspacediscovery.EffectiveParallelism(domain.ModeWorkspace, cont.ConfigRepo.GetAgentConfig().Parallelism, len(workspaceConfig.Projects))
-	ctx = agent.WithCallBudget(ctx, parallelism)
+	// 本地子项目静态扫描与生成并发按 CPU 核数调度，Agent 调用并发由独立 CallBudget 控制。
+	localParallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(workspaceConfig.Projects))
+	agentParallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetAgentConfig().Parallelism)
+	ctx = agent.WithCallBudget(ctx, agentParallelism)
 	learnReq := syncflow.LearnCurrentRequest{
-		StateScope:  stateScope,
-		UserContext: userContext,
-		Force:       mode == syncRunRestart,
+		StateScope:   stateScope,
+		UserContext:  userContext,
+		Force:        mode == syncRunRestart,
+		SemanticMode: semanticMode,
 	}
 	var mu stdsync.Mutex
 	changedProjects := map[string]bool{}
@@ -297,7 +337,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	childProgress.SetTaskTotal(syncWorkspaceChildStepTotal)
 
 	logger.Info(i18n.Get("SyncStepLearn"))
-	if err := workspacediscovery.RunProjectTasks(ctx, workspaceConfig.Projects, parallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
+	if err := workspacediscovery.RunProjectTasks(ctx, workspaceConfig.Projects, localParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
 		childCont, err := syncOpenWorkspaceChild(ctx, projectRoot, project)
 		if err != nil {
 			return err
@@ -305,7 +345,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		defer childCont.Close()
 
 		progressName := commandutil.WorkspaceProjectProgressName(project)
-		result, err := dependencies.LearnCurrent(ctx, childCont, learnReq, LearnCurrentOptions{
+		childLearnCtx, collector := generator.WithScanCollector(ctx)
+		result, err := dependencies.LearnCurrent(childLearnCtx, childCont, learnReq, LearnCurrentOptions{
 			Quiet:     true,
 			ScopeKind: runjournal.ScopeChild,
 			OnStepStart: func(label string) {
@@ -326,7 +367,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		outputMissing := syncGeneratedSkillMissing(childCont)
 		shouldGenerate := learnChanged || outputMissing
 		if shouldGenerate {
-			if err := dependencies.GenerateChild(childCont, GenerateChildOptions{
+			childGenOpts := GenerateChildOptions{
 				OnStepStart: func(label string) {
 					childProgress.Start(progressName, workspacePhaseStepLabel("ProgressSyncWorkspacePhaseGenerate", label))
 				},
@@ -336,7 +377,13 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 				OnStepComplete: func(label string) {
 					childProgress.CompleteStep(progressName, workspacePhaseStepLabel("ProgressSyncWorkspacePhaseGenerate", label))
 				},
-			}); err != nil {
+			}
+			if precomputed := collector.Latest(); precomputed != nil {
+				childGenOpts.NavigationIndex = precomputed.NavigationIndex
+				childGenOpts.NavigationHash = precomputed.NavigationHash
+				childGenOpts.FileChanges = precomputed.FileChanges
+			}
+			if err := dependencies.GenerateChild(childCont, childGenOpts); err != nil {
 				childProgress.Fail(progressName, i18n.Get("GenerateWorkspaceProjectProgressFailed"))
 				return fmt.Errorf("%s: %w", i18n.Get("SyncGenerateFailed"), err)
 			}

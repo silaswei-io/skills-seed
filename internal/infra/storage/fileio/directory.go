@@ -1,13 +1,16 @@
 package fileio
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/gofrs/flock"
@@ -320,4 +323,165 @@ func ensureWritableDir(path string) error {
 
 func backupPath(target string) string {
 	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".backup")
+}
+
+// SyncDirWithOptions 在 staging 目录完整构建并通过校验后，增量同步到目标目录：
+// - 目标目录不存在时直接原子 rename 发布；
+// - 目标目录已存在时仅更新字节内容变化的文件，保留未变文件不动，并平滑清理已孤立的旧文件与空目录（如历史哈希碎片文件）。
+func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(staging string) error) error {
+	if build == nil {
+		return fmt.Errorf("%s", i18n.Get("DirectoryBuilderMissing"))
+	}
+	if opts.Mode.Perm() == 0 {
+		return fmt.Errorf("%s", i18n.Get("DirectoryModeRequired"))
+	}
+	target, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return err
+	}
+	parent, _, unlock, err := prepareDirectoryReplacement(target, opts.Validate)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	targetExists, err := directoryExists(target)
+	if err != nil {
+		return err
+	}
+
+	staging, err := os.MkdirTemp(parent, "."+filepath.Base(target)+"-staging-*")
+	if err != nil {
+		return err
+	}
+	cleanupStaging := true
+	defer func() {
+		if cleanupStaging {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+
+	if err := os.Chmod(staging, opts.Mode.Perm()); err != nil {
+		return err
+	}
+	if err := build(staging); err != nil {
+		return err
+	}
+	if err := validateDirectoryTarget(opts.Validate); err != nil {
+		return err
+	}
+
+	if !targetExists {
+		if err := os.Rename(staging, target); err != nil {
+			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
+		}
+		cleanupStaging = false
+		return nil
+	}
+
+	info, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+		if err := os.Rename(staging, target); err != nil {
+			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
+		}
+		cleanupStaging = false
+		return nil
+	}
+
+	return syncDirectoryContents(staging, target, opts.Mode.Perm())
+}
+
+func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
+	expectedFiles := make(map[string]struct{})
+	if err := filepath.WalkDir(staging, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(staging, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		dstPath := filepath.Join(target, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(dstPath, dirMode)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		expectedFiles[filepath.ToSlash(rel)] = struct{}{}
+		desired, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if existing, err := os.ReadFile(dstPath); err == nil && bytes.Equal(existing, desired) {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(dstPath), dirMode); err != nil {
+			return err
+		}
+		perm := info.Mode().Perm()
+		if perm == 0 {
+			perm = 0o644
+		}
+		return WriteFileAtomic(dstPath, desired, perm)
+	}); err != nil {
+		return err
+	}
+
+	var dirsToCheck []string
+	if err := filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(target, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if entry.IsDir() {
+			dirsToCheck = append(dirsToCheck, path)
+			return nil
+		}
+		if _, keep := expectedFiles[filepath.ToSlash(rel)]; !keep {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	// 自底向上清理因孤立文件移除而变空的旧目录（如 references/patterns/business/items）。
+	sort.Slice(dirsToCheck, func(i, j int) bool {
+		return len(dirsToCheck[i]) > len(dirsToCheck[j])
+	})
+	for _, dir := range dirsToCheck {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if len(entries) == 0 {
+			_ = os.Remove(dir)
+		}
+	}
+	return nil
 }

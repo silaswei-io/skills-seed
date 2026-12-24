@@ -31,6 +31,7 @@ func Cmd(cont *container.Container) *cobra.Command {
 		contextPath []string
 		force       bool
 		semantic    bool
+		localOnly   bool
 	)
 	currentCmd := &cobra.Command{
 		Use:     "current",
@@ -42,8 +43,12 @@ func Cmd(cont *container.Container) *cobra.Command {
 			if cont == nil {
 				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
 			}
+			if localOnly && semantic {
+				return fmt.Errorf("%s", i18n.Get("SemanticModeFlagsConflict"))
+			}
 			result, err := learncurrent.RunWithFlags(cmd.Context(), cont, learncurrent.Flags{
 				Semantic:    semantic,
+				LocalOnly:   localOnly,
 				Language:    language,
 				FocusPaths:  focusPaths,
 				ContextText: contextText,
@@ -63,6 +68,7 @@ func Cmd(cont *container.Container) *cobra.Command {
 	currentCmd.Flags().StringVar(&contextText, "context", "", i18n.Get("LearnFlagContext"))
 	currentCmd.Flags().StringArrayVar(&contextPath, "context-path", nil, i18n.Get("LearnFlagContextPath"))
 	currentCmd.Flags().BoolVar(&semantic, "semantic", false, i18n.Get("LearnFlagSemantic"))
+	currentCmd.Flags().BoolVar(&localOnly, "local-only", false, i18n.Get("LearnFlagLocalOnly"))
 	currentCmd.Flags().BoolVar(&force, "force", false, i18n.Get("LearnFlagForce"))
 
 	learnCmd.AddCommand(currentCmd)

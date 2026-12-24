@@ -15,12 +15,22 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
 )
 
 // snapshot 同时绑定权威输入版本，避免仅因源码未变而继续投影旧约束。
 type snapshot struct {
 	codegraph.Index
 	AuthorityRevision string `json:"authority_revision"`
+}
+
+// RefreshResult 携带刷新后的索引、刷新前快照与文件选择结果，供后续阶段复用并做签名级 diff。
+type RefreshResult struct {
+	Index     *codegraph.Index
+	Previous  *codegraph.Index
+	Changed   bool
+	Hash      string
+	Selection *fileanalysis.FileSelection
 }
 
 // SnapshotPath 位于持久知识目录之外，也不受运行日志清理影响。
@@ -30,38 +40,62 @@ func SnapshotPath(root string) string {
 
 // Refresh 复用统一文件选择策略，索引只接收允许参与源码学习的精确路径。
 func Refresh(ctx context.Context, cfg config.Reader, root string) (*codegraph.Index, bool, error) {
-	selection, err := fileanalysis.SelectFiles(fileanalysis.SelectOptions{Root: root, Policy: fileanalysis.NewConfiguredSelectionPolicy(cfg, root)})
+	result, err := RefreshWithDetails(ctx, cfg, root)
 	if err != nil {
 		return nil, false, err
+	}
+	return result.Index, result.Changed, nil
+}
+
+// RefreshWithDetails 刷新本地导航索引并返回旧快照和文件选择结果，避免同一次运行重复扫描。
+func RefreshWithDetails(ctx context.Context, cfg config.Reader, root string) (*RefreshResult, error) {
+	selection, err := fileanalysis.SelectFiles(fileanalysis.SelectOptions{Root: root, Policy: fileanalysis.NewConfiguredSelectionPolicy(cfg, root)})
+	if err != nil {
+		return nil, err
 	}
 	index, err := codegraph.Scan(ctx, root, selection.Paths(), cfg.GetCodeGraphConfig().EffectiveRuntime())
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	revision, err := analyzer.EngineeringKnowledgeRevision(root)
+	excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(cfg, root)
+	revision, err := analyzer.EngineeringKnowledgeRevisionWithExcludes(root, excludeDirs)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	index.AuthorityPaths, err = analyzer.EngineeringKnowledgePaths(root)
+	index.AuthorityPaths, err = analyzer.EngineeringKnowledgePathsWithExcludes(root, excludeDirs)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	data, err := json.Marshal(snapshot{Index: *index, AuthorityRevision: revision})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	path := SnapshotPath(root)
-	previous, err := os.ReadFile(path)
+	previousBytes, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, false, err
+		return nil, err
 	}
-	changed := !bytes.Equal(previous, data)
-	if changed {
-		if err := fileio.WriteFileAtomic(path, data, 0600); err != nil {
-			return nil, false, err
+	var previousIndex *codegraph.Index
+	if len(previousBytes) > 0 {
+		var prev codegraph.Index
+		if json.Unmarshal(previousBytes, &prev) == nil {
+			codegraph.NormalizeIndex(&prev)
+			previousIndex = &prev
 		}
 	}
-	return index, changed, nil
+	changed := !bytes.Equal(previousBytes, data)
+	if changed {
+		if err := fileio.WriteFileAtomic(path, data, 0600); err != nil {
+			return nil, err
+		}
+	}
+	return &RefreshResult{
+		Index:     index,
+		Previous:  previousIndex,
+		Changed:   changed,
+		Hash:      fmt.Sprintf("%x", sha256.Sum256(data)),
+		Selection: selection,
+	}, nil
 }
 
 // Hash 将生成产物绑定到已保存的本地扫描版本，查询索引不能替代生成提交。

@@ -7,6 +7,8 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 )
 
@@ -20,9 +22,10 @@ type LearnCurrentFunc func(ctx context.Context, req LearnCurrentRequest) (domain
 
 // LearnCurrentRequest 描述 sync 传给当前学习阶段的恢复参数。
 type LearnCurrentRequest struct {
-	StateScope  string
-	UserContext string
-	Force       bool
+	StateScope   string
+	UserContext  string
+	Force        bool
+	SemanticMode config.SemanticMode
 }
 
 // GenerateFunc 执行 skills 生成。
@@ -55,7 +58,8 @@ func (s Service) Run(ctx context.Context, req Request) (domain.LearnCurrentResul
 	}
 
 	logger.Info(i18n.Get("SyncStepLearn"))
-	result, err := s.LearnCurrent(ctx, req.Learn)
+	learnCtx, collector := generator.WithScanCollector(ctx)
+	result, err := s.LearnCurrent(learnCtx, req.Learn)
 	if err != nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 	}
@@ -73,8 +77,9 @@ func (s Service) Run(ctx context.Context, req Request) (domain.LearnCurrentResul
 	if s.OutputMissing != nil {
 		outputMissing = s.OutputMissing()
 	}
+	generateCtx := generator.WithPrecomputedScan(ctx, collector.Latest())
 	return result, RunAfterLearn(result, outputMissing, func() error {
-		return s.Generate(ctx)
+		return s.Generate(generateCtx)
 	}, req.Change)
 }
 

@@ -26,7 +26,7 @@ type supplementUnit struct {
 // supplementParts 只在整文件证据超限时，按知识与符号边界动态组合分片。
 func supplementParts(root string, index *codegraph.Index, gap semanticGap, patterns []domain.Pattern) ([]*agent.LearningSupplement, error) {
 	var units []supplementUnit
-	for _, pattern := range domain.ActivePatterns(patterns) {
+	for _, pattern := range domain.RetainedPatterns(patterns) {
 		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
 			continue
 		}

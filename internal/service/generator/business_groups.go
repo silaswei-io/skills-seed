@@ -1,107 +1,231 @@
 package generator
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
-func businessPatternItems(patterns []domain.Pattern) []patternRenderModel {
-	items := patternsForTemplate(patterns)
-	for i := range items {
-		items[i].ReferencePath = "./business/items/" + referenceFileID(items[i].ID) + ".md"
-	}
-	return items
-}
-
-type businessResponsibilityGroup struct {
+// businessModuleGroup 将业务模式按稳定可读的模块/目录名聚合到单一参考文件（references/modules/<slug>.md）。
+type businessModuleGroup struct {
+	Slug          string
 	Title         string
+	SourcePath    string
 	ReferencePath string
+	OutputPath    string
 	Items         []patternRenderModel
 }
 
-// groupBusinessResponsibilities 仅用已审查标题的共同主题组织导航，不改写知识正文。
-func groupBusinessResponsibilities(items []patternRenderModel) ([]businessResponsibilityGroup, []patternRenderModel) {
-	themes := make([]string, len(items))
-	for i := range items {
-		for j := range items {
-			if i == j {
-				continue
-			}
-			prefix := sharedTitlePrefix(items[i].Name, items[j].Name)
-			if len([]rune(prefix)) > len([]rune(themes[i])) {
-				themes[i] = prefix
-			}
-		}
+// groupBusinessPatternsByModule 按稳定模块/目录名聚合业务模式，消除单条 SHA256 与动态哈希分组碎片。
+func groupBusinessPatternsByModule(patterns []domain.Pattern) []businessModuleGroup {
+	items := patternsForTemplate(patterns)
+	if len(items) == 0 {
+		return nil
 	}
-	byTitle := make(map[string]*businessResponsibilityGroup)
-	var singles []patternRenderModel
-	for i, item := range items {
-		if themes[i] == "" {
-			singles = append(singles, item)
-			continue
-		}
-		group := byTitle[themes[i]]
-		if group == nil {
-			group = &businessResponsibilityGroup{
-				Title: themes[i], ReferencePath: "./business/groups/" + referenceFileID(themes[i])[:16] + ".md",
+
+	byRawKey := make(map[string]*businessModuleGroup)
+	rawKeys := make([]string, 0)
+	for _, item := range items {
+		rawPath, title := patternModuleIdentity(item.Pattern)
+		group, exists := byRawKey[rawPath]
+		if !exists {
+			group = &businessModuleGroup{
+				Title:      title,
+				SourcePath: rawPath,
 			}
-			byTitle[themes[i]] = group
+			byRawKey[rawPath] = group
+			rawKeys = append(rawKeys, rawPath)
 		}
-		item.ReferencePath = "../items/" + referenceFileID(item.ID) + ".md"
 		group.Items = append(group.Items, item)
 	}
-	groups := make([]businessResponsibilityGroup, 0, len(byTitle))
-	for _, group := range byTitle {
-		if len(group.Items) < 2 {
-			item := group.Items[0]
-			item.ReferencePath = "./business/items/" + referenceFileID(item.ID) + ".md"
-			singles = append(singles, item)
-			continue
+
+	sort.Strings(rawKeys)
+	usedSlugs := make(map[string]int, len(rawKeys))
+	groups := make([]businessModuleGroup, 0, len(rawKeys))
+	for _, rawKey := range rawKeys {
+		group := byRawKey[rawKey]
+		slug := allocateStableSlug(stableModuleSlug(rawKey), usedSlugs)
+		group.Slug = slug
+		group.ReferencePath = "../modules/" + slug + ".md"
+		group.OutputPath = filepath.ToSlash(filepath.Join("references", "modules", slug+".md"))
+		sort.SliceStable(group.Items, func(i, j int) bool {
+			if group.Items[i].Name != group.Items[j].Name {
+				return group.Items[i].Name < group.Items[j].Name
+			}
+			return group.Items[i].ID < group.Items[j].ID
+		})
+		for i := range group.Items {
+			anchor := stableHeadingAnchor(group.Items[i].Name)
+			if anchor != "" {
+				group.Items[i].ReferencePath = group.ReferencePath + "#" + anchor
+			} else {
+				group.Items[i].ReferencePath = group.ReferencePath
+			}
 		}
 		groups = append(groups, *group)
 	}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].Title < groups[j].Title })
-	sort.SliceStable(singles, func(i, j int) bool { return singles[i].Name < singles[j].Name })
-	return groups, singles
+	return groups
 }
 
-func sharedTitlePrefix(left, right string) string {
-	var prefix []rune
-	a, b := []rune(strings.TrimSpace(left)), []rune(strings.TrimSpace(right))
-	numericDivergence := false
-	for i, j := 0, 0; i < len(a) && j < len(b); {
-		if unicode.IsSpace(a[i]) {
-			i++
-			continue
-		}
-		if unicode.IsSpace(b[j]) {
-			j++
-			continue
-		}
-		if a[i] != b[j] || unicode.IsPunct(a[i]) {
-			numericDivergence = unicode.IsDigit(a[i]) && unicode.IsDigit(b[j])
-			break
-		}
-		prefix = append(prefix, a[i])
-		i++
-		j++
+func patternModuleIdentity(pattern domain.Pattern) (rawPath string, title string) {
+	if scope := cleanModuleDirPath(pattern.ScopePath); scope != "" {
+		return scope, scope
 	}
-	if numericDivergence || len(prefix) < 2 || (len(prefix) < 3 && !unicode.Is(unicode.Han, prefix[0])) {
+	for _, evidence := range pattern.EvidenceLocations {
+		if path := pathx.CleanEvidenceLocationPath(evidence.Path); path != "" {
+			if dir := moduleKeyFromFilePath(path); dir != "" {
+				return dir, dir
+			}
+		}
+	}
+	if pattern.BusinessMethod != nil {
+		if path := pathx.CleanEvidenceLocationPath(pattern.BusinessMethod.DisplayLocation()); path != "" {
+			if dir := moduleKeyFromFilePath(path); dir != "" {
+				return dir, dir
+			}
+		}
+	}
+	return "general", "general"
+}
+
+func cleanModuleDirPath(value string) string {
+	cleaned := strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(value))), "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return ""
 	}
-	return string(prefix)
+	// 若 ScopePath 指向具体文件，退回其所属目录。
+	if ext := filepath.Ext(filepath.Base(cleaned)); ext != "" {
+		return moduleKeyFromFilePath(cleaned)
+	}
+	return cleaned
 }
 
-func referenceFileID(identity string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+func moduleKeyFromFilePath(filePath string) string {
+	cleaned := strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(filePath))), "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return ""
+	}
+	dir := strings.Trim(filepath.ToSlash(filepath.Dir(cleaned)), "/")
+	if dir != "" && dir != "." {
+		return dir
+	}
+	base := filepath.Base(cleaned)
+	if ext := filepath.Ext(base); ext != "" {
+		base = strings.TrimSuffix(base, ext)
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "root"
+	}
+	return base
 }
 
-func businessPatternItemPath(pattern patternRenderModel) string {
-	return filepath.Join("references", "patterns", "business", "items", referenceFileID(pattern.ID)+".md")
+// stableModuleSlug 将模块/目录路径转换为稳定可读、跨平台安全的文件名 slug（零哈希碎片）。
+func stableModuleSlug(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "general"
+	}
+	cleaned := strings.Trim(filepath.ToSlash(filepath.Clean(trimmed)), "/")
+	if cleaned == "" || cleaned == "." {
+		return "root"
+	}
+	var b strings.Builder
+	prevHyphen := false
+	for _, r := range strings.ToLower(cleaned) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			prevHyphen = false
+		case unicode.Is(unicode.Han, r):
+			b.WriteRune(r)
+			prevHyphen = false
+		default:
+			if !prevHyphen && b.Len() > 0 {
+				b.WriteByte('-')
+				prevHyphen = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "general"
+	}
+	const maxSlugLen = 72
+	if len(slug) > maxSlugLen {
+		// 保留尾部最具区分度的路径段。
+		parts := strings.Split(slug, "-")
+		var tail []string
+		total := 0
+		for i := len(parts) - 1; i >= 0; i-- {
+			part := parts[i]
+			if part == "" {
+				continue
+			}
+			extra := len(part)
+			if len(tail) > 0 {
+				extra++
+			}
+			if total+extra > maxSlugLen && len(tail) > 0 {
+				break
+			}
+			tail = append([]string{part}, tail...)
+			total += extra
+		}
+		if len(tail) > 0 {
+			slug = strings.Join(tail, "-")
+		} else {
+			slug = slug[:maxSlugLen]
+		}
+		slug = strings.Trim(slug, "-")
+	}
+	if slug == "" {
+		return "general"
+	}
+	return slug
+}
+
+func allocateStableSlug(base string, used map[string]int) string {
+	if base == "" {
+		base = "general"
+	}
+	if _, exists := used[base]; !exists {
+		used[base] = 1
+		return base
+	}
+	for n := used[base] + 1; ; n++ {
+		candidate := base + "-" + strconv.Itoa(n)
+		if _, exists := used[candidate]; !exists {
+			used[base] = n
+			used[candidate] = 1
+			return candidate
+		}
+	}
+}
+
+func stableHeadingAnchor(value string) string {
+	text := strings.ToLower(strings.TrimSpace(value))
+	var b strings.Builder
+	previousHyphen := false
+	for _, r := range text {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			previousHyphen = false
+		case r == ' ' || r == '-' || r == '_' || r == '.':
+			if !previousHyphen && b.Len() > 0 {
+				b.WriteRune('-')
+				previousHyphen = true
+			}
+		case r >= 0x4e00 && r <= 0x9fff:
+			b.WriteRune(r)
+			previousHyphen = false
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -17,6 +18,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/changelog"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
+	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	ws "github.com/silaswei-io/skills-seed/internal/service/workspace"
@@ -29,10 +31,14 @@ import (
 var sleepAfterGenerateChildStep = time.Sleep
 
 type generateOptions struct {
+	ctx           context.Context
 	outputPath    string
 	outputChanged bool
 	quiet         bool
 	progress      generator.GenerateProgressHooks
+	navIndex      *codegraph.Index
+	navHash       string
+	fileChanges   *fileanalysis.FileChanges
 }
 
 // Cmd 返回 generate 命令
@@ -87,6 +93,11 @@ func RunGenerate(cont *container.Container) error {
 	return runGenerate(cont, generateOptions{})
 }
 
+// RunGenerateWithContext 使用调用方上下文生成 skills（可复用学习阶段预计算扫描结果）。
+func RunGenerateWithContext(ctx context.Context, cont *container.Container) error {
+	return runGenerate(cont, generateOptions{ctx: ctx})
+}
+
 // RunGenerateQuiet 生成 skills，但不直接输出项目级进度和提示。
 func RunGenerateQuiet(cont *container.Container) error {
 	return runGenerate(cont, generateOptions{quiet: true})
@@ -95,6 +106,17 @@ func RunGenerateQuiet(cont *container.Container) error {
 // RunGenerateQuietWithProgress 生成 skills，并把实际生成子阶段回传给上层流程。
 func RunGenerateQuietWithProgress(cont *container.Container, hooks generator.GenerateProgressHooks) error {
 	return runGenerate(cont, generateOptions{quiet: true, progress: hooks})
+}
+
+// RunGenerateQuietWithOptions 使用显式生成选项（含可复用的导航索引与文件变更）静默生成 skills。
+func RunGenerateQuietWithOptions(cont *container.Container, opts generator.GenerateOptions) error {
+	return runGenerate(cont, generateOptions{
+		quiet:       true,
+		progress:    opts.Progress,
+		navIndex:    opts.NavigationIndex,
+		navHash:     opts.NavigationHash,
+		fileChanges: opts.FileChanges,
+	})
 }
 
 // RunGenerateWorkspaceRoot 只生成工作区根 skill。
@@ -120,7 +142,11 @@ func RunGenerateWorkspaceRoot(cont *container.Container) error {
 }
 
 func runGenerate(cont *container.Container, opts generateOptions) error {
-	ctx := runtimecontext.WithSeedPath(context.Background(), cont.SeedPath)
+	baseCtx := opts.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx := runtimecontext.WithSeedPath(baseCtx, cont.SeedPath)
 	startedAt := time.Now()
 
 	if !opts.quiet {
@@ -171,7 +197,10 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 	} else {
 		lastStage := i18n.Get("ProgressGenerateWriteSkills")
 		if err := cont.GeneratorSvc.GenerateSkillsWithOptions(ctx, effectiveOutputPath, generator.GenerateOptions{
-			Progress: generateProjectProgressHooks(tracker, opts, &lastStage),
+			Progress:        generateProjectProgressHooks(tracker, opts, &lastStage),
+			NavigationIndex: opts.navIndex,
+			NavigationHash:  opts.navHash,
+			FileChanges:     opts.fileChanges,
 		}); err != nil {
 			if !opts.quiet {
 				tracker.FailStep(lastStage)
@@ -276,7 +305,8 @@ func generateWorkspaceChildSkillsWithOptions(ctx context.Context, cont *containe
 		}
 	}
 
-	parallelism := workspacediscovery.EffectiveParallelism(domain.ModeWorkspace, cont.ConfigRepo.GetAgentConfig().Parallelism, len(workspaceConfig.Projects))
+	// generate 仅包含本地静态扫描与模板渲染，按 CPU 核数并发，不与 agent.parallelism 耦合。
+	parallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(workspaceConfig.Projects))
 	var multiTracker *progress.MultiTracker
 	if len(trackers) > 0 {
 		multiTracker = trackers[0]

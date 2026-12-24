@@ -21,6 +21,7 @@ func TestAnalyzePlannedBatchesUsesConfiguredParallelismAndCheckpoints(t *testing
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	config := cont.ConfigRepo.Get()
 	config.Agent.Parallelism = 2
+	config.Semantic.AgentReview = true
 	require.NoError(t, cont.ConfigRepo.Update(config))
 	mock := cont.Agent.(*mocks.MockAgent)
 	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
@@ -108,6 +109,7 @@ func TestReviewRemainingKnowledgeUsesConfiguredParallelismAndPreservesCheckpoint
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	config := cont.ConfigRepo.Get()
 	config.Agent.Parallelism = 2
+	config.Semantic.AgentReview = true
 	require.NoError(t, cont.ConfigRepo.Update(config))
 	focuses := []domain.EvidenceFocus{
 		{ID: "first", Name: "First", EntryPaths: []string{"first.go"}},

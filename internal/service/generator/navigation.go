@@ -22,12 +22,20 @@ func appendNavigation(p *skillgen.Plan, index *codegraph.Index, methods []domain
 
 // localKnowledge 只投影证据指纹仍有效的语义知识；不修改原知识或语义学习基线。
 func (s *GeneratorService) localKnowledge(ctx context.Context, root string, profile *domain.ProjectProfile, patterns []domain.Pattern) (*domain.ProjectProfile, []domain.Pattern, error) {
+	return s.localKnowledgeWithChanges(ctx, root, profile, patterns, nil)
+}
+
+func (s *GeneratorService) localKnowledgeWithChanges(ctx context.Context, root string, profile *domain.ProjectProfile, patterns []domain.Pattern, precomputed *fileanalysis.FileChanges) (*domain.ProjectProfile, []domain.Pattern, error) {
 	current := make(map[string]bool)
 	profileCurrent := false
 	if s.fileTracker != nil {
-		changes, err := fileanalysis.PrepareCurrentChanges(ctx, s.fileTracker, s.configRepo, root, root, domain.FileAnalysisScope{}, nil)
-		if err != nil {
-			return nil, nil, err
+		changes := precomputed
+		if changes == nil {
+			var err error
+			changes, err = fileanalysis.PrepareCurrentChanges(ctx, s.fileTracker, s.configRepo, root, root, domain.FileAnalysisScope{}, nil)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		for _, file := range changes.Unchanged {
 			current[file] = true
@@ -48,7 +56,20 @@ func (s *GeneratorService) localKnowledge(ctx context.Context, root string, prof
 			continue
 		}
 		valid := len(pattern.EvidenceLocations) > 0
+		isSignatureRetainedStale := domain.NormalizePatternStatus(pattern.Status) == domain.PatternStatusStale && pattern.StaleReason != ""
 		for _, evidence := range pattern.EvidenceLocations {
+			if isSignatureRetainedStale {
+				// 签名未变时保留旧知识（标记为 stale），只要证据文件仍存在且已提交基线即保留投影。
+				if _, err := sourcecode.EvidenceDigest(root, evidence.Path); err != nil {
+					valid = false
+					break
+				}
+				if s.fileTracker != nil && !current[evidence.Path] {
+					valid = false
+					break
+				}
+				continue
+			}
 			if evidence.ContentHash != "" {
 				hash, err := sourcecode.EvidenceDigest(root, evidence.Path)
 				if err != nil || hash != evidence.ContentHash {

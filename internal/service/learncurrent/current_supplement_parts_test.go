@@ -13,6 +13,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
@@ -104,6 +105,10 @@ func TestSupplementPartsResumeWithoutCommittingPartialFile(t *testing.T) {
 
 func testSupplementPartsResume(t *testing.T, failure string) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cfg := cont.ConfigRepo.Get()
+	cfg.Semantic.Mode = config.SemanticModeSignature
+	cfg.Semantic.AgentReview = failure == "review"
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	mock := cont.Agent.(*mocks.MockAgent)
 	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
@@ -243,17 +248,20 @@ func TestSupplementPartsRetainReviewedWritesAfterLaterFailure(t *testing.T) {
 	require.Empty(t, tracked)
 }
 
-func TestSupplementReportsEachCandidatesFailure(t *testing.T) {
+func TestSupplementDegradesOversizedFileAndReportsUnavailableAgent(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cfg := cont.ConfigRepo.Get()
+	cfg.Semantic.Mode = config.SemanticModeSignature
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	cont.Agent.(*mocks.MockAgent).AvailableVal = false
 	root := cont.ConfigRepo.GetProjectConfig().RootPath
-	writeLearnFile(t, root, "large.go", strings.Repeat("x", supplementSingleSourceLimit+1))
+	writeLearnFile(t, root, "large.go", "// Large handler\npackage main\n// Process handles huge payload.\nfunc Process() { _ = \""+strings.Repeat("x", supplementSingleSourceLimit+1)+"\" }\n")
 	writeLearnFile(t, root, "small.go", "package main\nfunc Small() {}\n")
 	gitAddAll(t, root)
 	index := &codegraph.Index{Files: []codegraph.File{{Path: "large.go"}, {Path: "small.go"}}, Nodes: []codegraph.Node{
-		{ID: "large", Path: "large.go", Kind: "function", Exported: true, Line: 1, EndLine: 1},
-		{ID: "small", Path: "small.go", Kind: "function", Exported: true, Line: 2, EndLine: 2},
+		{ID: "large", Path: "large.go", Name: "Process", Kind: "function", Signature: "func Process()", Exported: true, Line: 4, EndLine: 4},
+		{ID: "small", Path: "small.go", Name: "Small", Kind: "function", Signature: "func Small()", Exported: true, Line: 2, EndLine: 2},
 	}}
 	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
 	data, err := os.ReadFile(filepath.Join(cont.SeedPath, "runtime", "local-supplement.json"))
@@ -261,8 +269,8 @@ func TestSupplementReportsEachCandidatesFailure(t *testing.T) {
 	var status supplementStatus
 	require.NoError(t, json.Unmarshal(data, &status))
 	require.Len(t, status.Pending, 2)
-	require.Equal(t, "evidence", status.Pending[0].Failure.Stage)
-	require.Contains(t, status.Pending[0].Failure.Reason, "safety limit")
+	// 超大单文件自动降级为结构摘要参与分析，不再在 evidence 阶段永久 block 卡死。
+	require.Equal(t, "agent", status.Pending[0].Failure.Stage)
 	require.Equal(t, "agent", status.Pending[1].Failure.Stage)
-	require.Contains(t, status.Pending[1].Failure.Reason, "mock")
+	require.Contains(t, status.Pending[0].Failure.Reason, "mock")
 }

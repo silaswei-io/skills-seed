@@ -49,10 +49,10 @@ func TestLocalLearningNeedsNoAgentOrSemanticStore(t *testing.T) {
 	require.True(t, result.Summary.NavigationUpdated)
 }
 
-func TestSemanticLearningRequiresExplicitScope(t *testing.T) {
+func TestLocalOnlyAndSemanticFlagsConflict(t *testing.T) {
 	cfg, err := config.NewRepository(t.TempDir(), "en-US")
 	require.NoError(t, err)
-	_, err = RunWithFlags(context.Background(), &container.Container{ConfigRepo: cfg}, Flags{Semantic: true})
+	_, err = RunWithFlags(context.Background(), &container.Container{ConfigRepo: cfg}, Flags{Semantic: true, LocalOnly: true})
 	require.Error(t, err)
 }
 
@@ -82,6 +82,7 @@ func TestLocalScanFinishesBeforeSemanticProgressStarts(t *testing.T) {
 	active := ""
 	var started, completed []string
 	_, err := runLearnCurrentProjectWithOptions(context.Background(), cont, learnCurrentProjectOptions{
+		semantic:   true,
 		focusPaths: []string{"main.go"},
 		onStepStart: func(label string) {
 			require.Empty(t, active, "new step %q overlaps active step %q", label, active)

@@ -545,8 +545,8 @@ func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
 
 	businessIndex := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	assert.NotContains(t, businessIndex, "## 规则断言")
-	assert.Contains(t, businessIndex, "## 直接入口")
-	businessDetail := readGeneratedFile(t, tmpDir, "references", "patterns", "business", "items", referenceFileID(businessPattern.ID)+".md")
+	assert.Contains(t, businessIndex, "## 模块路由")
+	businessDetail := readGeneratedFile(t, tmpDir, "references", "modules", "internal-application-vocab.md")
 	assert.Contains(t, businessDetail, "适用边界")
 	assert.Contains(t, businessDetail, "Only one plan can be active")
 	assert.NotContains(t, businessIndex, "Only one plan can be active")

@@ -22,6 +22,18 @@ func ActivePatterns(patterns []Pattern) []Pattern {
 	return active
 }
 
+// RetainedPatterns 返回应保留在投影与增量门控中的模式（含 active 与签名未变保留的 stale）。
+func RetainedPatterns(patterns []Pattern) []Pattern {
+	retained := make([]Pattern, 0, len(patterns))
+	for _, pattern := range patterns {
+		status := NormalizePatternStatus(pattern.Status)
+		if (status == PatternStatusActive || status == PatternStatusStale) && IsValidPatternCategory(pattern.Category) {
+			retained = append(retained, pattern)
+		}
+	}
+	return retained
+}
+
 // PatternEvidenceFileCount 统计模式覆盖的不同源码文件。
 // 同一文件中的多个符号通常属于同一实现，不能重复计算覆盖度。
 func PatternEvidenceFileCount(locations []PatternEvidenceLocation) int {

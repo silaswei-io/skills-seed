@@ -236,10 +236,13 @@ func TestLoader_OmitsVisibleSkillsSeedGeneratedNoticeByDefault(t *testing.T) {
 	loader := NewLoader("zh-CN")
 
 	content, err := loader.RenderRelative("project/references/patterns/business-index", map[string]interface{}{
-		"PatternCount":      1,
-		"LastUpdated":       "2026-06-08 12:00:00",
-		"Singles":           []map[string]any{{"Name": "业务规则", "ReferencePath": "./business/items/business-rule.md", "EvidenceLocations": []domain.PatternEvidenceLocation{}}},
-		"Groups":            []interface{}{},
+		"PatternCount": 1,
+		"LastUpdated":  "2026-06-08 12:00:00",
+		"Modules": []map[string]any{{
+			"Title":         "internal/service",
+			"ReferencePath": "../modules/internal-service.md",
+			"Items":         []map[string]any{{"Name": "业务规则", "ReferencePath": "../modules/internal-service.md#业务规则", "EvidenceLocations": []domain.PatternEvidenceLocation{}}},
+		}},
 		"RelatedReferences": []interface{}{},
 	})
 	require.NoError(t, err)
@@ -358,7 +361,7 @@ func TestLoader_RenderBusinessReferencesIncludeRequestLanguageRouting(t *testing
 			indexChecks: []string{
 				"业务动作",
 				"改动路径",
-				"直接入口",
+				"模块路由",
 			},
 			detailChecks: []string{
 				"已审查的业务判断",
@@ -370,7 +373,7 @@ func TestLoader_RenderBusinessReferencesIncludeRequestLanguageRouting(t *testing
 			indexChecks: []string{
 				"business action",
 				"changed path",
-				"Direct Entries",
+				"Module Index",
 			},
 			detailChecks: []string{
 				"reviewed business decision",
@@ -392,10 +395,13 @@ func TestLoader_RenderBusinessReferencesIncludeRequestLanguageRouting(t *testing
 				"Summary":           "",
 				"Category":          "business",
 				"CodeFenceLanguage": "go",
-				"Groups":            []map[string]interface{}{},
-				"Singles":           []map[string]interface{}{{"Name": pattern.Name, "EvidenceLocations": []domain.PatternEvidenceLocation{}, "ReferencePath": "./business/items/resource-approval.md"}},
-				"GroupTitle":        "Resource",
-				"PatternObjects":    []domain.Pattern{*pattern},
+				"Modules": []map[string]interface{}{{
+					"Title":         "internal/service",
+					"ReferencePath": "../modules/internal-service.md",
+					"Items":         []map[string]interface{}{{"Name": pattern.Name, "EvidenceLocations": []domain.PatternEvidenceLocation{}, "ReferencePath": "../modules/internal-service.md#资源审批策略"}},
+				}},
+				"GroupTitle":     "Resource",
+				"PatternObjects": []domain.Pattern{*pattern},
 				"RelatedReferences": []interface{}{
 					map[string]string{
 						"Title":  "API 模式",

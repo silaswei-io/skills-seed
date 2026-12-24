@@ -250,12 +250,10 @@ func (b *planBuilder) appendProfileReferenceFiles(p *skillgen.Plan, profile *dom
 	}
 	if len(data.BusinessMethodIndex.Groups) > 0 {
 		for _, group := range data.BusinessMethodIndex.Groups {
-			for _, method := range group.Methods {
-				p.AddFile(filepath.Join("references", "business-methods", filepath.Base(method.ReferencePath)), skillgen.RelativeTemplate, "project/references/business-method-detail", struct {
-					Method            businessMethodView
-					CodeFenceLanguage string
-				}{Method: method, CodeFenceLanguage: data.CodeFenceLanguage})
-			}
+			p.AddFile(group.OutputPath, skillgen.RelativeTemplate, "project/references/business-method-detail", struct {
+				Group             businessMethodGroup
+				CodeFenceLanguage string
+			}{Group: group, CodeFenceLanguage: data.CodeFenceLanguage})
 		}
 	}
 	return nil
@@ -344,13 +342,11 @@ func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName strin
 }
 
 func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatterns []domain.Pattern, allCategories []string) error {
-	items := businessPatternItems(categoryPatterns)
-	groups, singles := groupBusinessResponsibilities(items)
+	modules := groupBusinessPatternsByModule(categoryPatterns)
 	indexData := businessIndexTemplateData{
 		PatternCount:      len(categoryPatterns),
 		LastUpdated:       knowledgeUpdatedAt(nil, categoryPatterns),
-		Groups:            groups,
-		Singles:           singles,
+		Modules:           modules,
 		RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "./"),
 	}
 
@@ -360,25 +356,22 @@ func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatt
 		"project/references/patterns/business-index",
 		indexData,
 	)
-	for _, group := range groups {
-		p.AddFile(filepath.Join("references", "patterns", "business", "groups", filepath.Base(group.ReferencePath)),
-			skillgen.RelativeTemplate, "project/references/patterns/business-group", group)
-	}
 
-	for _, pattern := range items {
+	for _, module := range modules {
 		data := businessDetailTemplateData{
 			Category:          string(domain.CategoryBusiness),
-			GroupTitle:        pattern.Name,
-			PatternObjects:    []patternRenderModel{pattern},
-			LastUpdated:       renderedKnowledgeUpdatedAt([]patternRenderModel{pattern}),
-			RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "../../"),
+			GroupTitle:        module.Title,
+			PatternObjects:    module.Items,
+			LastUpdated:       renderedKnowledgeUpdatedAt(module.Items),
+			RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "../patterns/"),
 		}
-		p.AddFile(businessPatternItemPath(pattern), skillgen.RelativeTemplate, "project/references/patterns/business-detail", data)
+		p.AddFile(module.OutputPath, skillgen.RelativeTemplate, "project/references/patterns/business-detail", data)
 	}
 
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticOperationComplete"),
 		"operation", "generator.append_split_business_patterns",
 		"patterns_count", len(categoryPatterns),
+		"modules_count", len(modules),
 	)
 	return nil
 }

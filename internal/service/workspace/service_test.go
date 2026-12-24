@@ -124,11 +124,22 @@ func TestGenerateWorkspaceSkillsRebuildsGeneratedOutput(t *testing.T) {
 	oldTime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(skillPath, oldTime, oldTime))
 
+	// 内容完全一致时增量同步保留原文件不无谓重写。
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
-
 	stat, err := os.Stat(skillPath)
 	require.NoError(t, err)
+	require.Equal(t, oldTime.UnixNano(), stat.ModTime().UnixNano())
+
+	// 内容被篡改或过期时重新生成并覆盖为最新内容。
+	require.NoError(t, os.WriteFile(skillPath, []byte("stale content\n"), 0o644))
+	require.NoError(t, os.Chtimes(skillPath, oldTime, oldTime))
+	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
+	stat, err = os.Stat(skillPath)
+	require.NoError(t, err)
 	require.NotEqual(t, oldTime.UnixNano(), stat.ModTime().UnixNano())
+	rebuilt, err := os.ReadFile(skillPath)
+	require.NoError(t, err)
+	require.NotEqual(t, "stale content\n", string(rebuilt))
 }
 
 func TestGenerateWorkspaceSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *testing.T) {

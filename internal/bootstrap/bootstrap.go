@@ -197,17 +197,25 @@ func registerCommands(rootCmd *cobra.Command, cont *container.Container) {
 			return learn.RunLearnCurrentWithStateScopeOptions(ctx, cont, req.StateScope, req.UserContext, learn.CurrentRunOptions{
 				Force:          req.Force,
 				Quiet:          opts.Quiet,
+				ScopeKind:      opts.ScopeKind,
+				SemanticMode:   req.SemanticMode,
 				OnStepStart:    opts.OnStepStart,
 				OnStepUpdate:   opts.OnStepUpdate,
 				OnStepComplete: opts.OnStepComplete,
 			})
 		},
-		Generate: generate.RunGenerate,
+		Generate:            generate.RunGenerate,
+		GenerateWithContext: generate.RunGenerateWithContext,
 		GenerateChild: func(cont *container.Container, opts synccmd.GenerateChildOptions) error {
 			loggingConfig := cont.ConfigRepo.GetLoggingConfig()
 			generateChild := func(context.Context, string) error {
-				return generate.RunGenerateQuietWithProgress(cont, generator.GenerateProgressHooks{
-					OnStepStart: opts.OnStepStart, OnStepUpdate: opts.OnStepUpdate, OnStepComplete: opts.OnStepComplete,
+				return generate.RunGenerateQuietWithOptions(cont, generator.GenerateOptions{
+					Progress: generator.GenerateProgressHooks{
+						OnStepStart: opts.OnStepStart, OnStepUpdate: opts.OnStepUpdate, OnStepComplete: opts.OnStepComplete,
+					},
+					NavigationIndex: opts.NavigationIndex,
+					NavigationHash:  opts.NavigationHash,
+					FileChanges:     opts.FileChanges,
 				})
 			}
 			if !loggingConfig.Enabled {

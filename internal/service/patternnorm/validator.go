@@ -23,6 +23,29 @@ func validateCandidates(candidates []domain.Pattern) []domain.Pattern {
 	return valid
 }
 
+// validateReviewedCandidatesLocally 使用本地确定性校验器对候选模式做结构、边界和能力入口审查。
+// 默认知识审查路径直接复用本校验器，避免额外的 Agent 复审调用。
+func validateReviewedCandidatesLocally(candidates []domain.Pattern) []domain.Pattern {
+	reviewed := make([]domain.Pattern, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate.Category = domain.NormalizePatternCategory(candidate.Category)
+		if !domain.IsValidPatternCategory(candidate.Category) {
+			continue
+		}
+		if !domain.ValidKnowledgeFlags(candidate.KnowledgeFlags) {
+			continue
+		}
+		candidate.KnowledgeFlags = domain.CanonicalKnowledgeFlags(candidate.KnowledgeFlags)
+		if !candidate.IsValid() || hasPlaceholderExample(candidate.GoodExample) {
+			continue
+		}
+		candidate.BusinessMethod = reviewedBusinessMethod(candidate.BusinessMethod)
+		candidate.RefreshMetrics()
+		reviewed = append(reviewed, candidate)
+	}
+	return reviewed
+}
+
 func (s *Service) validateCurrentCandidates(candidates []domain.Pattern) []domain.Pattern {
 	valid := make([]domain.Pattern, 0, len(candidates))
 	for _, candidate := range candidates {

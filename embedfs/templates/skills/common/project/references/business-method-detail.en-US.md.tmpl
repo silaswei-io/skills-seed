@@ -1,21 +1,28 @@
-# {{.Method.DisplayName}}
+# {{.Group.Title}} Capability Entries
 
-- **Current Location**: `{{.Method.DisplayLocation}}`
-{{if .Method.LocationStatus}}- **Location Status**: `{{.Method.LocationStatus}}`
-{{end}}{{if .Method.HistoricalDisplayLocation}}- **Historical Location**: `{{.Method.HistoricalDisplayLocation}}`
-{{end}}{{if .Method.Module}}- **Module**: `{{.Method.Module}}`
-{{end}}{{if .Method.Type}}- **Type**: {{.Method.Type}}
-{{end}}{{if .Method.Description}}- **Function**: {{.Method.Description}}
+{{if .Group.Summary}}{{.Group.Summary}}
+
+{{end}}{{range .Group.Methods}}## {{.DisplayName}}
+
+- **Current Location**: `{{.DisplayLocation}}`
+{{if .LocationStatus}}- **Location Status**: `{{.LocationStatus}}`
+{{end}}{{if .HistoricalDisplayLocation}}- **Historical Location**: `{{.HistoricalDisplayLocation}}`
+{{end}}{{if .Module}}- **Module**: `{{.Module}}`
+{{end}}{{if .Type}}- **Type**: {{.Type}}
+{{end}}{{if .Description}}- **Function**: {{.Description}}
 {{end}}
-{{if .Method.Function}}**Entry Signature**
+{{if .Function}}**Entry Signature**
 
-```{{.CodeFenceLanguage}}
-{{.Method.Function}}
+```{{$.CodeFenceLanguage}}
+{{.Function}}
 ```
 {{end}}
-{{if .Method.Prerequisites}}**Prerequisites**: {{.Method.Prerequisites}}
+{{if .Prerequisites}}**Prerequisites**: {{.Prerequisites}}
 {{end}}
-{{if .Method.Returns}}**Returns**: {{.Method.Returns}}
+{{if .Returns}}**Returns**: {{.Returns}}
 {{end}}
-{{if .Method.Usage}}**Usage**: {{.Method.Usage}}
+{{if .Usage}}**Usage**: {{.Usage}}
+{{end}}
+---
+
 {{end}}

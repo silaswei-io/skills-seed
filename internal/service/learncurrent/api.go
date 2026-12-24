@@ -9,6 +9,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/changelog"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
@@ -26,6 +27,8 @@ const (
 
 type learnCurrentOptions struct {
 	semantic       bool
+	localOnly      bool
+	semanticMode   config.SemanticMode
 	language       string
 	focusPaths     []string
 	contextText    string
@@ -47,6 +50,7 @@ type CurrentRunOptions struct {
 	// Quiet 表示作为上层工作区流程的子步骤运行，不直接输出项目级进度和详细日志。
 	Quiet          bool
 	ScopeKind      runjournal.ScopeKind
+	SemanticMode   config.SemanticMode
 	OnStepStart    func(label string)
 	OnStepUpdate   func(label string)
 	OnStepComplete func(label string)
@@ -54,7 +58,8 @@ type CurrentRunOptions struct {
 
 // Flags 是 CLI 入口解析后的 learn current 参数。
 type Flags struct {
-	Semantic    bool // 仅对显式焦点执行 AI 语义学习。
+	Semantic    bool // 开启签名级增量语义精炼（semantic.mode=signature）；可配合 --focus 缩小范围。
+	LocalOnly   bool // 仅执行本地索引和文件变更记录，不调用 Agent（semantic.mode=off）。
 	Language    string
 	FocusPaths  []string
 	ContextText string
@@ -64,14 +69,25 @@ type Flags struct {
 
 // RunWithFlags 供 CLI 调用的完整入口。
 func RunWithFlags(ctx context.Context, cont *container.Container, flags Flags) (domain.LearnCurrentResult, error) {
+	if flags.LocalOnly && flags.Semantic {
+		return domain.LearnCurrentResult{}, fmt.Errorf("%s", i18n.Get("SemanticModeFlagsConflict"))
+	}
+	var semanticMode config.SemanticMode
+	if flags.LocalOnly {
+		semanticMode = config.SemanticModeOff
+	} else if flags.Semantic {
+		semanticMode = config.SemanticModeSignature
+	}
 	return runLearnCurrent(ctx, cont, learnCurrentOptions{
-		semantic:    flags.Semantic,
-		language:    flags.Language,
-		focusPaths:  flags.FocusPaths,
-		contextText: flags.ContextText,
-		contextPath: flags.ContextPath,
-		force:       flags.Force,
-		scopeKind:   runjournal.ScopeProject,
+		semantic:     flags.Semantic,
+		localOnly:    flags.LocalOnly,
+		semanticMode: semanticMode,
+		language:     flags.Language,
+		focusPaths:   flags.FocusPaths,
+		contextText:  flags.ContextText,
+		contextPath:  flags.ContextPath,
+		force:        flags.Force,
+		scopeKind:    runjournal.ScopeProject,
 	})
 }
 
@@ -110,6 +126,8 @@ func RunWithStateScopeOptions(ctx context.Context, cont *container.Container, st
 		userContext:    userContext,
 		stateScope:     stateScope,
 		scopeKind:      opts.ScopeKind,
+		semanticMode:   opts.SemanticMode,
+		localOnly:      opts.SemanticMode == config.SemanticModeOff,
 		force:          opts.Force,
 		quiet:          opts.Quiet,
 		onStepStart:    opts.OnStepStart,
@@ -129,9 +147,6 @@ func runLearnCurrent(ctx context.Context, cont *container.Container, opts learnC
 		}
 		opts.userContext = userContext
 	}
-	if opts.semantic && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
-		return domain.LearnCurrentResult{}, fmt.Errorf("%s", i18n.Get("LearnSemanticProjectRequired"))
-	}
 	if cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
 		return runLearnWorkspaceCurrent(ctx, cont, opts)
 	}
@@ -141,6 +156,8 @@ func runLearnCurrent(ctx context.Context, cont *container.Container, opts learnC
 func runLearnCurrentProject(ctx context.Context, cont *container.Container, opts learnCurrentOptions) (domain.LearnCurrentResult, error) {
 	result, err := runLearnCurrentProjectWithOptions(ctx, cont, learnCurrentProjectOptions{
 		semantic:         opts.semantic,
+		localOnly:        opts.localOnly,
+		semanticMode:     opts.semanticMode,
 		showProgress:     !opts.quiet,
 		showDetailedLogs: !opts.quiet,
 		onStepStart:      opts.onStepStart,
@@ -203,6 +220,8 @@ func dropReasonSummaries(dropped []patternnorm.Drop) []string {
 
 type learnCurrentProjectOptions struct {
 	semantic           bool
+	localOnly          bool
+	semanticMode       config.SemanticMode
 	showProgress       bool
 	showDetailedLogs   bool
 	userContext        string

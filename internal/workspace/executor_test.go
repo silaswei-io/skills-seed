@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -18,6 +19,15 @@ func TestEffectiveParallelism(t *testing.T) {
 	require.Equal(t, 3, EffectiveParallelism(domain.ModeWorkspace, 0, 3))
 	require.Equal(t, defaultWorkspaceParallelismCap, EffectiveParallelism(domain.ModeWorkspace, 0, 20))
 	require.Equal(t, 9, EffectiveParallelism(domain.ModeWorkspace, 9, 20))
+}
+
+func TestEffectiveLocalParallelismDecoupledFromAgent(t *testing.T) {
+	require.Equal(t, 1, EffectiveLocalParallelism(domain.ModeProject, 5))
+	require.Equal(t, 1, EffectiveLocalParallelism(domain.ModeWorkspace, 0))
+	require.Equal(t, 1, EffectiveLocalParallelism(domain.ModeWorkspace, 1))
+	want := max(1, runtime.NumCPU())
+	require.Equal(t, min(want, 100), EffectiveLocalParallelism(domain.ModeWorkspace, 100))
+	require.Equal(t, min(want, 2), EffectiveLocalParallelism(domain.ModeWorkspace, 2))
 }
 
 func TestRunProjectTasksReturnsOriginatingErrorInsteadOfSiblingCancellation(t *testing.T) {

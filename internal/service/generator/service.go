@@ -117,7 +117,7 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	if err := runStep(i18n.Get("ProgressGenerateLoadPatterns"), func() error {
 		var loadErr error
 		patterns, loadErr = s.patternRepo.GetAll(ctx)
-		patterns = domain.ActivePatterns(patterns)
+		patterns = domain.RetainedPatterns(patterns)
 		return loadErr
 	}); err != nil {
 		logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),
@@ -164,15 +164,41 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	var navigationIndex *codegraph.Index
 	navigationHash := ""
 	if projectRoot != "" {
-		navigationIndex, _, err = navigation.Refresh(ctx, s.configRepo, projectRoot)
-		if err != nil {
-			return err
+		precomputed := PrecomputedScanFromContext(ctx)
+		navIndex := opts.NavigationIndex
+		navHash := opts.NavigationHash
+		precomputedChanges := opts.FileChanges
+		if precomputed != nil {
+			if navIndex == nil {
+				navIndex = precomputed.NavigationIndex
+			}
+			if navHash == "" {
+				navHash = precomputed.NavigationHash
+			}
+			if precomputedChanges == nil {
+				precomputedChanges = precomputed.FileChanges
+			}
 		}
-		navigationHash, err = navigation.Hash(projectRoot)
-		if err != nil {
-			return err
+		if navIndex != nil {
+			navigationIndex = navIndex
+			if navHash != "" {
+				navigationHash = navHash
+			} else {
+				navigationHash, err = navigation.Hash(projectRoot)
+				if err != nil {
+					return err
+				}
+			}
+		} else {
+			var refreshResult *navigation.RefreshResult
+			refreshResult, err = navigation.RefreshWithDetails(ctx, s.configRepo, projectRoot)
+			if err != nil {
+				return err
+			}
+			navigationIndex = refreshResult.Index
+			navigationHash = refreshResult.Hash
 		}
-		profile, rankedPatterns, err = s.localKnowledge(ctx, projectRoot, profile, rankedPatterns)
+		profile, rankedPatterns, err = s.localKnowledgeWithChanges(ctx, projectRoot, profile, rankedPatterns, precomputedChanges)
 		if err != nil {
 			return err
 		}

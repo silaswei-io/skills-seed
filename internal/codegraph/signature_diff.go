@@ -1,0 +1,198 @@
+package codegraph
+
+import (
+	"sort"
+	"strings"
+)
+
+// FileSignatureDiff 描述单个文件在两次 CodeGraph 索引之间的导出符号签名与结构变更。
+type FileSignatureDiff struct {
+	Path                string
+	FileAdded           bool
+	FileDeleted         bool
+	AddedSymbols        []string
+	RemovedSymbols      []string
+	ModifiedSymbols     []string
+	ExportedDelta       int
+	HasRouteChange      bool
+	StructurallyChanged bool
+}
+
+// SignatureDiff 保存新旧 CodeGraph 索引的签名级结构 diff 结果。
+type SignatureDiff struct {
+	HasBaseline bool
+	Files       map[string]FileSignatureDiff
+}
+
+// HasStructuralChange 判断文件是否发生了结构性变更（新增/删除/导出符号或路由签名变化）。
+// 若没有旧基线（首次扫描），所有文件均视为发生了结构性变更。
+func (d *SignatureDiff) HasStructuralChange(path string) bool {
+	if d == nil || !d.HasBaseline {
+		return true
+	}
+	diff, ok := d.Files[path]
+	if !ok {
+		return false
+	}
+	return diff.StructurallyChanged
+}
+
+// ExportedDelta 返回指定文件发生变化的导出符号/路由数量。
+func (d *SignatureDiff) ExportedDelta(path string) int {
+	if d == nil || !d.HasBaseline {
+		return 1
+	}
+	diff, ok := d.Files[path]
+	if !ok {
+		return 0
+	}
+	return diff.ExportedDelta
+}
+
+// FileDiff 返回指定文件的签名 diff 详情。
+func (d *SignatureDiff) FileDiff(path string) (FileSignatureDiff, bool) {
+	if d == nil {
+		return FileSignatureDiff{}, false
+	}
+	diff, ok := d.Files[path]
+	return diff, ok
+}
+
+type structuralSymbolSignature struct {
+	Key       string
+	Kind      string
+	Name      string
+	Signature string
+	DeclOnly  bool
+}
+
+// DiffExportedSignatures 对比新旧 CodeGraph 索引的导出符号签名与路由结构。
+// 仅忽略行号与纯函数体改动，聚焦导出符号、类型/接口契约和路由声明的结构性差异。
+func DiffExportedSignatures(previous, current *Index) *SignatureDiff {
+	if previous == nil {
+		return &SignatureDiff{HasBaseline: false, Files: map[string]FileSignatureDiff{}}
+	}
+	diff := &SignatureDiff{
+		HasBaseline: true,
+		Files:       make(map[string]FileSignatureDiff),
+	}
+	prevFiles := indexFileSet(previous)
+	currFiles := indexFileSet(current)
+	prevSigs := indexStructuralSignatures(previous)
+	currSigs := indexStructuralSignatures(current)
+
+	allPaths := make(map[string]struct{}, len(prevFiles)+len(currFiles))
+	for path := range prevFiles {
+		allPaths[path] = struct{}{}
+	}
+	for path := range currFiles {
+		allPaths[path] = struct{}{}
+	}
+
+	for path := range allPaths {
+		_, inPrev := prevFiles[path]
+		_, inCurr := currFiles[path]
+		prevMap := prevSigs[path]
+		currMap := currSigs[path]
+
+		entry := FileSignatureDiff{
+			Path:        path,
+			FileAdded:   !inPrev && inCurr,
+			FileDeleted: inPrev && !inCurr,
+		}
+		for key, currSym := range currMap {
+			prevSym, existed := prevMap[key]
+			if !existed {
+				entry.AddedSymbols = append(entry.AddedSymbols, currSym.Name)
+				if currSym.Kind == "route" {
+					entry.HasRouteChange = true
+				}
+				continue
+			}
+			if prevSym.Signature != currSym.Signature || prevSym.DeclOnly != currSym.DeclOnly {
+				entry.ModifiedSymbols = append(entry.ModifiedSymbols, currSym.Name)
+				if currSym.Kind == "route" {
+					entry.HasRouteChange = true
+				}
+			}
+		}
+		for key, prevSym := range prevMap {
+			if _, exists := currMap[key]; !exists {
+				entry.RemovedSymbols = append(entry.RemovedSymbols, prevSym.Name)
+				if prevSym.Kind == "route" {
+					entry.HasRouteChange = true
+				}
+			}
+		}
+		sort.Strings(entry.AddedSymbols)
+		sort.Strings(entry.RemovedSymbols)
+		sort.Strings(entry.ModifiedSymbols)
+		entry.ExportedDelta = len(entry.AddedSymbols) + len(entry.RemovedSymbols) + len(entry.ModifiedSymbols)
+		entry.StructurallyChanged = entry.FileAdded || entry.FileDeleted || entry.ExportedDelta > 0 || entry.HasRouteChange
+		diff.Files[path] = entry
+	}
+	return diff
+}
+
+func indexFileSet(index *Index) map[string]struct{} {
+	files := make(map[string]struct{})
+	if index == nil {
+		return files
+	}
+	for _, file := range index.Files {
+		if file.Path != "" {
+			files[file.Path] = struct{}{}
+		}
+	}
+	for _, node := range index.Nodes {
+		if node.Path != "" {
+			files[node.Path] = struct{}{}
+		}
+	}
+	return files
+}
+
+func indexStructuralSignatures(index *Index) map[string]map[string]structuralSymbolSignature {
+	byFile := make(map[string]map[string]structuralSymbolSignature)
+	if index == nil {
+		return byFile
+	}
+	for _, node := range index.Nodes {
+		if node.Path == "" {
+			continue
+		}
+		if !node.Exported && node.Kind != "route" {
+			continue
+		}
+		key := node.Kind + "\x00" + node.Name
+		sig := canonicalSignature(node.Signature)
+		if sig == "" {
+			sig = node.Name
+		}
+		if byFile[node.Path] == nil {
+			byFile[node.Path] = make(map[string]structuralSymbolSignature)
+		}
+		// 同文件同名重载/多签名符号拼接保留，避免覆盖。
+		if existing, exists := byFile[node.Path][key]; exists {
+			parts := strings.Split(existing.Signature, "\n")
+			parts = append(parts, sig)
+			sort.Strings(parts)
+			existing.Signature = strings.Join(parts, "\n")
+			existing.DeclOnly = existing.DeclOnly && node.DeclarationOnly
+			byFile[node.Path][key] = existing
+			continue
+		}
+		byFile[node.Path][key] = structuralSymbolSignature{
+			Key:       key,
+			Kind:      node.Kind,
+			Name:      node.Name,
+			Signature: sig,
+			DeclOnly:  node.DeclarationOnly,
+		}
+	}
+	return byFile
+}
+
+func canonicalSignature(signature string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(signature)), " ")
+}
