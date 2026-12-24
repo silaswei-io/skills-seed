@@ -2,93 +2,474 @@ package learncurrent
 
 import (
 	"context"
-	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
-	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
+	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
+	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
 )
 
-type supplementJob struct {
+const (
+	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，典型 12~24 KB）。
+	defaultModuleBatchByteLimit = 28 * 1024
+	// defaultModuleBatchTargetSize 控制冷启动每批打包的默认目标模块数（每批 2~4 个模块，16 模块收敛为 5~6 批）。
+	defaultModuleBatchTargetSize = 3
+	// maxModuleBatchSize 单批最多包含的模块数上限。
+	maxModuleBatchSize = 4
+)
+
+type moduleBatchJob struct {
 	number int
+	mode   analyzer.FocusAnalysisMode
+	packs  []*moduleStructuralPack
 	input  *agent.LearningSupplement
-	parts  []*agent.LearningSupplement
 }
 
-type supplementOutcome struct {
-	job     supplementJob
-	result  *learnCurrentProjectResult
-	err     error
-	started bool
+func (j moduleBatchJob) moduleIDs() []string {
+	ids := make([]string, 0, len(j.packs))
+	for _, pack := range j.packs {
+		ids = append(ids, pack.Module.ID)
+	}
+	return ids
 }
 
-// runSupplementJobs 只并行独立证据批次；调用上限与工作区共用 Agent budget。
-func runSupplementJobs(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, jobs []supplementJob) <-chan supplementOutcome {
-	outcomes := make(chan supplementOutcome, len(jobs))
+func (j moduleBatchJob) allModuleFiles() []string {
+	seen := make(map[string]struct{})
+	var files []string
+	for _, pack := range j.packs {
+		for _, f := range pack.Module.Files {
+			if _, ok := seen[f]; !ok {
+				seen[f] = struct{}{}
+				files = append(files, f)
+			}
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+type moduleBatchOutcome struct {
+	job               moduleBatchJob
+	patterns          []domain.Pattern
+	retiredPatternIDs []string
+	err               error
+	started           bool
+}
+
+// packModuleBatches 将精炼模块结构包按模式与容量均衡打包为极少批次（每批 2~4 个模块）：
+// - 新模块走 FocusAnalysisModeFull（冷启动 100% 走此路径，≤ 10 次调用）；
+// - 含既有模式的变更模块走 FocusAnalysisModeDelta（支持 add/update/reinforce/retire/no_change）。
+func packModuleBatches(packs []*moduleStructuralPack, maxBytesPerBatch int, targetPerBatch int) ([]moduleBatchJob, error) {
+	if len(packs) == 0 {
+		return nil, nil
+	}
+	if maxBytesPerBatch <= 0 {
+		maxBytesPerBatch = defaultModuleBatchByteLimit
+	}
+	if targetPerBatch <= 0 {
+		targetPerBatch = defaultModuleBatchTargetSize
+	}
+
+	var fresh, delta []*moduleStructuralPack
+	for _, pack := range packs {
+		if len(pack.ExistingPatterns) > 0 {
+			delta = append(delta, pack)
+		} else {
+			fresh = append(fresh, pack)
+		}
+	}
+
+	var jobs []moduleBatchJob
+	appendGroup := func(group []*moduleStructuralPack, mode analyzer.FocusAnalysisMode) error {
+		if len(group) == 0 {
+			return nil
+		}
+		sort.Slice(group, func(i, j int) bool { return group[i].Module.Path < group[j].Module.Path })
+
+		perBatch := targetPerBatch
+		// 模块数较多时自动提升单批容量至 4，确保 20 个模块仍收敛在 ≤ 6 次调用。
+		if len(group) > 16 && perBatch < maxModuleBatchSize {
+			perBatch = maxModuleBatchSize
+		}
+		if perBatch > maxModuleBatchSize {
+			perBatch = maxModuleBatchSize
+		}
+
+		// 计算均衡分配方案，避免出现 [3,3,3,3,3,1] 的尾部不均衡。
+		numBatches := (len(group) + perBatch - 1) / perBatch
+		baseSize := len(group) / numBatches
+		remainder := len(group) % numBatches
+
+		offset := 0
+		for b := 0; b < numBatches && offset < len(group); b++ {
+			want := baseSize
+			if b < remainder {
+				want++
+			}
+			end := min(len(group), offset+want)
+			chunk := group[offset:end]
+			offset = end
+
+			// 若该均衡块总字节超过 maxBytesPerBatch，则按字节上限做二级切分。
+			subChunks := splitChunkByByteLimit(chunk, maxBytesPerBatch)
+			for _, sub := range subChunks {
+				input, err := buildModuleBatchSupplement(sub)
+				if err != nil {
+					return err
+				}
+				jobs = append(jobs, moduleBatchJob{
+					number: len(jobs) + 1,
+					mode:   mode,
+					packs:  sub,
+					input:  input,
+				})
+			}
+		}
+		return nil
+	}
+
+	if err := appendGroup(fresh, analyzer.FocusAnalysisModeFull); err != nil {
+		return nil, err
+	}
+	if err := appendGroup(delta, analyzer.FocusAnalysisModeDelta); err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
+func splitChunkByByteLimit(chunk []*moduleStructuralPack, maxBytes int) [][]*moduleStructuralPack {
+	if len(chunk) <= 1 {
+		return [][]*moduleStructuralPack{chunk}
+	}
+	var out [][]*moduleStructuralPack
+	var current []*moduleStructuralPack
+	currentBytes := 0
+	for _, pack := range chunk {
+		size := len(pack.Summary)
+		if len(current) > 0 && currentBytes+size > maxBytes {
+			out = append(out, current)
+			current = nil
+			currentBytes = 0
+		}
+		current = append(current, pack)
+		currentBytes += size
+	}
+	if len(current) > 0 {
+		out = append(out, current)
+	}
+	return out
+}
+
+type moduleBatchQuestion struct {
+	FocusID         string `json:"focus_id"`
+	ModulePath      string `json:"module_path"`
+	FileCount       int    `json:"file_count"`
+	ExportedSymbols int    `json:"exported_symbols"`
+	Routes          int    `json:"routes,omitempty"`
+	Reason          string `json:"reason"`
+}
+
+func buildModuleBatchSupplement(packs []*moduleStructuralPack) (*agent.LearningSupplement, error) {
+	questions := make([]moduleBatchQuestion, 0, len(packs))
+	sources := make(map[string]string, len(packs))
+	hashes := make(map[string]string)
+	ranges := make(map[string][]agent.SourceRange)
+	symbols := make(map[string][]agent.SupplementSymbol)
+	callSet := make(map[string]struct{})
+	var allEntryPaths []string
+	var modNames []string
+
+	for _, pack := range packs {
+		questions = append(questions, moduleBatchQuestion{
+			FocusID:         pack.Focus.ID,
+			ModulePath:      pack.Module.Path,
+			FileCount:       len(pack.Module.Files),
+			ExportedSymbols: pack.Module.ExportedCount,
+			Routes:          pack.Module.RouteCount,
+			Reason:          pack.Module.Reason,
+		})
+		sources[pack.Module.Path] = pack.Summary
+		modNames = append(modNames, pack.Module.Path)
+		for path, hash := range pack.SourceHashes {
+			hashes[path] = hash
+		}
+		for path, rs := range pack.SourceRanges {
+			ranges[path] = rs
+		}
+		for path, syms := range pack.Symbols {
+			symbols[path] = append(symbols[path], syms...)
+		}
+		for _, c := range pack.CrossModuleCalls {
+			callSet[pack.Module.Path+": "+c] = struct{}{}
+		}
+		allEntryPaths = append(allEntryPaths, pack.Focus.EntryPaths...)
+	}
+
+	calls := make([]string, 0, len(callSet))
+	for c := range callSet {
+		calls = append(calls, c)
+	}
+	sort.Strings(calls)
+	if len(calls) > 40 {
+		calls = calls[:40]
+	}
+
+	payload, err := json.Marshal(struct {
+		Mode      string                `json:"mode"`
+		Modules   []moduleBatchQuestion `json:"modules"`
+		Sources   map[string]string     `json:"sources"`
+		Calls     []string              `json:"calls,omitempty"`
+		Boundary  string                `json:"boundary"`
+	}{
+		Mode:    "module_synthesis",
+		Modules: questions,
+		Sources: sources,
+		Calls:   calls,
+		Boundary: "Module-level structural packs extracted locally from CodeGraph, file/symbol doc comments, and exported signatures (function bodies are intentionally omitted). Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and call relationships.",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Strings(allEntryPaths)
+	focus := packs[0].Focus
+	if len(packs) > 1 {
+		focus = domain.EvidenceFocus{
+			ID:            fmt.Sprintf("batch-%s", packs[0].Focus.ID),
+			Name:          strings.Join(modNames, ", "),
+			EntryPaths:    allEntryPaths,
+			Purpose:       domain.EvidenceFocusPurposeCoverage,
+			ScopeReason:   "Synthesize module-level business responsibilities, call chains, and reusable capabilities for this module batch.",
+			AnalysisDepth: domain.EvidenceFocusDepthCareful,
+		}
+	}
+
+	return &agent.LearningSupplement{
+		Focus:        focus,
+		Evidence:     string(payload),
+		SourceHashes: hashes,
+		SourceRanges: ranges,
+		Symbols:      symbols,
+	}, nil
+}
+
+// runModuleBatchJobs 按 agent.parallelism 并发执行模块批次合成；
+// 每个 worker 仅执行只读 Agent 调用与本地确定性校验，结果由主协程串行落盘。
+func runModuleBatchJobs(
+	ctx context.Context,
+	cont *container.Container,
+	opts learnCurrentProjectOptions,
+	root string,
+	jobs []moduleBatchJob,
+) <-chan moduleBatchOutcome {
+	outcomes := make(chan moduleBatchOutcome, len(jobs))
 	parallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetAgentConfig().Parallelism)
-	queue := make(chan supplementJob, len(jobs))
+	queue := make(chan moduleBatchJob, len(jobs))
 	for _, job := range jobs {
 		queue <- job
 	}
 	close(queue)
+
 	for range min(parallelism, len(jobs)) {
 		go func() {
 			for job := range queue {
 				if err := ctx.Err(); err != nil {
-					outcomes <- supplementOutcome{job: job, err: err}
+					outcomes <- moduleBatchOutcome{job: job, err: err}
 					continue
 				}
-				result, err := runSupplementParts(ctx, cont, opts, job)
-				outcomes <- supplementOutcome{job: job, result: result, err: err, started: true}
+				patterns, retiredIDs, err := executeModuleBatch(ctx, cont, opts, root, job)
+				outcomes <- moduleBatchOutcome{
+					job:               job,
+					patterns:          patterns,
+					retiredPatternIDs: retiredIDs,
+					err:               err,
+					started:           true,
+				}
 			}
 		}()
 	}
 	return outcomes
 }
 
-// runSupplementParts 串行处理同一文件的分片，避免并发修改同一批已有知识。
-func runSupplementParts(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, job supplementJob) (*learnCurrentProjectResult, error) {
-	if len(job.parts) == 0 {
-		return runSupplementJob(ctx, cont, opts, job.input)
+func executeModuleBatch(
+	ctx context.Context,
+	cont *container.Container,
+	opts learnCurrentProjectOptions,
+	root string,
+	job moduleBatchJob,
+) ([]domain.Pattern, []string, error) {
+	if cont == nil || cont.AnalyzerSvc == nil {
+		return nil, nil, fmt.Errorf("analyzer service is not configured")
 	}
-	result := &learnCurrentProjectResult{skipped: true}
-	for _, input := range job.parts {
-		part, err := runSupplementJob(ctx, cont, opts, input)
-		if err != nil {
-			return result, fmt.Errorf("evidence part %s: %w", input.Focus.ID, err)
+
+	projectCfg := cont.ConfigRepo.GetProjectConfig()
+	projectName := projectCfg.Name
+	if projectName == "" {
+		projectName = filepath.Base(root)
+	}
+	language := opts.language
+	if language == "" {
+		language = projectCfg.Language
+	}
+	if language == "" {
+		language = "unknown"
+	}
+
+	batchCtx := agent.WithLearningSupplement(ctx, job.input)
+	focusOpts := analyzer.AnalyzeCurrentFocusBatchOptions{
+		Mode:          job.mode,
+		RuntimeLabel:  fmt.Sprintf("module-batch-%03d", job.number),
+		LearningMode:  cont.ConfigRepo.GetCurrentLearningConfig().Mode,
+		ChangeProfile: string(currentChangeProfileInitial),
+		RunContext:    &analyzer.CodebaseRunContext{},
+	}
+
+	packByID := make(map[string]*moduleStructuralPack, len(job.packs))
+	packByName := make(map[string]*moduleStructuralPack, len(job.packs))
+	relatedByID := make(map[string][]domain.Pattern, len(job.packs))
+	analyzerFocuses := make([]analyzer.AnalyzeCurrentEvidenceFocus, 0, len(job.packs))
+
+	for _, pack := range job.packs {
+		packByID[pack.Focus.ID] = pack
+		packByName[pack.Focus.Name] = pack
+		relatedByID[pack.Focus.ID] = pack.ExistingPatterns
+		absPaths := resolveIncrementalFocusPaths(root, pack.Focus.EntryPaths)
+		af := analyzer.AnalyzeCurrentEvidenceFocus{
+			EvidenceFocus: pack.Focus,
+			FocusAbsPaths: absPaths,
 		}
-		result.patternsCount += part.patternsCount
-		result.savedCount += part.savedCount
-		result.retiredCount += part.retiredCount
-		result.droppedCount += part.droppedCount
-		result.dropped = append(result.dropped, part.dropped...)
-		result.skipped = result.skipped && part.skipped
+		analyzerFocuses = append(analyzerFocuses, af)
+		if job.mode == analyzer.FocusAnalysisModeDelta {
+			focusOpts.DeltaFocuses = append(focusOpts.DeltaFocuses, analyzer.AnalyzeCurrentDeltaFocus{
+				EvidenceFocus:   pack.Focus,
+				FocusAbsPaths:   absPaths,
+				RelatedPatterns: pack.ExistingPatterns,
+			})
+		} else {
+			focusOpts.FullFocuses = append(focusOpts.FullFocuses, af)
+		}
 	}
-	return result, nil
+	if job.mode == analyzer.FocusAnalysisModeDelta {
+		focusOpts.ChangeProfile = string(currentChangeProfileIncremental)
+	}
+
+	batchResult, err := cont.AnalyzerSvc.AnalyzeCurrentFocusBatch(batchCtx, root, projectName, language, focusOpts)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	patternsByFocus := make(map[string][]domain.Pattern, len(job.packs))
+	evidenceByFocus := make(map[string]domain.LearningEvidence, len(job.packs))
+	var retiredIDs []string
+
+	if job.mode == analyzer.FocusAnalysisModeDelta {
+		deltaRes := batchResult.Delta
+		if deltaRes == nil {
+			deltaRes = &analyzer.AnalyzeCurrentDeltaBatchResult{}
+		}
+		resolver := newDeltaFocusResolver(root, analyzerFocuses)
+		decided := make(map[string]bool, len(job.packs))
+		for _, change := range deltaRes.Changes {
+			focus, ok := resolver.resolve(change)
+			if !ok {
+				return nil, nil, fmt.Errorf("delta synthesis returned unknown module focus %q", change.FocusID)
+			}
+			decided[focus.ID] = true
+			if change.PatternAction == domain.KnowledgePatternRetire {
+				if relatedPatternCanBeRetired(relatedByID[focus.ID], change.PatternID) {
+					retiredIDs = appendUniquePatternIDs(retiredIDs, change.PatternID)
+				}
+				continue
+			}
+			if change.CarriesPattern() {
+				patternsByFocus[focus.ID] = append(patternsByFocus[focus.ID], *change.Proposal)
+			}
+		}
+		for _, pack := range job.packs {
+			if !decided[pack.Focus.ID] {
+				return nil, nil, fmt.Errorf("delta synthesis omitted module focus %q", pack.Focus.ID)
+			}
+			evidenceByFocus[pack.Focus.ID] = deltaRes.Evidence[pack.Focus.ID].Clone()
+		}
+	} else {
+		fullRes := batchResult.Full
+		if fullRes == nil {
+			fullRes = &analyzer.AnalyzeCurrentCodebaseBatchResult{}
+		}
+		for _, focusRes := range fullRes.Focuses {
+			pack, ok := packByID[focusRes.EvidenceFocus.ID]
+			if !ok && focusRes.EvidenceFocus.Name != "" {
+				pack, ok = packByName[focusRes.EvidenceFocus.Name]
+			}
+			if !ok && len(job.packs) == 1 {
+				pack = job.packs[0]
+				ok = true
+			}
+			if !ok {
+				return nil, nil, fmt.Errorf("module synthesis returned unknown focus %q", focusRes.EvidenceFocus.ID)
+			}
+			patternsByFocus[pack.Focus.ID] = append(patternsByFocus[pack.Focus.ID], focusRes.Patterns...)
+			evidenceByFocus[pack.Focus.ID] = focusRes.Evidence.Clone()
+		}
+	}
+
+	// 本地确定性校验（默认 UseAgentReview=false，零额外 Agent 调用；显式开启 semantic.agent_review 时仍兼容）。
+	useAgentReview := cont.ConfigRepo.GetSemanticConfig().AgentReview
+	var allVerified []domain.Pattern
+	for _, pack := range job.packs {
+		rawCandidates := patternsByFocus[pack.Focus.ID]
+		if len(rawCandidates) == 0 {
+			continue
+		}
+		semanticCandidates := make([]domain.Pattern, 0, len(rawCandidates))
+		for _, candidate := range rawCandidates {
+			candidate = alignPatternModuleScope(candidate, pack.Module.Path)
+			if candidate.IsSemanticKnowledge() {
+				semanticCandidates = append(semanticCandidates, candidate)
+			}
+		}
+		if len(semanticCandidates) == 0 {
+			continue
+		}
+		reviewed := semanticCandidates
+		if cont.PatternNormSvc != nil {
+			reviewed, err = cont.PatternNormSvc.ReviewCurrentKnowledge(batchCtx, patternnorm.ReviewRequest{
+				ProjectName:    projectName,
+				RootPath:       root,
+				Language:       language,
+				RuntimeLabel:   fmt.Sprintf("module-batch-%03d-%s", job.number, pack.Focus.ID),
+				Focus:          pack.Focus,
+				Candidates:     semanticCandidates,
+				Evidence:       evidenceByFocus[pack.Focus.ID],
+				UserContext:    opts.userContext,
+				UseAgentReview: useAgentReview,
+			})
+			if err != nil {
+				return nil, nil, fmt.Errorf("review module %s knowledge: %w", pack.Module.Path, err)
+			}
+		}
+		verified := verifySupplementPatterns(reviewed, job.input)
+		allVerified = append(allVerified, verified...)
+	}
+
+	return allVerified, retiredIDs, nil
 }
 
-func supplementStateScope(opts learnCurrentProjectOptions, input *agent.LearningSupplement) string {
-	return strings.Trim(opts.stateScope, "-") + "-" + input.Focus.ID
-}
-
-func runSupplementJob(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions, input *agent.LearningSupplement) (*learnCurrentProjectResult, error) {
-	if err := commandutil.RequireAgentAvailable(cont); err != nil {
-		return nil, err
+// alignPatternModuleScope 将模块合成产出的模式归属到稳定的模块路径，
+// 确保 generator 生成干净稳定的 references/modules/<module>.md 而非散落叶子目录。
+func alignPatternModuleScope(pattern domain.Pattern, modPath string) domain.Pattern {
+	if modPath == "" || modPath == "." {
+		return pattern
 	}
-	semanticOpts := opts
-	semanticOpts.semantic = true
-	// 单焦点补充任务只针对已门控选中的文件执行，强制分析以确保曾被 off 模式标为 selection_skipped 的文件正常完成分析并提交。
-	semanticOpts.force = true
-	semanticOpts.skipRuntimeCleanup = true
-	semanticOpts.userContext = fmt.Sprintf("%s\nLocal evidence revision: %x", opts.userContext, sha256.Sum256([]byte(input.Evidence)))
-	semanticOpts.focusPaths = input.Focus.EntryPaths
-	semanticOpts.stateScope = supplementStateScope(opts, input)
-	semanticOpts.showProgress = false
-	semanticOpts.showDetailedLogs = false
-	semanticOpts.onStepStart = nil
-	semanticOpts.onStepUpdate = nil
-	semanticOpts.onStepComplete = nil
-	return runSemanticSupplement(agent.WithLearningSupplement(ctx, input), cont, semanticOpts)
+	scope := normalizeModuleRelPath(pattern.ScopePath)
+	if scope == "" || scope == modPath || strings.HasPrefix(scope, modPath+"/") {
+		pattern.ScopePath = modPath
+	}
+	return pattern
 }

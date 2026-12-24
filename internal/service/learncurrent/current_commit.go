@@ -76,9 +76,6 @@ func (r *learnCurrentProjectRun) normalizeAndSavePatternsStep() error {
 			}
 		}
 		if !r.sourceBaselineCommitted() {
-			if input := agent.CurrentLearningSupplement(r.ctx); input != nil && input.Partial {
-				return nil
-			}
 			r.detail(stepLabel, "ProgressLearnCurrentCommitFiles", map[string]interface{}{
 				"Count": len(r.incrementalChanges.Records) + len(r.incrementalChanges.Deleted),
 			})

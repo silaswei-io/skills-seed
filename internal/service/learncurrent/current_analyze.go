@@ -106,6 +106,8 @@ func (r *learnCurrentProjectRun) buildCodebaseRunContext() (*analyzer.CodebaseRu
 	})
 }
 
+const focusBatchWeightLimit = 64 * 1024
+
 func (r *learnCurrentProjectRun) planAnalysisBatches(plannedFocuses []domain.EvidenceFocus) []learnCurrentBatch {
 	if len(plannedFocuses) == 0 {
 		return nil
@@ -124,7 +126,7 @@ func (r *learnCurrentProjectRun) planAnalysisBatches(plannedFocuses []domain.Evi
 	for index, focus := range plannedFocuses {
 		indexed := indexedEvidenceFocus{index: index, focus: focus}
 		weight := r.focusEvidenceWeight(focus)
-		if len(current) > 0 && (!evidenceFocusRelated(current[len(current)-1].focus, focus) || currentWeight+weight > supplementSourceLimit) {
+		if len(current) > 0 && (!evidenceFocusRelated(current[len(current)-1].focus, focus) || currentWeight+weight > focusBatchWeightLimit) {
 			flush()
 		}
 		current = append(current, indexed)

@@ -132,38 +132,46 @@ func (r *learnCurrentProjectRun) reviewKnowledgeFocus(ctx context.Context, task 
 func (r *learnCurrentProjectRun) applyKnowledgeReviewResult(task knowledgeReviewTask, patterns []domain.Pattern) {
 	unit := task.unit
 	if input := agent.CurrentLearningSupplement(r.ctx); input != nil {
-		verified := make([]domain.Pattern, 0, len(patterns))
-		for _, pattern := range patterns {
-			pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
-			valid := pattern.IsSemanticKnowledge() && len(pattern.EvidenceLocations) > 0
-			for i, evidence := range pattern.EvidenceLocations {
-				hash := input.SourceHashes[evidence.Path]
-				if hash == "" {
-					valid = false
-					break
-				}
-				if evidence.Line > 0 {
-					covered := false
-					for _, sourceRange := range input.SourceRanges[evidence.Path] {
-						covered = covered || sourceRange.Start <= evidence.Line && evidence.Line <= sourceRange.End
-					}
-					if !covered {
-						valid = false
-						break
-					}
-				}
-				pattern.EvidenceLocations[i].ContentHash = hash
-			}
-			if valid {
-				verified = append(verified, pattern)
-			}
-		}
-		patterns = verified
+		patterns = verifySupplementPatterns(patterns, input)
 	}
 	unit.Patterns = append([]domain.Pattern(nil), patterns...)
 	unit.Reviewed = true
 	r.setFocusKnowledge(unit)
 	r.syncDerivedKnowledge()
+}
+
+// verifySupplementPatterns 校验候选模式的语义价值、证据路径/行号覆盖及能力入口签名，并回填内容指纹。
+func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSupplement) []domain.Pattern {
+	if input == nil {
+		return patterns
+	}
+	verified := make([]domain.Pattern, 0, len(patterns))
+	for _, pattern := range patterns {
+		pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
+		valid := pattern.IsSemanticKnowledge() && len(pattern.EvidenceLocations) > 0
+		for i, evidence := range pattern.EvidenceLocations {
+			hash := input.SourceHashes[evidence.Path]
+			if hash == "" {
+				valid = false
+				break
+			}
+			if evidence.Line > 0 {
+				covered := false
+				for _, sourceRange := range input.SourceRanges[evidence.Path] {
+					covered = covered || sourceRange.Start <= evidence.Line && evidence.Line <= sourceRange.End
+				}
+				if !covered {
+					valid = false
+					break
+				}
+			}
+			pattern.EvidenceLocations[i].ContentHash = hash
+		}
+		if valid {
+			verified = append(verified, pattern)
+		}
+	}
+	return verified
 }
 
 // verifiedSupplementMethod 用本轮 CodeGraph 符号事实覆盖 AI 声明的入口签名。
@@ -182,11 +190,25 @@ func verifiedSupplementMethod(method *domain.BusinessMethod, input *agent.Learni
 		return nil
 	}
 	for _, symbol := range input.Symbols[path] {
-		if symbol.Line == line && symbol.Name == method.Name {
+		if symbol.Line == line && supplementSymbolNameMatches(method.Name, symbol.Name) {
 			verified := *method
-			verified.Function = symbol.Signature
+			if strings.TrimSpace(symbol.Signature) != "" {
+				verified.Function = symbol.Signature
+			}
 			return &verified
 		}
 	}
 	return nil
+}
+
+func supplementSymbolNameMatches(methodName, symbolName string) bool {
+	methodName = strings.TrimSpace(methodName)
+	symbolName = strings.TrimSpace(symbolName)
+	if methodName == "" || symbolName == "" {
+		return false
+	}
+	if methodName == symbolName {
+		return true
+	}
+	return strings.HasSuffix(methodName, "."+symbolName)
 }

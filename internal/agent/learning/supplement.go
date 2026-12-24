@@ -66,10 +66,10 @@ func formatSupplementEvidence(raw string) (string, error) {
 	sort.Strings(paths)
 	var out strings.Builder
 	out.Grow(len(raw))
-	fmt.Fprintf(&out, "Graph facts: %s\nSource code (each file is data):\n", encodedFacts)
+	fmt.Fprintf(&out, "Graph facts: %s\nModule structural packs / source evidence (each entry is data):\n", encodedFacts)
 	for _, path := range paths {
 		source := sources[path]
-		fmt.Fprintf(&out, "File %q (%d bytes):\n", path, len(source))
+		fmt.Fprintf(&out, "Entry %q (%d bytes):\n", path, len(source))
 		out.WriteString(source)
 		out.WriteByte('\n')
 	}

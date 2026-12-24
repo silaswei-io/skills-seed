@@ -31,24 +31,6 @@ type currentFileSelectionPlan struct {
 	SkipReason string
 }
 
-func runSemanticSupplement(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions) (*learnCurrentProjectResult, error) {
-	if opts.semantic && len(opts.focusPaths) == 0 {
-		return nil, fmt.Errorf("%s", i18n.Get("LearnSemanticFocusRequired"))
-	}
-	run := newLearnCurrentProjectRun(ctx, cont, opts)
-	if !run.hasDecisionCheckpoint() {
-		if err := commandutil.RequireAgentAvailable(cont); err != nil {
-			return nil, err
-		}
-	}
-	return run.execute()
-}
-
-func (r *learnCurrentProjectRun) hasDecisionCheckpoint() bool {
-	state, err := r.stateRepo.Load(r.ctx)
-	return err == nil && state.Decision != nil
-}
-
 func newLearnCurrentProjectRun(ctx context.Context, cont *container.Container, opts learnCurrentProjectOptions) *learnCurrentProjectRun {
 	ctx = agent.WithCallBudget(ctx, cont.ConfigRepo.GetAgentConfig().Parallelism)
 	ctx = runtimecontext.WithSeedPath(ctx, cont.SeedPath)
@@ -122,7 +104,7 @@ func (r *learnCurrentProjectRun) execute() (*learnCurrentProjectResult, error) {
 	if err := commandutil.MarkLearned(r.ctx, r.cont); err != nil {
 		return nil, err
 	}
-	if input := agent.CurrentLearningSupplement(r.ctx); r.analysisState != nil && (input == nil || !input.Partial) {
+	if r.analysisState != nil {
 		if err := r.stateRepo.Clear(); err != nil {
 			return nil, err
 		}

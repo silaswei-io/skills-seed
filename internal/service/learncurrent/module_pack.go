@@ -1,0 +1,849 @@
+package learncurrent
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
+	"github.com/silaswei-io/skills-seed/internal/domain"
+)
+
+const (
+	// modulePackMaxBytes 控制单个模块结构包的硬上限（典型 2~6 KB，硬上限 7 KB），严禁塞入函数体全文。
+	modulePackMaxBytes = 7 * 1024
+	// modulePackReservedGraphBytes 为跨模块调用与依赖关系预留字节预算。
+	modulePackReservedGraphBytes = 1400
+	// modulePackReadPrefixLimit 流式读取超大源码文件提取头注释与声明行时的最大内存读取量。
+	modulePackReadPrefixLimit = 512 * 1024
+	// modulePackMaxRepresentativeFiles 每个模块展示的代表性文件上限。
+	modulePackMaxRepresentativeFiles = 24
+	// modulePackMaxDetailedFiles 每个模块提取详细符号签名与注释的文件上限。
+	modulePackMaxDetailedFiles = 18
+	// modulePackMaxSymbolsPerFile 单个文件最多提取的关键导出符号数。
+	modulePackMaxSymbolsPerFile = 10
+	// modulePackMaxDocCommentLines 单个符号最多提取的文档注释行数。
+	modulePackMaxDocCommentLines = 3
+	// modulePackMaxCrossModuleEdges 每个方向（出/入）最多展示的跨模块调用目标数。
+	modulePackMaxCrossModuleEdges = 10
+)
+
+// moduleStructuralPack 是纯本地从 CodeGraph 与源码头提取的精炼模块结构包（无函数体全文）。
+type moduleStructuralPack struct {
+	Module           candidateModule
+	Summary          string
+	SourceHashes     map[string]string
+	SourceRanges     map[string][]agent.SourceRange
+	Symbols          map[string][]agent.SupplementSymbol
+	CrossModuleCalls []string
+	ExistingPatterns []domain.Pattern
+	Focus            domain.EvidenceFocus
+}
+
+// buildModuleStructuralPack 为单个模块提取 2~6 KB 级精炼结构摘要包：
+// 包含模块路径与代表文件、文件/类型级文档注释、导出类型/接口/函数完整签名、入口/路由特征、
+// 跨模块出/入调用关系与增量签名变更摘要；绝不塞入函数体源码。
+func buildModuleStructuralPack(
+	root string,
+	index *codegraph.Index,
+	mod candidateModule,
+	fileToModule map[string]string,
+	patterns []domain.Pattern,
+	sigDiff *codegraph.SignatureDiff,
+) (*moduleStructuralPack, error) {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+
+	modFileSet := make(map[string]bool, len(mod.Files))
+	for _, f := range mod.Files {
+		modFileSet[f] = true
+	}
+
+	// 1. 收集模块关联的既有语义模式。
+	relatedPatterns := selectModuleExistingPatterns(mod, modFileSet, patterns)
+	existingFileSet := make(map[string]bool)
+	for _, p := range relatedPatterns {
+		for _, ev := range p.EvidenceLocations {
+			if norm := normalizeModuleRelPath(ev.Path); norm != "" {
+				existingFileSet[norm] = true
+			}
+		}
+	}
+
+	// 2. 构建 CodeGraph 符号与调用索引，用于文件重要度排序和跨模块关系聚合。
+	nodeByID := make(map[string]codegraph.Node)
+	nodesByFile := make(map[string][]codegraph.Node)
+	if index != nil {
+		for _, node := range index.Nodes {
+			nodeByID[node.ID] = node
+			p := normalizeModuleRelPath(node.Path)
+			if modFileSet[p] && isMeaningfulCodeGraphKind(node.Kind) {
+				nodesByFile[p] = append(nodesByFile[p], node)
+			}
+		}
+	}
+
+	crossCallsByFile := make(map[string]int)
+	outgoingEdges := make(map[string][]string)
+	incomingEdges := make(map[string][]string)
+	outgoingCounts := make(map[string]int)
+	incomingCounts := make(map[string]int)
+
+	if index != nil {
+		for _, call := range index.Calls {
+			src, srcOK := nodeByID[call.Source]
+			dst, dstOK := nodeByID[call.Target]
+			if !srcOK || !dstOK {
+				continue
+			}
+			srcPath := normalizeModuleRelPath(src.Path)
+			dstPath := normalizeModuleRelPath(dst.Path)
+			srcMod := fileToModule[srcPath]
+			dstMod := fileToModule[dstPath]
+
+			if modFileSet[srcPath] && !modFileSet[dstPath] {
+				crossCallsByFile[srcPath]++
+				targetMod := dstMod
+				if targetMod == "" {
+					targetMod = filepath.ToSlash(filepath.Dir(dstPath))
+				}
+				outgoingCounts[targetMod]++
+				edge := src.Name + " -> " + dst.Name
+				if len(outgoingEdges[targetMod]) < 4 && !containsString(outgoingEdges[targetMod], edge) {
+					outgoingEdges[targetMod] = append(outgoingEdges[targetMod], edge)
+				}
+			}
+			if modFileSet[dstPath] && !modFileSet[srcPath] {
+				crossCallsByFile[dstPath]++
+				sourceMod := srcMod
+				if sourceMod == "" {
+					sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
+				}
+				incomingCounts[sourceMod]++
+				edge := src.Name + " -> " + dst.Name
+				if len(incomingEdges[sourceMod]) < 4 && !containsString(incomingEdges[sourceMod], edge) {
+					incomingEdges[sourceMod] = append(incomingEdges[sourceMod], edge)
+				}
+			}
+		}
+	}
+
+	// 依赖边补充（跨模块文件级 imports）。
+	outDepCounts := make(map[string]int)
+	inDepCounts := make(map[string]int)
+	if index != nil {
+		for _, dep := range index.Dependencies {
+			srcPath := normalizeModuleRelPath(dep.Source)
+			dstPath := normalizeModuleRelPath(dep.Target)
+			if modFileSet[srcPath] && !modFileSet[dstPath] {
+				targetMod := fileToModule[dstPath]
+				if targetMod == "" {
+					targetMod = filepath.ToSlash(filepath.Dir(dstPath))
+				}
+				outDepCounts[targetMod]++
+			}
+			if modFileSet[dstPath] && !modFileSet[srcPath] {
+				sourceMod := fileToModule[srcPath]
+				if sourceMod == "" {
+					sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
+				}
+				inDepCounts[sourceMod]++
+			}
+		}
+	}
+
+	// 3. 按结构重要度对模块内文件排序（入口/路由 > 跨模块调用 > 导出符号 > 既有模式/增量变更）。
+	rankedFiles := append([]string(nil), mod.Files...)
+	fileScores := make(map[string]int, len(rankedFiles))
+	for _, f := range rankedFiles {
+		score := crossCallsByFile[f] * 3
+		for _, node := range nodesByFile[f] {
+			switch {
+			case node.Kind == "route":
+				score += 20
+			case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
+				score += 3
+			case node.Exported && isTypeCodeGraphKind(node.Kind):
+				score += 2
+			case isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
+				score += 1
+			}
+		}
+		if existingFileSet[f] {
+			score += 15
+		}
+		if sigDiff != nil && sigDiff.HasBaseline && sigDiff.HasStructuralChange(f) {
+			score += 15
+		}
+		fileScores[f] = score
+	}
+	sort.Slice(rankedFiles, func(i, j int) bool {
+		if fileScores[rankedFiles[i]] != fileScores[rankedFiles[j]] {
+			return fileScores[rankedFiles[i]] > fileScores[rankedFiles[j]]
+		}
+		return rankedFiles[i] < rankedFiles[j]
+	})
+
+	// 4. 读取代表性文件元数据（校验路径归属项目根、计算 SHA-256 与总行数、仅提取头部与声明行）。
+	hashes := make(map[string]string)
+	ranges := make(map[string][]agent.SourceRange)
+	verifiedSymbols := make(map[string][]agent.SupplementSymbol)
+	entryPaths := make([]string, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
+
+	type inspectedFile struct {
+		path       string
+		headerDoc  string
+		pkgLine    string
+		lines      []string
+		totalLines int
+	}
+	inspected := make([]inspectedFile, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
+
+	repLimit := min(len(rankedFiles), modulePackMaxRepresentativeFiles)
+	// 确保所有含既有模式或发生签名变更的文件都被纳入代表文件集合（避免漏掉增量锚点）。
+	selectedSet := make(map[string]bool, repLimit+len(existingFileSet))
+	orderedInspect := make([]string, 0, repLimit+len(existingFileSet))
+	for i := 0; i < repLimit; i++ {
+		f := rankedFiles[i]
+		selectedSet[f] = true
+		orderedInspect = append(orderedInspect, f)
+	}
+	for _, f := range rankedFiles[repLimit:] {
+		if existingFileSet[f] || (sigDiff != nil && sigDiff.HasBaseline && sigDiff.HasStructuralChange(f)) {
+			if !selectedSet[f] {
+				selectedSet[f] = true
+				orderedInspect = append(orderedInspect, f)
+			}
+		}
+	}
+
+	for _, relPath := range orderedInspect {
+		fileHash, totalLines, prefixBytes, err := readModuleFileHead(canonicalRoot, relPath)
+		if err != nil {
+			return nil, err
+		}
+		if totalLines < 1 {
+			totalLines = 1
+		}
+		hashes[relPath] = fileHash
+		ranges[relPath] = []agent.SourceRange{{Start: 1, End: totalLines}}
+		entryPaths = append(entryPaths, relPath)
+
+		lines := strings.Split(strings.ReplaceAll(string(prefixBytes), "\r\n", "\n"), "\n")
+		headerDoc, pkgLine := extractFileHeaderSummary(lines)
+		inspected = append(inspected, inspectedFile{
+			path:       relPath,
+			headerDoc:  headerDoc,
+			pkgLine:    pkgLine,
+			lines:      lines,
+			totalLines: totalLines,
+		})
+	}
+
+	// 5. 渲染精炼模块结构包 Markdown（严格控制在 modulePackMaxBytes 内）。
+	var out strings.Builder
+	fmt.Fprintf(&out, "## Module `%s` (focus_id: `%s`)\n", mod.Path, mod.ID)
+	fmt.Fprintf(&out, "- Files: %d | Exported symbols: %d | Routes: %d\n", len(mod.Files), mod.ExportedCount, mod.RouteCount)
+	if len(mod.Subpackages) > 0 {
+		shown := mod.Subpackages
+		suffix := ""
+		if len(shown) > 12 {
+			suffix = fmt.Sprintf(" (+%d more)", len(shown)-12)
+			shown = shown[:12]
+		}
+		fmt.Fprintf(&out, "- Subdirectories: %s%s\n", strings.Join(shown, ", "), suffix)
+	}
+
+	// 增量签名变更提示（如有基线）。
+	if sigDiff != nil && sigDiff.HasBaseline {
+		var deltaLines []string
+		for _, f := range mod.Files {
+			fd, ok := sigDiff.FileDiff(f)
+			if !ok || !fd.StructurallyChanged {
+				continue
+			}
+			var parts []string
+			if fd.FileAdded {
+				parts = append(parts, "added")
+			}
+			if len(fd.AddedSymbols) > 0 {
+				parts = append(parts, "+["+strings.Join(limitStrings(fd.AddedSymbols, 5), ", ")+"]")
+			}
+			if len(fd.ModifiedSymbols) > 0 {
+				parts = append(parts, "~["+strings.Join(limitStrings(fd.ModifiedSymbols, 5), ", ")+"]")
+			}
+			if len(fd.RemovedSymbols) > 0 {
+				parts = append(parts, "-["+strings.Join(limitStrings(fd.RemovedSymbols, 5), ", ")+"]")
+			}
+			if len(parts) > 0 {
+				deltaLines = append(deltaLines, fmt.Sprintf("- `%s`: %s", f, strings.Join(parts, " ")))
+			}
+			if len(deltaLines) >= 8 {
+				break
+			}
+		}
+		if len(deltaLines) > 0 {
+			out.WriteString("\n### Structural Signature Changes\n")
+			for _, line := range deltaLines {
+				out.WriteString(line)
+				out.WriteByte('\n')
+			}
+		}
+	}
+
+	// 代表文件清单。
+	out.WriteString("\n### Representative Files\n")
+	for _, info := range inspected {
+		if info.headerDoc != "" {
+			fmt.Fprintf(&out, "- `%s` (%dL): %s\n", info.path, info.totalLines, info.headerDoc)
+		} else {
+			fmt.Fprintf(&out, "- `%s` (%dL)\n", info.path, info.totalLines)
+		}
+	}
+
+	// 导出类型/接口/路由/函数签名与文档注释（不含函数体）。
+	bodyBudget := modulePackMaxBytes - modulePackReservedGraphBytes
+	out.WriteString("\n### Key Exported Types, Entries & Signatures\n")
+	detailedCount := 0
+	for _, info := range inspected {
+		if detailedCount >= modulePackMaxDetailedFiles || out.Len() >= bodyBudget {
+			break
+		}
+		fileNodes := selectKeyModuleNodes(nodesByFile[info.path], modulePackMaxSymbolsPerFile)
+		if len(fileNodes) == 0 {
+			// 无 CodeGraph 节点时（例如显式 --focus 的单文件），提取前几条顶层声明行。
+			decls := extractFallbackDeclarations(info.lines, 6)
+			if len(decls) == 0 {
+				continue
+			}
+			fmt.Fprintf(&out, "\n#### `%s`\n", info.path)
+			for _, decl := range decls {
+				if out.Len() >= bodyBudget {
+					break
+				}
+				out.WriteString(decl)
+				out.WriteByte('\n')
+			}
+			detailedCount++
+			continue
+		}
+
+		detailedCount++
+		if info.pkgLine != "" {
+			fmt.Fprintf(&out, "\n#### `%s` (%s)\n", info.path, info.pkgLine)
+		} else {
+			fmt.Fprintf(&out, "\n#### `%s`\n", info.path)
+		}
+		for _, node := range fileNodes {
+			if out.Len() >= bodyBudget {
+				out.WriteString("- ... (truncated to module summary budget)\n")
+				break
+			}
+			fullSig := extractNodeDeclarationSignature(info.lines, node)
+			doc := extractNodeDocSummary(info.lines, node.Line)
+			kindLabel := canonicalPromptSymbolKind(node.Kind)
+			routeTag := ""
+			if node.Kind == "route" {
+				routeTag = " (route)"
+			}
+			if node.Line > 0 {
+				if doc != "" {
+					fmt.Fprintf(&out, "- L%d [%s]%s `%s`: `%s` — %s\n", node.Line, kindLabel, routeTag, node.Name, fullSig, doc)
+				} else {
+					fmt.Fprintf(&out, "- L%d [%s]%s `%s`: `%s`\n", node.Line, kindLabel, routeTag, node.Name, fullSig)
+				}
+			} else {
+				fmt.Fprintf(&out, "- [%s]%s `%s`: `%s`\n", kindLabel, routeTag, node.Name, fullSig)
+			}
+			if !node.DeclarationOnly && node.Line >= 1 && isCallableCodeGraphKind(node.Kind) {
+				verifiedSymbols[info.path] = append(verifiedSymbols[info.path], agent.SupplementSymbol{
+					Name:      node.Name,
+					Line:      node.Line,
+					Signature: fullSig,
+				})
+			}
+		}
+	}
+
+	// 跨模块出/入调用与依赖关系。
+	crossCalls := formatCrossModuleCalls(mod.Path, outgoingCounts, outgoingEdges, incomingCounts, incomingEdges)
+	crossDeps := formatCrossModuleDeps(outDepCounts, inDepCounts)
+	if len(crossCalls) > 0 || len(crossDeps) > 0 {
+		out.WriteString("\n### Cross-Module Calls & Dependencies\n")
+		for _, line := range crossCalls {
+			if out.Len() >= modulePackMaxBytes-128 {
+				break
+			}
+			out.WriteString("- ")
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+		for _, line := range crossDeps {
+			if out.Len() >= modulePackMaxBytes-128 {
+				break
+			}
+			out.WriteString("- ")
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+
+	summary := out.String()
+	if len(summary) > modulePackMaxBytes {
+		summary = truncateUTF8ByBytes(summary, modulePackMaxBytes)
+	}
+
+	sort.Strings(entryPaths)
+	focus := domain.EvidenceFocus{
+		ID:            mod.ID,
+		Name:          mod.Path,
+		EntryPaths:    entryPaths,
+		Purpose:       domain.EvidenceFocusPurposeCoverage,
+		ScopeReason:   mod.Reason,
+		AnalysisDepth: domain.EvidenceFocusDepthCareful,
+	}
+
+	return &moduleStructuralPack{
+		Module:           mod,
+		Summary:          summary,
+		SourceHashes:     hashes,
+		SourceRanges:     ranges,
+		Symbols:          verifiedSymbols,
+		CrossModuleCalls: crossCalls,
+		ExistingPatterns: relatedPatterns,
+		Focus:            focus,
+	}, nil
+}
+
+func selectModuleExistingPatterns(mod candidateModule, modFileSet map[string]bool, patterns []domain.Pattern) []domain.Pattern {
+	var out []domain.Pattern
+	for _, pattern := range domain.RetainedPatterns(patterns) {
+		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
+			continue
+		}
+		matched := normalizeModuleRelPath(pattern.ScopePath) == mod.Path
+		if !matched {
+			for _, ev := range pattern.EvidenceLocations {
+				if modFileSet[normalizeModuleRelPath(ev.Path)] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			out = append(out, pattern)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// readModuleFileHead 校验文件严格位于项目根内，流式计算全文件 SHA-256 与总行数，
+// 并仅保留受限前缀用于提取文档注释与声明行（避免将超大文件整份加载入内存）。
+func readModuleFileHead(canonicalRoot, relPath string) (hash string, totalLines int, prefix []byte, err error) {
+	if !filepath.IsLocal(relPath) {
+		return "", 0, nil, fmt.Errorf("unsafe evidence path: %s", relPath)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(canonicalRoot, filepath.FromSlash(relPath)))
+	if err != nil {
+		return "", 0, nil, err
+	}
+	rel, err := filepath.Rel(canonicalRoot, resolved)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", 0, nil, fmt.Errorf("evidence leaves project: %s", relPath)
+	}
+	file, err := os.Open(resolved)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return "", 0, nil, err
+	}
+	hasher := sha256.New()
+	buf := make([]byte, 32*1024)
+	lines := 1
+	capSize := int(min(info.Size(), int64(modulePackReadPrefixLimit)))
+	if capSize < 0 {
+		capSize = 0
+	}
+	prefix = make([]byte, 0, capSize)
+	for {
+		n, readErr := file.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			_, _ = hasher.Write(chunk)
+			for _, b := range chunk {
+				if b == '\n' {
+					lines++
+				}
+			}
+			if len(prefix) < modulePackReadPrefixLimit {
+				remain := modulePackReadPrefixLimit - len(prefix)
+				if n <= remain {
+					prefix = append(prefix, chunk...)
+				} else {
+					prefix = append(prefix, chunk[:remain]...)
+				}
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", 0, nil, readErr
+		}
+	}
+	return fmt.Sprintf("%x", hasher.Sum(nil)), lines, prefix, nil
+}
+
+func selectKeyModuleNodes(nodes []codegraph.Node, limit int) []codegraph.Node {
+	if len(nodes) == 0 {
+		return nil
+	}
+	ranked := make([]codegraph.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if !isMeaningfulCodeGraphKind(n.Kind) {
+			continue
+		}
+		if !n.Exported && n.Kind != "route" && isTrivialAccessorSymbol(n.Name) {
+			continue
+		}
+		ranked = append(ranked, n)
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		pi, pj := moduleNodePriority(ranked[i]), moduleNodePriority(ranked[j])
+		if pi != pj {
+			return pi > pj
+		}
+		if ranked[i].Line != ranked[j].Line {
+			return ranked[i].Line < ranked[j].Line
+		}
+		return ranked[i].Name < ranked[j].Name
+	})
+	if len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+	// 输出按文件内行号顺序排列，便于阅读。
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].Line != ranked[j].Line {
+			return ranked[i].Line < ranked[j].Line
+		}
+		return ranked[i].Name < ranked[j].Name
+	})
+	return ranked
+}
+
+func moduleNodePriority(node codegraph.Node) int {
+	switch {
+	case node.Kind == "route":
+		return 6
+	case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
+		return 5
+	case node.Exported && (node.Kind == "interface" || node.Kind == "trait" || node.Kind == "protocol"):
+		return 4
+	case node.Exported && isTypeCodeGraphKind(node.Kind):
+		return 3
+	case isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
+		return 2
+	case node.Exported:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// extractNodeDeclarationSignature 提取符号的完整真实声明签名（严禁包含函数体）。
+func extractNodeDeclarationSignature(lines []string, node codegraph.Node) string {
+	if node.Line >= 1 && node.Line <= len(lines) {
+		var parts []string
+		// 最多读取 4 行以覆盖多行参数签名，遇到 '{' 或结构体/函数体立即停止。
+		for idx := node.Line - 1; idx < len(lines) && idx < node.Line+3; idx++ {
+			line := strings.TrimSpace(lines[idx])
+			if line == "" {
+				break
+			}
+			if brace := strings.IndexByte(line, '{'); brace >= 0 {
+				head := strings.TrimSpace(line[:brace])
+				if head != "" {
+					parts = append(parts, head)
+				}
+				break
+			}
+			parts = append(parts, line)
+			// 单行完整声明（如 Go/TS/Python/Rust）直接结束。
+			if strings.HasSuffix(line, ":") || strings.HasSuffix(line, ";") || strings.HasSuffix(line, ")") {
+				break
+			}
+		}
+		joined := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+		if joined != "" {
+			return truncateSummaryLine(joined, 220)
+		}
+	}
+	if sig := strings.TrimSpace(node.Signature); sig != "" {
+		if strings.HasPrefix(sig, "(") {
+			return truncateSummaryLine(node.Name+sig, 220)
+		}
+		return truncateSummaryLine(sig, 220)
+	}
+	return node.Name
+}
+
+func extractNodeDocSummary(lines []string, symbolLine int) string {
+	if symbolLine <= 1 || symbolLine > len(lines) {
+		return ""
+	}
+	collected := make([]string, 0, modulePackMaxDocCommentLines)
+	for i := symbolLine - 2; i >= 0 && len(collected) < modulePackMaxDocCommentLines; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if isSummaryCommentLine(trimmed) {
+			cleaned := cleanCommentText(trimmed)
+			if cleaned != "" && !isBoilerplateComment(cleaned) {
+				collected = append(collected, cleaned)
+			}
+			continue
+		}
+		break
+	}
+	if len(collected) == 0 {
+		return ""
+	}
+	for i, j := 0, len(collected)-1; i < j; i, j = i+1, j-1 {
+		collected[i], collected[j] = collected[j], collected[i]
+	}
+	return truncateSummaryLine(strings.Join(collected, " "), 160)
+}
+
+func extractFileHeaderSummary(lines []string) (doc string, pkgLine string) {
+	var docs []string
+	for i := 0; i < len(lines) && i < 24; i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			if len(docs) > 0 && pkgLine != "" {
+				break
+			}
+			continue
+		}
+		if isSummaryCommentLine(trimmed) {
+			if len(docs) < 2 {
+				cleaned := cleanCommentText(trimmed)
+				if cleaned != "" && !isBoilerplateComment(cleaned) {
+					docs = append(docs, cleaned)
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "package ") || strings.HasPrefix(trimmed, "module ") {
+			pkgLine = truncateSummaryLine(trimmed, 80)
+			break
+		}
+		break
+	}
+	if len(docs) > 0 {
+		doc = truncateSummaryLine(strings.Join(docs, " "), 140)
+	}
+	return doc, pkgLine
+}
+
+func extractFallbackDeclarations(lines []string, limit int) []string {
+	var out []string
+	for idx, line := range lines {
+		if len(out) >= limit {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		if !isLikelyTopLevelDeclaration(trimmed) {
+			continue
+		}
+		if brace := strings.IndexByte(trimmed, '{'); brace >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:brace])
+		}
+		if trimmed == "" {
+			continue
+		}
+		out = append(out, fmt.Sprintf("- L%d: `%s`", idx+1, truncateSummaryLine(trimmed, 200)))
+	}
+	return out
+}
+
+func formatCrossModuleCalls(
+	modPath string,
+	outCounts map[string]int,
+	outEdges map[string][]string,
+	inCounts map[string]int,
+	inEdges map[string][]string,
+) []string {
+	var lines []string
+	appendDir := func(prefix string, counts map[string]int, edges map[string][]string) {
+		targets := make([]string, 0, len(counts))
+		for target := range counts {
+			if target != "" && target != modPath {
+				targets = append(targets, target)
+			}
+		}
+		sort.Slice(targets, func(i, j int) bool {
+			if counts[targets[i]] != counts[targets[j]] {
+				return counts[targets[i]] > counts[targets[j]]
+			}
+			return targets[i] < targets[j]
+		})
+		if len(targets) > modulePackMaxCrossModuleEdges {
+			targets = targets[:modulePackMaxCrossModuleEdges]
+		}
+		for _, target := range targets {
+			sample := ""
+			if len(edges[target]) > 0 {
+				sample = ": " + strings.Join(edges[target], "; ")
+			}
+			lines = append(lines, fmt.Sprintf("%s `%s` (%d calls)%s", prefix, target, counts[target], sample))
+		}
+	}
+	appendDir("calls ->", outCounts, outEdges)
+	appendDir("called-by <-", inCounts, inEdges)
+	return lines
+}
+
+func formatCrossModuleDeps(outDeps, inDeps map[string]int) []string {
+	var lines []string
+	formatDir := func(prefix string, counts map[string]int) {
+		if len(counts) == 0 {
+			return
+		}
+		targets := make([]string, 0, len(counts))
+		for target := range counts {
+			if target != "" {
+				targets = append(targets, target)
+			}
+		}
+		sort.Slice(targets, func(i, j int) bool {
+			if counts[targets[i]] != counts[targets[j]] {
+				return counts[targets[i]] > counts[targets[j]]
+			}
+			return targets[i] < targets[j]
+		})
+		if len(targets) > 8 {
+			targets = targets[:8]
+		}
+		parts := make([]string, 0, len(targets))
+		for _, target := range targets {
+			parts = append(parts, fmt.Sprintf("`%s`(%d)", target, counts[target]))
+		}
+		lines = append(lines, prefix+" "+strings.Join(parts, ", "))
+	}
+	formatDir("imports ->", outDeps)
+	formatDir("imported-by <-", inDeps)
+	return lines
+}
+
+func cleanCommentText(line string) string {
+	s := strings.TrimSpace(line)
+	for _, prefix := range []string{"///", "//", "/*", "*/", "*", "#", `"""`, `'''`} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	s = strings.TrimSuffix(s, "*/")
+	return strings.TrimSpace(s)
+}
+
+func isBoilerplateComment(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"copyright", "spdx-license", "licensed under", "code generated", "do not edit",
+		"go:build", "+build", "nolint", "@author", "all rights reserved",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalPromptSymbolKind(kind string) string {
+	switch kind {
+	case "type_alias":
+		return "type"
+	case "route":
+		return "function"
+	default:
+		return kind
+	}
+}
+
+func isSummaryCommentLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "//") ||
+		strings.HasPrefix(trimmed, "/*") ||
+		strings.HasPrefix(trimmed, "*") ||
+		strings.HasPrefix(trimmed, "*/") ||
+		strings.HasPrefix(trimmed, "#") ||
+		strings.HasPrefix(trimmed, `"""`) ||
+		strings.HasPrefix(trimmed, `'''`)
+}
+
+func isLikelyTopLevelDeclaration(trimmed string) bool {
+	for _, prefix := range []string{
+		"func ", "type ", "export ", "class ", "interface ", "enum ",
+		"def ", "async def ", "public ", "protected ", "struct ", "trait ", "fn ", "pub ",
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func limitStrings(items []string, limit int) []string {
+	if len(items) <= limit {
+		return items
+	}
+	return append(append([]string(nil), items[:limit]...), fmt.Sprintf("+%d", len(items)-limit))
+}
+
+func truncateSummaryLine(line string, maxBytes int) string {
+	line = strings.TrimRight(line, "\r\n")
+	if len(line) <= maxBytes {
+		return line
+	}
+	return truncateUTF8ByBytes(line, maxBytes) + "..."
+}
+
+// truncateUTF8ByBytes 按合法 UTF-8 rune 边界安全截断字符串，避免截断中文等多字节字符产生乱码。
+func truncateUTF8ByBytes(text string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(text) <= maxBytes {
+		return text
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	for end > 0 && !utf8.ValidString(text[:end]) {
+		_, size := utf8.DecodeLastRuneInString(text[:end])
+		if size <= 0 {
+			end--
+		} else {
+			end -= size
+		}
+	}
+	return text[:end]
+}
