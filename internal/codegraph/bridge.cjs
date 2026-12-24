@@ -25,10 +25,11 @@ async function main() {
   let graph;
   try {
     if (request.action === 'scan') {
-      const allowed = new Set(request.paths);
+      const paths = Array.isArray(request.paths) ? request.paths : [];
+      const allowed = new Set(paths);
       graph = CodeGraph.isInitialized(root) ? await CodeGraph.open(root, {sync:false}) : await CodeGraph.init(root, {index:false});
       // 共享标准索引时只筛选本轮快照，不删除其他工具已索引的文件。
-      const result = request.paths.length > 0 ? await graph.sync({paths:request.paths}) : {failedFilePaths:[]};
+      const result = paths.length > 0 ? await graph.sync({paths}) : {failedFilePaths:[]};
       const failedPaths = (result.failedFilePaths || []).filter(file => allowed.has(file));
       if (failedPaths.length) throw new Error(`CodeGraph could not parse: ${failedPaths.join(', ')}`);
       const files = graph.getFiles().filter(file => allowed.has(file.path));
@@ -50,7 +51,7 @@ async function main() {
         nodes: nodes.map(({id, name, kind, filePath, startLine, endLine, signature, isExported, isAbstract}) => ({id, name, kind, filePath, startLine, endLine, signature, isExported, declarationOnly: isAbstract || declarations.has(id)})).sort((a,b) => a.filePath.localeCompare(b.filePath) || a.startLine-b.startLine || a.id.localeCompare(b.id)),
         calls: [...calls.values()].sort((a,b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
         dependencies: graph.getFileDependencyPairs().filter(pair => indexed.has(pair.source) && indexed.has(pair.target)).sort((a,b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
-        unindexed: request.paths.filter(file => !indexed.has(file)).sort()
+        unindexed: paths.filter(file => !indexed.has(file)).sort()
       };
     }
     if (!CodeGraph.isInitialized(root)) throw new Error('Run skills-seed sync to build the local index first');

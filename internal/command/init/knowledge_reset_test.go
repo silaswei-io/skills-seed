@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,4 +82,23 @@ func TestResetCmdRuntimeDryRunDoesNotDelete(t *testing.T) {
 	require.NoError(t, command.Execute())
 	require.FileExists(t, runtimeFile)
 	require.NotEmpty(t, output.String())
+}
+
+func TestResetCmdRuntimeClosesActiveLoggerBeforeClearing(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	logDir := filepath.Join(seedPath, "runtime", "logs")
+	require.NoError(t, os.MkdirAll(logDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte("project: {}\n"), 0o644))
+	require.NoError(t, logger.InitWithRetention(logDir, "reset", logger.ParseLevel("info"), 5))
+	require.NotEmpty(t, logger.CurrentLogPath())
+
+	t.Chdir(projectRoot)
+	command := ResetCmd()
+	output := &bytes.Buffer{}
+	command.SetOut(output)
+	command.SetArgs([]string{"--runtime"})
+	require.NoError(t, command.Execute())
+	require.Empty(t, logger.CurrentLogPath())
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
 }

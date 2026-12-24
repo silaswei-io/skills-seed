@@ -718,7 +718,7 @@ other = "Skills generated successfully!"
 other = "Output: {{.Path}}"
 
 [GenerateProjectProfileMissing]
-other = "Project profile is missing, so project overview cannot be generated. Run 'skills-seed learn current' first."
+other = "Project profile is missing, so project overview cannot be generated. Run 'skills-seed sync --semantic' first."
 
 [SyncShort]
 other = "Sync skills"
@@ -730,7 +730,7 @@ other = "Incrementally learn from the current codebase and generate AI Agent ski
 other = "  # Fast local sync and skill generation\n  skills-seed sync\n\n  # Read-only preview of files that would be synced\n  skills-seed sync --dry-run\n\n  # Signature-level semantic refinement scoped to a subdirectory\n  skills-seed sync --semantic --focus internal/service\n\n  # Attach one-off context for this sync run\n  skills-seed sync --context \"On-prem deployment, not SaaS\"\n\n  # Discard checkpoints and rescan from scratch\n  skills-seed sync --restart"
 
 [SyncFlagContext]
-other = "Extra background for this learning run; only affects learn current prompts"
+other = "Extra background for this sync run; only affects semantic analysis prompts"
 
 [SyncFlagContextPath]
 other = "Read extra background for this learning run from files or directories; may be repeated"
@@ -782,11 +782,6 @@ other = "Add new or existing sub-projects to the workspace. Detects first-level 
 
 [WorkspaceAddExample]
 other = "  # Auto-detect and add all sub-projects\n  skills-seed workspace add .\n\n  # Add specific sub-projects\n  skills-seed workspace add backend frontend"
-
-# generate skills
-
-[ProfileMissing]
-other = "Project profile does not exist. Run 'skills-seed learn current' first."
 
 [ProjectProfileReadFailed]
 other = "Failed to read project profile"
@@ -1641,6 +1636,9 @@ other = "  • {{.Project}}: changed {{.Changed}}, deleted {{.Deleted}}, skipped
 
 [SyncDryRunMoreFiles]
 other = "  ... {{.Count}} more files omitted"
+
+[SyncWorkspaceFocusNoMatch]
+other = "None of the specified --focus paths matched a configured workspace child project"
 
 [ResetFlagRuntime]
 other = "Clear disposable runtime artifacts under .skills-seed/runtime"

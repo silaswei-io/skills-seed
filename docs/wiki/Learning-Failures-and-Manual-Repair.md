@@ -19,9 +19,9 @@
 学习前或发现遗漏时，先验证工具实际看到的文件，而不是要求 Agent 猜测：
 
 ```bash
-skills-seed preview files --mode full
-skills-seed preview files --mode incremental
-skills-seed preview files --mode incremental --focus <path>
+skills-seed sync --dry-run --restart
+skills-seed sync --dry-run
+skills-seed sync --dry-run --focus <path>
 ```
 
 检查 `exclude.paths`、`exclude.gitignore`、focus 路径与 Git 工作区状态。修正范围后再次预览；范围正确再启动 `learn current` 或 `sync`。不要用无关 Context 去弥补一个本应进入分析的源码文件。
@@ -66,7 +66,7 @@ Agent CLI 报告成功后，Skills Seed 仍会使用动态 JSON Schema 和业务
 | 多条模式相近 | 先 `patterns compact --dry-run`，确认后执行整理 |
 | 规则或工作流投影缺失 | 用 `rule show` / `workflow show` 检查事实源，再 `generate skills` |
 
-修正模式、Rule 或 Workflow 后，始终执行 `skills-seed generate skills`。详细维护过程见 [知识维护](Knowledge-Maintenance.md)。
+修正模式、Rule 或 Workflow 后，始终执行 `skills-seed sync`。详细维护过程见 [知识维护](Knowledge-Maintenance.md)。
 
 ## 续跑、重来与重置
 

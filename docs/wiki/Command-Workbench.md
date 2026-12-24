@@ -22,10 +22,10 @@
 | `skills-seed` / `help` | 查询版本或命令帮助 | `skills-seed help learn current` | 按帮助确认参数 |
 | `init` | 首次初始化单项目或工作区根 | `skills-seed init --mode project` | 执行 `sync` |
 | `workspace add` | 为 workspace 登记子项目 | `skills-seed workspace add <path>` | 在根目录执行 `sync` |
-| `preview files` | 学习前确认文件范围 | `skills-seed preview files --mode incremental --focus <path>` | 修正过滤或继续学习 |
-| `learn current` | 只学习源码，不替换生成 Skill | `skills-seed learn current --focus <path>` | 检查 pattern/profile，再按需生成 |
+| `preview files` | 学习前确认文件范围 | `skills-seed sync --dry-run --focus <path>` | 修正过滤或继续学习 |
+| `learn current` | 只学习源码，不替换生成 Skill | `skills-seed sync --focus <path>` | 检查 pattern/profile，再按需生成 |
 | `sync` | 日常完整更新 | `skills-seed sync` | 查看生成目录与 `log` |
-| `generate skills` | 已修改知识资源，只需重新投影 | `skills-seed generate skills` | 评审生成目录 |
+| `generate skills` | 已修改知识资源，只需重新投影 | `skills-seed sync` | 评审生成目录 |
 
 `--context` 和 `--context-path` 只补充当前一次学习的背景，不会保存为 Rule、Workflow 或 Pattern。需要长期生效的约束或过程，应分别使用 Rule 和 Workflow。
 
@@ -39,9 +39,9 @@
 | `patterns update` | 修订已有模式，保留其 ID | `skills-seed patterns update <id> --content "<修正>"` | Agent 整理并写入 |
 | `patterns delete` | 删除错误、失效或不应沉淀的模式 | `skills-seed patterns delete <id>` | 删除已保存模式 |
 | `patterns compact` | 合并语义相近的模式 | `skills-seed patterns compact --dry-run` | `--dry-run` 只预览 |
-| `profile show` | 查看项目画像与项目地图摘要 | `skills-seed profile show` | 只读 |
+| `profile show` | 查看项目画像与项目地图摘要 | `skills-seed status` | 只读 |
 
-修正后执行 `skills-seed generate skills`。如果质量问题来自当前源码变化，而不是模式正文，应通过 `learn current` 或 `sync` 重新学习，而不是用手工 Pattern 覆盖事实。
+修正后执行 `skills-seed sync`。如果质量问题来自当前源码变化，而不是模式正文，应通过 `learn current` 或 `sync` 重新学习，而不是用手工 Pattern 覆盖事实。
 
 ## Rule 与 Workflow
 
@@ -64,7 +64,7 @@
 | `update` | 更新已安装 CLI | `skills-seed update` | 通过 GitHub Releases 下载并校验；动态展示查询、下载、校验、安装阶段；不读取项目状态且不需要 Go |
 | `cli-skills install` | 安装全局 CLI 操作 Skill | `skills-seed cli-skills install --target auto` | 不管理项目生成 Skill |
 | `cli-skills uninstall` | 卸载该全局 CLI 操作 Skill | `skills-seed cli-skills uninstall --target codex` | 只删除固定全局目标 |
-| `log` | 查看最近学习与生成变更 | `skills-seed log` | 只读摘要，不是详细诊断日志 |
+| `log` | 查看最近学习与生成变更 | `skills-seed status` | 只读摘要，不是详细诊断日志 |
 | `sync --resume` | 从可恢复 checkpoint 继续 | `skills-seed sync --resume` | 优先于重新开始 |
 | `sync --restart` | 明确丢弃本次恢复状态并重来 | `skills-seed sync --restart` | 仅用于状态不兼容或输入已失真 |
 | `reset all` | 丢弃全部可重置知识后重新学习 | `skills-seed reset all` | 保留配置、Context 和生成输出；资源会进入备份目录 |

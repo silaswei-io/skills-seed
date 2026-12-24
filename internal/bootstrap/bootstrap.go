@@ -184,13 +184,14 @@ func registerCommands(rootCmd *cobra.Command, cont *container.Container) {
 	rootCmd.AddCommand(synccmd.Cmd(cont, synccmd.Dependencies{
 		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts synccmd.LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			return learncurrent.RunWithStateScopeOptions(ctx, cont, req.StateScope, req.UserContext, learncurrent.CurrentRunOptions{
-				FocusPaths:     req.FocusPaths,
-				Force:          req.Force,
-				Quiet:          opts.Quiet,
-				SemanticMode:   req.SemanticMode,
-				OnStepStart:    opts.OnStepStart,
-				OnStepUpdate:   opts.OnStepUpdate,
-				OnStepComplete: opts.OnStepComplete,
+				FocusPaths:       req.FocusPaths,
+				Force:            req.Force,
+				Quiet:            opts.Quiet,
+				SemanticMode:     req.SemanticMode,
+				ExplicitSemantic: req.ExplicitSemantic,
+				OnStepStart:      opts.OnStepStart,
+				OnStepUpdate:     opts.OnStepUpdate,
+				OnStepComplete:   opts.OnStepComplete,
 			})
 		},
 		Generate:                    synccmd.RunGenerate,
@@ -241,12 +242,12 @@ func commandNeedsProjectRuntime(args []string) bool {
 var projectRuntimeExcludedCommands = map[string]struct{}{
 	"help":   {},
 	"init":   {},
+	"reset":  {},
 	"update": {},
 }
 
 var projectRuntimeCommands = map[string]struct{}{
 	"codegraph": {},
-	"reset":     {},
 	"rule":      {},
 	"status":    {},
 	"sync":      {},

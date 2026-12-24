@@ -47,11 +47,12 @@ type CurrentRunOptions struct {
 	// Force 表示忽略已保存的文件指纹，重新学习当前扫描范围。
 	Force bool
 	// Quiet 表示作为上层工作区流程的子步骤运行，不直接输出项目级进度和详细日志。
-	Quiet          bool
-	SemanticMode   config.SemanticMode
-	OnStepStart    func(label string)
-	OnStepUpdate   func(label string)
-	OnStepComplete func(label string)
+	Quiet            bool
+	SemanticMode     config.SemanticMode
+	ExplicitSemantic bool
+	OnStepStart      func(label string)
+	OnStepUpdate     func(label string)
+	OnStepComplete   func(label string)
 }
 
 // Flags 是 CLI 入口解析后的 learn current 参数。
@@ -110,10 +111,16 @@ func RunWithStateScope(ctx context.Context, cont *container.Container, stateScop
 
 // RunWithStateScopeOptions 从当前代码库学习，并允许调用方指定运行选项。
 func RunWithStateScopeOptions(ctx context.Context, cont *container.Container, stateScope string, userContext string, opts CurrentRunOptions) (domain.LearnCurrentResult, error) {
-	return runLearnCurrent(ctx, cont, learnCurrentOptions{
+	return runLearnCurrent(ctx, cont, currentRunOptionsToLearnOptions(stateScope, userContext, opts))
+}
+
+func currentRunOptionsToLearnOptions(stateScope string, userContext string, opts CurrentRunOptions) learnCurrentOptions {
+	explicitSemantic := opts.ExplicitSemantic || opts.SemanticMode == config.SemanticModeSignature
+	return learnCurrentOptions{
 		userContext:    userContext,
 		stateScope:     stateScope,
 		focusPaths:     opts.FocusPaths,
+		semantic:       explicitSemantic,
 		semanticMode:   opts.SemanticMode,
 		localOnly:      opts.SemanticMode == config.SemanticModeOff,
 		force:          opts.Force,
@@ -121,7 +128,7 @@ func RunWithStateScopeOptions(ctx context.Context, cont *container.Container, st
 		onStepStart:    opts.OnStepStart,
 		onStepUpdate:   opts.OnStepUpdate,
 		onStepComplete: opts.OnStepComplete,
-	})
+	}
 }
 
 func runLearnCurrent(ctx context.Context, cont *container.Container, opts learnCurrentOptions) (domain.LearnCurrentResult, error) {

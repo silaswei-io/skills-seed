@@ -260,8 +260,9 @@ func TestProjectIndependentCommandsDoNotRequireRuntime(t *testing.T) {
 		{name: "help reset", args: []string{"help", "reset"}, want: false},
 		{name: "subcommand help", args: []string{"sync", "--help"}, want: false},
 		{name: "init", args: []string{"init"}, want: false},
-		{name: "reset", args: []string{"reset"}, want: true},
-		{name: "reset runtime", args: []string{"reset", "--runtime"}, want: true},
+		{name: "reset", args: []string{"reset"}, want: false},
+		{name: "reset runtime", args: []string{"reset", "--runtime"}, want: false},
+		{name: "reset runtime dry-run", args: []string{"reset", "--runtime", "--dry-run"}, want: false},
 		{name: "reset help flag", args: []string{"reset", "--help"}, want: false},
 		{name: "status", args: []string{"status"}, want: true},
 		{name: "update", args: []string{"update"}, want: false},
@@ -382,6 +383,47 @@ func TestInitLoggerWritesFilesOnlyWhenEnabled(t *testing.T) {
 	require.FileExists(t, logger.CurrentLogPath())
 	require.NoError(t, logger.Close())
 	require.Empty(t, logger.CurrentLogPath())
+}
+
+func TestRunResetRuntimeDryRunDoesNotCreateLogWhenLoggingEnabled(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	projectRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(projectRoot, ".git"), 0o755))
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	configRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := configRepo.Get()
+	cfg.Project.RootPath = projectRoot
+	cfg.Logging.Enabled = true
+	require.NoError(t, configRepo.Update(cfg))
+
+	t.Chdir(projectRoot)
+	origArgs := os.Args
+	os.Args = []string{"skills-seed", "reset", "--runtime", "--dry-run"}
+	defer func() { os.Args = origArgs }()
+
+	require.NoError(t, Run())
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
+}
+
+func TestRunResetWorksWithCorruptedConfig(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	projectRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(projectRoot, ".git"), 0o755))
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(filepath.Join(seedPath, "runtime"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte("agent:\n  engine: invalid-engine\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "runtime", "stale.log"), []byte("stale"), 0o644))
+
+	t.Chdir(projectRoot)
+	origArgs := os.Args
+	os.Args = []string{"skills-seed", "reset", "--runtime"}
+	defer func() { os.Args = origArgs }()
+
+	require.NoError(t, Run())
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
 }
 
 func requireHelpText(t *testing.T, fieldName, commandName, value string) {

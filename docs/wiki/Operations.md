@@ -1,6 +1,6 @@
 # 运行、恢复与排障
 
-默认 `sync` / `learn current` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），再按已有知识证据变化和本地调用关系选择关键语义缺口。候选按重要性顺序和证据容量动态组批，沿用独立审核和检查点恢复。AI 不可用时仍可生成本地导航，并明确记录待补充项。也可用 `learn current --semantic --focus <path>` 主动深挖。详见[学习与同步](Learning-and-Sync.md)。
+默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），再按已有知识证据变化和本地调用关系选择关键语义缺口。候选按重要性顺序和证据容量动态组批，沿用独立审核和检查点恢复。AI 不可用时仍可生成本地导航，并明确记录待补充项。也可用 `sync --semantic --focus <path>` 主动深挖。详见[学习与同步](Learning-and-Sync.md)。
 
 > **适用场景：** 同步中断、Agent 调用失败、结果异常，或你需要决定是查看归档、续跑还是明确重来。
 
@@ -8,7 +8,7 @@
 
 | 现象 | 首先检查 | 常见处理 |
 |---|---|---|
-| 文件范围不符合预期 | `preview files --mode incremental`、exclude 配置 | 修正范围或 Git ignore 设置 |
+| 文件范围不符合预期 | `sync --dry-run`、exclude 配置 | 修正范围或 Git ignore 设置 |
 | 议程或源码分析失败 | runtime 输入、渲染 prompt、Agent 输出归档 | 修正 Agent、模型、Schema 或输入边界后续跑 |
 | 独立审查失败 | 当前焦点的候选与证据归档 | 确认返回是否违反结构或证据范围 |
 | 生成失败 | 已保存 profile、rules、patterns 与模板 | 修正数据或模板后重新生成 |
@@ -54,13 +54,13 @@ skills-seed sync --resume
 ## 日常观察命令
 
 ```bash
-skills-seed preview files --mode incremental
-skills-seed profile show
+skills-seed sync --dry-run
+skills-seed status
 skills-seed patterns stats
-skills-seed log
+skills-seed status
 ```
 
-`skills-seed log` 读取 `.skills-seed/store/journal/` 中的运行记录；在工作区根目录下会合并子项目记录后展示。
+`skills-seed status` 读取 `.skills-seed/store/journal/` 中的运行记录；在工作区根目录下会合并子项目记录后展示。
 
 完整的人工修正决策见 [学习失败与人工修正](Learning-Failures-and-Manual-Repair.md)；诊断命令与参数见 [命令参考](../COMMANDS.md)，配置细节见 [配置参考](../CONFIGURATION.md)。
 

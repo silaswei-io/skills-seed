@@ -129,7 +129,7 @@ func renderStatus(ctx context.Context, out io.Writer, cont *container.Container)
 func renderProjectStatus(ctx context.Context, out io.Writer, cont *container.Container, projectRoot string) error {
 	cg := inspectCodeGraph(projectRoot)
 	sb := inspectSemanticBaseline(cont.SeedPath)
-	patterns := inspectPatternsReadOnly(ctx, cont.SeedPath, cont.PatternRepo)
+	patterns := inspectPatternsReadOnly(ctx, cont.SeedPath)
 
 	if err := printCodeGraphLine(out, "", cg); err != nil {
 		return err
@@ -192,7 +192,7 @@ func inspectWorkspaceChild(ctx context.Context, workspaceRoot string, project co
 	}
 	item.CodeGraph = inspectCodeGraph(childRoot)
 	item.Baseline = inspectSemanticBaseline(childSeed)
-	item.Patterns = inspectChildPatternsReadOnly(ctx, childSeed)
+	item.Patterns = inspectPatternsReadOnly(ctx, childSeed)
 	return item
 }
 
@@ -305,22 +305,11 @@ func inspectSemanticBaseline(seedPath string) semanticBaselineStatus {
 	}
 }
 
-func inspectPatternsReadOnly(ctx context.Context, seedPath string, repo domain.PatternRepository) patternOverview {
-	if repo == nil || !patternDBExists(seedPath) {
-		return patternOverview{}
-	}
-	patterns, err := repo.GetAll(ctx)
-	if err != nil {
-		return patternOverview{}
-	}
-	return summarizePatterns(patterns)
-}
-
-func inspectChildPatternsReadOnly(ctx context.Context, seedPath string) patternOverview {
+func inspectPatternsReadOnly(ctx context.Context, seedPath string) patternOverview {
 	if !patternDBExists(seedPath) {
 		return patternOverview{}
 	}
-	repo, err := boltdb.NewPatternRepository(layout.New(seedPath).ProjectDB())
+	repo, err := boltdb.NewReadOnlyPatternRepository(layout.New(seedPath).ProjectDB())
 	if err != nil {
 		return patternOverview{}
 	}

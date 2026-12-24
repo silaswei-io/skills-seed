@@ -855,3 +855,64 @@ func TestSupplementCancellationStopsBeforeSemanticCalls(t *testing.T) {
 	err := supplementLocalProject(ctx, cont, learnCurrentProjectOptions{semanticMode: config.SemanticModeSignature}, root, index, &learnCurrentProjectResult{})
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestRunWithStateScopeOptionsPreservesExplicitSemanticForFocusedUnchangedModule(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cont.PatternReader = cont.PatternRepo
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cont.ConfigRepo.GetProjectConfig().RootPath
+
+	writeLearnFile(t, root, "orders/create.go", "package orders\ntype OrderSvc struct{}\nfunc (s *OrderSvc) CreateOrder(id string) error { return nil }\n")
+	writeLearnFile(t, root, "billing/charge.go", "package billing\nfunc Charge(id string) error { return nil }\n")
+	gitAddAll(t, root)
+
+	index := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "orders/create.go", Language: "go", Hash: "h-orders"},
+			{Path: "billing/charge.go", Language: "go", Hash: "h-billing"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "order_svc", Path: "orders/create.go", Name: "OrderSvc", Kind: "struct", Exported: true, Line: 2, EndLine: 2},
+			{ID: "create_order", Path: "orders/create.go", Name: "CreateOrder", Kind: "method", Signature: "(id string) error", Exported: true, Line: 3, EndLine: 3},
+			{ID: "charge", Path: "billing/charge.go", Name: "Charge", Kind: "function", Signature: "(id string) error", Exported: true, Line: 2, EndLine: 2},
+		},
+	}
+	// 写入已完成的语义基线，模拟已有 semantic-baseline.json 且文件零变更的场景。
+	baseline := mergeSemanticBaseline(nil, index, map[string]string{
+		"orders/create.go":  "h-orders",
+		"billing/charge.go": "h-billing",
+	}, nil, nil, nil)
+	require.NoError(t, saveSemanticBaseline(cont.SeedPath, baseline))
+
+	focusedModules := []string{}
+	mock.AnalyzeCurrentBatchFn = func(_ context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		var focuses []agent.AnalyzeCurrentEvidenceResult
+		for _, f := range req.Focuses {
+			focusedModules = append(focusedModules, f.EvidenceFocus.Name)
+			p := admittedLearnCurrentPatternForTest("orders-create-flow", "Order creation flow", domain.CategoryBusiness, "orders/create.go")
+			p.EvidenceLocations[0].Line = 3
+			focuses = append(focuses, agent.AnalyzeCurrentEvidenceResult{
+				FocusID:  f.EvidenceFocus.ID,
+				Patterns: []domain.Pattern{*p},
+			})
+		}
+		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: focuses}, nil
+	}
+
+	// 验证 RunWithStateScopeOptions 的选项映射会保留 ExplicitSemantic=true，使 --semantic --focus 不会因基线无变更被静默跳过。
+	opts := currentRunOptionsToLearnOptions("sync", "", CurrentRunOptions{
+		FocusPaths:       []string{filepath.Join(root, "orders")},
+		SemanticMode:     config.SemanticModeSignature,
+		ExplicitSemantic: true,
+	})
+	require.True(t, opts.semantic)
+	var res learnCurrentProjectResult
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{
+		semantic:     opts.semantic,
+		semanticMode: opts.semanticMode,
+		focusPaths:   opts.focusPaths,
+	}, root, index, &res))
+	require.Equal(t, []string{"orders"}, focusedModules)
+}

@@ -8,8 +8,8 @@
 skills-seed sync
 skills-seed codegraph query "HTTP"
 # 也可以主动指定需要更深入判断的范围：
-skills-seed learn current --semantic --focus internal/order --context "确认取消订单的状态边界"
-skills-seed generate skills
+skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
+skills-seed sync
 ```
 
 生成的 `references/code-navigation.md` 按目录链接到符号入口，并要求开发 Agent 先检索、核对签名与调用示例，再决定复用、扩展或新增。目录是结构导航，不是自动推断的业务域。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
@@ -239,7 +239,7 @@ exclude:
 
 模式库入库前会执行候选规范化。当前 `learn current` 的候选模式来自证据包分析结果，并先经过独立知识审查；本地服务再按配置的证据与置信度门槛准入，AI 只对新旧模式提出语义合并建议。本地服务负责校验来源 ID、从来源传播受控知识标志、确定性处理重复归属、补回遗漏的合格候选并一次性写入。学习摘要中的“发现候选模式”表示本轮审查后的候选数，“规范化写入”表示包含相关既有 Pattern 在内的最终 upsert 数，因此后者可能大于前者。本轮源码候选统一以自己的 Pattern ID 建立输入身份，既有 `MergedFrom` 只表示历史输出谱系，不参与本轮来源归属；同 ID 当前候选表示该 Pattern 的当前有效版本，会覆盖已有记录后再参与校验和水合，不同 ID 才作为独立来源判断是否允许合并。重复校验已水合结果时，无歧义的历史谱系只回指其当前有效 Pattern 并按主 ID 去重；同一谱系存在多个所有者时仍拒绝入库。`generate skills` 只读取已保存数据，不执行模式合并或 Agent 调用。
 
-当前版本不再维护 skills dirty state。`sync` 完成学习后仅在本轮有学习变化时生成 skills。workspace `sync` 会分别展示各子项目的学习变化、生成跳过或缺失 Skills 补全状态，并在学习阶段末汇总所有子项目的文件变化、候选模式、规范化写入和移除数量；工作区关系输入未变化不代表子项目没有学习产出。显式执行 `skills-seed generate skills` 会删除旧的 skills-seed 生成目录并完整重建；手动添加用户模式后应显式运行该命令刷新产物。
+当前版本不再维护 skills dirty state。`sync` 完成学习后仅在本轮有学习变化时生成 skills。workspace `sync` 会分别展示各子项目的学习变化、生成跳过或缺失 Skills 补全状态，并在学习阶段末汇总所有子项目的文件变化、候选模式、规范化写入和移除数量；工作区关系输入未变化不代表子项目没有学习产出。显式执行 `skills-seed sync` 会删除旧的 skills-seed 生成目录并完整重建；手动添加用户模式后应显式运行该命令刷新产物。
 
 ### 生成标记
 
@@ -329,7 +329,7 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 | `.skills-seed/runtime/logs/` | 显式设置 `logging.enabled: true` 后写入的文件日志 |
 | `.skills-seed/runtime/rendered-prompts/` | 渲染后的 prompt 和 manifest |
 | `.skills-seed/runtime/agent-outputs/` | Agent 输出归档 |
-| `.skills-seed/runtime/` | 可重建运行时总目录；`skills-seed clear runtime` 会删除它，`runtime.cleanup_before_reanalysis` 控制重新分析前是否自动清理 |
+| `.skills-seed/runtime/` | 可重建运行时总目录；`skills-seed reset --runtime` 会删除它，`runtime.cleanup_before_reanalysis` 控制重新分析前是否自动清理 |
 
 ### `.skills-seed/context/`
 
@@ -345,7 +345,7 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 
 这些文件会与内置 prompt 合并，不会替换内置 prompt。合并后还会追加一个内置最终输出契约，保护 AI 返回的 JSON / Markdown 格式，避免用户上下文破坏解析。
 
-`--context` 和 `--context-path` 是学习阶段的一次性背景说明，只影响当前 `learn current` 运行，不会写入 `.skills-seed/context/`，也不会传给 `generate skills`。长期规则使用 `skills-seed rule` 维护；任务流程使用 `skills-seed workflow` 维护；临时背景使用 `learn current --context` 或 `learn current --context-path`。
+`--context` 和 `--context-path` 是学习阶段的一次性背景说明，只影响当前 `learn current` 运行，不会写入 `.skills-seed/context/`，也不会传给 `generate skills`。长期规则使用 `skills-seed rule` 维护；任务流程使用 `skills-seed workflow` 维护；临时背景使用 `sync --context` 或 `sync --context-path`。
 
 ### `skills`
 
@@ -362,7 +362,7 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 #### 说明
 
 1. `generate skills` 默认使用 `skills.target` 对应的 `skills.paths`。
-2. 可通过 `skills-seed generate skills --output <path>` 临时指定输出目录。
+2. 可通过 `skills-seed sync --output <path>` 临时指定输出目录。
 3. `skills.locale` 支持 `zh-CN` 和 `en-US`，默认英文；它统一控制运行时 AI 自然语言输出、沉淀内容以及 `generate skills` 产物语言。
 4. 新增自定义 engine 或 target 时，应分别添加 `agent.commands.<engine>` 和 `skills.paths.<target>`。
 5. 相对 `skills.paths` 和 `--output` 按当前项目根目录解析；workspace 子项目使用各自的根目录。输出目标必须留在该项目内，包括经过符号链接解析后的真实路径。

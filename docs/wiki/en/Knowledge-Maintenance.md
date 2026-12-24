@@ -6,13 +6,13 @@
 
 | Finding | Maintain this | Do not |
 |---|---|---|
-| Source changed and an old conclusion is stale | Relearn with `learn current` or `sync` | Mask source facts with a user pattern |
+| Source changed and an old conclusion is stale | Relearn with `sync` | Mask source facts with a user pattern |
 | A pattern is wrong, too broad, or missing a boundary | `patterns update` | Edit a generated reference |
 | A pattern should not exist | `patterns delete` | Delete only its generated file |
 | Several patterns express the same thing | `patterns compact --dry-run`, then compact | Edit the database or runtime directly |
 | A long-lived team prohibition or contract | `rule` | Assume source can derive it |
 | Release, acceptance, deployment, or other task steps | `workflow` | Let source learning infer it as fact |
-| Saved knowledge or generated navigation changed | `skills-seed generate skills` | Regenerate the projection |
+| Saved knowledge or generated navigation changed | `skills-seed sync` | Regenerate the projection |
 
 ## Reset Knowledge Before Relearning
 
@@ -37,14 +37,14 @@ For one pattern, prefer `patterns update`; for interrupted learning, prefer `syn
 2. Use `skills-seed patterns show --sort score` to find important entries, then `patterns show <id> --format json` to read full evidence, scope, and wording.
 3. Choose `add`, `update`, `delete`, or `compact --dry-run` based on the finding.
 4. If the preview is correct, rerun `compact` without `--dry-run`.
-5. Run `skills-seed generate skills` and inspect the entry routing and the corresponding reference projection.
+5. Run `skills-seed sync` and inspect the entry routing and the corresponding reference projection.
 
 For an overreaching pattern, clearly state the proven fact to preserve, the scope to narrow, and the unknown to leave open:
 
 ```bash
 skills-seed patterns update <pattern-id> \
   --content "Keep the proven implementation fact; limit scope to evidenced locations; mark unknown guarantees for source verification."
-skills-seed generate skills
+skills-seed sync
 ```
 
 `patterns add` and `patterns update` call an Agent to normalize natural language, so review the saved result. `patterns compact` is local and deterministic, making `--dry-run` the appropriate first review step.
@@ -63,7 +63,7 @@ skills-seed workflow --name <workflow-name> --content "<explicit procedure>"
 # Read what was saved, then generate its projection.
 skills-seed rule show <rule-id> --format json
 skills-seed workflow show <workflow-id> --format json
-skills-seed generate skills
+skills-seed sync
 ```
 
 Use `--overwrite` only when the old body and scope must genuinely be discarded. At a workspace root, state `--child`, `--project`, or `--path` explicitly, covering only truly affected child projects or root paths. When scope is uncertain, clarify it before replacing or expanding a Rule.
@@ -73,8 +73,8 @@ Use `--overwrite` only when the old body and scope must genuinely be discarded. 
 Use `profile show` to inspect the current project profile. Inspect the saved profile directly when navigation needs checking:
 
 ```bash
-skills-seed profile show
-skills-seed generate skills
+skills-seed status
+skills-seed sync
 ```
 
 Maintain durable business background, terminology, and external-system facts that source cannot show in `.skills-seed/context/`. Use `sync --context` or `--context-path` for one-time guidance; do not accidentally convert it into durable Context, Rule, or Pattern.

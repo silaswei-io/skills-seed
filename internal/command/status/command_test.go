@@ -132,3 +132,44 @@ func TestStatusWorkspaceListsChildProjects(t *testing.T) {
 	require.Contains(t, text, "workspace")
 	require.Contains(t, text, "api")
 }
+
+func TestStatusReadsReadOnlyPatternDBWithoutWritePermission(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "ro-app"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	dbPath := layout.New(seedPath).ProjectDB()
+	repo, err := boltdb.NewPatternRepository(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, repo.Save(context.Background(), &domain.Pattern{
+		ID:          "ro-pattern",
+		Name:        "Read-only pattern",
+		Category:    domain.CategoryStructure,
+		Description: "desc",
+		Rule:        "rule",
+		Confidence:  0.9,
+		Status:      domain.PatternStatusActive,
+	}))
+	require.NoError(t, repo.Close())
+	require.NoError(t, os.Chmod(dbPath, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+	cmd := Cmd(cont)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "1 total (active 1, stale 0)")
+}

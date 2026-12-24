@@ -23,7 +23,7 @@ Rule 适合记录以下内容：
 
 ```bash
 skills-seed rule --name <rule-name> --content "<团队约束>"
-skills-seed generate skills
+skills-seed sync
 ```
 
 同名 Rule 默认在现有内容基础上优化；只有显式 `--overwrite` 才应完整替换。Rule 的事实源是 `.skills-seed/rules/<id>/RULE.md`。
@@ -34,7 +34,7 @@ Workflow 适合记录测试、部署、发布、验收、排障交接等步骤�
 
 ```bash
 skills-seed workflow --name <workflow-name> --content "<任务步骤>"
-skills-seed generate skills
+skills-seed sync
 ```
 
 源码可以描述实现依赖和影响边界，但不能可靠推导“应执行哪些命令、谁批准、何时部署”。这些属于用户维护的 Workflow。
@@ -58,7 +58,7 @@ skills-seed generate skills
     └── <workflow-specific-script>
 ```
 
-工作流需要脚本时，只能放入其 `scripts/` 目录；先用 `skills-seed workflow show <workflow-id>` 确认稳定 ID。执行 `skills-seed generate skills` 后，正文会生成到 `workflows/<workflow-id>.md`，脚本会复制到 `scripts/workflows/<workflow-id>/`，并由生成的工作流引用。不要把脚本直接写入生成目录。
+工作流需要脚本时，只能放入其 `scripts/` 目录；先用 `skills-seed workflow show <workflow-id>` 确认稳定 ID。执行 `skills-seed sync` 后，正文会生成到 `workflows/<workflow-id>.md`，脚本会复制到 `scripts/workflows/<workflow-id>/`，并由生成的工作流引用。不要把脚本直接写入生成目录。
 
 ## 命令策略
 
@@ -76,7 +76,7 @@ skills-seed generate skills
 ## 修改后的检查
 
 1. 用 `skills-seed rule` 或 `workflow` 查看保存结果。
-2. 执行 `skills-seed generate skills` 刷新投影。
+2. 执行 `skills-seed sync` 刷新投影。
 3. 打开生成 Skill 的 `rules/` 或 `workflows/`，确认内容和入口链接正确。
 4. 对影响安全、部署或兼容性的 Rule，在真实任务中确认 Agent 遵循了边界。
 

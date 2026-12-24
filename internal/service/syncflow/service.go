@@ -17,11 +17,12 @@ type LearnCurrentFunc func(ctx context.Context, req LearnCurrentRequest) (domain
 
 // LearnCurrentRequest 描述 sync 传给当前学习阶段的恢复与范围参数。
 type LearnCurrentRequest struct {
-	StateScope   string
-	UserContext  string
-	FocusPaths   []string
-	Force        bool
-	SemanticMode config.SemanticMode
+	StateScope       string
+	UserContext      string
+	FocusPaths       []string
+	Force            bool
+	SemanticMode     config.SemanticMode
+	ExplicitSemantic bool
 }
 
 // GenerateFunc 执行 skills 生成。

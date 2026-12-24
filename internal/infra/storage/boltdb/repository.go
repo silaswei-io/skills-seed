@@ -64,12 +64,27 @@ func NewPatternRepository(dbPath string) (*PatternRepository, error) {
 	return &PatternRepository{db: db}, nil
 }
 
+// NewReadOnlyPatternRepository 以只读模式打开已有 Pattern 仓储，不创建目录、不写入文件、不获取写锁。
+func NewReadOnlyPatternRepository(dbPath string) (*PatternRepository, error) {
+	db, err := bolt.Open(dbPath, 0400, &bolt.Options{
+		Timeout:  1 * time.Second,
+		ReadOnly: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to open read-only db: %w", err)
+	}
+	return &PatternRepository{db: db}, nil
+}
+
 // Get 根据ID获取模式
 func (r *PatternRepository) Get(ctx context.Context, id string) (*domain.Pattern, error) {
 	var p *domain.Pattern
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		mainBucket := tx.Bucket(bucketPatterns)
+		if mainBucket == nil {
+			return nil
+		}
 
 		// 遍历所有分类子bucket查找
 		return mainBucket.ForEach(func(categoryKey, _ []byte) error {
@@ -109,6 +124,9 @@ func (r *PatternRepository) GetAll(ctx context.Context) ([]domain.Pattern, error
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		mainBucket := tx.Bucket(bucketPatterns)
+		if mainBucket == nil {
+			return nil
+		}
 
 		// 遍历所有分类子bucket
 		return mainBucket.ForEach(func(categoryKey, _ []byte) error {
@@ -144,6 +162,9 @@ func (r *PatternRepository) GetByCategory(ctx context.Context, category domain.C
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		mainBucket := tx.Bucket(bucketPatterns)
+		if mainBucket == nil {
+			return nil
+		}
 		categoryBucket := mainBucket.Bucket([]byte(category))
 		if categoryBucket == nil {
 			// 该分类不存在，返回空列表

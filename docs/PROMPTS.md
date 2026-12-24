@@ -14,26 +14,25 @@ Files under `embedfs/templates/prompts/append/` are reusable mandatory fragments
 
 | Template | Main production callers | Scenario |
 |---|---|---|
-| `learning-semantic-screen` | `CodexAgent.ScreenSemanticGaps`, `ClaudeAgent.ScreenSemanticGaps` | Compact structural pre-screen when local candidates require multiple evidence batches; excludes only clearly low-value entries and runs within the shared Agent concurrency budget. |
-| `learning-supplement` | Shared current-code analysis, delta analysis and independent review | Default local-first path: bounded inline evidence and request data; no repository tools. |
+| `learning-supplement` | Shared current-code module synthesis and delta analysis | Default semantic refinement path: bounded inline module structural packs and source evidence; no repository tools. |
 | `learning-pack-analyze` | `CodexAgent.AnalyzeCurrentCodebaseBatch`, `ClaudeAgent.AnalyzeCurrentCodebaseBatch` | Initial current-code learning for one or more evidence packs in an isolated runtime call. |
 | `learning-delta-pack-analyze` | `CodexAgent.AnalyzeCurrentDeltaBatch`, `ClaudeAgent.AnalyzeCurrentDeltaBatch` | Diff-anchored incremental learning in an isolated runtime call; output must be triggered by changed hunks. |
 | `learning-pattern-normalize` | `CodexAgent.NormalizePatterns`, `ClaudeAgent.NormalizePatterns` | Propose semantic merges between new candidates and related stored patterns. Local normalization owns source-ID validation, ownership resolution, recovery, and storage. |
-| | `learning-authority-extract` | `CodexAgent.ExtractAuthority`, `ClaudeAgent.ExtractAuthority` | Extract explicit constraints from the deterministic authority section catalog without mixing them into project-map analysis. |
-| `learning-knowledge-review` | `CodexAgent.ReviewKnowledge`, `ClaudeAgent.ReviewKnowledge` | Independently accept, narrow, or reject every source-learning candidate before semantic normalization; the runtime constrains each response to the current candidate IDs and exact one-to-one decision count. |
+| `learning-authority-extract` | `CodexAgent.ExtractAuthority`, `ClaudeAgent.ExtractAuthority` | Extract explicit constraints from the deterministic authority section catalog without mixing them into project-map analysis. |
+| `learning-authority-review` | `CodexAgent.ReviewAuthority`, `ClaudeAgent.ReviewAuthority` | Review extracted authority rules against the deterministic authority section catalog. |
+| `learning-profile-refresh` | `CodexAgent.RefreshProjectProfile`, `ClaudeAgent.RefreshProjectProfile` | Refresh high-level project profile facts when recommended. |
 | `core-workspace-profile` | `CodexAgent.AnalyzeWorkspaceProfile`, `ClaudeAgent.AnalyzeWorkspaceProfile` | Learn workspace-level project relationships and routing facts. |
 | `core-workspace-spec` | `CodexAgent.AnalyzeWorkspaceSpec`, `ClaudeAgent.AnalyzeWorkspaceSpec` | Generate workspace-level executable development constraints. |
-| `core-user-pattern` | `CodexAgent.UserDefinePattern`, `ClaudeAgent.UserDefinePattern` | Convert user-provided pattern descriptions into structured pattern output. |
+| `core-rule-optimize` | `CodexAgent.OptimizeRule`, `ClaudeAgent.OptimizeRule` | Refine user-maintained authoritative rules within project boundaries. |
+| `core-workflow-optimize` | `CodexAgent.OptimizeWorkflow`, `ClaudeAgent.OptimizeWorkflow` | Refine user-maintained executable workflows within project boundaries. |
 
-Automatic supplements disable repository tools and supply complete bounded evidence inline. Claude uses low effort for these calls; independent review remains mandatory before candidate admission. Other explicit learning tasks may retain read-only repository tools for their referenced inputs. Cross-stage memory is explicit runtime data, not command-wide hidden conversation state.
+Automatic supplements disable repository tools and supply complete bounded evidence inline. Candidate admission is enforced locally by the deterministic validator (`internal/service/patternnorm/validator.go`) without an extra external AI review call. Other explicit learning tasks may retain read-only repository tools for their referenced inputs. Cross-stage memory is explicit runtime data, not command-wide hidden conversation state.
 
 ## Redundancy Status
 
 No loader prompt template is currently unused. Every file under `embedfs/templates/prompts/loader/` has a production render path in the agent layer.
 
-Current-code learning is local-first. CodeGraph indexes files, symbols, calls, and impact locally; deterministic selection keeps only changed and high-value business gaps. Related gaps share one evidence call until the evidence byte budget is reached, so the number of questions per call grows with the project and is never fixed at one. AI receives only the bounded evidence packet, then an independent review accepts or rejects business candidates. Local normalization validates source ownership and writes results; generic implementation details are discarded.
-
-The local selector prioritizes changed evidence of accepted knowledge, then callable entries on actual CodeGraph call paths. It keeps independent public capabilities and collapses downstream candidates reached from a reliable entry while retaining their structural navigation. When several full evidence batches remain, a compact pre-screen can exclude clearly generic entries; ambiguous entries still proceed to source analysis and independent review.
+Current-code learning is local-first. CodeGraph indexes files, symbols, calls, and impact locally; deterministic selection keeps only changed and high-value modules gated by exported signature diffs. Related modules share one evidence call until the evidence byte budget is reached. AI receives only the bounded module pack, and local deterministic validation plus normalization verify source ownership and write results; generic implementation details are discarded.
 
 Selection and prompts must remain repository-independent: no project-name allowlists, preferred framework paths, or domain-specific exceptions. Persistent project facts and terminology belong in `.skills-seed/context/`; temporary priorities belong in `--context`. Both reach supplement calls without changing the shared policy. Context guides interpretation and cannot establish a source claim without evidence or replace user-maintained Rules and Workflows.
 

@@ -2,14 +2,14 @@
 
 ## Local scanning and focused semantic enrichment
 
-`learn current` and `sync` update a local structure index. `codegraph.runtime: auto` prefers an installed external CodeGraph platform package and falls back to bundled 1.6.2; `external` and `embedded` force one source. Structural scanning uses no AI, while important semantic gaps still trigger analysis and independent review. Source builds must run `make bundle` first. `SKILLS_SEED_CODEGRAPH_HOME` selects an official platform package and takes precedence over config. The bundled component extracts into the user cache on first use without a runtime download.
+`sync` update a local structure index. `codegraph.runtime: auto` prefers an installed external CodeGraph platform package and falls back to bundled 1.6.2; `external` and `embedded` force one source. Structural scanning uses no AI, while important semantic gaps still trigger analysis and independent review. Source builds must run `make bundle` first. `SKILLS_SEED_CODEGRAPH_HOME` selects an official platform package and takes precedence over config. The bundled component extracts into the user cache on first use without a runtime download.
 
 ```bash
 skills-seed sync
 skills-seed codegraph query "HTTP"
 # Optionally request deeper analysis of a concrete scope:
-skills-seed learn current --semantic --focus internal/order --context "Check order cancellation state boundaries"
-skills-seed generate skills
+skills-seed sync --semantic --focus internal/order --context "Check order cancellation state boundaries"
+skills-seed sync
 ```
 
 Generated `references/code-navigation.md` links directories to source symbols and instructs development agents to search existing capabilities, inspect signatures and usage examples, then reuse, extend or justify a new component. Directories are structural navigation, not inferred business domains. `codegraph callers/callees/impact` take returned symbol IDs; `codegraph trace <from-id> <to-id>` finds static call paths. Dynamic and cross-service relationships may be incomplete; an empty result does not prove that no reusable capability exists.
@@ -239,7 +239,7 @@ Starting in 0.9.6, debug records under `.skills-seed/runtime` use the `YYYYMMDD-
 
 Candidates are normalized before entering the pattern store. Current `learn current` sends source-analysis candidates through an independent knowledge review, applies the configured evidence and confidence thresholds, and then asks AI only for semantic merge proposals against related stored patterns. The local normalization service validates source IDs, propagates controlled knowledge flags from their sources, resolves duplicate ownership deterministically, restores omitted eligible candidates, and writes once. In learning summaries, “candidate patterns found” is the number of candidates that remain after review, while “normalized patterns written” is the final upsert count including related existing Patterns, so the latter can be larger. Every current source candidate establishes input identity from its own Pattern ID; existing `MergedFrom` values describe historical output lineage and do not participate in current ownership. A current candidate with the same ID is the effective version of that Pattern and replaces the stored record before validation and hydration; only different IDs are evaluated as independent merge sources. When revalidating an already hydrated result, unambiguous historical lineage only resolves to its effective Pattern and hydrated sources are deduplicated by canonical ID; lineage with multiple owners remains rejected. `generate skills` only reads stored data and performs no pattern merging or Agent calls.
 
-The current version no longer maintains skills dirty state. `sync` generates skills only when the learning run changes learned output. Workspace `sync` reports each child's learned-change, generation-skipped, or missing-Skills-restored outcome, then aggregates file changes, candidates, normalized writes, and retired Patterns across all children. Unchanged workspace relationship input does not mean child projects learned nothing. Explicit `skills-seed generate skills` deletes the old skills-seed generated output directory and fully rebuilds it; after manually adding a user pattern, run this command to refresh generated artifacts.
+The current version no longer maintains skills dirty state. `sync` generates skills only when the learning run changes learned output. Workspace `sync` reports each child's learned-change, generation-skipped, or missing-Skills-restored outcome, then aggregates file changes, candidates, normalized writes, and retired Patterns across all children. Unchanged workspace relationship input does not mean child projects learned nothing. Explicit `skills-seed sync` deletes the old skills-seed generated output directory and fully rebuilds it; after manually adding a user pattern, run this command to refresh generated artifacts.
 
 ### Generated Notice
 
@@ -344,7 +344,7 @@ Common paths:
 
 These files are merged with built-in prompts; they do not replace built-in prompts. Skills Seed appends a built-in final output contract after the merged fragments to protect the JSON / Markdown format expected by parsers.
 
-`--context` and `--context-path` are one-time background inputs. They affect only the current `learn current` run, are not written to `.skills-seed/context/`, and are not passed to `generate skills`. Maintain long-lived rules with `skills-seed rule`, task procedures with `skills-seed workflow`, and temporary background with `learn current --context` or `learn current --context-path`.
+`--context` and `--context-path` are one-time background inputs. They affect only the current `learn current` run, are not written to `.skills-seed/context/`, and are not passed to `generate skills`. Maintain long-lived rules with `skills-seed rule`, task procedures with `skills-seed workflow`, and temporary background with `sync --context` or `sync --context-path`.
 
 ### `skills`
 
@@ -361,7 +361,7 @@ These files are merged with built-in prompts; they do not replace built-in promp
 #### Notes
 
 1. `generate skills` uses `skills.paths` for the current `skills.target` by default.
-2. Use `skills-seed generate skills --output <path>` to override the output directory for one run.
+2. Use `skills-seed sync --output <path>` to override the output directory for one run.
 3. `skills.locale` supports `zh-CN` and `en-US` and defaults to English; it controls runtime AI natural-language output, persisted learned content, and the language of `generate skills` artifacts.
 4. For a custom engine or target, add `agent.commands.<engine>` and `skills.paths.<target>` respectively.
 5. Relative `skills.paths` and `--output` values resolve from the current project root. Workspace children use their own roots. The output must remain inside that project, including after symlink resolution.

@@ -1,6 +1,6 @@
 # Operations and Recovery
 
-By default, `sync` / `learn current` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `learn current --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `sync --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
 
 > **Use this page when:** sync stops, an Agent call fails, output is unexpected, or you need to decide between archives, resumption, and an explicit restart.
 
@@ -8,7 +8,7 @@ By default, `sync` / `learn current` scan locally with CodeGraph (external first
 
 | Symptom | Check first | Common response |
 |---|---|---|
-| Unexpected file scope | `preview files --mode incremental`, exclude configuration | Correct scope or Git-ignore policy |
+| Unexpected file scope | `sync --dry-run`, exclude configuration | Correct scope or Git-ignore policy |
 | Agenda or source-analysis failure | Runtime inputs, rendered prompt, Agent-output archive | Correct Agent, model, Schema, or input boundary, then resume |
 | Independent-review failure | Current focus candidates and evidence archive | Check whether output violates structure or evidence scope |
 | Generation failure | Stored profile, rules, patterns, and templates | Correct data or template, then regenerate |
@@ -54,13 +54,13 @@ Use this order:
 ## Daily Inspection Commands
 
 ```bash
-skills-seed preview files --mode incremental
-skills-seed profile show
+skills-seed sync --dry-run
+skills-seed status
 skills-seed patterns stats
-skills-seed log
+skills-seed status
 ```
 
-`skills-seed log` reads runtime records under `.skills-seed/store/journal/`; workspace roots merge child-project records before display.
+`skills-seed status` reads runtime records under `.skills-seed/store/journal/`; workspace roots merge child-project records before display.
 
 See [Learning Failures and Manual Repair](Learning-Failures-and-Manual-Repair.md) for the full repair decision process, and the [command reference](../../COMMANDS.EN.md) and [configuration reference](../../CONFIGURATION.EN.md) for details.
 

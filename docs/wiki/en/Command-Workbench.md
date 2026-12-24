@@ -22,10 +22,10 @@
 | `skills-seed` / `help` | You need the version or command help | `skills-seed help learn current` | Confirm flags in help |
 | `init` | Initializing a project or workspace root | `skills-seed init --mode project` | Run `sync` |
 | `workspace add` | Registering a workspace child project | `skills-seed workspace add <path>` | Run `sync` at the root |
-| `preview files` | Confirming the learning file scope | `skills-seed preview files --mode incremental --focus <path>` | Correct filters or learn |
-| `learn current` | Learning source without replacing generated Skills | `skills-seed learn current --focus <path>` | Inspect patterns/profile, then generate if needed |
+| `preview files` | Confirming the learning file scope | `skills-seed sync --dry-run --focus <path>` | Correct filters or learn |
+| `learn current` | Learning source without replacing generated Skills | `skills-seed sync --focus <path>` | Inspect patterns/profile, then generate if needed |
 | `sync` | Daily end-to-end refresh | `skills-seed sync` | Review output and `log` |
-| `generate skills` | Knowledge changed and only the projection needs rebuilding | `skills-seed generate skills` | Review generated output |
+| `generate skills` | Knowledge changed and only the projection needs rebuilding | `skills-seed sync` | Review generated output |
 
 `--context` and `--context-path` add background only to one learning run. They do not persist as a Rule, Workflow, or Pattern. Use Rules and Workflows for durable constraints and procedures.
 
@@ -39,9 +39,9 @@
 | `patterns update` | Revising a pattern while retaining its ID | `skills-seed patterns update <id> --content "<correction>"` | Agent normalizes and writes |
 | `patterns delete` | Removing an incorrect, obsolete, or unwanted pattern | `skills-seed patterns delete <id>` | Deletes persisted pattern |
 | `patterns compact` | Consolidating semantically similar patterns | `skills-seed patterns compact --dry-run` | `--dry-run` previews only |
-| `profile show` | Reading the project-profile and project-map summary | `skills-seed profile show` | Read only |
+| `profile show` | Reading the project-profile and project-map summary | `skills-seed status` | Read only |
 
-Run `skills-seed generate skills` after a correction. When a quality issue comes from changed source rather than the pattern text, use `learn current` or `sync` to relearn it instead of masking source facts with a manual pattern.
+Run `skills-seed sync` after a correction. When a quality issue comes from changed source rather than the pattern text, use `sync` to relearn it instead of masking source facts with a manual pattern.
 
 ## Rules and Workflows
 
@@ -64,7 +64,7 @@ At a workspace root, a Rule's `--child`, `--project`, and `--path` must express 
 | `update` | Updating the installed CLI | `skills-seed update` | Downloads and verifies from GitHub Releases; animates lookup, download, verification, and installation; needs neither Go nor project state |
 | `cli-skills install` | Installing the global CLI operation Skill | `skills-seed cli-skills install --target auto` | Does not manage generated project Skills |
 | `cli-skills uninstall` | Removing that global CLI operation Skill | `skills-seed cli-skills uninstall --target codex` | Deletes only the fixed global target |
-| `log` | Reading recent learning and generation changes | `skills-seed log` | Read-only summary, not detailed diagnostics |
+| `log` | Reading recent learning and generation changes | `skills-seed status` | Read-only summary, not detailed diagnostics |
 | `sync --resume` | Continuing from a recoverable checkpoint | `skills-seed sync --resume` | Prefer over starting again |
 | `sync --restart` | Explicitly discarding this run's recovery state | `skills-seed sync --restart` | Use only for incompatible state or untrustworthy input |
 | `reset all` | Discarding all resettable knowledge before relearning | `skills-seed reset all` | Preserves config, Context, and generated output; resources enter a backup |

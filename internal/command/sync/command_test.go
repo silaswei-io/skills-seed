@@ -262,32 +262,15 @@ func initSyncWorkspaceFlowChild(t *testing.T, workspaceRoot string, project conf
 	require.NoError(t, configRepo.Update(cfg))
 }
 
-func TestHasSyncCommandState(t *testing.T) {
-	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-	repo := commandstate.NewRepository(seedPath, "sync")
-
-	hasState, err := hasSyncCommandState(context.Background(), seedPath, "sync")
-	require.NoError(t, err)
-	require.False(t, hasState)
-
-	require.NoError(t, repo.Save(context.Background(), commandstate.NewState("sync", "demo", "go", "", []domain.FileAnalysisRecord{
-		{Path: "main.go", Hash: "hash"},
-	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})))
-
-	hasState, err = hasSyncCommandState(context.Background(), seedPath, "sync")
-	require.NoError(t, err)
-	require.True(t, hasState)
-}
-
-func TestHasSyncCommandStateReportsUnsupportedSchemaWithoutDeletingIt(t *testing.T) {
+func TestHasResumableSyncCommandStateReportsUnsupportedSchemaWithoutDeletingIt(t *testing.T) {
 	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
 	repo := commandstate.NewRepository(seedPath, "sync")
 	require.NoError(t, os.MkdirAll(filepath.Dir(repo.Path()), 0o755))
 	require.NoError(t, os.WriteFile(repo.Path(), []byte(`{"schema_version":3,"command":"sync"}`), 0o600))
 
-	hasState, err := hasSyncCommandState(context.Background(), seedPath, "sync")
+	resumable, err := hasResumableSyncCommandState(context.Background(), seedPath, "sync")
 
-	require.False(t, hasState)
+	require.False(t, resumable)
 	require.ErrorIs(t, err, commandstate.ErrUnsupportedSchemaVersion)
 	require.FileExists(t, repo.Path())
 }
@@ -313,7 +296,7 @@ func TestHasResumableSyncCommandStateRequiresInputsAndFocuses(t *testing.T) {
 	require.True(t, resumable)
 }
 
-func TestHasSyncCommandStateForTargetFindsWorkspaceChildState(t *testing.T) {
+func TestHasResumableSyncCommandStateForTargetFindsWorkspaceChildState(t *testing.T) {
 	ctx := context.Background()
 	workspaceRoot := t.TempDir()
 	cont := newSyncWorkspaceStateTestContainer(t, workspaceRoot)
@@ -322,32 +305,31 @@ func TestHasSyncCommandStateForTargetFindsWorkspaceChildState(t *testing.T) {
 		{Path: "main.go", Hash: "hash"},
 	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})))
 
-	hasState, err := hasSyncCommandStateForTarget(ctx, cont, "sync")
-	require.NoError(t, err)
-	require.True(t, hasState)
-
 	resumable, err := hasResumableSyncCommandStateForTarget(ctx, cont, "sync")
 	require.NoError(t, err)
 	require.True(t, resumable)
 }
 
-func TestSyncResumeRecognizesPendingLocalSupplement(t *testing.T) {
+func TestSyncResumeRecognizesPendingModulesAndLegacyPending(t *testing.T) {
 	seedPath := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(seedPath, "runtime"), 0700))
 	statusPath := filepath.Join(seedPath, "runtime", "local-supplement.json")
-	require.NoError(t, os.WriteFile(statusPath, []byte(`{"pending":[{"path":"domain/flow.go"}]}`), 0600))
 	cont := &container.Container{SeedPath: seedPath}
-	hasState, err := hasSyncCommandStateForTarget(context.Background(), cont, "sync")
-	require.NoError(t, err)
-	require.True(t, hasState)
+
+	require.NoError(t, os.WriteFile(statusPath, []byte(`{"pending_modules":[{"id":"mod-a","path":"internal/a"}]}`), 0600))
 	resumable, err := hasResumableSyncCommandStateForTarget(context.Background(), cont, "sync")
 	require.NoError(t, err)
 	require.True(t, resumable)
 
-	require.NoError(t, os.WriteFile(statusPath, []byte(`{"pending":[]}`), 0600))
+	require.NoError(t, os.WriteFile(statusPath, []byte(`{"pending_modules":[]}`), 0600))
 	resumable, err = hasResumableSyncCommandStateForTarget(context.Background(), cont, "sync")
 	require.NoError(t, err)
 	require.False(t, resumable)
+
+	require.NoError(t, os.WriteFile(statusPath, []byte(`{"pending":[{"path":"domain/flow.go"}]}`), 0600))
+	resumable, err = hasResumableSyncCommandStateForTarget(context.Background(), cont, "sync")
+	require.NoError(t, err)
+	require.True(t, resumable)
 }
 
 func TestClearSyncCommandStatesClearsWorkspaceChildState(t *testing.T) {
@@ -414,9 +396,9 @@ func TestSyncCmdOnlyExposesSyncFlags(t *testing.T) {
 	require.Nil(t, cmd.Flags().Lookup("category"))
 }
 
-func TestSyncLearnPassesStateScopeFocusAndForceToLearning(t *testing.T) {
+func TestSyncLearnPassesStateScopeFocusExplicitSemanticAndForceToLearning(t *testing.T) {
 	var received syncflow.LearnCurrentRequest
-	_, err := syncLearnWithOptions(context.Background(), nil, "sync", "context", []string{"internal/service"}, syncRunRestart, "", Dependencies{
+	_, err := syncLearnWithOptions(context.Background(), nil, "sync", "context", []string{"internal/service"}, syncRunRestart, config.SemanticModeSignature, true, Dependencies{
 		LearnCurrent: func(_ context.Context, _ *container.Container, req syncflow.LearnCurrentRequest, _ LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			received = req
 			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
@@ -426,10 +408,12 @@ func TestSyncLearnPassesStateScopeFocusAndForceToLearning(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, syncflow.LearnCurrentRequest{
-		StateScope:  "sync",
-		UserContext: "context",
-		FocusPaths:  []string{"internal/service"},
-		Force:       true,
+		StateScope:       "sync",
+		UserContext:      "context",
+		FocusPaths:       []string{"internal/service"},
+		Force:            true,
+		SemanticMode:     config.SemanticModeSignature,
+		ExplicitSemantic: true,
 	}, received)
 }
 
@@ -535,7 +519,7 @@ func TestSyncWorkspaceLearnReusesPrecomputedScanInGenerateChild(t *testing.T) {
 	wantChanges := &fileanalysis.FileChanges{PreviousAnalyzedCount: 1, Unchanged: []string{"main.go"}}
 	var receivedOpts GenerateChildOptions
 
-	_, err := syncLearnWithOptions(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, Dependencies{
+	_, err := syncLearnWithOptions(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, false, Dependencies{
 		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			require.Equal(t, config.SemanticModeOff, req.SemanticMode)
 			generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{
@@ -608,4 +592,58 @@ func TestSyncDryRunOnFreshProjectDoesNotCreateDB(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	require.NoFileExists(t, filepath.Join(seedPath, "store", "project.db"))
 	require.Contains(t, out.String(), "main.go")
+}
+
+func TestSyncDryRunFocusRejectsOutsideAndMissingPaths(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "fresh"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{SeedPath: seedPath, Config: cfgRepo.Get(), ConfigRepo: cfgRepo}
+
+	cmd := Cmd(cont)
+	cmd.SetArgs([]string{"--dry-run", "--focus", "../outside"})
+	require.Error(t, cmd.Execute())
+
+	cmd = Cmd(cont)
+	cmd.SetArgs([]string{"--dry-run", "--focus", "nonexistent/dir"})
+	require.Error(t, cmd.Execute())
+}
+
+func TestResolveWorkspaceFocusPlanRoutesToMatchedChildren(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	wsRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(wsRoot, "api", "internal", "service"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(wsRoot, "web", "src"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(wsRoot, "docs"), 0o755))
+
+	projects := []config.WorkspaceProjectConfig{
+		{ID: "api", Path: "api", Language: "go"},
+		{ID: "web", Path: "web", Language: "typescript"},
+	}
+
+	// 定向子目录只命中 api，且转换为子仓相对路径 internal/service。
+	targets, err := resolveWorkspaceFocusPlan(wsRoot, projects, []string{"api/internal/service"})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(t, "api", targets[0].Project.ID)
+	require.Equal(t, []string{"internal/service"}, targets[0].FocusPaths)
+
+	// 指向整个子仓目录时 FocusPaths 为空（整仓扫描）。
+	targets, err = resolveWorkspaceFocusPlan(wsRoot, projects, []string{"web"})
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	require.Equal(t, "web", targets[0].Project.ID)
+	require.Empty(t, targets[0].FocusPaths)
+
+	// 指向未命中任何子仓的根目录路径时明确报错。
+	_, err = resolveWorkspaceFocusPlan(wsRoot, projects, []string{"docs"})
+	require.Error(t, err)
 }

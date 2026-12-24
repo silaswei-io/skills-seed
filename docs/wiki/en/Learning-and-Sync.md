@@ -8,8 +8,8 @@ Local CodeGraph structural scanning is the default. `codegraph.runtime: auto` pr
 skills-seed sync
 skills-seed codegraph query "HTTP"
 # Optionally request deeper analysis of a concrete scope:
-skills-seed learn current --semantic --focus internal/order --context "Check order cancellation state boundaries"
-skills-seed generate skills
+skills-seed sync --semantic --focus internal/order --context "Check order cancellation state boundaries"
+skills-seed sync
 ```
 
 Generated `references/code-navigation.md` links directories to source symbols and instructs development agents to search existing capabilities, inspect signatures and usage examples, then reuse, extend or justify a new component. Directories are structural navigation, not inferred business domains. `codegraph callers/callees/impact` take returned symbol IDs; `codegraph trace <from-id> <to-id>` finds static call paths. Dynamic and cross-service relationships may be incomplete; an empty result does not prove that no reusable capability exists.
@@ -33,9 +33,9 @@ Initial learning prioritizes route and cross-file behavior entries. Incremental 
 | Goal | Command | Generates Skills |
 |---|---|---|
 | Refresh project knowledge and output in daily work | `skills-seed sync` | Yes, after successful learning when output needs refresh |
-| Learn only, without changing generated output | `skills-seed learn current` | No |
-| Render output from existing learned data | `skills-seed generate skills` | Yes |
-| Preview files that would be learned | `skills-seed preview files --mode incremental` | No |
+| Learn only, without changing generated output | `skills-seed sync` | No |
+| Render output from existing learned data | `skills-seed sync` | Yes |
+| Preview files that would be learned | `skills-seed sync --dry-run` | No |
 
 See the complete [command reference](../../COMMANDS.EN.md) for flags.
 
@@ -43,7 +43,7 @@ Selection and prompts have no project-name, framework, or business-directory exc
 
 ## Current-Code Learning Pipeline
 
-`learn current` and `sync` follow these main stages:
+`sync` follow these main stages:
 
 ```text
 Build or update the local CodeGraph index
@@ -57,7 +57,7 @@ Build or update the local CodeGraph index
 
 Local code validates path scope, input coverage, structured contracts, source safety, and persistence. The Agent assesses meaning, boundaries, and reusable value from supplied evidence. This division avoids hardcoding business judgment into file filters.
 
-A project `learn current` or `sync` run shows one pass through six top-level stages: CodeGraph indexing, local file filtering, semantic candidate planning, structural coverage commit, batched semantic supplementation, and learning-state save. Analysis, independent review, and admission for each dynamic evidence batch appear as details under the fifth stage, with progress counted by processed candidate files. Failed batches remain pending while independent batches continue. Each workspace child reports stages in the same order. While waiting, animation and elapsed time remain visible; only changed rows are redrawn, without repeatedly clearing the entire panel. Redirected output continues to use line-by-line logs.
+A project `sync` run shows one pass through six top-level stages: CodeGraph indexing, local file filtering, semantic candidate planning, structural coverage commit, batched semantic supplementation, and learning-state save. Analysis, independent review, and admission for each dynamic evidence batch appear as details under the fifth stage, with progress counted by processed candidate files. Failed batches remain pending while independent batches continue. Each workspace child reports stages in the same order. While waiting, animation and elapsed time remain visible; only changed rows are redrawn, without repeatedly clearing the entire panel. Redirected output continues to use line-by-line logs.
 
 ## Evidence Batches and Review
 
@@ -97,7 +97,7 @@ On Agent failures, Schema incompatibility, or input-coverage failures, partial c
 
 ## When to Regenerate Explicitly
 
-Use `skills-seed generate skills` after:
+Use `skills-seed sync` after:
 
 - Adding, updating, or removing a Rule or Workflow.
 - Manually maintaining patterns or the project profile.

@@ -164,3 +164,14 @@ func TestScanRejectsIncompatibleIndexWithoutMigration(t *testing.T) {
 	_, err = Scan(context.Background(), root, []string{"main.go"}, "embedded")
 	require.ErrorContains(t, err, "index schema 999 differs")
 }
+
+func TestScanHandlesNilPathsWithoutTypeError(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	index, err := Scan(context.Background(), root, nil, "embedded")
+	require.NoError(t, err)
+	require.Empty(t, index.Files)
+	require.Empty(t, index.Nodes)
+}

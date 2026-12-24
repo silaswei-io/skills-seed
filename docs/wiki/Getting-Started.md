@@ -1,6 +1,6 @@
 # 快速开始
 
-默认 `sync` / `learn current` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），再按已有知识证据变化和本地调用关系选择关键语义缺口。候选按重要性顺序和证据容量动态组批，沿用独立审核和检查点恢复。AI 不可用时仍可生成本地导航，并明确记录待补充项。也可用 `learn current --semantic --focus <path>` 主动深挖。详见[学习与同步](Learning-and-Sync.md)。
+默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），再按已有知识证据变化和本地调用关系选择关键语义缺口。候选按重要性顺序和证据容量动态组批，沿用独立审核和检查点恢复。AI 不可用时仍可生成本地导航，并明确记录待补充项。也可用 `sync --semantic --focus <path>` 主动深挖。详见[学习与同步](Learning-and-Sync.md)。
 
 本页完成一次单项目初始化。workspace 请阅读 [Workspace](Workspace.md)。
 
@@ -74,7 +74,7 @@ skills-seed sync
 
 1. 查看终端的学习和生成完成摘要。
 2. 打开生成的 `SKILL.md`，确认它能将任务路由到项目 references、用户 rules 和 workflows。
-3. 使用 `skills-seed profile show`、`skills-seed patterns stats` 或 `skills-seed log` 检查学习状态。
+3. 使用 `skills-seed status`、`skills-seed patterns stats` 或 `skills-seed status` 检查学习状态。
 4. 让目标 Agent 在真实改动前加载入口 Skill，并确认它能定位正确模块和约束。
 
 若第一次学习中断，不要先删除 `.skills-seed`；按 [运行、恢复与排障](Operations.md) 判断能否 `sync --resume`。

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -52,11 +51,16 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 	if len(workspaceConfig.Projects) == 0 {
 		return fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
 	}
+	focusTargets, err := resolveWorkspaceFocusPlan(workspaceRoot, workspaceConfig.Projects, focusPaths)
+	if err != nil {
+		return err
+	}
 	totalChanged := 0
 	totalDeleted := 0
 	totalSkipped := 0
-	summaries := make([]dryRunProjectSummary, 0, len(workspaceConfig.Projects))
-	for _, project := range workspaceConfig.Projects {
+	summaries := make([]dryRunProjectSummary, 0, len(focusTargets))
+	for _, target := range focusTargets {
+		project := target.Project
 		childCont, err := syncOpenWorkspaceChild(ctx, workspaceRoot, project)
 		if err != nil {
 			return err
@@ -66,7 +70,7 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 			_ = childCont.Close()
 			return rootErr
 		}
-		summary, collectErr := collectDryRunProjectSummary(ctx, childCont, childRoot, focusPaths, force)
+		summary, collectErr := collectDryRunProjectSummary(ctx, childCont, childRoot, target.FocusPaths, force)
 		_ = childCont.Close()
 		if collectErr != nil {
 			return collectErr
@@ -121,7 +125,10 @@ func (emptyFileTracker) DeleteAnalyzedFiles(context.Context, domain.FileAnalysis
 }
 
 func collectDryRunProjectSummary(ctx context.Context, cont *container.Container, projectRoot string, focusPaths []string, force bool) (dryRunProjectSummary, error) {
-	focusAbsPaths := resolveDryRunFocusPaths(projectRoot, focusPaths)
+	focusAbsPaths, err := resolveProjectFocusPaths(projectRoot, focusPaths)
+	if err != nil {
+		return dryRunProjectSummary{}, err
+	}
 	tracker := cont.FileTracker
 	if tracker == nil || !hasExistingPatternDB(cont.SeedPath) {
 		tracker = emptyFileTracker{}
@@ -160,25 +167,6 @@ func hasExistingPatternDB(seedPath string) bool {
 	}
 	info, err := os.Stat(layout.New(seedPath).ProjectDB())
 	return err == nil && !info.IsDir()
-}
-
-func resolveDryRunFocusPaths(projectRoot string, focusPaths []string) []string {
-	if len(focusPaths) == 0 {
-		return nil
-	}
-	resolved := make([]string, 0, len(focusPaths))
-	for _, raw := range focusPaths {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		if filepath.IsAbs(trimmed) {
-			resolved = append(resolved, filepath.Clean(trimmed))
-		} else {
-			resolved = append(resolved, filepath.Join(projectRoot, filepath.FromSlash(trimmed)))
-		}
-	}
-	return resolved
 }
 
 func printDryRunProjectSummary(out io.Writer, mode string, summary dryRunProjectSummary) error {

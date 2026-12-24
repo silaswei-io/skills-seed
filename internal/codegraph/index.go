@@ -149,7 +149,7 @@ func invoke(ctx context.Context, root string, request any, selection string) ([]
 func Load(root string) (*Index, error) {
 	data, err := os.ReadFile(filepath.Join(root, IndexDir, "navigation.json"))
 	if err != nil {
-		return nil, fmt.Errorf("load local navigation (run skills-seed learn current first): %w", err)
+		return nil, fmt.Errorf("load local navigation (run skills-seed sync first): %w", err)
 	}
 	var index Index
 	if err := json.Unmarshal(data, &index); err != nil {

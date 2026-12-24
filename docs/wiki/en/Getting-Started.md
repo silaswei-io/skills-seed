@@ -1,6 +1,6 @@
 # Getting Started
 
-By default, `sync` / `learn current` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `learn current --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `sync --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
 
 This page sets up one project. For a multi-repository root, see [Workspace](Workspace.md).
 
@@ -74,7 +74,7 @@ The output target follows `skills.target`. Common entry paths are:
 
 1. Check the terminal summary for successful learning and generation.
 2. Open the generated `SKILL.md` and confirm that it routes work to project references, user Rules, and Workflows.
-3. Use `skills-seed profile show`, `skills-seed patterns stats`, or `skills-seed log` to inspect learned state.
+3. Use `skills-seed status`, `skills-seed patterns stats`, or `skills-seed status` to inspect learned state.
 4. In a real change, verify that the target Agent loads the entry Skill and finds the correct module and constraints.
 
 If the first run stops, do not delete `.skills-seed` first. Use [Operations and Recovery](Operations.md) to decide whether `sync --resume` is appropriate.

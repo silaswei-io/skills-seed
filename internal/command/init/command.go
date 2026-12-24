@@ -28,15 +28,14 @@ import (
 )
 
 type commandOptions struct {
-	locale                string
-	skillsLocale          string
-	mode                  string
-	agent                 string
-	agentModel            string
-	skills                string
-	skillsName            string
-	workspace             bool
-	agentTotalParallelism int
+	locale       string
+	skillsLocale string
+	mode         string
+	agent        string
+	agentModel   string
+	skills       string
+	skillsName   string
+	workspace    bool
 }
 
 // Cmd 返回 init 命令
@@ -166,6 +165,7 @@ func runRuntimeReset(cmd *cobra.Command, dryRun bool) error {
 	if dryRun {
 		return printRuntimeResetResult(cmd, "ResetRuntimeDryRun", target)
 	}
+	_ = logger.Close()
 	if err := runtimeclean.Clear(seedPath); err != nil {
 		return err
 	}
@@ -271,14 +271,13 @@ func localizedKnowledgeResources(resources []string) []string {
 
 func (opts commandOptions) initializeOptions() initializeSkillOptions {
 	return initializeSkillOptions{
-		initLogger:            true,
-		showUserSummary:       true,
-		agentEngine:           opts.agent,
-		agentModel:            opts.agentModel,
-		skillsTarget:          opts.skills,
-		skillsName:            opts.skillsName,
-		skillsLocale:          opts.skillsLocale,
-		agentTotalParallelism: opts.agentTotalParallelism,
+		initLogger:      true,
+		showUserSummary: true,
+		agentEngine:     opts.agent,
+		agentModel:      opts.agentModel,
+		skillsTarget:    opts.skills,
+		skillsName:      opts.skillsName,
+		skillsLocale:    opts.skillsLocale,
 	}
 }
 

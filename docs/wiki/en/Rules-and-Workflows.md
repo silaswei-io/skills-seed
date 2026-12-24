@@ -23,7 +23,7 @@ Add or incrementally refine a Rule:
 
 ```bash
 skills-seed rule --name <rule-name> --content "<team constraint>"
-skills-seed generate skills
+skills-seed sync
 ```
 
 A same-name Rule is refined from existing content by default. Only explicit `--overwrite` replaces it completely. Its source of truth is `.skills-seed/rules/<id>/RULE.md`.
@@ -34,7 +34,7 @@ Use a Workflow for test, deployment, release, acceptance, escalation, or handoff
 
 ```bash
 skills-seed workflow --name <workflow-name> --content "<task procedure>"
-skills-seed generate skills
+skills-seed sync
 ```
 
 Source can describe implementation dependencies and impact boundaries, but it cannot reliably determine which commands must run, who approves them, or when deployment occurs. Those are user-maintained Workflow concerns.
@@ -58,7 +58,7 @@ Each workflow uses its own directory for the procedure and its scripts:
     └── <workflow-specific-script>
 ```
 
-When a workflow needs a script, place it only in that workflow's `scripts/` directory. Confirm the stable ID with `skills-seed workflow show <workflow-id>` first. After `skills-seed generate skills`, the procedure is written to `workflows/<workflow-id>.md`, its scripts are copied to `scripts/workflows/<workflow-id>/`, and the rendered workflow references them. Do not write scripts directly into generated output.
+When a workflow needs a script, place it only in that workflow's `scripts/` directory. Confirm the stable ID with `skills-seed workflow show <workflow-id>` first. After `skills-seed sync`, the procedure is written to `workflows/<workflow-id>.md`, its scripts are copied to `scripts/workflows/<workflow-id>/`, and the rendered workflow references them. Do not write scripts directly into generated output.
 
 ## Command Policy
 
@@ -76,7 +76,7 @@ An automation, CI, or build file alone does not grant command permission. Only a
 ## Check After Changes
 
 1. Inspect stored content through `skills-seed rule` or `workflow`.
-2. Run `skills-seed generate skills` to refresh projections.
+2. Run `skills-seed sync` to refresh projections.
 3. Open the generated Skill's `rules/` or `workflows/` and verify content and entry links.
 4. For security, deployment, or compatibility Rules, verify behavior in a real task.
 

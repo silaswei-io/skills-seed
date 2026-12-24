@@ -12,7 +12,7 @@
 | 多条模式语义重复 | `patterns compact --dry-run` 后执行整理 | 直接编辑数据库或 runtime |
 | 团队明确的长期禁止项或契约 | `rule` | 假设源码能自动推导 |
 | 发布、验收、部署等任务步骤 | `workflow` | 让源码学习把过程推断为事实 |
-| 已保存知识或生成导航已变化 | `skills-seed generate skills` | 运行生成命令重新投影 |
+| 已保存知识或生成导航已变化 | `skills-seed sync` | 运行生成命令重新投影 |
 
 ## 重新学习前重置知识
 
@@ -37,14 +37,14 @@
 2. 用 `skills-seed patterns show --sort score` 定位重点，再用 `patterns show <id> --format json` 阅读完整证据、范围和表述。
 3. 根据问题选择 `add`、`update`、`delete` 或 `compact --dry-run`。
 4. 若整理预览符合预期，执行同一条 `compact` 命令但移除 `--dry-run`。
-5. 运行 `skills-seed generate skills`，检查入口路由和对应 reference 投影。
+5. 运行 `skills-seed sync`，检查入口路由和对应 reference 投影。
 
 示例：修订一条过度推断的模式，应明确写出保留的事实、需要收窄的范围与未知项：
 
 ```bash
 skills-seed patterns update <pattern-id> \
   --content "保留已证实的实现事实；将适用范围限制为有证据的位置；未知保证必须标为待源码确认。"
-skills-seed generate skills
+skills-seed sync
 ```
 
 `patterns add` 与 `patterns update` 会调用 Agent 整理自然语言，因此写入后必须复查结果。`patterns compact` 不调用 Agent，适合先用 `--dry-run` 审核确定性整理结果。
@@ -63,7 +63,7 @@ skills-seed workflow --name <workflow-name> --content "<明确步骤>"
 # 阅读实际保存的内容，再生成投影。
 skills-seed rule show <rule-id> --format json
 skills-seed workflow show <workflow-id> --format json
-skills-seed generate skills
+skills-seed sync
 ```
 
 只有确实要废弃旧正文和旧范围时才使用 `--overwrite`。在 workspace 根目录修改 Rule 时，应显式给出 `--child`、`--project` 或 `--path`，且只覆盖真实受影响的子项目或根路径。范围不明确时先补充说明，不要覆盖或扩大规则。
@@ -73,8 +73,8 @@ skills-seed generate skills
 `profile show` 用于检查当前项目画像。需要检查当前导航时直接查看已保存画像：
 
 ```bash
-skills-seed profile show
-skills-seed generate skills
+skills-seed status
+skills-seed sync
 ```
 
 代码看不到但长期存在的业务背景、术语或外部系统信息可维护在 `.skills-seed/context/`。一次性说明应使用 `sync --context` 或 `--context-path`，不应误写入长期 Context、Rule 或 Pattern。

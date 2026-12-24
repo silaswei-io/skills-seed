@@ -19,12 +19,12 @@ An error or quality issue appears
 Before learning, or after discovering an omission, verify the files the tool actually sees instead of asking the Agent to guess:
 
 ```bash
-skills-seed preview files --mode full
-skills-seed preview files --mode incremental
-skills-seed preview files --mode incremental --focus <path>
+skills-seed sync --dry-run --restart
+skills-seed sync --dry-run
+skills-seed sync --dry-run --focus <path>
 ```
 
-Check `exclude.paths`, `exclude.gitignore`, focus paths, and the Git working tree. Preview again after correcting the scope; start `learn current` or `sync` only when it is correct. Do not use unrelated Context to compensate for source that should have entered analysis.
+Check `exclude.paths`, `exclude.gitignore`, focus paths, and the Git working tree. Preview again after correcting the scope; start `sync` only when it is correct. Do not use unrelated Context to compensate for source that should have entered analysis.
 
 ## Agent, Network, and Structured-Output Failures
 
@@ -66,7 +66,7 @@ Learning success does not mean every pattern belongs in durable knowledge. These
 | Several patterns overlap | Run `patterns compact --dry-run`, confirm, then compact |
 | A Rule or Workflow projection is missing | Inspect with `rule show` / `workflow show`, then `generate skills` |
 
-Always run `skills-seed generate skills` after correcting a pattern, Rule, or Workflow. See [Knowledge Maintenance](Knowledge-Maintenance.md) for the detailed maintenance loop.
+Always run `skills-seed sync` after correcting a pattern, Rule, or Workflow. See [Knowledge Maintenance](Knowledge-Maintenance.md) for the detailed maintenance loop.
 
 ## Resume, Restart, and Reset
 

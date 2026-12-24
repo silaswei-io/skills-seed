@@ -8,8 +8,8 @@
 skills-seed sync
 skills-seed codegraph query "HTTP"
 # 也可以主动指定需要更深入判断的范围：
-skills-seed learn current --semantic --focus internal/order --context "确认取消订单的状态边界"
-skills-seed generate skills
+skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
+skills-seed sync
 ```
 
 生成的 `references/code-navigation.md` 按目录链接到符号入口，并要求开发 Agent 先检索、核对签名与调用示例，再决定复用、扩展或新增。目录是结构导航，不是自动推断的业务域。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
@@ -33,9 +33,9 @@ skills-seed generate skills
 | 目标 | 命令 | 是否生成 Skills |
 |---|---|---|
 | 日常更新项目知识与产物 | `skills-seed sync` | 是，学习成功且需要刷新时生成 |
-| 只学习，不改动生成目录 | `skills-seed learn current` | 否 |
-| 已有学习数据，只重新渲染产物 | `skills-seed generate skills` | 是 |
-| 预览哪些文件会参与学习 | `skills-seed preview files --mode incremental` | 否 |
+| 只学习，不改动生成目录 | `skills-seed sync` | 否 |
+| 已有学习数据，只重新渲染产物 | `skills-seed sync` | 是 |
+| 预览哪些文件会参与学习 | `skills-seed sync --dry-run` | 否 |
 
 完整参数见 [命令参考](../COMMANDS.md)。
 
@@ -57,7 +57,7 @@ skills-seed generate skills
 
 本地代码负责路径范围、输入覆盖、结构化契约、来源安全和持久化。Agent 负责基于已给证据判断语义、边界和可复用价值。两者各自承担擅长的部分，避免把业务判断硬编码到本地过滤器中。
 
-单项目 `learn current` 和 `sync` 整轮只展示一遍六个顶层阶段：CodeGraph 索引、本地文件过滤、语义候选规划、结构覆盖提交、逐批语义补充、学习状态保存。动态证据批次的分析、独立审查和入库放在第五阶段的明细中，以已处理候选文件数表示进展；失败批次仍保留待补充状态，其他批次继续。工作区的每个子项目也按此顺序更新状态。等待期间保留动画和耗时显示，只重画变化的行，不反复清空整个进度面板。重定向输出仍使用逐行日志。
+单项目 `sync` 整轮只展示一遍六个顶层阶段：CodeGraph 索引、本地文件过滤、语义候选规划、结构覆盖提交、逐批语义补充、学习状态保存。动态证据批次的分析、独立审查和入库放在第五阶段的明细中，以已处理候选文件数表示进展；失败批次仍保留待补充状态，其他批次继续。工作区的每个子项目也按此顺序更新状态。等待期间保留动画和耗时显示，只重画变化的行，不反复清空整个进度面板。重定向输出仍使用逐行日志。
 
 ## 证据批次与审查
 
@@ -97,7 +97,7 @@ skills-seed generate skills
 
 ## 何时强制重新生成
 
-以下情况通常应执行 `skills-seed generate skills`：
+以下情况通常应执行 `skills-seed sync`：
 
 - 新增、更新或删除 Rule / Workflow 后。
 - 手动维护 pattern 或 profile 后。

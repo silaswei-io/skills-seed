@@ -718,7 +718,7 @@ other = "Skills 生成成功！"
 other = "输出路径: {{.Path}}"
 
 [GenerateProjectProfileMissing]
-other = "缺少项目画像，无法生成项目概览。请先运行 'skills-seed learn current'。"
+other = "缺少项目画像，无法生成项目概览。请先运行 'skills-seed sync --semantic'。"
 
 [SyncShort]
 other = "一键同步 skills"
@@ -730,7 +730,7 @@ other = "从当前代码库增量学习并生成 AI Agent skills。\n\n默认会
 other = "  # 默认极速本地同步并生成 skills\n  skills-seed sync\n\n  # 仅预览本次将处理的变更文件（只读）\n  skills-seed sync --dry-run\n\n  # 仅针对指定子路径执行签名级增量语义精炼\n  skills-seed sync --semantic --focus internal/service\n\n  # 附加本次学习背景\n  skills-seed sync --context \"私有化部署，不是 SaaS\"\n\n  # 放弃未完成状态并全量重扫\n  skills-seed sync --restart"
 
 [SyncFlagContext]
-other = "本次学习的额外背景，只影响 learn current 提示词"
+other = "本次同步的额外背景，仅影响语义分析提示词"
 
 [SyncFlagContextPath]
 other = "从文件或目录读取本次学习的额外背景，可重复传入"
@@ -782,11 +782,6 @@ other = "向 workspace 添加后续拷入或新增的子项目。命令会检测
 
 [WorkspaceAddExample]
 other = "  # 自动检测并添加所有子仓\n  skills-seed workspace add .\n\n  # 只添加指定子仓\n  skills-seed workspace add backend frontend"
-
-# generate skills 子命令
-
-[ProfileMissing]
-other = "项目画像不存在。请先运行 'skills-seed learn current'。"
 
 [ProjectProfileReadFailed]
 other = "读取项目画像失败"
@@ -1641,6 +1636,9 @@ other = "  • {{.Project}}: 变更 {{.Changed}}，删除 {{.Deleted}}，跳过 
 
 [SyncDryRunMoreFiles]
 other = "  ... 其余 {{.Count}} 个文件已省略"
+
+[SyncWorkspaceFocusNoMatch]
+other = "指定的 --focus 路径未命中任何已配置的 workspace 子项目"
 
 [ResetFlagRuntime]
 other = "清理 .skills-seed/runtime 下的临时运行产物"

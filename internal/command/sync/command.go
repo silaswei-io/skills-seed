@@ -129,7 +129,7 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 					return fmt.Errorf("%s", i18n.Get("SyncResumeStateMissing"))
 				}
 			}
-			_, err = syncLearnWithOptions(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, dependencies)
+			_, err = syncLearnWithOptions(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, semantic, dependencies)
 			return err
 		},
 	}
@@ -220,17 +220,6 @@ func clearSyncCommandStates(cont *container.Container, stateScope string) error 
 	return nil
 }
 
-func hasSyncCommandState(ctx context.Context, seedPath, stateScope string) (bool, error) {
-	_, err := commandstate.NewRepository(seedPath, stateScope).Load(ctx)
-	if err == nil {
-		return true, nil
-	}
-	if err == commandstate.ErrStateNotFound {
-		return hasPendingLocalSupplement(seedPath)
-	}
-	return false, err
-}
-
 func hasResumableSyncCommandState(ctx context.Context, seedPath, stateScope string) (bool, error) {
 	state, err := commandstate.NewRepository(seedPath, stateScope).Load(ctx)
 	if err != nil {
@@ -254,29 +243,13 @@ func hasPendingLocalSupplement(seedPath string) (bool, error) {
 		return false, err
 	}
 	var status struct {
-		Pending []json.RawMessage `json:"pending"`
+		PendingModules []json.RawMessage `json:"pending_modules"`
+		Pending        []json.RawMessage `json:"pending"`
 	}
 	if err := json.Unmarshal(data, &status); err != nil {
 		return false, err
 	}
-	return len(status.Pending) > 0, nil
-}
-
-func hasSyncCommandStateForTarget(ctx context.Context, cont *container.Container, stateScope string) (bool, error) {
-	seedPaths, err := syncCommandStateSeedPaths(cont)
-	if err != nil {
-		return false, err
-	}
-	for _, seedPath := range seedPaths {
-		hasState, err := hasSyncCommandState(ctx, seedPath, stateScope)
-		if err != nil {
-			return false, err
-		}
-		if hasState {
-			return true, nil
-		}
-	}
-	return false, nil
+	return len(status.PendingModules) > 0 || len(status.Pending) > 0, nil
 }
 
 func hasResumableSyncCommandStateForTarget(ctx context.Context, cont *container.Container, stateScope string) (bool, error) {
@@ -298,16 +271,16 @@ func hasResumableSyncCommandStateForTarget(ctx context.Context, cont *container.
 
 // syncLearn 学习当前代码并生成 Skills。
 func syncLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, deps ...Dependencies) (domain.LearnCurrentResult, error) {
-	return syncLearnWithOptions(ctx, cont, stateScope, userContext, nil, mode, "", deps...)
+	return syncLearnWithOptions(ctx, cont, stateScope, userContext, nil, mode, "", false, deps...)
 }
 
-func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, deps ...Dependencies) (domain.LearnCurrentResult, error) {
+func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, deps ...Dependencies) (domain.LearnCurrentResult, error) {
 	dependencies := Dependencies{}
 	if len(deps) > 0 {
 		dependencies = deps[0]
 	}
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
-		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, dependencies)
+		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, dependencies)
 	}
 	var learnCurrent syncflow.LearnCurrentFunc
 	if dependencies.LearnCurrent != nil {
@@ -334,11 +307,12 @@ func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateS
 	}
 	result, err := service.Run(ctx, syncflow.Request{
 		Learn: syncflow.LearnCurrentRequest{
-			StateScope:   stateScope,
-			UserContext:  userContext,
-			FocusPaths:   focusPaths,
-			Force:        mode == syncRunRestart,
-			SemanticMode: semanticMode,
+			StateScope:       stateScope,
+			UserContext:      userContext,
+			FocusPaths:       focusPaths,
+			Force:            mode == syncRunRestart,
+			SemanticMode:     semanticMode,
+			ExplicitSemantic: explicitSemantic,
 		},
 	})
 	if err != nil {
@@ -347,7 +321,7 @@ func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateS
 	return result, nil
 }
 
-func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, dependencies Dependencies) (domain.LearnCurrentResult, error) {
+func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, dependencies Dependencies) (domain.LearnCurrentResult, error) {
 	if dependencies.LearnCurrent == nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("sync learn dependency is not configured")
 	}
@@ -375,28 +349,39 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 	}
 
+	focusTargets, err := resolveWorkspaceFocusPlan(projectRoot, workspaceConfig.Projects, focusPaths)
+	if err != nil {
+		return domain.LearnCurrentResult{}, err
+	}
+	selectedProjects := make([]config.WorkspaceProjectConfig, 0, len(focusTargets))
+	childFocusByScope := make(map[string][]string, len(focusTargets))
+	for _, target := range focusTargets {
+		selectedProjects = append(selectedProjects, target.Project)
+		childFocusByScope[workspaceProjectScope(target.Project)] = target.FocusPaths
+	}
+
 	// 本地子项目静态扫描与生成并发按 CPU 核数调度，Agent 调用并发由独立 CallBudget 控制。
-	localParallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(workspaceConfig.Projects))
+	localParallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(selectedProjects))
 	agentParallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetAgentConfig().Parallelism)
 	ctx = agent.WithCallBudget(ctx, agentParallelism)
-	learnReq := syncflow.LearnCurrentRequest{
-		StateScope:   stateScope,
-		UserContext:  userContext,
-		FocusPaths:   focusPaths,
-		Force:        mode == syncRunRestart,
-		SemanticMode: semanticMode,
+	baseLearnReq := syncflow.LearnCurrentRequest{
+		StateScope:       stateScope,
+		UserContext:      userContext,
+		Force:            mode == syncRunRestart,
+		SemanticMode:     semanticMode,
+		ExplicitSemantic: explicitSemantic,
 	}
 	var mu stdsync.Mutex
 	changedProjects := map[string]bool{}
 	childTotals := domain.LearnCurrentSummary{}
 	childGenerated := false
-	childProgress := progress.NewMulti(commandutil.WorkspaceProjectProgressNames(workspaceConfig.Projects))
+	childProgress := progress.NewMulti(commandutil.WorkspaceProjectProgressNames(selectedProjects))
 	defer childProgress.Stop()
 	childProgress.SetLabel(i18n.Get("ProgressLearnWorkspaceProjects"))
 	childProgress.SetTaskTotal(syncWorkspaceChildStepTotal)
 
 	logger.Info(i18n.Get("SyncStepLearn"))
-	if err := workspacediscovery.RunProjectTasks(ctx, workspaceConfig.Projects, localParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
+	if err := workspacediscovery.RunProjectTasks(ctx, selectedProjects, localParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
 		childCont, err := syncOpenWorkspaceChild(ctx, projectRoot, project)
 		if err != nil {
 			return err
@@ -405,6 +390,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 
 		progressName := commandutil.WorkspaceProjectProgressName(project)
 		childLearnCtx, collector := generator.WithScanCollector(ctx)
+		learnReq := baseLearnReq
+		learnReq.FocusPaths = childFocusByScope[workspaceProjectScope(project)]
 		result, err := dependencies.LearnCurrent(childLearnCtx, childCont, learnReq, LearnCurrentOptions{
 			Quiet: true,
 			OnStepStart: func(label string) {
@@ -466,7 +453,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	if err != nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 	}
-	childTotals.Projects = len(workspaceConfig.Projects)
+	childTotals.Projects = len(selectedProjects)
 	childTotals.ChangedProjects = len(changedProjects)
 	childTotals.WorkspaceChanged = relationshipsChanged
 	childTotals.NoFileChanges = !relationshipsChanged && len(changedProjects) == 0
