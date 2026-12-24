@@ -67,8 +67,6 @@ var contextPromptFiles = []contextPromptFile{
 
 var knowledgePromptNames = map[string]bool{
 	"learning-supplement":         true,
-	"learning-semantic-screen":    true,
-	"core-user-pattern":           true,
 	"core-workspace-profile":      true,
 	"core-workspace-spec":         true,
 	"learning-delta-pack-analyze": true,
@@ -77,7 +75,6 @@ var knowledgePromptNames = map[string]bool{
 	"learning-profile-refresh":    true,
 	"learning-authority-extract":  true,
 	"learning-authority-review":   true,
-	"learning-knowledge-review":   true,
 }
 
 // RuntimeTask 标识一次 agent 调用共用的 runtime 文件名前缀。

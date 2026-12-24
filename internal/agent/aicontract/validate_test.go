@@ -6,51 +6,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStructuredOutputValidatorUsesDynamicReviewContract(t *testing.T) {
-	schema, err := StructuredOutputSchemaWithOptions(ContractReviewKnowledge, StructuredOutputOptions{
-		CandidateIDs: []string{"app-boot-auth-chain-init-guard"},
+func TestStructuredOutputValidatorUsesDynamicFocusContract(t *testing.T) {
+	schema, err := StructuredOutputSchemaWithOptions(ContractAnalyzeCurrentCodebaseBatch, StructuredOutputOptions{
+		FocusIDs: []string{"app-boot-auth-chain"},
 	})
 	require.NoError(t, err)
 	validator, err := CompileStructuredOutputValidator(schema)
 	require.NoError(t, err)
 
 	require.NoError(t, validator.Validate(`{
-		"decisions": [{
-			"candidate_id": "app-boot-auth-chain-init-guard",
-			"verdict": "accept",
-			"reason_code": "accepted",
-			"reason": "The evidence supports the candidate."
+		"focuses": [{
+			"focus_id": "app-boot-auth-chain",
+			"focus_name": "Auth Chain",
+			"patterns": [],
+			"profile_refresh_recommended": {"needed": false}
 		}]
 	}`))
 
 	err = validator.Validate(`{
-		"decisions": [{
-			"candidate_id": "app-boot-auth-chain-init-guard",
-			"reason_code": "accepted",
-			"reason": "The evidence supports the candidate."
+		"focuses": [{
+			"focus_id": "app-boot-auth-chain",
+			"patterns": []
 		}]
 	}`)
-	require.ErrorContains(t, err, "verdict")
+	require.ErrorContains(t, err, "focus_name")
 }
 
 func TestStructuredOutputValidatorRejectsWrongDynamicID(t *testing.T) {
-	schema, err := StructuredOutputSchemaWithOptions(ContractReviewKnowledge, StructuredOutputOptions{
-		CandidateIDs: []string{"expected"},
+	schema, err := StructuredOutputSchemaWithOptions(ContractAnalyzeCurrentCodebaseBatch, StructuredOutputOptions{
+		FocusIDs: []string{"expected"},
 	})
 	require.NoError(t, err)
 	validator, err := CompileStructuredOutputValidator(schema)
 	require.NoError(t, err)
 
 	err = validator.Validate(`{
-		"decisions": [{
-			"candidate_id": "unexpected",
-			"verdict": "accept",
-			"reason_code": "accepted",
-			"reason": "The evidence supports the candidate."
+		"focuses": [{
+			"focus_id": "unexpected",
+			"focus_name": "Unexpected",
+			"patterns": [],
+			"profile_refresh_recommended": {"needed": false}
 		}]
 	}`)
 
-	require.ErrorContains(t, err, "candidate_id")
+	require.ErrorContains(t, err, "focus_id")
 }
 
 func TestStructuredOutputValidatorRejectsInvalidInputs(t *testing.T) {

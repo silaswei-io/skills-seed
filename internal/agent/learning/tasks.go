@@ -8,7 +8,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent/aicontract"
 	"github.com/silaswei-io/skills-seed/internal/agent/parser"
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/i18n"
 )
 
 // NormalizePatterns 归并当前学习候选模式。
@@ -23,28 +22,6 @@ func NormalizePatterns(ctx context.Context, rt Runtime, req *agent.NormalizePatt
 		return nil, err
 	}
 	return parser.ParseNormalizePatternsResult(output)
-}
-
-// ReviewKnowledge 独立复核源码学习候选。
-func ReviewKnowledge(ctx context.Context, rt Runtime, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-	task := agent.NewRuntimeTask(agent.RuntimeSlug("learning-knowledge-review", req.RuntimeLabel))
-	output, _, err := callWithOptions(ctx, rt, agent.ReviewKnowledgeOperation(req), "learning-knowledge-review", agent.RuntimePromptInputPrefix("skills-seed-learning-knowledge-review", req.RuntimeLabel), aicontract.ContractReviewKnowledge, aicontract.StructuredOutputOptions{CandidateIDs: agent.ReviewKnowledgeCandidateIDs(req.Candidates)}, task, req.Conversation, func(inputs *agent.PromptInputSession) (map[string]interface{}, error) {
-		if agent.CurrentLearningSupplement(ctx) != nil {
-			return supplementPromptData(ctx, req)
-		}
-		return agent.ReviewKnowledgePromptData(inputs, req)
-	})
-	if err != nil {
-		return nil, err
-	}
-	result, err := parser.ParseReviewKnowledgeResult(output)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentParseResultFailed"), err)
-	}
-	if err := agent.ValidateKnowledgeReviewCandidates(result.Decisions, agent.ReviewKnowledgeCandidateIDs(req.Candidates)); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentParseResultFailed"), err)
-	}
-	return result, agent.RequireResult(result, "ReviewKnowledge")
 }
 
 // AnalyzeCurrentFocusBatch 按 Mode 分发到 full 或 delta 分析实现。

@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	cliskillscmd "github.com/silaswei-io/skills-seed/internal/command/cliskills"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/runtimeclean"
 	statestore "github.com/silaswei-io/skills-seed/internal/infra/storage/state"
-	"github.com/silaswei-io/skills-seed/internal/interactive"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/prompts"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	resetknowledge "github.com/silaswei-io/skills-seed/internal/service/knowledge"
@@ -28,18 +28,15 @@ import (
 )
 
 type commandOptions struct {
-	locale                 string
-	skillsLocale           string
-	mode                   string
-	agent                  string
-	agentModel             string
-	skills                 string
-	skillsName             string
-	workspace              bool
-	noInteractive          bool
-	installGlobalCLISkills bool
-	globalCLISkillsTarget  string
-	agentTotalParallelism  int
+	locale                string
+	skillsLocale          string
+	mode                  string
+	agent                 string
+	agentModel            string
+	skills                string
+	skillsName            string
+	workspace             bool
+	agentTotalParallelism int
 }
 
 // Cmd 返回 init 命令
@@ -65,28 +62,14 @@ func Cmd() *cobra.Command {
 	initCmd.Flags().StringVar(&opts.skills, "skills", "", i18n.Get("InitFlagSkills"))
 	initCmd.Flags().StringVar(&opts.skillsName, "skills-name", "", i18n.Get("InitFlagSkillsName"))
 	initCmd.Flags().BoolVar(&opts.workspace, "workspace", false, i18n.Get("InitFlagWorkspace"))
-	initCmd.Flags().BoolVar(&opts.noInteractive, "no-interactive", false, i18n.Get("InteractiveFlagNoInteractive"))
 
 	return initCmd
 }
 
-func runInitCommand(cmd *cobra.Command, opts *commandOptions) error {
+func runInitCommand(_ *cobra.Command, opts *commandOptions) error {
 	projectRoot, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
-	}
-	initialized, err := isProjectInitialized(projectRoot)
-	if err != nil {
-		return err
-	}
-	if initialized && shouldRunInteractiveInit(cmd, *opts) {
-		return runExistingInitCommand(cmd, projectRoot, opts)
-	}
-	if err := resolveInitOptions(cmd, opts); err != nil {
-		if errors.Is(err, interactive.ErrCanceled) {
-			return nil
-		}
-		return err
 	}
 	if err := validateInitOptions(*opts); err != nil {
 		return err
@@ -94,54 +77,6 @@ func runInitCommand(cmd *cobra.Command, opts *commandOptions) error {
 	if err := initializeSkillWithOptions(projectRoot, opts.locale, effectiveInitMode(*opts), opts.initializeOptions()); err != nil {
 		return fmt.Errorf("%s", i18n.GetWithParams("InitFailed", map[string]interface{}{"Error": err.Error()}))
 	}
-	return maybeInstallGlobalCLISkills(cmd, *opts)
-}
-
-func runExistingInitCommand(cmd *cobra.Command, projectRoot string, opts *commandOptions) error {
-	action, err := resolveInteractiveExistingInit(cmd, projectRoot)
-	if err != nil {
-		if errors.Is(err, interactive.ErrCanceled) {
-			return nil
-		}
-		return err
-	}
-	switch action {
-	case initExistingInspect:
-		return printExistingInitSummary(projectRoot, cmd)
-	case initExistingInstallGlobalCLISkills:
-		return installGlobalCLISkillsFromInit(cmd, cliskillscmd.TargetAuto)
-	case initExistingReset:
-		return runExistingInitReset(cmd, opts)
-	default:
-		return nil
-	}
-}
-
-func runExistingInitReset(cmd *cobra.Command, opts *commandOptions) error {
-	if err := resolveInitOptions(cmd, opts); err != nil {
-		if errors.Is(err, interactive.ErrCanceled) {
-			return nil
-		}
-		return err
-	}
-	if err := validateInitOptions(*opts); err != nil {
-		return err
-	}
-	if err := resetSkillWithOptions(opts.locale, effectiveInitMode(*opts), opts.initializeOptions()); err != nil {
-		return fmt.Errorf("%s", i18n.GetWithParams("InitFailed", map[string]interface{}{"Error": err.Error()}))
-	}
-	return maybeInstallGlobalCLISkills(cmd, *opts)
-}
-
-func resolveInitOptions(cmd *cobra.Command, opts *commandOptions) error {
-	if !shouldRunInteractiveInit(cmd, *opts) {
-		return nil
-	}
-	resolved, err := resolveInteractiveInit(cmd, *opts)
-	if err != nil {
-		return err
-	}
-	*opts = resolved
 	return nil
 }
 
@@ -162,45 +97,6 @@ func effectiveInitMode(opts commandOptions) string {
 	return opts.mode
 }
 
-func maybeInstallGlobalCLISkills(cmd *cobra.Command, opts commandOptions) error {
-	if !opts.installGlobalCLISkills {
-		return nil
-	}
-	return installGlobalCLISkillsFromInit(cmd, opts.globalCLISkillsTarget)
-}
-
-func installGlobalCLISkillsFromInit(cmd *cobra.Command, target string) error {
-	results, err := cliskillscmd.InstallGlobal(target)
-	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.Get("InitGlobalCLISkillsFailed"), err)
-	}
-	return cliskillscmd.PrintInstallResults(cmd.OutOrStdout(), results)
-}
-
-func printExistingInitSummary(projectRoot string, cmd *cobra.Command) error {
-	seedPath := filepath.Join(projectRoot, ".skills-seed")
-	configPath := filepath.Join(seedPath, "config.yaml")
-	if _, err := os.Stat(configPath); err != nil {
-		return err
-	}
-	configRepo, err := config.NewRepository(seedPath, "")
-	if err != nil {
-		return err
-	}
-	cfg := configRepo.Get()
-	interactive.PrintSummary(cmd.OutOrStdout(), i18n.Get("InteractiveInitExistingSummaryTitle"), []interactive.SummaryItem{
-		{Label: i18n.Get("InteractiveInitSummaryMode"), Value: localizedInitMode(cfg.Project.Mode)},
-		{Label: i18n.Get("InteractiveInitSummaryToolLocale"), Value: configRepo.GetToolLocale()},
-		{Label: i18n.Get("InteractiveInitSummarySkillsLocale"), Value: configRepo.GetSkillsLocale()},
-		{Label: i18n.Get("InteractiveInitSummaryAgent"), Value: cfg.Agent.Engine},
-		{Label: i18n.Get("InteractiveInitSummaryAgentModel"), Value: localizedAgentModel(cfg.Agent.Model)},
-		{Label: i18n.Get("InteractiveInitSummarySkills"), Value: cfg.Skills.Target},
-		{Label: i18n.Get("InteractiveInitSummarySkillsName"), Value: skillgen.ConfiguredSkillName(cfg.Project, cfg.Skills)},
-		{Label: "config", Value: filepath.Join(".skills-seed", "config.yaml")},
-	})
-	return nil
-}
-
 func isValidLocale(locale string) bool {
 	return config.IsSupportedLocale(locale)
 }
@@ -208,13 +104,24 @@ func isValidLocale(locale string) bool {
 // ResetCmd 返回 reset 命令
 func ResetCmd() *cobra.Command {
 	opts := commandOptions{mode: domain.ModeProject}
+	runtimeFlag := false
+	dryRun := false
 	resetCmd := &cobra.Command{
-		Use:       "reset [all|patterns|rules|workflows]...",
+		Use:       "reset [all|patterns|rules|workflows|runtime]...",
 		Short:     i18n.Get("ResetShort"),
 		Long:      i18n.Get("ResetLongDesc"),
 		Example:   i18n.Get("ResetExample"),
-		ValidArgs: []string{"all", "patterns", "rules", "workflows"},
+		ValidArgs: []string{"all", "patterns", "rules", "workflows", "runtime"},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if runtimeFlag || (len(args) == 1 && args[0] == "runtime") {
+				if runtimeFlag && len(args) > 0 && !(len(args) == 1 && args[0] == "runtime") {
+					return fmt.Errorf("%s", i18n.Get("ResetRuntimeExclusive"))
+				}
+				return runRuntimeReset(cmd, dryRun)
+			}
+			if dryRun {
+				return fmt.Errorf("%s", i18n.Get("ResetKnowledgeMixedOptions"))
+			}
 			if len(args) > 0 {
 				scope, err := parseKnowledgeResetScope(args)
 				if err != nil {
@@ -242,7 +149,40 @@ func ResetCmd() *cobra.Command {
 	resetCmd.Flags().StringVar(&opts.skillsLocale, "skills-locale", "", i18n.Get("InitFlagSkillsLocale"))
 	resetCmd.Flags().StringVar(&opts.mode, "mode", domain.ModeProject, i18n.Get("InitFlagMode"))
 	resetCmd.Flags().BoolVar(&opts.workspace, "workspace", false, i18n.Get("InitFlagWorkspace"))
+	resetCmd.Flags().BoolVar(&runtimeFlag, "runtime", false, i18n.Get("ResetFlagRuntime"))
+	resetCmd.Flags().BoolVar(&dryRun, "dry-run", false, i18n.Get("ResetFlagDryRun"))
 	return resetCmd
+}
+
+func runRuntimeReset(cmd *cobra.Command, dryRun bool) error {
+	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
+		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeMixedOptions"))
+	}
+	seedPath, err := projectpath.FindSeedPath()
+	if err != nil || seedPath == "" {
+		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeNotInitialized"))
+	}
+	target := runtimeclean.Path(seedPath)
+	if dryRun {
+		return printRuntimeResetResult(cmd, "ResetRuntimeDryRun", target)
+	}
+	if err := runtimeclean.Clear(seedPath); err != nil {
+		return err
+	}
+	return printRuntimeResetResult(cmd, "ResetRuntimeCompleted", target)
+}
+
+func printRuntimeResetResult(cmd *cobra.Command, key string, path string) error {
+	displayPath := path
+	if wd, err := os.Getwd(); err == nil {
+		if rel, relErr := filepath.Rel(wd, path); relErr == nil && !strings.HasPrefix(rel, "..") {
+			displayPath = rel
+		}
+	}
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), i18n.GetWithParams(key, map[string]interface{}{
+		"Path": displayPath,
+	}))
+	return err
 }
 
 func parseKnowledgeResetScope(args []string) (resetknowledge.Scope, error) {
@@ -252,6 +192,9 @@ func parseKnowledgeResetScope(args []string) (resetknowledge.Scope, error) {
 			return resetknowledge.Scope{}, fmt.Errorf("%s", i18n.GetWithParams("ResetKnowledgeDuplicateScope", map[string]interface{}{"Scope": name}))
 		}
 		selected[name] = true
+	}
+	if selected["runtime"] {
+		return resetknowledge.Scope{}, fmt.Errorf("%s", i18n.Get("ResetRuntimeExclusive"))
 	}
 	if selected["all"] {
 		if len(selected) != 1 {
@@ -267,7 +210,6 @@ func parseKnowledgeResetScope(args []string) (resetknowledge.Scope, error) {
 			scope.Patterns = true
 			scope.Profiles = true
 			scope.Cache = true
-			scope.History = true
 		case "rules":
 			scope.Rules = true
 		case "workflows":
@@ -315,7 +257,6 @@ func localizedKnowledgeResources(resources []string) []string {
 		"workspace-spec":         "ResetKnowledgeResourceWorkspaceSpec",
 		"child-project-profiles": "ResetKnowledgeResourceChildProjectProfiles",
 		"command-checkpoints":    "ResetKnowledgeResourceCommandCheckpoints",
-		"learning-history":       "ResetKnowledgeResourceLearningHistory",
 	}
 	localized := make([]string, 0, len(resources))
 	for _, resource := range resources {

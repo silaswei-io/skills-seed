@@ -10,8 +10,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/changelog"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
 )
 
@@ -35,7 +33,6 @@ type learnCurrentOptions struct {
 	contextPath    []string
 	userContext    string
 	stateScope     string
-	scopeKind      runjournal.ScopeKind
 	force          bool
 	quiet          bool
 	onStepStart    func(label string)
@@ -45,11 +42,12 @@ type learnCurrentOptions struct {
 
 // CurrentRunOptions 描述外部命令调用 learn current 时允许覆盖的执行选项。
 type CurrentRunOptions struct {
+	// FocusPaths 限制本次分析的子路径范围。
+	FocusPaths []string
 	// Force 表示忽略已保存的文件指纹，重新学习当前扫描范围。
 	Force bool
 	// Quiet 表示作为上层工作区流程的子步骤运行，不直接输出项目级进度和详细日志。
 	Quiet          bool
-	ScopeKind      runjournal.ScopeKind
 	SemanticMode   config.SemanticMode
 	OnStepStart    func(label string)
 	OnStepUpdate   func(label string)
@@ -87,27 +85,18 @@ func RunWithFlags(ctx context.Context, cont *container.Container, flags Flags) (
 		contextText:  flags.ContextText,
 		contextPath:  flags.ContextPath,
 		force:        flags.Force,
-		scopeKind:    runjournal.ScopeProject,
 	})
-}
-
-// RecordSummary 把学习摘要写入 changelog。
-func RecordSummary(change *changelog.Builder, result domain.LearnCurrentResult) {
-	recordLearnCurrentSummary(change, result)
 }
 
 // Run 从当前代码库学习，并返回学习摘要。
 func Run(ctx context.Context, cont *container.Container) (domain.LearnCurrentResult, error) {
-	return runLearnCurrent(ctx, cont, learnCurrentOptions{
-		scopeKind: runjournal.ScopeProject,
-	})
+	return runLearnCurrent(ctx, cont, learnCurrentOptions{})
 }
 
 // RunWithContext 从当前代码库学习，附加一次性用户上下文。
 func RunWithContext(ctx context.Context, cont *container.Container, userContext string) (domain.LearnCurrentResult, error) {
 	return runLearnCurrent(ctx, cont, learnCurrentOptions{
 		userContext: userContext,
-		scopeKind:   runjournal.ScopeProject,
 	})
 }
 
@@ -116,7 +105,6 @@ func RunWithStateScope(ctx context.Context, cont *container.Container, stateScop
 	return runLearnCurrent(ctx, cont, learnCurrentOptions{
 		userContext: userContext,
 		stateScope:  stateScope,
-		scopeKind:   runjournal.ScopeProject,
 	})
 }
 
@@ -125,7 +113,7 @@ func RunWithStateScopeOptions(ctx context.Context, cont *container.Container, st
 	return runLearnCurrent(ctx, cont, learnCurrentOptions{
 		userContext:    userContext,
 		stateScope:     stateScope,
-		scopeKind:      opts.ScopeKind,
+		focusPaths:     opts.FocusPaths,
 		semanticMode:   opts.SemanticMode,
 		localOnly:      opts.SemanticMode == config.SemanticModeOff,
 		force:          opts.Force,
@@ -137,9 +125,6 @@ func RunWithStateScopeOptions(ctx context.Context, cont *container.Container, st
 }
 
 func runLearnCurrent(ctx context.Context, cont *container.Container, opts learnCurrentOptions) (domain.LearnCurrentResult, error) {
-	if opts.scopeKind == "" {
-		opts.scopeKind = runjournal.ScopeProject
-	}
 	if opts.userContext == "" {
 		userContext, err := commandutil.ResolveRuntimeContext(opts.contextText, opts.contextPath...)
 		if err != nil {
@@ -167,7 +152,6 @@ func runLearnCurrentProject(ctx context.Context, cont *container.Container, opts
 		language:         opts.language,
 		focusPaths:       opts.focusPaths,
 		stateScope:       opts.stateScope,
-		scopeKind:        opts.scopeKind,
 		force:            opts.force,
 	})
 	if err != nil {
@@ -232,7 +216,6 @@ type learnCurrentProjectOptions struct {
 	language           string
 	focusPaths         []string
 	stateScope         string
-	scopeKind          runjournal.ScopeKind
 	force              bool
 }
 

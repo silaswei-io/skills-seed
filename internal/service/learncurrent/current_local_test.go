@@ -76,9 +76,6 @@ func TestLocalScanFinishesBeforeSemanticProgressStarts(t *testing.T) {
 			Patterns: []domain.Pattern{*admittedLearnCurrentPatternForTest("decision", "Decision", domain.CategoryBusiness, "main.go")},
 		}}}, nil
 	}
-	mock.ReviewKnowledgeFn = func(ctx context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		return acceptKnowledgeCandidates(req.Candidates), nil
-	}
 	active := ""
 	var started, completed []string
 	_, err := runLearnCurrentProjectWithOptions(context.Background(), cont, learnCurrentProjectOptions{

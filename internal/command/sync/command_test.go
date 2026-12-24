@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
@@ -52,7 +53,7 @@ func TestSyncLearnAfterLearnGeneratesWhenLearnChanged(t *testing.T) {
 	err := syncflow.RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{ChangedFiles: 1}}, false, func() error {
 		generateCalled = true
 		return nil
-	}, nil)
+	})
 
 	require.NoError(t, err)
 	require.True(t, generateCalled)
@@ -64,7 +65,7 @@ func TestSyncLearnAfterLearnSkipsGenerateWhenNoFileChanges(t *testing.T) {
 	err := syncflow.RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, false, func() error {
 		generateCalled = true
 		return nil
-	}, nil)
+	})
 
 	require.NoError(t, err)
 	require.False(t, generateCalled)
@@ -75,7 +76,7 @@ func TestSyncLearnAfterLearnWrapsGenerateError(t *testing.T) {
 
 	err := syncflow.RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{ChangedFiles: 1}}, false, func() error {
 		return errGenerate
-	}, nil)
+	})
 
 	require.ErrorIs(t, err, errGenerate)
 }
@@ -86,7 +87,7 @@ func TestSyncLearnAfterLearnGeneratesWhenOutputMissing(t *testing.T) {
 	err := syncflow.RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, true, func() error {
 		generateCalled = true
 		return nil
-	}, nil)
+	})
 
 	require.NoError(t, err)
 	require.True(t, generateCalled)
@@ -178,7 +179,7 @@ func TestSyncWorkspaceLearnGeneratesChildBeforeWorkspaceRoot(t *testing.T) {
 		PatternsSaved:   7,
 		PatternsRetired: 2,
 	}
-	result, err := syncLearn(context.Background(), cont, "sync", "", syncRunAuto, nil, Dependencies{
+	result, err := syncLearn(context.Background(), cont, "sync", "", syncRunAuto, Dependencies{
 		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			require.True(t, opts.Quiet)
 			require.NotNil(t, opts.OnStepStart)
@@ -401,17 +402,21 @@ func TestSyncCmdOnlyExposesSyncFlags(t *testing.T) {
 
 	require.NotNil(t, cmd.Flags().Lookup("context"))
 	require.NotNil(t, cmd.Flags().Lookup("context-path"))
+	require.NotNil(t, cmd.Flags().Lookup("focus"))
+	require.NotNil(t, cmd.Flags().Lookup("dry-run"))
 	require.NotNil(t, cmd.Flags().Lookup("resume"))
 	require.NotNil(t, cmd.Flags().Lookup("restart"))
-	require.NotNil(t, cmd.Flags().Lookup("no-interactive"))
+	require.NotNil(t, cmd.Flags().Lookup("local-only"))
+	require.NotNil(t, cmd.Flags().Lookup("semantic"))
+	require.Nil(t, cmd.Flags().Lookup("no-interactive"))
 	require.Nil(t, cmd.Flags().Lookup("pattern"))
 	require.Nil(t, cmd.Flags().Lookup("files"))
 	require.Nil(t, cmd.Flags().Lookup("category"))
 }
 
-func TestSyncLearnPassesStateScopeAndForceToLearning(t *testing.T) {
+func TestSyncLearnPassesStateScopeFocusAndForceToLearning(t *testing.T) {
 	var received syncflow.LearnCurrentRequest
-	_, err := syncLearn(context.Background(), nil, "sync", "context", syncRunRestart, nil, Dependencies{
+	_, err := syncLearnWithOptions(context.Background(), nil, "sync", "context", []string{"internal/service"}, syncRunRestart, "", Dependencies{
 		LearnCurrent: func(_ context.Context, _ *container.Container, req syncflow.LearnCurrentRequest, _ LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			received = req
 			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
@@ -423,25 +428,9 @@ func TestSyncLearnPassesStateScopeAndForceToLearning(t *testing.T) {
 	require.Equal(t, syncflow.LearnCurrentRequest{
 		StateScope:  "sync",
 		UserContext: "context",
+		FocusPaths:  []string{"internal/service"},
 		Force:       true,
 	}, received)
-}
-
-func TestInteractiveSyncRunModeOptionsDifferForFirstRun(t *testing.T) {
-	require.NoError(t, i18n.Init("zh-CN"))
-
-	title, options := interactiveSyncRunModeOptions(true)
-	require.Contains(t, title, "第一版")
-	require.Len(t, options, 2)
-	require.Equal(t, syncRunAuto, options[0].Value)
-	require.Equal(t, syncRunMode(""), options[1].Value)
-
-	title, options = interactiveSyncRunModeOptions(false)
-	require.Contains(t, title, "sync")
-	require.Len(t, options, 3)
-	require.Equal(t, syncRunAuto, options[0].Value)
-	require.Equal(t, syncRunRestart, options[1].Value)
-	require.Equal(t, syncRunMode(""), options[2].Value)
 }
 
 func TestSyncContextPathFlagIsRepeatable(t *testing.T) {
@@ -546,7 +535,7 @@ func TestSyncWorkspaceLearnReusesPrecomputedScanInGenerateChild(t *testing.T) {
 	wantChanges := &fileanalysis.FileChanges{PreviousAnalyzedCount: 1, Unchanged: []string{"main.go"}}
 	var receivedOpts GenerateChildOptions
 
-	_, err := syncLearnWithSemanticMode(context.Background(), cont, "sync", "", syncRunAuto, config.SemanticModeOff, nil, Dependencies{
+	_, err := syncLearnWithOptions(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, Dependencies{
 		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
 			require.Equal(t, config.SemanticModeOff, req.SemanticMode)
 			generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{
@@ -592,4 +581,31 @@ func TestSyncSemanticModeFromFlags(t *testing.T) {
 
 	_, err = semanticModeFromFlags(true, true)
 	require.Error(t, err)
+}
+
+func TestSyncDryRunOnFreshProjectDoesNotCreateDB(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644))
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "fresh"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+	cmd := Cmd(cont)
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--dry-run"})
+	require.NoError(t, cmd.Execute())
+	require.NoFileExists(t, filepath.Join(seedPath, "store", "project.db"))
+	require.Contains(t, out.String(), "main.go")
 }

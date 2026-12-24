@@ -17,7 +17,7 @@ func TestInitCommandCustomSkillsName(t *testing.T) {
 			initGitDir(t, root)
 			t.Chdir(root)
 			cmd := Cmd()
-			cmd.SetArgs([]string{"--skills-name", "team-guide", "--skills", target, "--no-interactive"})
+			cmd.SetArgs([]string{"--skills-name", "team-guide", "--skills", target})
 			require.NoError(t, cmd.Execute())
 			repo, err := config.NewRepository(filepath.Join(root, ".skills-seed"), "en-US")
 			require.NoError(t, err)
@@ -35,7 +35,7 @@ func TestInitRejectsInvalidSkillsNameBeforeWriting(t *testing.T) {
 	initGitDir(t, root)
 	t.Chdir(root)
 	cmd := Cmd()
-	cmd.SetArgs([]string{"--skills-name", "../escape", "--no-interactive"})
+	cmd.SetArgs([]string{"--skills-name", "../escape"})
 	require.Error(t, cmd.Execute())
 	require.NoDirExists(t, filepath.Join(root, ".skills-seed"))
 	require.Error(t, initializeSkillWithOptions(root, "en-US", domain.ModeProject, initializeSkillOptions{skillsName: "../escape"}))
@@ -73,11 +73,4 @@ func TestWorkspaceCustomSkillsNameIsNotInherited(t *testing.T) {
 		require.Equal(t, tt.name, repo.GetSkillsConfig().Name)
 		require.Equal(t, tt.output, config.EffectiveSkillsPath(repo.GetSkillsConfig().Target, repo.GetSkillsConfig()))
 	}
-}
-
-func TestSkillsNameFlagSelectsNonInteractiveInit(t *testing.T) {
-	cmd := Cmd()
-	require.NoError(t, cmd.Flags().Set("skills-name", "team-guide"))
-	require.True(t, hasAnyChangedInitFlag(cmd))
-	require.False(t, shouldRunInteractiveInit(cmd, commandOptions{}))
 }

@@ -3,7 +3,6 @@ package parser
 import (
 	"fmt"
 
-	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/agent/aicontract"
 )
 
@@ -38,9 +37,6 @@ func (v *ContractValidator) Validate(output string) error {
 // 只把下游确定能够解析的结果交出重试边界。
 func ValidateContractResult(contract string, opts aicontract.StructuredOutputOptions, output string) error {
 	switch contract {
-	case aicontract.ContractUserDefinePattern:
-		_, err := ParseUserDefinePatternResult(output)
-		return err
 	case aicontract.ContractProjectProfile:
 		_, err := ParseAnalyzeProjectResult(output)
 		return err
@@ -53,18 +49,6 @@ func ValidateContractResult(contract string, opts aicontract.StructuredOutputOpt
 	case aicontract.ContractAnalyzeCurrentDeltaBatch:
 		_, err := ParseAnalyzeCurrentDeltaBatchResult(output)
 		return err
-	case aicontract.ContractSemanticScreen:
-		_, err := ParseSemanticScreenResult(output)
-		return err
-	case aicontract.ContractReviewKnowledge:
-		result, err := ParseReviewKnowledgeResult(output)
-		if err != nil {
-			return err
-		}
-		if opts.CandidateIDs != nil {
-			return agent.ValidateKnowledgeReviewCandidates(result.Decisions, opts.CandidateIDs)
-		}
-		return nil
 	case aicontract.ContractNormalizePatterns:
 		_, err := ParseNormalizePatternsResult(output)
 		return err

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	stdsync "sync"
-	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -18,10 +17,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/changelog"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
-	"github.com/silaswei-io/skills-seed/internal/interactive"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
@@ -54,7 +50,6 @@ type Dependencies struct {
 // LearnCurrentOptions 描述 sync 命令层对子项目学习过程的展示控制。
 type LearnCurrentOptions struct {
 	Quiet          bool
-	ScopeKind      runjournal.ScopeKind
 	OnStepStart    func(label string)
 	OnStepUpdate   func(label string)
 	OnStepComplete func(label string)
@@ -80,11 +75,12 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 	}
 	userContext := ""
 	contextPath := []string{}
+	focusPaths := []string{}
 	resume := false
 	restart := false
-	noInteractive := false
 	localOnly := false
 	semantic := false
+	dryRun := false
 
 	cmd := &cobra.Command{
 		Use:     "sync",
@@ -96,8 +92,18 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			if cont == nil {
 				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
 			}
-			startedAt := time.Now()
 			ctx := cmd.Context()
+			resolvedMode, err := syncModeFromFlags(resume, restart)
+			if err != nil {
+				return err
+			}
+			semanticMode, err := semanticModeFromFlags(localOnly, semantic)
+			if err != nil {
+				return err
+			}
+			if dryRun {
+				return runSyncDryRun(ctx, cmd.OutOrStdout(), cont, focusPaths, resolvedMode == syncRunRestart)
+			}
 			stateScope := commandutil.CommandStateScopeForCobra(cmd)
 			resolvedContext, err := commandutil.ResolveRuntimeContext(userContext, contextPath...)
 			if err != nil {
@@ -108,24 +114,6 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			})
 			if err != nil {
 				return err
-			}
-			resolvedMode, err := syncModeFromFlags(resume, restart)
-			if err != nil {
-				return err
-			}
-			semanticMode, err := semanticModeFromFlags(localOnly, semantic)
-			if err != nil {
-				return err
-			}
-			if shouldRunInteractiveSync(cmd, inputs.UserContext, noInteractive) {
-				mode, err := resolveInteractiveSync(ctx, cmd, cont, stateScope)
-				if err != nil {
-					if errors.Is(err, interactive.ErrCanceled) {
-						return nil
-					}
-					return err
-				}
-				resolvedMode = mode
 			}
 			if resolvedMode == syncRunRestart {
 				if err := clearSyncCommandStates(cont, stateScope); err != nil {
@@ -141,23 +129,17 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 					return fmt.Errorf("%s", i18n.Get("SyncResumeStateMissing"))
 				}
 			}
-			change := changelog.Start(cont.SeedPath, "sync")
-			result, err := syncLearnWithSemanticMode(ctx, cont, stateScope, inputs.UserContext, resolvedMode, semanticMode, change, dependencies)
-			if err != nil {
-				return err
-			}
-			if err := recordSyncJournal(cont, result, startedAt, runjournal.ScopeWorkspace); err != nil {
-				logger.Warn(i18n.GetWithParams("SyncJournalWriteFailed", map[string]interface{}{"Error": err.Error()}))
-			}
-			return change.Save(i18n.Get("ChangeLogSummarySync"))
+			_, err = syncLearnWithOptions(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, dependencies)
+			return err
 		},
 	}
 
 	cmd.Flags().StringVar(&userContext, "context", "", i18n.Get("SyncFlagContext"))
 	cmd.Flags().StringArrayVar(&contextPath, "context-path", nil, i18n.Get("SyncFlagContextPath"))
+	cmd.Flags().StringArrayVarP(&focusPaths, "focus", "f", nil, i18n.Get("SyncFlagFocus"))
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, i18n.Get("SyncFlagDryRun"))
 	cmd.Flags().BoolVar(&resume, "resume", false, i18n.Get("SyncFlagResume"))
 	cmd.Flags().BoolVar(&restart, "restart", false, i18n.Get("SyncFlagRestart"))
-	cmd.Flags().BoolVar(&noInteractive, "no-interactive", false, i18n.Get("InteractiveFlagNoInteractive"))
 	cmd.Flags().BoolVar(&localOnly, "local-only", false, i18n.Get("SyncFlagLocalOnly"))
 	cmd.Flags().BoolVar(&semantic, "semantic", false, i18n.Get("SyncFlagSemantic"))
 
@@ -238,23 +220,99 @@ func clearSyncCommandStates(cont *container.Container, stateScope string) error 
 	return nil
 }
 
-// syncLearn 路径 A：学习当前代码 → 生成 Skills。
-func syncLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, change *changelog.Builder, deps ...Dependencies) (domain.LearnCurrentResult, error) {
-	return syncLearnWithSemanticMode(ctx, cont, stateScope, userContext, mode, "", change, deps...)
+func hasSyncCommandState(ctx context.Context, seedPath, stateScope string) (bool, error) {
+	_, err := commandstate.NewRepository(seedPath, stateScope).Load(ctx)
+	if err == nil {
+		return true, nil
+	}
+	if err == commandstate.ErrStateNotFound {
+		return hasPendingLocalSupplement(seedPath)
+	}
+	return false, err
 }
 
-func syncLearnWithSemanticMode(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, semanticMode config.SemanticMode, change *changelog.Builder, deps ...Dependencies) (domain.LearnCurrentResult, error) {
+func hasResumableSyncCommandState(ctx context.Context, seedPath, stateScope string) (bool, error) {
+	state, err := commandstate.NewRepository(seedPath, stateScope).Load(ctx)
+	if err != nil {
+		if err == commandstate.ErrStateNotFound {
+			return hasPendingLocalSupplement(seedPath)
+		}
+		return false, err
+	}
+	if state != nil && len(state.Files)+len(state.Deleted) > 0 && len(state.Agenda.Focuses) > 0 {
+		return true, nil
+	}
+	return hasPendingLocalSupplement(seedPath)
+}
+
+func hasPendingLocalSupplement(seedPath string) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(seedPath, "runtime", "local-supplement.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var status struct {
+		Pending []json.RawMessage `json:"pending"`
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return false, err
+	}
+	return len(status.Pending) > 0, nil
+}
+
+func hasSyncCommandStateForTarget(ctx context.Context, cont *container.Container, stateScope string) (bool, error) {
+	seedPaths, err := syncCommandStateSeedPaths(cont)
+	if err != nil {
+		return false, err
+	}
+	for _, seedPath := range seedPaths {
+		hasState, err := hasSyncCommandState(ctx, seedPath, stateScope)
+		if err != nil {
+			return false, err
+		}
+		if hasState {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func hasResumableSyncCommandStateForTarget(ctx context.Context, cont *container.Container, stateScope string) (bool, error) {
+	seedPaths, err := syncCommandStateSeedPaths(cont)
+	if err != nil {
+		return false, err
+	}
+	for _, seedPath := range seedPaths {
+		resumable, err := hasResumableSyncCommandState(ctx, seedPath, stateScope)
+		if err != nil {
+			return false, err
+		}
+		if resumable {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// syncLearn 学习当前代码并生成 Skills。
+func syncLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, deps ...Dependencies) (domain.LearnCurrentResult, error) {
+	return syncLearnWithOptions(ctx, cont, stateScope, userContext, nil, mode, "", deps...)
+}
+
+func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, deps ...Dependencies) (domain.LearnCurrentResult, error) {
 	dependencies := Dependencies{}
 	if len(deps) > 0 {
 		dependencies = deps[0]
 	}
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
-		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, mode, semanticMode, change, dependencies)
+		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, dependencies)
 	}
 	var learnCurrent syncflow.LearnCurrentFunc
 	if dependencies.LearnCurrent != nil {
 		learnCurrent = func(ctx context.Context, req syncflow.LearnCurrentRequest) (domain.LearnCurrentResult, error) {
-			return dependencies.LearnCurrent(ctx, cont, req, LearnCurrentOptions{ScopeKind: runjournal.ScopeProject})
+			return dependencies.LearnCurrent(ctx, cont, req, LearnCurrentOptions{})
 		}
 	}
 	var generate syncflow.GenerateFunc
@@ -278,10 +336,10 @@ func syncLearnWithSemanticMode(ctx context.Context, cont *container.Container, s
 		Learn: syncflow.LearnCurrentRequest{
 			StateScope:   stateScope,
 			UserContext:  userContext,
+			FocusPaths:   focusPaths,
 			Force:        mode == syncRunRestart,
 			SemanticMode: semanticMode,
 		},
-		Change: change,
 	})
 	if err != nil {
 		return domain.LearnCurrentResult{}, err
@@ -289,7 +347,7 @@ func syncLearnWithSemanticMode(ctx context.Context, cont *container.Container, s
 	return result, nil
 }
 
-func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, mode syncRunMode, semanticMode config.SemanticMode, change *changelog.Builder, dependencies Dependencies) (domain.LearnCurrentResult, error) {
+func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, dependencies Dependencies) (domain.LearnCurrentResult, error) {
 	if dependencies.LearnCurrent == nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("sync learn dependency is not configured")
 	}
@@ -324,6 +382,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	learnReq := syncflow.LearnCurrentRequest{
 		StateScope:   stateScope,
 		UserContext:  userContext,
+		FocusPaths:   focusPaths,
 		Force:        mode == syncRunRestart,
 		SemanticMode: semanticMode,
 	}
@@ -347,8 +406,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		progressName := commandutil.WorkspaceProjectProgressName(project)
 		childLearnCtx, collector := generator.WithScanCollector(ctx)
 		result, err := dependencies.LearnCurrent(childLearnCtx, childCont, learnReq, LearnCurrentOptions{
-			Quiet:     true,
-			ScopeKind: runjournal.ScopeChild,
+			Quiet: true,
 			OnStepStart: func(label string) {
 				childProgress.Start(progressName, workspacePhaseStepLabel("ProgressSyncWorkspacePhaseLearn", label))
 			},
@@ -422,12 +480,11 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		"Saved":           childTotals.PatternsSaved,
 		"Retired":         childTotals.PatternsRetired,
 	}))
-	syncflow.RecordLearnSummary(change, result)
 
 	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath())
 	if err := syncflow.RunAfterLearn(result, childGenerated || rootMissing, func() error {
 		return dependencies.GenerateWorkspaceRoot(cont)
-	}, change); err != nil {
+	}); err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
 	return result, nil
@@ -544,56 +601,4 @@ func syncSkillOutputMissing(projectRoot, outputPath string) bool {
 func syncSkillFileMissing(outputPath string) bool {
 	_, err := os.Stat(filepath.Join(outputPath, "SKILL.md"))
 	return errors.Is(err, os.ErrNotExist)
-}
-
-func recordSyncJournal(cont *container.Container, result domain.LearnCurrentResult, startedAt time.Time, scopeKind runjournal.ScopeKind) error {
-	if cont == nil || cont.ConfigRepo == nil {
-		return nil
-	}
-	projectConfig := cont.ConfigRepo.GetProjectConfig()
-	scope := runjournal.Scope{
-		Kind:        runjournal.ScopeProject,
-		Name:        projectConfig.Name,
-		ProjectPath: projectConfig.RootPath,
-	}
-	if scopeKind != "" {
-		scope.Kind = scopeKind
-	} else if projectConfig.Mode == domain.ModeWorkspace {
-		scope.Kind = runjournal.ScopeWorkspace
-	}
-	if strings.TrimSpace(scope.Name) == "" {
-		scope.Name = projectConfig.Name
-	}
-	details := []string{}
-	if result.Summary.Projects > 0 {
-		details = append(details, i18n.GetWithParams("SyncJournalLearnSummary", map[string]interface{}{
-			"Projects":        result.Summary.Projects,
-			"ChangedProjects": result.Summary.ChangedProjects,
-			"Changed":         result.Summary.ChangedFiles,
-			"Deleted":         result.Summary.DeletedFiles,
-			"Patterns":        result.Summary.PatternsFound,
-			"Saved":           result.Summary.PatternsSaved,
-			"Retired":         result.Summary.PatternsRetired,
-		}))
-	} else {
-		details = append(details, i18n.GetWithParams("ChangeLogLearnProjectSummary", map[string]interface{}{
-			"Changed":  result.Summary.ChangedFiles,
-			"Deleted":  result.Summary.DeletedFiles,
-			"Skipped":  result.Summary.SkippedFiles,
-			"Patterns": result.Summary.PatternsFound,
-			"Saved":    result.Summary.PatternsSaved,
-		}))
-	}
-	if result.Summary.WorkspaceChanged {
-		details = append(details, i18n.Get("SyncJournalWorkspaceRelationshipsChanged"))
-	}
-	return runjournal.Append(cont.SeedPath, runjournal.Entry{
-		Command:    "sync",
-		Scope:      scope,
-		Summary:    i18n.Get("ChangeLogSummarySync"),
-		Details:    details,
-		LogPath:    logger.CurrentLogPath(),
-		StartedAt:  startedAt,
-		FinishedAt: time.Now(),
-	})
 }

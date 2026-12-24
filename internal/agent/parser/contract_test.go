@@ -7,36 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateContractResultAppliesKnowledgeReviewSemantics(t *testing.T) {
-	err := ValidateContractResult(aicontract.ContractReviewKnowledge, aicontract.StructuredOutputOptions{
-		CandidateIDs: []string{"candidate-1"},
-	}, `{
-		"decisions": [{
-			"candidate_id": "candidate-1",
-			"verdict": "revise",
-			"reason_code": "overclaimed",
-			"reason": "The boundary needs revision."
-		}]
-	}`)
-
-	require.ErrorContains(t, err, "revision")
-}
-
-func TestValidateContractResultChecksDynamicCandidateCoverage(t *testing.T) {
-	err := ValidateContractResult(aicontract.ContractReviewKnowledge, aicontract.StructuredOutputOptions{
-		CandidateIDs: []string{"candidate-1", "candidate-2"},
-	}, `{
-		"decisions": [{
-			"candidate_id": "candidate-1",
-			"verdict": "accept",
-			"reason_code": "accepted",
-			"reason": "The evidence supports the candidate."
-		}]
-	}`)
-
-	require.ErrorContains(t, err, "candidate-2")
-}
-
 func TestValidateContractResultRejectsUnknownContract(t *testing.T) {
 	require.ErrorContains(t, ValidateContractResult("missing", aicontract.StructuredOutputOptions{}, `{}`), "unknown AI output contract")
 }
@@ -46,13 +16,10 @@ func TestValidateContractResultSupportsEveryOutputContract(t *testing.T) {
 		contract string
 		output   string
 	}{
-		{aicontract.ContractUserDefinePattern, `{"id":"pattern-1","name":"Pattern","category":"business","description":"Description","good_example":"","bad_example":"","rule":"Rule","confidence":0.8,"frequency":1,"knowledge_flags":[]}`},
 		{aicontract.ContractProjectProfile, `{}`},
 		{aicontract.ContractAuthorityExtraction, `{}`},
 		{aicontract.ContractAnalyzeCurrentCodebaseBatch, `{"focuses":[]}`},
 		{aicontract.ContractAnalyzeCurrentDeltaBatch, `{"knowledge_changes":[],"profile_refresh_recommended":{"needed":false}}`},
-		{aicontract.ContractSemanticScreen, `{"skip":[]}`},
-		{aicontract.ContractReviewKnowledge, `{"decisions":[{"candidate_id":"candidate-1","verdict":"accept","reason_code":"accepted","reason":"Supported."}]}`},
 		{aicontract.ContractNormalizePatterns, `{}`},
 		{aicontract.ContractWorkspaceProfile, `{}`},
 		{aicontract.ContractWorkspaceSpec, `{}`},
@@ -67,18 +34,17 @@ func TestValidateContractResultSupportsEveryOutputContract(t *testing.T) {
 }
 
 func TestContractValidatorAppliesSchemaBeforeBusinessSemantics(t *testing.T) {
-	schema, err := aicontract.StructuredOutputSchema(aicontract.ContractReviewKnowledge)
+	schema, err := aicontract.StructuredOutputSchema(aicontract.ContractAnalyzeCurrentCodebaseBatch)
 	require.NoError(t, err)
-	validator, err := CompileContractValidator(aicontract.ContractReviewKnowledge, schema, aicontract.StructuredOutputOptions{})
+	validator, err := CompileContractValidator(aicontract.ContractAnalyzeCurrentCodebaseBatch, schema, aicontract.StructuredOutputOptions{})
 	require.NoError(t, err)
 
-	require.ErrorContains(t, validator.Validate(`{"decisions":[{"candidate_id":"candidate-1"}]}`), "verdict")
-	require.ErrorContains(t, validator.Validate(`{"decisions":[{"candidate_id":"candidate-1","verdict":"revise","reason_code":"overclaimed","reason":"Revise it."}]}`), "revision")
-	require.NoError(t, validator.Validate(`{"decisions":[{"candidate_id":"candidate-1","verdict":"accept","reason_code":"accepted","reason":"Supported."}]}`))
+	require.ErrorContains(t, validator.Validate(`{"focuses":[{"focus_id":"f1"}]}`), "focus_name")
+	require.NoError(t, validator.Validate(`{"focuses":[{"focus_id":"f1","focus_name":"Focus 1","patterns":[],"profile_refresh_recommended":{"needed":false}}]}`))
 	require.ErrorContains(t, (*ContractValidator)(nil).Validate(`{}`), "not configured")
 }
 
 func TestCompileContractValidatorRejectsInvalidSchema(t *testing.T) {
-	_, err := CompileContractValidator(aicontract.ContractReviewKnowledge, `{"type":7}`, aicontract.StructuredOutputOptions{})
+	_, err := CompileContractValidator(aicontract.ContractAnalyzeCurrentCodebaseBatch, `{"type":7}`, aicontract.StructuredOutputOptions{})
 	require.ErrorContains(t, err, "compile structured output schema")
 }

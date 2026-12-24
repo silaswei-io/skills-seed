@@ -11,10 +11,6 @@ import (
 const (
 	// OperationLearnCurrent 表示从当前代码库分析得到候选模式。
 	OperationLearnCurrent Operation = "learn_current"
-	// OperationUserDefined 表示用户自然语言补充得到候选模式。
-	OperationUserDefined Operation = "user_defined"
-	// OperationCompact 表示人工触发的模式库整理。
-	OperationCompact Operation = "compact"
 )
 
 // Operation 标识候选模式进入入库服务的业务来源。
@@ -22,14 +18,7 @@ type Operation string
 
 // Valid 报告操作是否具有明确的入库语义。
 func (o Operation) Valid() bool {
-	switch o {
-	case OperationLearnCurrent,
-		OperationUserDefined,
-		OperationCompact:
-		return true
-	default:
-		return false
-	}
+	return o == OperationLearnCurrent
 }
 
 // NormalizeRequest 表示候选模式规范化入库请求。
@@ -44,18 +33,17 @@ type NormalizeRequest struct {
 	UserContext        string
 }
 
-// ReviewRequest 表示一个完整证据焦点的独立知识审查请求。
+// ReviewRequest 表示一个完整证据焦点的本地知识校验请求。
 type ReviewRequest struct {
-	ProjectName    string
-	RootPath       string
-	Language       string
-	RuntimeLabel   string
-	Focus          domain.EvidenceFocus
-	Candidates     []domain.Pattern
-	UserContext    string
-	Evidence       domain.LearningEvidence
-	Conversation   agent.Conversation
-	UseAgentReview bool // 仅显式开启可选开关时才调用 Agent 复审，默认走本地校验器。
+	ProjectName  string
+	RootPath     string
+	Language     string
+	RuntimeLabel string
+	Focus        domain.EvidenceFocus
+	Candidates   []domain.Pattern
+	UserContext  string
+	Evidence     domain.LearningEvidence
+	Conversation agent.Conversation
 }
 
 // AdmissionPolicy 控制当前代码候选模式的最低入库置信度。
@@ -159,19 +147,6 @@ type Summary struct {
 	TotalWritten    int
 	TotalDropped    int
 	MergeCount      int
-}
-
-// CompactRequest 表示人工整理模式库请求。
-type CompactRequest struct {
-	Category string
-	DryRun   bool
-}
-
-// CompactResult 表示人工整理模式库结果。
-type CompactResult struct {
-	Written []domain.Pattern
-	Dropped []Drop
-	Summary Summary
 }
 
 type retrievalResult struct {

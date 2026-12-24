@@ -13,9 +13,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/changelog"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/runtimeclean"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
@@ -110,9 +108,6 @@ func (r *learnCurrentProjectRun) execute() (*learnCurrentProjectResult, error) {
 		}
 	}
 	result := r.buildResult(false)
-	if err := recordLearnJournal(r.cont, result, r.startedAt, r.opts.scopeKind); err != nil {
-		logger.Warn(i18n.GetWithParams("LearnJournalWriteFailed", map[string]interface{}{"Error": err.Error()}))
-	}
 	return result, nil
 }
 
@@ -397,9 +392,6 @@ func (r *learnCurrentProjectRun) finishWithoutChanges() (*learnCurrentProjectRes
 		}
 	}
 	result := r.buildResult(!recoveredKnowledge)
-	if err := recordLearnJournal(r.cont, result, r.startedAt, r.opts.scopeKind); err != nil {
-		logger.Warn(i18n.GetWithParams("LearnJournalWriteFailed", map[string]interface{}{"Error": err.Error()}))
-	}
 	return result, nil
 }
 
@@ -454,88 +446,6 @@ func intersectPaths(paths []string, allowed []string) []string {
 		}
 	}
 	return out
-}
-
-func recordLearnCurrentSummary(change *changelog.Builder, result domain.LearnCurrentResult) {
-	summary := result.Summary
-	if summary.Projects > 0 {
-		change.Detail(i18n.GetWithParams("ChangeLogLearnWorkspaceSummary", map[string]interface{}{
-			"Projects":        summary.Projects,
-			"ChangedProjects": summary.ChangedProjects,
-		}))
-		if summary.WorkspaceChanged {
-			change.Detail(i18n.Get("ChangeLogWorkspaceRelationshipsChanged"))
-		}
-		return
-	}
-	if summary.NoFileChanges {
-		change.Detail(i18n.Get("ChangeLogLearnNoFileChanges"))
-		return
-	}
-	change.Detail(i18n.GetWithParams("ChangeLogLearnProjectSummary", map[string]interface{}{
-		"Changed":  summary.ChangedFiles,
-		"Deleted":  summary.DeletedFiles,
-		"Skipped":  summary.SkippedFiles,
-		"Patterns": summary.PatternsFound,
-		"Saved":    summary.PatternsSaved,
-		"Retired":  summary.PatternsRetired,
-	}))
-	if summary.PatternsDropped > 0 {
-		change.Detail(i18n.GetWithParams("ChangeLogLearnDroppedPatterns", map[string]interface{}{
-			"Count":   summary.PatternsDropped,
-			"Reasons": strings.Join(summary.DropReasons, "; "),
-		}))
-	}
-}
-
-func recordLearnJournal(cont *container.Container, result *learnCurrentProjectResult, startedAt time.Time, scopeKind runjournal.ScopeKind) error {
-	if cont == nil || cont.ConfigRepo == nil || result == nil {
-		return nil
-	}
-	projectConfig := cont.ConfigRepo.GetProjectConfig()
-	scope := runjournal.Scope{
-		Kind:        runjournal.ScopeProject,
-		Name:        result.projectName,
-		ProjectPath: projectConfig.RootPath,
-	}
-	if scopeKind != "" {
-		scope.Kind = scopeKind
-	} else if projectConfig.Mode == domain.ModeWorkspace {
-		scope.Kind = runjournal.ScopeChild
-	}
-	summary := i18n.Get("ChangeLogSummaryLearnCurrent")
-	details := []string{
-		i18n.GetWithParams("LearnJournalSummaryCounts", map[string]interface{}{
-			"Changed":  result.changedCount,
-			"Deleted":  result.deletedCount,
-			"Skipped":  result.skippedCount,
-			"Patterns": result.patternsCount,
-			"Saved":    result.savedCount,
-			"Retired":  result.retiredCount,
-		}),
-	}
-	if result.droppedCount > 0 {
-		details = append(details, i18n.GetWithParams("LearnJournalDroppedPatterns", map[string]interface{}{
-			"Count":   result.droppedCount,
-			"Reasons": strings.Join(dropReasonSummaries(result.dropped), "; "),
-		}))
-	}
-	return runjournal.Append(cont.SeedPath, runjournal.Entry{
-		Command:    "learn current",
-		Scope:      scope,
-		Summary:    summary,
-		Details:    details,
-		LogPath:    currentRunLogPath(),
-		StartedAt:  startedAt,
-		FinishedAt: time.Now(),
-	})
-}
-
-func currentRunLogPath() string {
-	if path := logger.CurrentScopedLogPath(); path != "" {
-		return path
-	}
-	return logger.CurrentLogPath()
 }
 
 func resolveFocusPaths(projectRoot string, paths []string) ([]string, error) {

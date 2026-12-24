@@ -37,16 +37,19 @@ func TestSupplementUsesSelfContainedPromptAndIndependentSession(t *testing.T) {
 		require.Contains(t, in.Prompt, "A reservation holds capacity until cancellation.")
 		require.Contains(t, in.Prompt, "Check cancellation ownership.")
 		require.LessOrEqual(t, len(in.Prompt), agent.SupplementInputLimit)
-		return agent.StructuredResult{Output: `{"decisions":[]}`}, nil
+		return agent.StructuredResult{Output: `{"focuses":[{"focus_id":"existing-id","focus_name":"Existing","patterns":[],"profile_refresh_recommended":{"needed":false}}]}`}, nil
 	}}}
 	ctx := agent.WithLearningSupplement(context.Background(), &agent.LearningSupplement{Evidence: `{"questions":[],"sources":{"existing.go":"func ExistingCapability() {}"},"calls":[]}`})
-	_, err := ReviewKnowledge(ctx, rt, &agent.ReviewKnowledgeRequest{EvidenceFocus: domain.EvidenceFocus{ID: "existing-id"}, UserContext: "Check cancellation ownership.", Conversation: agent.Conversation{Provider: "fake", ID: "old-analysis"}})
+	_, err := AnalyzeCurrentCodebaseBatch(ctx, rt, &agent.AnalyzeCurrentCodebaseBatchRequest{
+		Focuses:     []agent.AnalyzeCurrentEvidenceFocus{{EvidenceFocus: domain.EvidenceFocus{ID: "existing-id", Name: "Existing"}}},
+		UserContext: "Check cancellation ownership.",
+	})
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
 	oversizedEvidence, err := json.Marshal(map[string]interface{}{"sources": map[string]string{"large.go": strings.Repeat("x", agent.SupplementInputLimit+1)}})
 	require.NoError(t, err)
 	oversized := agent.WithLearningSupplement(context.Background(), &agent.LearningSupplement{Evidence: string(oversizedEvidence)})
-	_, err = ReviewKnowledge(oversized, rt, &agent.ReviewKnowledgeRequest{})
+	_, err = AnalyzeCurrentCodebaseBatch(oversized, rt, &agent.AnalyzeCurrentCodebaseBatchRequest{})
 	require.ErrorIs(t, err, agent.ErrSupplementUnresolved)
 	require.Equal(t, 1, calls, "oversized input must never reach AI")
 }

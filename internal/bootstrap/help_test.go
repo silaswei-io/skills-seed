@@ -98,9 +98,21 @@ func TestRootHelpUsesConciseIntro(t *testing.T) {
 	helpText := out.String()
 	require.Contains(t, helpText, "Usage:")
 	require.Contains(t, helpText, "Available Commands:")
-	require.Contains(t, helpText, "generate")
-	require.Contains(t, helpText, "sync")
+	require.Contains(t, helpText, "init")
 	require.Contains(t, helpText, "workspace")
+	require.Contains(t, helpText, "sync")
+	require.Contains(t, helpText, "codegraph")
+	require.Contains(t, helpText, "rule")
+	require.Contains(t, helpText, "workflow")
+	require.Contains(t, helpText, "status")
+	require.Contains(t, helpText, "reset")
+	require.Contains(t, helpText, "update")
+	require.NotContains(t, helpText, "patterns")
+	require.NotContains(t, helpText, "generate")
+	require.NotContains(t, helpText, "cli-skills")
+	require.NotContains(t, helpText, "preview")
+	require.NotContains(t, helpText, "hook")
+	require.NotContains(t, helpText, "profile")
 	require.Contains(t, helpText, "从代码库学习项目规范，并生成 AI Agent skills。")
 	require.Contains(t, helpText, "skills-seed init --mode project --agent codex --skills codex --locale zh-CN")
 	require.NotContains(t, helpText, "此工具可集成配置的 AI Agent")
@@ -155,28 +167,22 @@ func TestChineseHelpDoesNotExposeEnglishCommandDescriptions(t *testing.T) {
 		notWant []string
 	}{
 		{
-			name:    "preview",
-			args:    []string{"preview", "--help"},
-			want:    []string{"预览 skills-seed 将分析的文件"},
-			notWant: []string{"Preview analysis inputs"},
+			name:    "status",
+			args:    []string{"status", "--help"},
+			want:    []string{"只读查看当前项目或工作区的状态概览"},
+			notWant: []string{"Show read-only status"},
 		},
 		{
-			name:    "preview files",
-			args:    []string{"preview", "files", "--help"},
-			want:    []string{"预览 full 或 incremental 分析会选中的源文件", "只预览这些路径下的文件", "并把完整结果写入 runtime 目录"},
-			notWant: []string{"Preview files selected for analysis", "only preview files under these paths", "maximum included files to print"},
+			name:    "sync",
+			args:    []string{"sync", "--help"},
+			want:    []string{"只预览本轮同步会处理的变更文件"},
+			notWant: []string{"Preview files that would be synced"},
 		},
 		{
-			name:    "patterns show",
-			args:    []string{"patterns", "show", "--help"},
-			want:    []string{"无参数时查看已学习 pattern 概览", "输出格式：table 或 json"},
-			notWant: []string{"Show learned pattern overview or full details", "output format: table or json"},
-		},
-		{
-			name:    "patterns stats",
-			args:    []string{"patterns", "stats", "--help"},
-			want:    []string{"查看已学习 pattern 的质量指标"},
-			notWant: []string{"Show learned pattern quality"},
+			name:    "reset",
+			args:    []string{"reset", "--help"},
+			want:    []string{"清理 .skills-seed/runtime"},
+			notWant: []string{"Clear disposable runtime"},
 		},
 	}
 
@@ -207,7 +213,7 @@ func TestSubcommandHelpKeepsDetailedContent(t *testing.T) {
 
 	rootCmd := createRootCmd()
 	registerCommands(rootCmd, nil)
-	rootCmd.SetArgs([]string{"learn", "current", "--help"})
+	rootCmd.SetArgs([]string{"sync", "--help"})
 	var out bytes.Buffer
 	rootCmd.SetOut(&out)
 	rootCmd.SetErr(&out)
@@ -215,12 +221,10 @@ func TestSubcommandHelpKeepsDetailedContent(t *testing.T) {
 	require.NoError(t, rootCmd.Execute())
 
 	helpText := out.String()
-	require.Contains(t, helpText, "本地建立或更新 CodeGraph 索引")
-	require.Contains(t, helpText, "按调用关系、证据容量和业务重要性动态组批")
-	require.Contains(t, helpText, "只在本地无法判断业务决策时调用 AI")
 	require.Contains(t, helpText, "Examples:")
-	require.Contains(t, helpText, "skills-seed learn current --focus internal/service")
 	require.Contains(t, helpText, "--context string")
+	require.Contains(t, helpText, "--focus stringArray")
+	require.Contains(t, helpText, "--dry-run")
 }
 
 func TestRuntimeErrorsDoNotPrintUsage(t *testing.T) {
@@ -228,7 +232,7 @@ func TestRuntimeErrorsDoNotPrintUsage(t *testing.T) {
 
 	rootCmd := createRootCmd()
 	registerCommands(rootCmd, nil)
-	rootCmd.SetArgs([]string{"learn", "current"})
+	rootCmd.SetArgs([]string{"sync"})
 	var out bytes.Buffer
 	rootCmd.SetOut(&out)
 	rootCmd.SetErr(&out)
@@ -254,30 +258,19 @@ func TestProjectIndependentCommandsDoNotRequireRuntime(t *testing.T) {
 		{name: "root version flag", args: []string{"--version"}, want: false},
 		{name: "builtin help command", args: []string{"help"}, want: false},
 		{name: "help reset", args: []string{"help", "reset"}, want: false},
-		{name: "subcommand help", args: []string{"learn", "current", "--help"}, want: false},
+		{name: "subcommand help", args: []string{"sync", "--help"}, want: false},
 		{name: "init", args: []string{"init"}, want: false},
-		{name: "clear runtime", args: []string{"clear", "runtime"}, want: true},
 		{name: "reset", args: []string{"reset"}, want: true},
-		{name: "reset help positional arg", args: []string{"reset", "help"}, want: true},
+		{name: "reset runtime", args: []string{"reset", "--runtime"}, want: true},
 		{name: "reset help flag", args: []string{"reset", "--help"}, want: false},
-		{name: "hook install", args: []string{"hook", "install"}, want: false},
-		{name: "log", args: []string{"log"}, want: false},
+		{name: "status", args: []string{"status"}, want: true},
 		{name: "update", args: []string{"update"}, want: false},
 		{name: "unknown command", args: []string{"unknown"}, want: false},
-		{name: "add", args: []string{"workspace", "add", "."}, want: true},
-		{name: "generate skills", args: []string{"generate", "skills"}, want: true},
+		{name: "workspace add", args: []string{"workspace", "add", "."}, want: true},
 		{name: "sync", args: []string{"sync"}, want: true},
-		{name: "learn parent help", args: []string{"learn"}, want: false},
-		{name: "learn current", args: []string{"learn", "current"}, want: true},
-		{name: "patterns parent help", args: []string{"patterns"}, want: false},
-		{name: "patterns stats", args: []string{"patterns", "stats"}, want: true},
-		{name: "patterns compact", args: []string{"patterns", "compact"}, want: true},
-		{name: "patterns update", args: []string{"patterns", "update", "ldap-cert-publish"}, want: true},
-		{name: "patterns delete", args: []string{"patterns", "delete", "plugin-source-edit-rule"}, want: true},
-		{name: "patterns rm alias", args: []string{"patterns", "rm", "plugin-source-edit-rule"}, want: true},
-		{name: "patterns show", args: []string{"patterns", "show"}, want: true},
-		{name: "profile parent help", args: []string{"profile"}, want: false},
-		{name: "profile show", args: []string{"profile", "show"}, want: true},
+		{name: "codegraph query", args: []string{"codegraph", "query", "Init"}, want: true},
+		{name: "rule show", args: []string{"rule", "show"}, want: true},
+		{name: "workflow show", args: []string{"workflow", "show"}, want: true},
 	}
 
 	for _, tt := range tests {
@@ -295,18 +288,9 @@ func TestNoArgCommandsRejectPositionalHelpArgument(t *testing.T) {
 
 	commandPaths := [][]string{
 		{"init"},
-		{"clear", "runtime"},
-		{"generate", "skills"},
-		{"learn", "current"},
-		{"log"},
+		{"sync"},
+		{"status"},
 		{"update"},
-		{"patterns", "stats"},
-		{"patterns", "compact"},
-		{"profile", "show"},
-		{"hook"},
-		{"hook", "install"},
-		{"hook", "uninstall"},
-		{"hook", "run"},
 	}
 
 	for _, path := range commandPaths {

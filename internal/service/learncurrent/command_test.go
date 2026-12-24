@@ -15,7 +15,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/git"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	statestore "github.com/silaswei-io/skills-seed/internal/infra/storage/state"
 	workspacestore "github.com/silaswei-io/skills-seed/internal/infra/storage/workspace"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
@@ -212,7 +211,7 @@ func TestRunLearnWorkspaceCurrentRequiresInitializedChildProject(t *testing.T) {
 	require.NoError(t, os.MkdirAll(childRoot, 0755))
 	require.NoError(t, exec.Command("git", "-C", childRoot, "init").Run())
 
-	_, err := runLearnCurrent(context.Background(), cont, learnCurrentOptions{scopeKind: runjournal.ScopeProject})
+	_, err := runLearnCurrent(context.Background(), cont, learnCurrentOptions{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "backend")
 	require.Contains(t, err.Error(), "skills-seed workspace add")
@@ -231,7 +230,7 @@ func TestRunLearnWorkspaceCurrentRequiresChildGitRepository(t *testing.T) {
 	cfg.Project.Mode = domain.ModeProject
 	require.NoError(t, childConfigRepo.Update(cfg))
 
-	_, err = runLearnCurrent(context.Background(), cont, learnCurrentOptions{scopeKind: runjournal.ScopeProject})
+	_, err = runLearnCurrent(context.Background(), cont, learnCurrentOptions{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "backend")
 	require.Contains(t, err.Error(), "不是独立 Git 仓库")

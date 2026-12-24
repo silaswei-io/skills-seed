@@ -71,12 +71,14 @@ func TestNewContainerUsesSkillsLocaleForPromptLoader(t *testing.T) {
 	require.NoDirExists(t, legacySnapshots)
 
 	require.Same(t, cont.PromptLoader, capturedLoader)
-	prompt, err := cont.PromptLoader.Render("core-user-pattern", map[string]interface{}{
-		"Description":       "Wrap errors with operation context.",
-		"Category":          "error",
-		"UserContext":       "",
-		"Language":          "go",
-		"AllowedCategories": domain.AllowedPatternCategoriesText(),
+	prompt, err := cont.PromptLoader.Render("core-rule-optimize", map[string]interface{}{
+		"Project":          agent.ProjectContext{Name: "demo", RootPath: projectRoot, Language: "go", Mode: domain.ModeProject},
+		"Name":             "error-handling",
+		"ExistingContent":  "",
+		"Content":          "Wrap errors with operation context.",
+		"AffectedProjects": []string{},
+		"Paths":            []string{},
+		"Overwrite":        false,
 	})
 	require.NoError(t, err)
 	require.Contains(t, prompt, "All user-facing natural-language fields must be written in English (en-US)")

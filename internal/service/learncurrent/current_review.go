@@ -110,21 +110,16 @@ func (r *learnCurrentProjectRun) reviewKnowledgeFocus(ctx context.Context, task 
 			}
 		}
 	}
-	useAgentReview := false
-	if r.cont != nil && r.cont.ConfigRepo != nil {
-		useAgentReview = r.cont.ConfigRepo.GetSemanticConfig().AgentReview
-	}
 	patterns, err := r.cont.PatternNormSvc.ReviewCurrentKnowledge(ctx, patternnorm.ReviewRequest{
-		ProjectName:    r.projectName,
-		RootPath:       r.projectRoot,
-		Language:       r.currentLanguage,
-		RuntimeLabel:   runtimeLabel,
-		Focus:          task.unit.Focus,
-		Candidates:     candidates,
-		Evidence:       task.unit.Evidence.Clone(),
-		UserContext:    r.opts.userContext,
-		Conversation:   conversation,
-		UseAgentReview: useAgentReview,
+		ProjectName:  r.projectName,
+		RootPath:     r.projectRoot,
+		Language:     r.currentLanguage,
+		RuntimeLabel: runtimeLabel,
+		Focus:        task.unit.Focus,
+		Candidates:   candidates,
+		Evidence:     task.unit.Evidence.Clone(),
+		UserContext:  r.opts.userContext,
+		Conversation: conversation,
 	})
 	return patterns, err
 }

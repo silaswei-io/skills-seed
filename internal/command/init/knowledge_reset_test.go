@@ -42,3 +42,43 @@ func TestResetCmdRejectsMixedKnowledgeScopes(t *testing.T) {
 	command.SetArgs([]string{"all", "patterns"})
 	require.Error(t, command.Execute())
 }
+
+func TestResetCmdClearsRuntimeByFlagAndArg(t *testing.T) {
+	for _, args := range [][]string{{"--runtime"}, {"runtime"}} {
+		t.Run(args[0], func(t *testing.T) {
+			projectRoot := t.TempDir()
+			seedPath := filepath.Join(projectRoot, ".skills-seed")
+			runtimeFile := filepath.Join(seedPath, "runtime", "logs", "run.log")
+			require.NoError(t, os.MkdirAll(filepath.Dir(runtimeFile), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte("project: {}\n"), 0o644))
+			require.NoError(t, os.WriteFile(runtimeFile, []byte("log\n"), 0o644))
+
+			t.Chdir(projectRoot)
+			command := ResetCmd()
+			output := &bytes.Buffer{}
+			command.SetOut(output)
+			command.SetArgs(args)
+			require.NoError(t, command.Execute())
+			require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
+			require.NotEmpty(t, output.String())
+		})
+	}
+}
+
+func TestResetCmdRuntimeDryRunDoesNotDelete(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	runtimeFile := filepath.Join(seedPath, "runtime", "debug.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(runtimeFile), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte("project: {}\n"), 0o644))
+	require.NoError(t, os.WriteFile(runtimeFile, []byte("keep\n"), 0o644))
+
+	t.Chdir(projectRoot)
+	command := ResetCmd()
+	output := &bytes.Buffer{}
+	command.SetOut(output)
+	command.SetArgs([]string{"--runtime", "--dry-run"})
+	require.NoError(t, command.Execute())
+	require.FileExists(t, runtimeFile)
+	require.NotEmpty(t, output.String())
+}

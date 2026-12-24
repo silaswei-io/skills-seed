@@ -12,14 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type changeRecorderStub struct {
-	details []string
-}
-
-func (r *changeRecorderStub) Detail(message string) {
-	r.details = append(r.details, message)
-}
-
 func TestServiceRunValidatesDependencies(t *testing.T) {
 	_, err := (Service{}).Run(context.Background(), Request{})
 	require.ErrorContains(t, err, "learn dependency")
@@ -46,8 +38,7 @@ func TestServiceRunPropagatesLearnFailure(t *testing.T) {
 
 func TestServiceRunGeneratesWhenOutputIsMissing(t *testing.T) {
 	want := domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true, PendingFiles: 7}}
-	wantRequest := LearnCurrentRequest{StateScope: "scope", UserContext: "context", Force: true}
-	recorder := &changeRecorderStub{}
+	wantRequest := LearnCurrentRequest{StateScope: "scope", UserContext: "context", FocusPaths: []string{"internal"}, Force: true}
 	generated := false
 	service := Service{
 		LearnCurrent: func(_ context.Context, req LearnCurrentRequest) (domain.LearnCurrentResult, error) {
@@ -61,12 +52,11 @@ func TestServiceRunGeneratesWhenOutputIsMissing(t *testing.T) {
 		OutputMissing: func() bool { return true },
 	}
 
-	got, err := service.Run(context.Background(), Request{Learn: wantRequest, Change: recorder})
+	got, err := service.Run(context.Background(), Request{Learn: wantRequest})
 
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.True(t, generated)
-	require.Len(t, recorder.details, 2)
 }
 
 func TestPendingLearningNeverReportsFullCompletion(t *testing.T) {
@@ -80,7 +70,7 @@ func TestPendingLearningNeverReportsFullCompletion(t *testing.T) {
 			defer func() { os.Stdout = previous }()
 			err = RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{
 				NoFileChanges: true, PendingFiles: 7,
-			}}, outputMissing, func() error { return nil }, nil)
+			}}, outputMissing, func() error { return nil })
 			require.NoError(t, err)
 			data, err := os.ReadFile(output.Name())
 			require.NoError(t, err)
@@ -114,7 +104,6 @@ func TestRunAfterLearnPropagatesGenerateFailure(t *testing.T) {
 		domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{ChangedFiles: 1}},
 		false,
 		func() error { return wantErr },
-		nil,
 	)
 
 	require.ErrorIs(t, err, wantErr)
@@ -141,26 +130,4 @@ func TestShouldGenerateAfterLearn(t *testing.T) {
 			require.Equal(t, test.want, ShouldGenerateAfterLearn(domain.LearnCurrentResult{Summary: test.summary}))
 		})
 	}
-}
-
-func TestRecordLearnSummaryCoversProjectAndWorkspaceResults(t *testing.T) {
-	RecordLearnSummary(nil, domain.LearnCurrentResult{})
-
-	recorder := &changeRecorderStub{}
-	RecordLearnSummary(recorder, domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{
-		Projects: 2, ChangedProjects: 1, WorkspaceChanged: true,
-	}})
-	require.Len(t, recorder.details, 2)
-
-	recorder.details = nil
-	RecordLearnSummary(recorder, domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{Projects: 2}})
-	require.Len(t, recorder.details, 1)
-
-	recorder.details = nil
-	RecordLearnSummary(recorder, domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}})
-	require.Len(t, recorder.details, 1)
-
-	recorder.details = nil
-	RecordLearnSummary(recorder, domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{ChangedFiles: 1}})
-	require.Len(t, recorder.details, 1)
 }

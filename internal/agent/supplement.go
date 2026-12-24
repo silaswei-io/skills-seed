@@ -28,32 +28,6 @@ type SupplementSymbol struct {
 	Signature string
 }
 
-// SemanticScreenCandidate 只包含 CodeGraph 已确认的紧凑结构事实。
-type SemanticScreenCandidate struct {
-	Path    string   `json:"path"`
-	Symbols []string `json:"symbols"`
-	Callers []string `json:"callers,omitempty"`
-	Callees []string `json:"callees,omitempty"`
-}
-
-type SemanticScreenDecision struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
-}
-
-type SemanticScreenRequest struct {
-	Candidates []SemanticScreenCandidate `json:"candidates"`
-}
-
-type SemanticScreenResult struct {
-	Skip []SemanticScreenDecision `json:"skip"`
-}
-
-// SemanticScreener 只决定是否省去深度分析，不将筛选判断写成知识。
-type SemanticScreener interface {
-	ScreenSemanticGaps(context.Context, *SemanticScreenRequest) (*SemanticScreenResult, error)
-}
-
 // SourceRange 是本轮实际提供给 Agent 的源码行范围，避免引用未提供的实现。
 type SourceRange struct {
 	Start int

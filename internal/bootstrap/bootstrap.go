@@ -10,18 +10,10 @@ import (
 	"syscall"
 
 	"github.com/silaswei-io/skills-seed/embedfs"
-	clearcmd "github.com/silaswei-io/skills-seed/internal/command/clear"
-	cliskillscmd "github.com/silaswei-io/skills-seed/internal/command/cliskills"
 	graphcmd "github.com/silaswei-io/skills-seed/internal/command/codegraph"
-	"github.com/silaswei-io/skills-seed/internal/command/generate"
-	"github.com/silaswei-io/skills-seed/internal/command/hook"
 	initcmd "github.com/silaswei-io/skills-seed/internal/command/init"
-	"github.com/silaswei-io/skills-seed/internal/command/learn"
-	logcmd "github.com/silaswei-io/skills-seed/internal/command/log"
-	patternscmd "github.com/silaswei-io/skills-seed/internal/command/patterns"
-	previewcmd "github.com/silaswei-io/skills-seed/internal/command/preview"
-	profilecmd "github.com/silaswei-io/skills-seed/internal/command/profile"
 	rulecmd "github.com/silaswei-io/skills-seed/internal/command/rule"
+	statuscmd "github.com/silaswei-io/skills-seed/internal/command/status"
 	synccmd "github.com/silaswei-io/skills-seed/internal/command/sync"
 	updatecmd "github.com/silaswei-io/skills-seed/internal/command/update"
 	workflowcmd "github.com/silaswei-io/skills-seed/internal/command/workflow"
@@ -32,7 +24,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
-	"github.com/silaswei-io/skills-seed/internal/service/generator"
+	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/spf13/cobra"
@@ -186,57 +178,32 @@ func configureCobraDefaults(rootCmd *cobra.Command) {
 
 func registerCommands(rootCmd *cobra.Command, cont *container.Container) {
 	rootCmd.AddCommand(initcmd.Cmd())
-	rootCmd.AddCommand(initcmd.ResetCmd())
-	rootCmd.AddCommand(cliskillscmd.Cmd())
-	rootCmd.AddCommand(clearcmd.Cmd(cont))
 	rootCmd.AddCommand(workspacecmd.Cmd(cont, workspacecmd.Dependencies{
 		EnsureChildInitialized: initcmd.EnsureWorkspaceChildInitializedAt,
 	}))
 	rootCmd.AddCommand(synccmd.Cmd(cont, synccmd.Dependencies{
 		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts synccmd.LearnCurrentOptions) (domain.LearnCurrentResult, error) {
-			return learn.RunLearnCurrentWithStateScopeOptions(ctx, cont, req.StateScope, req.UserContext, learn.CurrentRunOptions{
+			return learncurrent.RunWithStateScopeOptions(ctx, cont, req.StateScope, req.UserContext, learncurrent.CurrentRunOptions{
+				FocusPaths:     req.FocusPaths,
 				Force:          req.Force,
 				Quiet:          opts.Quiet,
-				ScopeKind:      opts.ScopeKind,
 				SemanticMode:   req.SemanticMode,
 				OnStepStart:    opts.OnStepStart,
 				OnStepUpdate:   opts.OnStepUpdate,
 				OnStepComplete: opts.OnStepComplete,
 			})
 		},
-		Generate:            generate.RunGenerate,
-		GenerateWithContext: generate.RunGenerateWithContext,
-		GenerateChild: func(cont *container.Container, opts synccmd.GenerateChildOptions) error {
-			loggingConfig := cont.ConfigRepo.GetLoggingConfig()
-			generateChild := func(context.Context, string) error {
-				return generate.RunGenerateQuietWithOptions(cont, generator.GenerateOptions{
-					Progress: generator.GenerateProgressHooks{
-						OnStepStart: opts.OnStepStart, OnStepUpdate: opts.OnStepUpdate, OnStepComplete: opts.OnStepComplete,
-					},
-					NavigationIndex: opts.NavigationIndex,
-					NavigationHash:  opts.NavigationHash,
-					FileChanges:     opts.FileChanges,
-				})
-			}
-			if !loggingConfig.Enabled {
-				return generateChild(context.Background(), "")
-			}
-			logDir := filepath.Join(cont.SeedPath, loggingConfig.LogsPath)
-			return logger.WithScopedLog(context.Background(), logDir, "generate", logger.ParseLevel(loggingConfig.Level), loggingConfig.MaxLogFiles, generateChild)
-		},
-		LearnWorkspaceRelationships: learn.RunWorkspaceRelationships,
-		GenerateWorkspaceRoot:       generate.RunGenerateWorkspaceRoot,
+		Generate:                    synccmd.RunGenerate,
+		GenerateWithContext:         synccmd.RunGenerateWithContext,
+		GenerateChild:               synccmd.RunGenerateChild,
+		LearnWorkspaceRelationships: learncurrent.RunWorkspaceRelationships,
+		GenerateWorkspaceRoot:       synccmd.RunGenerateWorkspaceRoot,
 	}))
-	rootCmd.AddCommand(workflowcmd.Cmd(cont))
-	rootCmd.AddCommand(rulecmd.Cmd(cont))
-	rootCmd.AddCommand(learn.Cmd(cont))
 	rootCmd.AddCommand(graphcmd.Cmd(cont))
-	rootCmd.AddCommand(generate.Cmd(cont))
-	rootCmd.AddCommand(logcmd.Cmd())
-	rootCmd.AddCommand(patternscmd.Cmd(cont))
-	rootCmd.AddCommand(previewcmd.Cmd(cont))
-	rootCmd.AddCommand(profilecmd.Cmd(cont))
-	rootCmd.AddCommand(hook.Cmd())
+	rootCmd.AddCommand(rulecmd.Cmd(cont))
+	rootCmd.AddCommand(workflowcmd.Cmd(cont))
+	rootCmd.AddCommand(statuscmd.Cmd(cont))
+	rootCmd.AddCommand(initcmd.ResetCmd())
 	rootCmd.AddCommand(updatecmd.Cmd())
 }
 
@@ -272,30 +239,21 @@ func commandNeedsProjectRuntime(args []string) bool {
 }
 
 var projectRuntimeExcludedCommands = map[string]struct{}{
-	"help":       {},
-	"init":       {},
-	"cli-skills": {},
-	"hook":       {},
-	"log":        {},
-	"update":     {},
+	"help":   {},
+	"init":   {},
+	"update": {},
 }
 
 var projectRuntimeCommands = map[string]struct{}{
 	"codegraph": {},
-	"add":       {},
 	"reset":     {},
+	"rule":      {},
+	"status":    {},
 	"sync":      {},
 	"workflow":  {},
-	"rule":      {},
 }
 
 var projectRuntimeSubcommands = map[string]map[string]struct{}{
-	"generate":  {"skills": {}},
-	"clear":     {"runtime": {}},
-	"learn":     {"current": {}},
-	"patterns":  {"stats": {}, "compact": {}, "add": {}, "update": {}, "delete": {}, "remove": {}, "rm": {}, "show": {}},
-	"preview":   {"files": {}},
-	"profile":   {"show": {}},
 	"workspace": {"add": {}},
 }
 

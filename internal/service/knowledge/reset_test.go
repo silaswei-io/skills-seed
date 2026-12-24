@@ -26,7 +26,6 @@ func TestResetAllScopeMovesKnowledgeAndPreservesConfiguration(t *testing.T) {
 		"workspace-spec",
 		"child-project-profiles",
 		"command-checkpoints",
-		"learning-history",
 	}, result.Resources)
 
 	for _, path := range []string{
@@ -38,7 +37,6 @@ func TestResetAllScopeMovesKnowledgeAndPreservesConfiguration(t *testing.T) {
 		seedLayout.WorkspaceSpec(),
 		seedLayout.StoreDocuments("projects"),
 		seedLayout.CommandStates(),
-		seedLayout.ChangeLog(),
 	} {
 		require.NoFileExists(t, path)
 	}
@@ -63,7 +61,6 @@ func TestResetSelectedScopeLeavesOtherKnowledgeActive(t *testing.T) {
 	require.FileExists(t, filepath.Join(seedLayout.Rules(), "security", "RULE.md"))
 	require.FileExists(t, filepath.Join(seedLayout.Workflows(), "release", "WORKFLOW.md"))
 	require.FileExists(t, seedLayout.ProjectProfile())
-	require.FileExists(t, seedLayout.ChangeLog())
 }
 
 func TestResetRequiresScopeAndInitializedState(t *testing.T) {
@@ -99,7 +96,6 @@ func writeResetFixture(t *testing.T, seedPath string, seedLayout layout.Layout) 
 		seedLayout.WorkspaceSpec():                                                          "{}\n",
 		filepath.Join(seedLayout.StoreDocuments("projects"), "api", "project-profile.json"): "{}\n",
 		filepath.Join(seedLayout.CommandStates(), "sync", "state.json"):                     "{}\n",
-		seedLayout.ChangeLog():                                                              "[]\n",
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))

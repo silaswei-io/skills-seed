@@ -12,13 +12,10 @@ import (
 
 // AI 输出契约名称统一绑定 DTO，供提示词和 Agent CLI 复用同一份 Schema。
 const (
-	ContractUserDefinePattern           = "UserDefinePatternOutput"
 	ContractProjectProfile              = "ProjectProfileOutput"
 	ContractAuthorityExtraction         = "AuthorityExtractionOutput"
 	ContractAnalyzeCurrentCodebaseBatch = "AnalyzeCurrentCodebaseBatchOutput"
 	ContractAnalyzeCurrentDeltaBatch    = "AnalyzeCurrentDeltaBatchOutput"
-	ContractReviewKnowledge             = "ReviewKnowledgeOutput"
-	ContractSemanticScreen              = "SemanticScreenOutput"
 	ContractNormalizePatterns           = "NormalizePatternsOutput"
 	ContractWorkspaceProfile            = "WorkspaceProfileOutput"
 	ContractWorkspaceSpec               = "WorkspaceSpecOutput"
@@ -27,13 +24,10 @@ const (
 )
 
 var outputTypes = map[string]reflect.Type{
-	ContractUserDefinePattern:           reflect.TypeOf(PatternOutput{}),
 	ContractProjectProfile:              reflect.TypeOf(ProjectProfileOutput{}),
 	ContractAuthorityExtraction:         reflect.TypeOf(AuthorityExtractionOutput{}),
 	ContractAnalyzeCurrentCodebaseBatch: reflect.TypeOf(AnalyzeCurrentCodebaseBatchOutput{}),
 	ContractAnalyzeCurrentDeltaBatch:    reflect.TypeOf(AnalyzeCurrentDeltaBatchOutput{}),
-	ContractReviewKnowledge:             reflect.TypeOf(ReviewKnowledgeOutput{}),
-	ContractSemanticScreen:              reflect.TypeOf(SemanticScreenOutput{}),
 	ContractNormalizePatterns:           reflect.TypeOf(NormalizePatternsOutput{}),
 	ContractWorkspaceProfile:            reflect.TypeOf(WorkspaceProfileOutput{}),
 	ContractWorkspaceSpec:               reflect.TypeOf(WorkspaceSpecOutput{}),
@@ -50,9 +44,6 @@ type StructuredOutputOptions struct {
 	// AuthoritySectionIDs 是权威知识提取或复核本次调用必须逐一返回的章节 ID。
 	// 非 nil 时会将权威章节结果收窄为一对一的章节回执。
 	AuthoritySectionIDs []string
-	// CandidateIDs 是知识审查本次调用允许返回的候选 ID。
-	// 非 nil 时会将审查结果收窄为一对一的候选回执。
-	CandidateIDs []string
 }
 
 // JSONSchema 返回指定 AI 输出 DTO 的 JSON Schema。
@@ -176,15 +167,6 @@ func constrainStructuredOutputSchema(name, data string, opts StructuredOutputOpt
 		}
 		applyAuthoritySectionConstraints(schema, authoritySectionIDs)
 	}
-	candidateIDs := cleanSchemaEnumValues(opts.CandidateIDs)
-	if name == ContractReviewKnowledge && opts.CandidateIDs != nil {
-		if schema == nil {
-			if err := json.Unmarshal([]byte(data), &schema); err != nil {
-				return "", err
-			}
-		}
-		applyCandidateReviewConstraints(schema, candidateIDs)
-	}
 	if schema == nil {
 		return data, nil
 	}
@@ -218,31 +200,6 @@ func applyAuthoritySectionConstraints(schema map[string]any, sectionIDs []string
 		return
 	}
 	sectionID["enum"] = schemaEnumValues(sectionIDs)
-}
-
-func applyCandidateReviewConstraints(schema map[string]any, candidateIDs []string) {
-	properties := schemaProperties(schema)
-	decisions, ok := properties["decisions"].(map[string]any)
-	if !ok {
-		return
-	}
-	count := len(candidateIDs)
-	decisions["minItems"] = count
-	decisions["maxItems"] = count
-	decisions["uniqueItems"] = true
-	if count == 0 {
-		return
-	}
-	items, ok := decisions["items"].(map[string]any)
-	if !ok {
-		return
-	}
-	decisionProperties := schemaProperties(items)
-	candidateID, ok := decisionProperties["candidate_id"].(map[string]any)
-	if !ok {
-		return
-	}
-	candidateID["enum"] = schemaEnumValues(candidateIDs)
 }
 
 func applyDeltaBatchConstraints(schema map[string]any, focusIDs []string) {

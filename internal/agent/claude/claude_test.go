@@ -196,39 +196,39 @@ func TestStructuredOutputRetryExhaustionIsRetryable(t *testing.T) {
 	require.True(t, isRetryableError(`{"type":"result","subtype":"error_max_structured_output_retries","is_error":true}`, ""))
 }
 
-func TestReviewKnowledgeRetriesClaudeSuccessEnvelopeWithInvalidResult(t *testing.T) {
+func TestAnalyzeCurrentCodebaseBatchRetriesClaudeSuccessEnvelopeWithInvalidResult(t *testing.T) {
 	projectRoot := t.TempDir()
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
 	commandPath := filepath.Join(projectRoot, "claude")
 	attemptPath := filepath.Join(projectRoot, "attempts")
-	writeClaudeReviewCommand(t, commandPath, true)
+	writeClaudeBatchRetryCommand(t, commandPath, true)
 	t.Setenv("CLAUDE_REVIEW_ATTEMPT_PATH", attemptPath)
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
 	ctx := runtimecontext.WithSeedPath(context.Background(), seedPath)
-	result, err := ag.ReviewKnowledge(ctx, reviewKnowledgeRequest())
+	result, err := ag.AnalyzeCurrentCodebaseBatch(ctx, batchRetryRequest())
 
 	require.NoError(t, err)
 	require.Equal(t, "2", readTestFile(t, attemptPath))
-	require.Len(t, result.Decisions, 1)
-	require.Equal(t, "accept", result.Decisions[0].Verdict)
+	require.Len(t, result.Focuses, 1)
+	require.Equal(t, "login-auth-session-access-control", result.Focuses[0].FocusID)
 	manifests := readAgentOutputManifests(t, seedPath)
 	require.Len(t, manifests, 2)
-	require.Contains(t, manifests[1].Error, "verdict")
+	require.Contains(t, manifests[1].Error, "focus_name")
 	require.Empty(t, manifests[2].Error)
 }
 
-func TestReviewKnowledgePreservesEveryInvalidResultAttempt(t *testing.T) {
+func TestAnalyzeCurrentCodebaseBatchPreservesEveryInvalidResultAttempt(t *testing.T) {
 	projectRoot := t.TempDir()
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
 	commandPath := filepath.Join(projectRoot, "claude")
 	attemptPath := filepath.Join(projectRoot, "attempts")
-	writeClaudeReviewCommand(t, commandPath, false)
+	writeClaudeBatchRetryCommand(t, commandPath, false)
 	t.Setenv("CLAUDE_REVIEW_ATTEMPT_PATH", attemptPath)
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
 	ctx := runtimecontext.WithSeedPath(context.Background(), seedPath)
-	_, err := ag.ReviewKnowledge(ctx, reviewKnowledgeRequest())
+	_, err := ag.AnalyzeCurrentCodebaseBatch(ctx, batchRetryRequest())
 
 	require.Error(t, err)
 	require.Equal(t, "2", readTestFile(t, attemptPath))
@@ -239,8 +239,8 @@ func TestReviewKnowledgePreservesEveryInvalidResultAttempt(t *testing.T) {
 	require.NotEmpty(t, diagnostic.Archive.ManifestPath)
 	manifests := readAgentOutputManifests(t, seedPath)
 	require.Len(t, manifests, 2)
-	require.Contains(t, manifests[1].Error, "verdict")
-	require.Contains(t, manifests[2].Error, "verdict")
+	require.Contains(t, manifests[1].Error, "focus_name")
+	require.Contains(t, manifests[2].Error, "focus_name")
 }
 
 func TestClaudeStageTimeoutDoesNotResetForRetry(t *testing.T) {
@@ -250,7 +250,7 @@ func TestClaudeStageTimeoutDoesNotResetForRetry(t *testing.T) {
 	command := `#!/bin/sh
 if [ ! -f "$CLAUDE_TIMEOUT_ATTEMPT_PATH" ]; then
 	printf '%s\n' '1' > "$CLAUDE_TIMEOUT_ATTEMPT_PATH"
-	exec sleep 15
+	exec sleep 20
 fi
 printf '%s\n' '2' >> "$CLAUDE_TIMEOUT_ATTEMPT_PATH"
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":{"content":"ok"}}'
@@ -258,7 +258,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured
 	require.NoError(t, os.WriteFile(commandPath, []byte(command), 0o755))
 	t.Setenv("CLAUDE_TIMEOUT_ATTEMPT_PATH", attemptPath)
 
-	ag := New(commandPath, 4*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 10*time.Second, promptloader.New("claude", "en", ""), false, immediateRetryConfig(), config.AgentRuntimeOptions{})
 	output, err := ag.callClaude(context.Background(), "OptimizeRule", "prompt", aicontract.ContractOptimizeRule)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -283,7 +283,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured
 	require.NoError(t, os.WriteFile(commandPath, []byte(command), 0o755))
 	t.Setenv("CAPTURE_SCHEMA_PATH", schemaPath)
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("claude", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("claude", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
 	result, err := ag.AnalyzeCurrentDeltaBatch(context.Background(), &agent.AnalyzeCurrentDeltaBatchRequest{
 		Focuses: []agent.AnalyzeCurrentDeltaFocus{{
 			EvidenceFocus: domain.EvidenceFocus{ID: "api-contract-design", Name: "API contract design"},
@@ -321,7 +321,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured
 	require.NoError(t, os.WriteFile(commandPath, []byte(command), 0o755))
 	t.Setenv("CAPTURE_SCHEMA_PATH", schemaPath)
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("claude", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("claude", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
 	result, err := ag.AnalyzeCurrentCodebaseBatch(context.Background(), &agent.AnalyzeCurrentCodebaseBatchRequest{
 		Focuses: []agent.AnalyzeCurrentEvidenceFocus{{
 			EvidenceFocus: domain.EvidenceFocus{ID: "api-contract-design", Name: "API contract design"},
@@ -350,11 +350,11 @@ func writeClaudeJSON(t *testing.T, path string, value interface{}) {
 	require.NoError(t, os.WriteFile(path, data, 0644))
 }
 
-func writeClaudeReviewCommand(t *testing.T, path string, recoverOnSecondAttempt bool) {
+func writeClaudeBatchRetryCommand(t *testing.T, path string, recoverOnSecondAttempt bool) {
 	t.Helper()
-	secondResult := `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"decisions\":[{\"candidate_id\":\"app-boot-auth-chain-init-guard\",\"reason_code\":\"accepted\",\"reason\":\"Evidence supports the candidate.\"}]}"}'`
+	secondResult := `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"focuses\":[{\"focus_id\":\"login-auth-session-access-control\",\"patterns\":[],\"profile_refresh_recommended\":{\"needed\":false}}]}"}'`
 	if recoverOnSecondAttempt {
-		secondResult = `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"decisions\":[{\"candidate_id\":\"app-boot-auth-chain-init-guard\",\"verdict\":\"accept\",\"reason_code\":\"accepted\",\"reason\":\"Evidence supports the candidate.\"}]}"}'`
+		secondResult = `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"focuses\":[{\"focus_id\":\"login-auth-session-access-control\",\"focus_name\":\"Login auth\",\"patterns\":[],\"profile_refresh_recommended\":{\"needed\":false}}]}"}'`
 	}
 	command := `#!/bin/sh
 attempt=0
@@ -364,24 +364,25 @@ fi
 attempt=$((attempt + 1))
 printf '%s' "$attempt" > "$CLAUDE_REVIEW_ATTEMPT_PATH"
 if [ "$attempt" -eq 1 ]; then
-	printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"decisions\":[{\"candidate_id\":\"app-boot-auth-chain-init-guard\",\"reason_code\":\"accepted\",\"reason\":\"Evidence supports the candidate.\",\"revision\":{\"name\":\"Guard\",\"category\":\"business\",\"description\":\"Guard boot auth.\",\"rule\":\"Reuse the guard.\",\"confidence\":0.9,\"knowledge_flags\":[]}}]}"}'
+	printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":null,"result":"{\"focuses\":[{\"focus_id\":\"login-auth-session-access-control\",\"patterns\":[],\"profile_refresh_recommended\":{\"needed\":false}}]}"}'
 	exit 0
 fi
 ` + secondResult + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(command), 0o755))
 }
 
-func reviewKnowledgeRequest() *agent.ReviewKnowledgeRequest {
-	return &agent.ReviewKnowledgeRequest{
+func batchRetryRequest() *agent.AnalyzeCurrentCodebaseBatchRequest {
+	return &agent.AnalyzeCurrentCodebaseBatchRequest{
 		ProjectName:  "kmc-admin-web",
 		RootPath:     ".",
 		Language:     "TypeScript",
 		RuntimeLabel: "batch-001",
-		EvidenceFocus: domain.EvidenceFocus{
-			ID:   "login-auth-session-access-control",
-			Name: "Login authentication and session access control",
-		},
-		Candidates: []domain.Pattern{{ID: "app-boot-auth-chain-init-guard"}},
+		Focuses: []agent.AnalyzeCurrentEvidenceFocus{{
+			EvidenceFocus: domain.EvidenceFocus{
+				ID:   "login-auth-session-access-control",
+				Name: "Login authentication and session access control",
+			},
+		}},
 	}
 }
 
@@ -396,7 +397,7 @@ type testAgentOutputManifest struct {
 
 func readAgentOutputManifests(t *testing.T, seedPath string) map[int]testAgentOutputManifest {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(seedPath, "runtime", "agent-outputs", "*-claude-learning-knowledge-review-batch-001*.manifest.json"))
+	paths, err := filepath.Glob(filepath.Join(seedPath, "runtime", "agent-outputs", "*-claude-learning-pack-analyze-batch-001*.manifest.json"))
 	require.NoError(t, err)
 	out := make(map[int]testAgentOutputManifest, len(paths))
 	for _, path := range paths {

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
@@ -152,87 +151,6 @@ func TestInitializeWorkspaceWithoutDetectedChildrenKeepsRootSeed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeWorkspace, configRepo.GetProjectConfig().Mode)
 	require.Empty(t, configRepo.GetWorkspaceConfig().Projects)
-}
-
-func TestInteractiveInitDefaultsMatchNoArgDefaults(t *testing.T) {
-	opts := withInitDefaults(commandOptions{mode: domain.ModeProject})
-
-	require.Equal(t, "zh-CN", opts.locale)
-	require.Equal(t, "en-US", opts.skillsLocale)
-	require.Equal(t, domain.ModeProject, opts.mode)
-	require.False(t, opts.workspace)
-	require.Equal(t, "claude", opts.agent)
-	require.Equal(t, "claude", opts.skills)
-	require.False(t, opts.installGlobalCLISkills)
-}
-
-func TestInteractiveInitParallelismPlanSummary(t *testing.T) {
-	require.NoError(t, i18n.Init("zh-CN"))
-
-	require.Equal(t,
-		"单项目：agent.parallelism>1 时并发分析独立证据焦点批次",
-		initParallelismPlanSummary(domain.ModeProject, 4, 0),
-	)
-	require.Equal(t,
-		"工作区：检测到 3 个子项目，根 agent.parallelism=3 控制子项目并发与共享 Agent 调用上限；知识审查串行",
-		initParallelismPlanSummary(domain.ModeWorkspace, 6, 3),
-	)
-}
-
-func TestInteractiveInitWorkspaceDefaultNormalizesMode(t *testing.T) {
-	opts := withInitDefaults(commandOptions{workspace: true})
-
-	require.Equal(t, domain.ModeWorkspace, opts.mode)
-	require.True(t, opts.workspace)
-}
-
-func TestIsProjectInitialized(t *testing.T) {
-	projectRoot := t.TempDir()
-
-	initialized, err := isProjectInitialized(projectRoot)
-	require.NoError(t, err)
-	require.False(t, initialized)
-
-	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ".skills-seed"), 0755))
-	initialized, err = isProjectInitialized(projectRoot)
-	require.NoError(t, err)
-	require.True(t, initialized)
-}
-
-func TestPrintExistingInitSummaryDoesNotModifyConfig(t *testing.T) {
-	projectRoot := t.TempDir()
-	initGitDir(t, projectRoot)
-	require.NoError(t, initializeSkillWithOptions(projectRoot, "zh-CN", domain.ModeProject, initializeSkillOptions{
-		initLogger:      false,
-		showUserSummary: false,
-		agentEngine:     "codex",
-		skillsTarget:    "codex",
-	}))
-
-	cmd := Cmd()
-	output := captureInitStdout(t, func() {
-		require.NoError(t, printExistingInitSummary(projectRoot, cmd))
-	})
-
-	require.Contains(t, output, "当前初始化配置")
-	require.Contains(t, output, "codex")
-	require.Contains(t, output, filepath.Join(".skills-seed", "config.yaml"))
-
-	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
-	require.NoError(t, err)
-	require.Equal(t, "codex", configRepo.GetAgentConfig().Engine)
-	require.Equal(t, "codex", configRepo.GetSkillsConfig().Target)
-}
-
-func TestBannerTagsUseVersionMetadata(t *testing.T) {
-	tags := bannerTags()
-
-	require.Len(t, tags, 2)
-	require.Equal(t, "cli "+metadata.ProgramVersion, tags[0].Label)
-	require.NotContains(t, tags[0].Label, "open-source")
-	require.NotContains(t, tags[1].Label, "open-source")
-	require.True(t, strings.HasPrefix(tags[1].Label, "prompts "))
-	require.Len(t, strings.TrimPrefix(tags[1].Label, "prompts "), 8)
 }
 
 func TestInitializeProjectWithAgentSetsEngine(t *testing.T) {

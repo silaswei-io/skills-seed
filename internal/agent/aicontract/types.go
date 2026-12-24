@@ -1,15 +1,5 @@
 package aicontract
 
-// SemanticScreenOutput 只列出结构证据足以明确排除的候选。
-type SemanticScreenOutput struct {
-	Skip []SemanticScreenDecisionOutput `json:"skip"`
-}
-
-type SemanticScreenDecisionOutput struct {
-	Path   string `json:"path" jsonschema_description:"exact candidate path"`
-	Reason string `json:"reason" jsonschema_description:"concrete structural reason for exclusion"`
-}
-
 // CodeLocationOutput 是 AI 输出中的最小可维护代码位置契约。
 type CodeLocationOutput struct {
 	CurrentLocation string `json:"current_location" jsonschema:"required,example=src/component/file.ext:140" jsonschema_description:"repository-relative source file and 1-based line in the format src/component/file.ext:140"`
@@ -160,28 +150,6 @@ type EvidenceFocusOutput struct {
 	EntryPaths    []string `json:"entry_paths,omitempty" jsonschema_description:"paths relative to project root from the allowed file list"`
 	RelatedPaths  []string `json:"related_paths,omitempty" jsonschema_description:"paths relative to project root from the allowed file list"`
 	ScopeReason   string   `json:"scope_reason,omitempty" jsonschema_description:"why these files belong together"`
-}
-
-type KnowledgeRevisionOutput struct {
-	Name           string   `json:"name" jsonschema_description:"revised concise knowledge name"`
-	Category       string   `json:"category" jsonschema:"enum=naming,enum=error,enum=structure,enum=concurrency,enum=business,enum=api,enum=database,enum=utils,enum=middleware,enum=config" jsonschema_description:"one allowed category key"`
-	Description    string   `json:"description" jsonschema_description:"revised source-backed behavior and applicability boundary"`
-	Rule           string   `json:"rule" jsonschema_description:"revised non-mandatory reuse guidance that does not exceed the evidence"`
-	Confidence     float64  `json:"confidence" jsonschema:"minimum=0,maximum=1" jsonschema_description:"reviewed confidence from 0.0 to 1.0"`
-	KnowledgeFlags []string `json:"knowledge_flags" jsonschema:"enum=operational_risk" jsonschema_description:"complete reviewed flag set; operational_risk is the only allowed value; return an empty array when the evidence does not establish it"`
-}
-
-type KnowledgeReviewDecisionOutput struct {
-	CandidateID    string                   `json:"candidate_id" jsonschema:"minLength=1" jsonschema_description:"exact non-empty id from one input candidate; copy it literally and never use an empty or whitespace-only value"`
-	Verdict        string                   `json:"verdict" jsonschema:"enum=accept,enum=revise,enum=reject" jsonschema_description:"accept|revise|reject"`
-	ReasonCode     string                   `json:"reason_code" jsonschema:"enum=accepted,enum=unsupported_evidence,enum=contradictory,enum=unsafe_guidance,enum=no_routeable_value,enum=low_signal_boilerplate,enum=overclaimed,enum=incorrect_boundary" jsonschema_description:"structured reason for the verdict"`
-	Reason         string                   `json:"reason" jsonschema_description:"concise evidence-based review reason"`
-	BusinessMethod *BusinessMethodOutput    `json:"business_method,omitempty" jsonschema_description:"decision-level sibling of revision; complete reviewed capability replacement independently confirmed from the candidate's evidence or its directly referenced source chain; omit to remove the entry, never to preserve it implicitly; never nest it inside revision"`
-	Revision       *KnowledgeRevisionOutput `json:"revision,omitempty" jsonschema_description:"decision-level sibling of business_method; required only for revise; omit for accept and reject; never include business_method inside revision"`
-}
-
-type ReviewKnowledgeOutput struct {
-	Decisions []KnowledgeReviewDecisionOutput `json:"decisions" jsonschema_description:"exactly one review decision for every input candidate id"`
 }
 
 type PatternNormalizationOutput struct {

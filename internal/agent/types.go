@@ -9,25 +9,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
 )
 
-// UserDefinePatternRequest 用户自定义模式请求
-type UserDefinePatternRequest struct {
-	Description string // 用户自然语言描述
-	Category    string // 可选，用户指定的分类
-	UserContext string // 可选，额外上下文
-	WorkDir     string // 项目根目录
-	Language    string // 项目语言
-}
-
-// AllowedCategories 返回提示词可展示的合法模式分类列表。
-func (r *UserDefinePatternRequest) AllowedCategories() string {
-	return domain.AllowedPatternCategoriesText()
-}
-
-// UserDefinePatternResult 用户自定义模式结果
-type UserDefinePatternResult struct {
-	Pattern *domain.Pattern
-}
-
 // AnalyzeProjectRequest 项目分析请求
 type AnalyzeProjectRequest struct {
 	ProjectName           string   // 项目名称
@@ -346,46 +327,6 @@ type NormalizePatternsRequest struct {
 	MaintainedGuidance maintained.Snapshot
 }
 
-// ReviewKnowledgeRequest 请求独立复核当前源码学习候选。
-type ReviewKnowledgeRequest struct {
-	ProjectName        string
-	RootPath           string
-	Language           string
-	RuntimeLabel       string
-	EvidenceFocus      domain.EvidenceFocus
-	Candidates         []domain.Pattern
-	UserContext        string
-	UserContextPath    string
-	MaintainedGuidance maintained.Snapshot
-	Evidence           domain.LearningEvidence
-	Conversation       Conversation
-}
-
-// KnowledgeRevision 只允许修订知识表述，不改变程序持有的证据和归属。
-type KnowledgeRevision struct {
-	Name           string
-	Category       string
-	Description    string
-	Rule           string
-	Confidence     float64
-	KnowledgeFlags []string
-}
-
-// KnowledgeReviewDecision 是单个候选的独立审查结论。
-type KnowledgeReviewDecision struct {
-	CandidateID    string
-	Verdict        string
-	ReasonCode     string
-	Reason         string
-	BusinessMethod *domain.BusinessMethod
-	Revision       *KnowledgeRevision
-}
-
-// ReviewKnowledgeResult 包含每个输入候选的一对一审查回执。
-type ReviewKnowledgeResult struct {
-	Decisions []KnowledgeReviewDecision
-}
-
 // PatternNormalization 描述一个规范化后的模式及其来源归属。
 type PatternNormalization struct {
 	ID          string
@@ -470,11 +411,6 @@ type OptimizeContentResult struct {
 	RouteTerms []string
 }
 
-// UserPatternDefiner 用户自定义模式接口
-type UserPatternDefiner interface {
-	UserDefinePattern(ctx context.Context, req *UserDefinePatternRequest) (*UserDefinePatternResult, error)
-}
-
 // ProjectAnalyzer 项目分析接口
 type ProjectAnalyzer interface {
 	RefreshProjectProfile(ctx context.Context, req *AnalyzeProjectRequest) (*AnalyzeProjectResult, error)
@@ -494,11 +430,6 @@ type PatternNormalizer interface {
 	NormalizePatterns(ctx context.Context, req *NormalizePatternsRequest) (*NormalizePatternsResult, error)
 }
 
-// KnowledgeReviewer 独立复核源码学习候选的证据和表述边界。
-type KnowledgeReviewer interface {
-	ReviewKnowledge(ctx context.Context, req *ReviewKnowledgeRequest) (*ReviewKnowledgeResult, error)
-}
-
 // ResourceOptimizer 整理用户维护的工作流和权威规则。
 type ResourceOptimizer interface {
 	OptimizeWorkflow(ctx context.Context, req *OptimizeWorkflowRequest) (*OptimizeContentResult, error)
@@ -509,8 +440,6 @@ type ResourceOptimizer interface {
 type Agent interface {
 	Name() string
 	IsAvailable() bool
-	UserPatternDefiner
 	ProjectAnalyzer
-	KnowledgeReviewer
 	ResourceOptimizer
 }

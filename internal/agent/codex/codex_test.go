@@ -136,7 +136,7 @@ func TestExtractFinalContent_PrefersLastJSONMessageOverProgressMessages(t *testi
 	require.Equal(t, `{"patterns":[],"profile_refresh_recommended":{"needed":false}}`, content)
 }
 
-func TestReviewKnowledgeRetriesInvalidStructuredResult(t *testing.T) {
+func TestAnalyzeCurrentCodebaseBatchRetriesInvalidStructuredResult(t *testing.T) {
 	projectRoot := t.TempDir()
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
 	commandPath := filepath.Join(projectRoot, "codex")
@@ -150,36 +150,37 @@ attempt=$((attempt + 1))
 printf '%s' "$attempt" > "$CODEX_REVIEW_ATTEMPT_PATH"
 printf '%s\n' '{"type":"thread.started","thread_id":"thread-test"}'
 if [ "$attempt" -eq 1 ]; then
-	printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_message","text":"{\"decisions\":[{\"candidate_id\":\"app-boot-auth-chain-init-guard\",\"reason_code\":\"accepted\",\"reason\":\"Evidence supports the candidate.\",\"business_method\":null,\"revision\":null}]}"}}'
+	printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_message","text":"{\"assessment\":null,\"focuses\":[{\"focus_id\":\"login-auth-session-access-control\",\"patterns\":[],\"profile_refresh_recommended\":{\"needed\":false,\"reason\":\"\"}}]}"}}'
 	exit 0
 fi
-printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_message","text":"{\"decisions\":[{\"candidate_id\":\"app-boot-auth-chain-init-guard\",\"verdict\":\"accept\",\"reason_code\":\"accepted\",\"reason\":\"Evidence supports the candidate.\",\"business_method\":null,\"revision\":null}]}"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_message","text":"{\"assessment\":null,\"focuses\":[{\"focus_id\":\"login-auth-session-access-control\",\"focus_name\":\"Login auth\",\"patterns\":[],\"profile_refresh_recommended\":{\"needed\":false,\"reason\":\"\"}}]}"}}'
 `
 	require.NoError(t, os.WriteFile(commandPath, []byte(command), 0o755))
 	t.Setenv("CODEX_REVIEW_ATTEMPT_PATH", attemptPath)
 	t.Setenv("CODEX_HOME", t.TempDir())
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("codex", "en", ""), false, config.RetryConfig{MaxRetries: 1, InitialInterval: -1, MaxInterval: -1}, config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("codex", "en", ""), false, config.RetryConfig{MaxRetries: 1, InitialInterval: -1, MaxInterval: -1}, config.AgentRuntimeOptions{})
 	ctx := runtimecontext.WithSeedPath(context.Background(), seedPath)
-	result, err := ag.ReviewKnowledge(ctx, &agent.ReviewKnowledgeRequest{
+	result, err := ag.AnalyzeCurrentCodebaseBatch(ctx, &agent.AnalyzeCurrentCodebaseBatchRequest{
 		ProjectName:  "kmc-admin-web",
 		RootPath:     ".",
 		Language:     "TypeScript",
 		RuntimeLabel: "batch-001",
-		EvidenceFocus: domain.EvidenceFocus{
-			ID:   "login-auth-session-access-control",
-			Name: "Login authentication and session access control",
-		},
-		Candidates: []domain.Pattern{{ID: "app-boot-auth-chain-init-guard"}},
+		Focuses: []agent.AnalyzeCurrentEvidenceFocus{{
+			EvidenceFocus: domain.EvidenceFocus{
+				ID:   "login-auth-session-access-control",
+				Name: "Login authentication and session access control",
+			},
+		}},
 	})
 
 	require.NoError(t, err)
 	attemptData, err := os.ReadFile(attemptPath)
 	require.NoError(t, err)
 	require.Equal(t, "2", string(attemptData))
-	require.Len(t, result.Decisions, 1)
-	require.Equal(t, "accept", result.Decisions[0].Verdict)
-	paths, err := filepath.Glob(filepath.Join(seedPath, "runtime", "agent-outputs", "*-codex-learning-knowledge-review-batch-001*.manifest.json"))
+	require.Len(t, result.Focuses, 1)
+	require.Equal(t, "login-auth-session-access-control", result.Focuses[0].FocusID)
+	paths, err := filepath.Glob(filepath.Join(seedPath, "runtime", "agent-outputs", "*-codex-learning-pack-analyze-batch-001*.manifest.json"))
 	require.NoError(t, err)
 	require.Len(t, paths, 2)
 }
@@ -203,7 +204,7 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_mess
 	t.Setenv("CAPTURE_SCHEMA_PATH", schemaPath)
 	t.Setenv("CODEX_HOME", t.TempDir())
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("codex", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("codex", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
 	result, err := ag.AnalyzeCurrentDeltaBatch(context.Background(), &agent.AnalyzeCurrentDeltaBatchRequest{
 		Focuses: []agent.AnalyzeCurrentDeltaFocus{{
 			EvidenceFocus: domain.EvidenceFocus{ID: "api-contract-design", Name: "API contract design"},
@@ -243,7 +244,7 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"result","type":"agent_mess
 	t.Setenv("CAPTURE_SCHEMA_PATH", schemaPath)
 	t.Setenv("CODEX_HOME", t.TempDir())
 
-	ag := New(commandPath, 5*time.Second, promptloader.New("codex", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
+	ag := New(commandPath, 15*time.Second, promptloader.New("codex", "en", ""), false, config.DefaultRetryConfig(), config.AgentRuntimeOptions{})
 	result, err := ag.AnalyzeCurrentCodebaseBatch(context.Background(), &agent.AnalyzeCurrentCodebaseBatchRequest{
 		Focuses: []agent.AnalyzeCurrentEvidenceFocus{{
 			EvidenceFocus: domain.EvidenceFocus{ID: "api-contract-design", Name: "API contract design"},

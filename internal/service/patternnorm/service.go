@@ -19,7 +19,6 @@ import (
 type Service struct {
 	patternRepo patternStore
 	normalizer  agent.PatternNormalizer
-	reviewer    agent.KnowledgeReviewer
 	admission   AdmissionPolicy
 	guidance    maintained.Provider
 }
@@ -37,8 +36,7 @@ func NewServiceWithNormalizer(repo patternStore, normalizer agent.PatternNormali
 	if len(admission) > 0 {
 		policy = admission[0]
 	}
-	reviewer, _ := normalizer.(agent.KnowledgeReviewer)
-	return &Service{patternRepo: repo, normalizer: normalizer, reviewer: reviewer, admission: policy}
+	return &Service{patternRepo: repo, normalizer: normalizer, admission: policy}
 }
 
 // NewService 创建模式规范化入库服务。
@@ -57,7 +55,7 @@ func (s *Service) NormalizeAndStore(ctx context.Context, req NormalizeRequest) (
 
 // NormalizeAndStoreWithHooks 将候选模式规范化为可入库模式并写入模式库，并向调用方报告进度。
 func (s *Service) NormalizeAndStoreWithHooks(ctx context.Context, req NormalizeRequest, hooks ProgressHooks) (*NormalizeResult, error) {
-	if !req.Operation.Valid() || req.Operation == OperationCompact {
+	if !req.Operation.Valid() {
 		return nil, fmt.Errorf("%s", i18n.GetWithParams("PatternNormUnsupportedOperation", map[string]interface{}{"Operation": req.Operation}))
 	}
 	var candidates []domain.Pattern

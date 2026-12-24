@@ -22,11 +22,6 @@ func supplementPromptData(ctx context.Context, request any) (map[string]interfac
 		copy := *req
 		copy.StructuralContext, copy.Structure, copy.SharedContextPath = "", "", ""
 		request = &copy
-	case *agent.ReviewKnowledgeRequest:
-		copy := *req
-		copy.Evidence.StructuralContext = ""
-		copy.Conversation = agent.Conversation{}
-		request = &copy
 	}
 	data, err := json.Marshal(struct {
 		Request any `json:"request"`

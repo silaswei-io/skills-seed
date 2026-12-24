@@ -39,8 +39,6 @@ codegraph:
 semantic:
   # off: 默认零 Agent 极速本地同步；signature: 仅导出符号签名/结构变更时语义精炼；full: 对全部变更候选分析
   mode: "off"
-  # 是否显式开启 Agent 知识复审（ReviewKnowledge）；默认 false，走本地确定性校验器
-  agent_review: false
   # signature 模式下触发语义分析的最小导出符号变更数，默认 1
   min_exported_delta: 1
 

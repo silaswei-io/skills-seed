@@ -73,7 +73,7 @@ func TestPromptLanguageGuardMatchesSkillsLocale(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			loader := New("codex", tt.locale, "")
-			prompt, err := loader.Render("core-user-pattern", sampleUserPatternData())
+			prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
 
 			require.NoError(t, err)
 			require.Contains(t, prompt, tt.mustContain)
@@ -120,6 +120,9 @@ func TestLoaderRejectsRemovedPrompts(t *testing.T) {
 		"learning-session-current-batch",
 		"learning-session-current-delta",
 		"learning-session-project-profile",
+		"core-user-pattern",
+		"learning-semantic-screen",
+		"learning-knowledge-review",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loader.Render(name, map[string]interface{}{})
@@ -133,14 +136,14 @@ func TestLoaderStoresRuntimePromptWithCoreSlug(t *testing.T) {
 	seedPath := t.TempDir()
 	loader := New("claude", "en-US", seedPath)
 
-	_, err := loader.RenderForRuntimeTask("core-user-pattern", sampleUserPatternData(), RuntimeTask{
+	_, err := loader.RenderForRuntimeTask("learning-pack-analyze", sampleCurrentBatchData(), RuntimeTask{
 		ID:   "20260727-150000",
-		Slug: "core-user-pattern",
+		Slug: "learning-pack-analyze",
 	})
 
 	require.NoError(t, err)
-	archive := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-core-user-pattern.md")
-	manifestPath := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-core-user-pattern.manifest.json")
+	archive := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-pack-analyze.md")
+	manifestPath := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-pack-analyze.manifest.json")
 	require.FileExists(t, archive)
 	require.FileExists(t, manifestPath)
 
@@ -151,8 +154,8 @@ func TestLoaderStoresRuntimePromptWithCoreSlug(t *testing.T) {
 	data, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &manifest))
-	require.Equal(t, "core-user-pattern", manifest.Template)
-	require.Equal(t, "core-user-pattern", manifest.Slug)
+	require.Equal(t, "learning-pack-analyze", manifest.Template)
+	require.Equal(t, "learning-pack-analyze", manifest.Slug)
 }
 
 func TestLoaderDoesNotArchiveEmptyRenderedPrompt(t *testing.T) {
@@ -170,7 +173,7 @@ func TestLoaderDoesNotTreatDeprecatedConstraintsContextAsAuthority(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "context", "constraints.md"), []byte("Use i18n for user-visible text."), 0o644))
 	loader := New("codex", "en-US", seedPath)
 
-	prompt, err := loader.Render("core-user-pattern", sampleUserPatternData())
+	prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
 
 	require.NoError(t, err)
 	require.NotContains(t, prompt, "Use i18n for user-visible text.")
@@ -182,7 +185,7 @@ func TestLoaderFramesPersistentContextAsBackground(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "context", "background.md"), []byte("The payment gateway rotates keys monthly."), 0o644))
 	loader := New("codex", "en-US", seedPath)
 
-	prompt, err := loader.Render("core-user-pattern", sampleUserPatternData())
+	prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
 
 	require.NoError(t, err)
 	require.Contains(t, prompt, "## Persistent Project Background (Non-Authoritative)")
@@ -246,33 +249,14 @@ func TestKnowledgePromptsStartWithSharedGoalContract(t *testing.T) {
 
 func currentPromptData(t *testing.T) map[string]interface{} {
 	return map[string]interface{}{
-		"learning-semantic-screen":    map[string]interface{}{"Input": `{"candidates":[{"path":"crypto/sm9.go","symbols":["func EncryptSM9"]}]}`},
 		"learning-pack-analyze":       sampleCurrentBatchData(),
 		"learning-delta-pack-analyze": sampleCurrentDeltaData(),
 		"learning-profile-refresh":    sampleProjectProfileData(t),
 		"learning-authority-extract":  sampleAuthorityExtractionData(t),
 		"learning-authority-review":   sampleAuthorityReviewData(t),
-		"learning-knowledge-review":   sampleKnowledgeReviewData(t),
-		"core-user-pattern":           sampleUserPatternData(),
 		"core-workspace-profile":      sampleWorkspaceData(),
 		"core-workspace-spec":         sampleWorkspaceData(),
 	}
-}
-
-func sampleKnowledgeReviewData(t *testing.T) map[string]interface{} {
-	session := newPromptInputSessionForTest(t)
-	pattern := *domain.NewPattern("bounded-behavior", "Bounded behavior", domain.CategoryBusiness)
-	pattern.SetDescription("Observed behavior")
-	pattern.SetRule("Inspect before reuse")
-	pattern.Confidence = 0.9
-	pattern.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "src/behavior.ext", Line: 1, Kind: "file"}}
-	data, err := agent.ReviewKnowledgePromptData(session, &agent.ReviewKnowledgeRequest{
-		ProjectName: "demo", RootPath: "/repo", Language: "mixed",
-		EvidenceFocus: domain.EvidenceFocus{ID: "behavior", Name: "Behavior", EntryPaths: []string{"src/behavior.ext"}},
-		Candidates:    []domain.Pattern{pattern},
-	})
-	require.NoError(t, err)
-	return data
 }
 
 func sampleAuthorityExtractionData(t *testing.T) map[string]interface{} {
@@ -387,16 +371,6 @@ func sampleProjectProfileData(t *testing.T) map[string]interface{} {
 	})
 	require.NoError(t, err)
 	return data
-}
-
-func sampleUserPatternData() map[string]interface{} {
-	return map[string]interface{}{
-		"Description":       "Wrap storage errors with operation context.",
-		"Category":          "error",
-		"UserContext":       "",
-		"Language":          "go",
-		"AllowedCategories": domain.AllowedPatternCategoriesText(),
-	}
 }
 
 func sampleWorkspaceData() map[string]interface{} {

@@ -57,49 +57,6 @@ func (c *ClaudeAgent) IsAvailable() bool {
 	return err == nil
 }
 
-// UserDefinePattern 根据用户自然语言描述生成模式
-func (c *ClaudeAgent) UserDefinePattern(ctx context.Context, req *agent.UserDefinePatternRequest) (*agent.UserDefinePatternResult, error) {
-	session, err := agent.NewPromptInputSessionForContext(ctx, "skills-seed-user-pattern")
-	if err != nil {
-		return nil, err
-	}
-	defer session.Cleanup()
-
-	data, err := agent.UserDefinePatternPromptData(session, req)
-	if err != nil {
-		return nil, err
-	}
-
-	prompt, err := c.promptLoader.Render("core-user-pattern", data)
-	if err != nil || prompt == "" {
-		return nil, errors.New(i18n.Get("AgentRenderUserDefinePatternPromptFailed"))
-	}
-
-	output, err := c.callClaude(ctx, "UserDefinePattern", prompt, aicontract.ContractUserDefinePattern)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentUserDefinePatternFailed"), err)
-	}
-
-	result, err := parser.ParseUserDefinePatternResult(output)
-	if err != nil {
-		logger.DiagnosticError(i18n.Get("LoggerAgentParseResultFailedNonFallback"),
-			"method", "UserDefinePattern",
-			"error", err,
-		)
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentParseResultFailed"), err)
-	}
-
-	logger.Diagnostic(i18n.Get("LoggerDiagnosticAgentParseComplete"),
-		"agent", c.Name(),
-		"operation", "UserDefinePattern",
-		"pattern_id", result.Pattern.ID,
-		"pattern_name", result.Pattern.Name,
-		"category", result.Pattern.Category,
-	)
-
-	return result, nil
-}
-
 // OptimizeWorkflow 整理用户提供的工作流内容。
 func (c *ClaudeAgent) OptimizeWorkflow(ctx context.Context, req *agent.OptimizeWorkflowRequest) (*agent.OptimizeContentResult, error) {
 	return c.optimizeContent(ctx, "OptimizeWorkflow", "core-workflow-optimize", req, aicontract.ContractOptimizeWorkflow,

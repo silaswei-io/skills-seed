@@ -7,11 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRunJournalUsesStoreRoot(t *testing.T) {
-	l := New("/tmp/demo")
-	require.Equal(t, filepath.Join("/tmp/demo", "store", "journal"), l.RunJournal())
-}
-
 func TestLayoutPaths(t *testing.T) {
 	seedPath := filepath.Join("project", ".skills-seed")
 	l := New(seedPath)
@@ -27,8 +22,8 @@ func TestLayoutPaths(t *testing.T) {
 	require.Equal(t, filepath.Join(seedPath, "store", "documents", "workspace-profile.json"), l.WorkspaceProfile())
 	require.Equal(t, filepath.Join(seedPath, "store", "documents", "workspace-spec.json"), l.WorkspaceSpec())
 	require.Equal(t, filepath.Join(seedPath, "store", "documents", "state.json"), l.State())
-	require.Equal(t, filepath.Join(seedPath, "store", "documents", "change-log.json"), l.ChangeLog())
-	require.Equal(t, filepath.Join(seedPath, "cache", "commands", "learn", "state.json"), l.CommandState("learn"))
+	require.Equal(t, filepath.Join(seedPath, "store", "documents", "semantic-baseline.json"), l.SemanticBaseline())
+	require.Equal(t, filepath.Join(seedPath, "cache", "commands", "sync", "state.json"), l.CommandState("sync"))
 	require.Equal(t, filepath.Join(seedPath, "runtime", "logs"), l.RuntimeLogs())
 	require.Equal(t, filepath.Join(seedPath, "rules"), l.Rules())
 	require.Equal(t, filepath.Join(seedPath, "workflows"), l.Workflows())

@@ -14,7 +14,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/runjournal"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
@@ -140,9 +139,6 @@ func (r *learnWorkspaceCurrentRun) execute() (domain.LearnCurrentResult, error) 
 		WorkspaceChanged: relationshipsChanged,
 		NoFileChanges:    !relationshipsChanged && len(r.changedProjects) == 0,
 	}}
-	if err := recordWorkspaceLearnJournal(r.cont, result, r.startedAt); err != nil {
-		logger.Warn(i18n.GetWithParams("LearnJournalWriteFailed", map[string]interface{}{"Error": err.Error()}))
-	}
 	return result, nil
 }
 
@@ -247,7 +243,6 @@ func (r *learnWorkspaceCurrentRun) runChild(ctx context.Context, childCont *cont
 			language:           r.opts.language,
 			focusPaths:         r.opts.focusPaths,
 			stateScope:         r.opts.stateScope,
-			scopeKind:          runjournal.ScopeChild,
 			force:              r.opts.force,
 		})
 		return err
@@ -329,27 +324,6 @@ func (p *workspaceProjectProgress) fail() {
 	if p.tracker != nil {
 		p.tracker.Fail(p.name, i18n.Get("LearnWorkspaceProjectProgressFailed"))
 	}
-}
-
-func recordWorkspaceLearnJournal(cont *container.Container, result domain.LearnCurrentResult, startedAt time.Time) error {
-	if cont == nil || cont.ConfigRepo == nil {
-		return nil
-	}
-	projectConfig := cont.ConfigRepo.GetProjectConfig()
-	scope := runjournal.Scope{
-		Kind:        runjournal.ScopeWorkspace,
-		Name:        projectConfig.Name,
-		ProjectPath: projectConfig.RootPath,
-	}
-	return runjournal.Append(cont.SeedPath, runjournal.Entry{
-		Command:    "learn current",
-		Scope:      scope,
-		Summary:    i18n.Get("ChangeLogSummaryLearnCurrent"),
-		Details:    []string{i18n.GetWithParams("LearnJournalWorkspaceSummary", map[string]interface{}{"Projects": result.Summary.Projects, "ChangedProjects": result.Summary.ChangedProjects})},
-		LogPath:    logger.CurrentLogPath(),
-		StartedAt:  startedAt,
-		FinishedAt: time.Now(),
-	})
 }
 
 func pauseAfterFastWorkspaceChildStep(startedAt time.Time) {

@@ -92,54 +92,6 @@ func NormalizePatternsPromptData(session *PromptInputSession, req *NormalizePatt
 	}, nil
 }
 
-// ReviewKnowledgePromptData 返回独立知识审查所需的提示词数据。
-func ReviewKnowledgePromptData(session *PromptInputSession, req *ReviewKnowledgeRequest) (map[string]interface{}, error) {
-	evidencePath, err := writeJSONInput(session, "learning-evidence.json", req.Evidence)
-	if err != nil {
-		return nil, promptInputWriteError("learning-evidence.json", err)
-	}
-	focusPath, err := writeJSONInput(session, "evidence-focus.json", req.EvidenceFocus)
-	if err != nil {
-		return nil, promptInputWriteError("evidence-focus.json", err)
-	}
-	candidatesPath, err := writeJSONInput(session, "knowledge-candidates.json", req.Candidates)
-	if err != nil {
-		return nil, promptInputWriteError("knowledge-candidates.json", err)
-	}
-	userContextPath, err := session.UsePathOrWrite(req.UserContextPath, "user-context.md", req.UserContext)
-	if err != nil {
-		return nil, promptInputWriteError("user-context.md", err)
-	}
-	guidancePath, err := writeMaintainedGuidanceInput(session, req.MaintainedGuidance)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{
-		"ProjectName":            req.ProjectName,
-		"RootPath":               req.RootPath,
-		"Language":               req.Language,
-		"EvidenceFocusPath":      focusPath,
-		"LearningEvidencePath":   evidencePath,
-		"CandidatesPath":         candidatesPath,
-		"CandidateCount":         len(req.Candidates),
-		"CandidateIDs":           ReviewKnowledgeCandidateIDs(req.Candidates),
-		"UserContextPath":        userContextPath,
-		"MaintainedGuidancePath": guidancePath,
-		"AllowedCategories":      domain.AllowedPatternCategoriesText(),
-	}, nil
-}
-
-// ReviewKnowledgeCandidateIDs 返回当前审查批次的规范候选 ID，供提示词和结构化契约共同使用。
-func ReviewKnowledgeCandidateIDs(candidates []domain.Pattern) []string {
-	ids := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		if id := strings.TrimSpace(candidate.ID); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 func writeNormalizePatternsInput(session *PromptInputSession, name string, patterns []domain.Pattern) (string, error) {
 	data, err := json.MarshalIndent(compactNormalizePatterns(patterns), "", "  ")
 	if err != nil {
@@ -212,17 +164,6 @@ func NewPromptInputSessionForContext(ctx context.Context, prefix string) (*Promp
 		return NewPromptInputSession(prefix)
 	}
 	return newPromptInputSessionIn(layout.New(seedPath).Runtime(), prefix)
-}
-
-// UserDefinePatternPromptData 返回用户自定义模式所需的提示词数据。
-func UserDefinePatternPromptData(session *PromptInputSession, req *UserDefinePatternRequest) (map[string]interface{}, error) {
-	return map[string]interface{}{
-		"Description":       req.Description,
-		"Category":          req.Category,
-		"UserContext":       req.UserContext,
-		"Language":          req.Language,
-		"AllowedCategories": domain.AllowedPatternCategoriesText(),
-	}, nil
 }
 
 func promptInputWriteError(name string, err error) error {

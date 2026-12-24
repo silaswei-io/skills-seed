@@ -23,14 +23,6 @@ func (c *CodexAgent) NormalizePatterns(ctx context.Context, req *agent.Normalize
 	return learning.NormalizePatterns(ctx, c, req)
 }
 
-func (c *CodexAgent) ScreenSemanticGaps(ctx context.Context, req *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
-	return learning.ScreenSemanticGaps(ctx, c, req)
-}
-
-func (c *CodexAgent) ReviewKnowledge(ctx context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-	return learning.ReviewKnowledge(ctx, c, req)
-}
-
 func (c *CodexAgent) AnalyzeCurrentFocusBatch(ctx context.Context, req *agent.AnalyzeCurrentFocusBatchRequest) (*agent.AnalyzeCurrentFocusBatchResult, error) {
 	return learning.AnalyzeCurrentFocusBatch(ctx, c, req)
 }

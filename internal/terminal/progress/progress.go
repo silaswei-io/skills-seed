@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/x/term"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -459,14 +458,6 @@ func renderedPhysicalLineCount(lines []string, width int) int {
 		count += physical
 	}
 	return count
-}
-
-func currentTerminalWidth() int {
-	width, _, err := term.GetSize(os.Stdout.Fd())
-	if err != nil || width <= 0 {
-		return 80
-	}
-	return width
 }
 
 // RunStep 在执行回调期间显示该步骤的动态进度

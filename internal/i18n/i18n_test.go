@@ -39,7 +39,7 @@ func TestGet(t *testing.T) {
 		key       string
 		wantEmpty bool
 	}{
-		{"existing key", "LearnTitle", false},
+		{"existing key", "RootShort", false},
 		{"another existing key", "ProgressLearnCurrentPrepareProject", false},
 		{"non-existing key returns key itself", "NonExistingKey12345", false},
 	}
@@ -60,7 +60,7 @@ func TestGetEnglish(t *testing.T) {
 	err := Init("en-US")
 	assert.NoError(t, err)
 
-	result := Get("LearnTitle")
+	result := Get("RootShort")
 	assert.NotEmpty(t, result)
 }
 
@@ -93,7 +93,7 @@ func TestGetWithoutInit(t *testing.T) {
 	// 未初始化时应自动初始化并返回结果
 	// 重置 localizer 为 nil 模拟未初始化
 	// 但因为包级别变量，无法轻易重置，所以只测试 Get 能正常返回
-	result := Get("LearnTitle")
+	result := Get("RootShort")
 	assert.NotEmpty(t, result)
 }
 
@@ -101,7 +101,7 @@ func TestGetWithParams(t *testing.T) {
 	err := Init("zh-CN")
 	assert.NoError(t, err)
 
-	result := GetWithParams("LearnTitle", map[string]interface{}{
+	result := GetWithParams("RootShort", map[string]interface{}{
 		"count": 5,
 	})
 	assert.NotEmpty(t, result)
@@ -132,10 +132,6 @@ func TestLearningSummariesDistinguishCandidatesFromNormalizedWrites(t *testing.T
 	keys := []string{
 		"SyncLearnCompleted",
 		"SyncWorkspaceLearnCompleted",
-		"ChangeLogLearnProjectSummary",
-		"ChangeLogLearnWorkspaceSummary",
-		"LearnJournalSummaryCounts",
-		"SyncJournalLearnSummary",
 	}
 
 	for _, key := range keys {

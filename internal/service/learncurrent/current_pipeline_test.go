@@ -21,7 +21,6 @@ func TestAnalyzePlannedBatchesUsesConfiguredParallelismAndCheckpoints(t *testing
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	config := cont.ConfigRepo.Get()
 	config.Agent.Parallelism = 2
-	config.Semantic.AgentReview = true
 	require.NoError(t, cont.ConfigRepo.Update(config))
 	mock := cont.Agent.(*mocks.MockAgent)
 	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
@@ -46,7 +45,6 @@ func TestAnalyzePlannedBatchesUsesConfiguredParallelismAndCheckpoints(t *testing
 	run.analysisState = state
 	started := make(chan string, len(paths))
 	release := make(chan struct{})
-	reviewStarted := make(chan struct{})
 	mock.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
 		focusID := req.Focuses[0].EvidenceFocus.ID
 		started <- focusID
@@ -55,20 +53,7 @@ func TestAnalyzePlannedBatchesUsesConfiguredParallelismAndCheckpoints(t *testing
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		if focusID == paths[1] {
-			select {
-			case <-reviewStarted:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
 		return pipelineSourceResult(req), nil
-	}
-	mock.ReviewKnowledgeFn = func(_ context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		if req.EvidenceFocus.ID == paths[0] {
-			close(reviewStarted)
-		}
-		return acceptKnowledgeCandidates(req.Candidates), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -103,62 +88,6 @@ func TestAnalyzePlannedBatchesUsesConfiguredParallelismAndCheckpoints(t *testing
 	for _, unit := range checkpoint.Analysis.FocusKnowledge {
 		require.True(t, unit.Reviewed)
 	}
-}
-
-func TestReviewRemainingKnowledgeUsesConfiguredParallelismAndPreservesCheckpoint(t *testing.T) {
-	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
-	config := cont.ConfigRepo.Get()
-	config.Agent.Parallelism = 2
-	config.Semantic.AgentReview = true
-	require.NoError(t, cont.ConfigRepo.Update(config))
-	focuses := []domain.EvidenceFocus{
-		{ID: "first", Name: "First", EntryPaths: []string{"first.go"}},
-		{ID: "second", Name: "Second", EntryPaths: []string{"second.go"}},
-	}
-	units := make([]commandstate.FocusKnowledgeCheckpoint, 0, len(focuses))
-	for _, focus := range focuses {
-		units = append(units, commandstate.FocusKnowledgeCheckpoint{
-			Focus:    focus,
-			Patterns: []domain.Pattern{*admittedLearnCurrentPatternForTest(focus.ID+"-rule", focus.Name, domain.CategoryBusiness, focus.EntryPaths[0])},
-		})
-	}
-	started := make(chan string, len(focuses))
-	release := make(chan struct{})
-	mock := &mocks.MockAgent{ReviewKnowledgeFn: func(ctx context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		started <- req.EvidenceFocus.ID
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		if req.EvidenceFocus.ID == "first" {
-			return nil, context.DeadlineExceeded
-		}
-		return acceptKnowledgeCandidates(req.Candidates), nil
-	}}
-	run := newKnowledgeReviewTestRun(t, focuses, units, mock, nil)
-	run.cont.ConfigRepo = cont.ConfigRepo
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	run.ctx = agent.WithCallBudget(ctx, 2)
-	done := make(chan error, 1)
-	go func() {
-		done <- run.reviewRemainingKnowledge("analysis")
-	}()
-	for range focuses {
-		select {
-		case <-started:
-		case <-ctx.Done():
-			close(release)
-			t.Fatal("configured parallelism did not start two reviews")
-		}
-	}
-	close(release)
-	require.ErrorIs(t, <-done, context.DeadlineExceeded)
-	checkpoint, err := run.stateRepo.Load(context.Background())
-	require.NoError(t, err)
-	require.False(t, checkpoint.Analysis.FocusKnowledge[0].Reviewed)
-	require.True(t, checkpoint.Analysis.FocusKnowledge[1].Reviewed)
 }
 
 func TestUnreviewedKnowledgeCannotBeProjectedOrStored(t *testing.T) {

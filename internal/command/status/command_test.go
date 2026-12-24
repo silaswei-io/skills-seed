@@ -1,0 +1,134 @@
+package status
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/silaswei-io/skills-seed/internal/container"
+	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/service/navigation"
+	"github.com/stretchr/testify/require"
+)
+
+func TestStatusProjectReadOnlyDoesNotCreateDB(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo-app"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+
+	cmd := Cmd(cont)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs(nil)
+
+	require.NoError(t, cmd.Execute())
+	require.NoFileExists(t, layout.New(seedPath).ProjectDB())
+	text := out.String()
+	require.Contains(t, text, "demo-app")
+	require.Contains(t, text, "project")
+}
+
+func TestStatusProjectShowsCodeGraphBaselineAndPatterns(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo-app"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	navPath := navigation.SnapshotPath(root)
+	require.NoError(t, os.MkdirAll(filepath.Dir(navPath), 0o755))
+	require.NoError(t, os.WriteFile(navPath, []byte(`{"files":[{"path":"main.go"}],"nodes":[{"id":"n1"}],"calls":[{"source":"n1","target":"n2"}]}`), 0o644))
+
+	baselinePath := layout.New(seedPath).SemanticBaseline()
+	require.NoError(t, os.MkdirAll(filepath.Dir(baselinePath), 0o755))
+	require.NoError(t, os.WriteFile(baselinePath, []byte(`{"version":1,"files":[{"path":"main.go"}],"nodes":[{"id":"n1"}],"file_hashes":{"main.go":"abc"}}`), 0o644))
+
+	repo, err := boltdb.NewPatternRepository(layout.New(seedPath).ProjectDB())
+	require.NoError(t, err)
+	require.NoError(t, repo.Save(context.Background(), &domain.Pattern{
+		ID:          "p1",
+		Name:        "Init Pattern",
+		Category:    domain.CategoryStructure,
+		Description: "desc",
+		Rule:        "rule",
+		Confidence:  0.9,
+		Status:      domain.PatternStatusActive,
+	}))
+	require.NoError(t, repo.Close())
+
+	cont, err := container.NewContainer(context.Background(), seedPath)
+	require.NoError(t, err)
+	defer cont.Close()
+
+	cmd := Cmd(cont)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+
+	text := out.String()
+	require.Contains(t, text, "demo-app")
+	require.Contains(t, text, "1")
+}
+
+func TestStatusWorkspaceListsChildProjects(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo-ws"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "api", Path: "api", Language: "go"},
+	}
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	childSeed := filepath.Join(root, "api", ".skills-seed")
+	require.NoError(t, os.MkdirAll(childSeed, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(childSeed, "config.yaml"), []byte("project: {}\n"), 0o644))
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+
+	cmd := Cmd(cont)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+
+	text := out.String()
+	require.Contains(t, text, "demo-ws")
+	require.Contains(t, text, "workspace")
+	require.Contains(t, text, "api")
+}

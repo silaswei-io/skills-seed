@@ -28,8 +28,9 @@ async function main() {
       const allowed = new Set(request.paths);
       graph = CodeGraph.isInitialized(root) ? await CodeGraph.open(root, {sync:false}) : await CodeGraph.init(root, {index:false});
       // 共享标准索引时只筛选本轮快照，不删除其他工具已索引的文件。
-      const result = await graph.sync({paths:request.paths});
-      if (result.failedFilePaths?.length) throw new Error(`CodeGraph could not parse: ${result.failedFilePaths.join(', ')}`);
+      const result = request.paths.length > 0 ? await graph.sync({paths:request.paths}) : {failedFilePaths:[]};
+      const failedPaths = (result.failedFilePaths || []).filter(file => allowed.has(file));
+      if (failedPaths.length) throw new Error(`CodeGraph could not parse: ${failedPaths.join(', ')}`);
       const files = graph.getFiles().filter(file => allowed.has(file.path));
       const failed = files.filter(file => file.errors?.length);
       if (failed.length) throw new Error(`CodeGraph extraction errors: ${failed.map(file => file.path).join(', ')}`);
@@ -52,7 +53,7 @@ async function main() {
         unindexed: request.paths.filter(file => !indexed.has(file)).sort()
       };
     }
-    if (!CodeGraph.isInitialized(root)) throw new Error('Run skills-seed learn current to build the local index first');
+    if (!CodeGraph.isInitialized(root)) throw new Error('Run skills-seed sync to build the local index first');
     graph = await CodeGraph.open(root, {sync:false, readOnly:true});
     const [query, target] = request.args || [];
     switch (request.action) {

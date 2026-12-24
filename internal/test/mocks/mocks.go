@@ -12,13 +12,10 @@ import (
 type MockAgent struct {
 	NameVal                   string
 	AvailableVal              bool
-	UserDefinePatternFn       func(ctx context.Context, req *agent.UserDefinePatternRequest) (*agent.UserDefinePatternResult, error)
 	RefreshProjectProfileFn   func(ctx context.Context, req *agent.AnalyzeProjectRequest) (*agent.AnalyzeProjectResult, error)
 	ExtractAuthorityFn        func(ctx context.Context, req *agent.ExtractAuthorityRequest) (*agent.ExtractAuthorityResult, error)
 	ReviewAuthorityFn         func(ctx context.Context, req *agent.ReviewAuthorityRequest) (*agent.ExtractAuthorityResult, error)
 	NormalizePatternsFn       func(ctx context.Context, req *agent.NormalizePatternsRequest) (*agent.NormalizePatternsResult, error)
-	ReviewKnowledgeFn         func(ctx context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error)
-	ScreenSemanticGapsFn      func(ctx context.Context, req *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error)
 	AnalyzeCurrentCodebaseFn  func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseRequest) (*agent.AnalyzeCurrentCodebaseResult, error)
 	AnalyzeCurrentBatchFn     func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error)
 	AnalyzeCurrentDeltaFn     func(ctx context.Context, req *agent.AnalyzeCurrentDeltaBatchRequest) (*agent.AnalyzeCurrentDeltaBatchResult, error)
@@ -26,13 +23,6 @@ type MockAgent struct {
 	AnalyzeWorkspaceSpecFn    func(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error)
 	OptimizeWorkflowFn        func(ctx context.Context, req *agent.OptimizeWorkflowRequest) (*agent.OptimizeContentResult, error)
 	OptimizeRuleFn            func(ctx context.Context, req *agent.OptimizeRuleRequest) (*agent.OptimizeContentResult, error)
-}
-
-func (m *MockAgent) ScreenSemanticGaps(ctx context.Context, req *agent.SemanticScreenRequest) (*agent.SemanticScreenResult, error) {
-	if m.ScreenSemanticGapsFn != nil {
-		return m.ScreenSemanticGapsFn(ctx, req)
-	}
-	return &agent.SemanticScreenResult{Skip: []agent.SemanticScreenDecision{}}, nil
 }
 
 // OptimizeWorkflow 模拟工作流正文优化。
@@ -63,39 +53,11 @@ func (m *MockAgent) NormalizePatterns(ctx context.Context, req *agent.NormalizeP
 	return result, nil
 }
 
-// ReviewKnowledge 模拟独立知识审查。
-func (m *MockAgent) ReviewKnowledge(ctx context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-	if m.ReviewKnowledgeFn != nil {
-		return m.ReviewKnowledgeFn(ctx, req)
-	}
-	decisions := make([]agent.KnowledgeReviewDecision, 0, len(req.Candidates))
-	for _, candidate := range req.Candidates {
-		var method *domain.BusinessMethod
-		if candidate.BusinessMethod != nil && domain.IsRouteableBusinessMethod(*candidate.BusinessMethod) {
-			copied := *candidate.BusinessMethod
-			method = &copied
-		}
-		decisions = append(decisions, agent.KnowledgeReviewDecision{
-			CandidateID: candidate.ID, Verdict: "accept", ReasonCode: "accepted",
-			Reason: "Mock accepts the source-backed candidate.", BusinessMethod: method,
-		})
-	}
-	return &agent.ReviewKnowledgeResult{Decisions: decisions}, nil
-}
-
 // Name 返回模拟 Agent 名称
 func (m *MockAgent) Name() string { return m.NameVal }
 
 // IsAvailable 返回模拟 Agent 是否可用
 func (m *MockAgent) IsAvailable() bool { return m.AvailableVal }
-
-// UserDefinePattern 模拟用户自定义模式
-func (m *MockAgent) UserDefinePattern(ctx context.Context, req *agent.UserDefinePatternRequest) (*agent.UserDefinePatternResult, error) {
-	if m.UserDefinePatternFn != nil {
-		return m.UserDefinePatternFn(ctx, req)
-	}
-	return &agent.UserDefinePatternResult{}, nil
-}
 
 // AnalyzeProject 模拟项目分析
 func (m *MockAgent) RefreshProjectProfile(ctx context.Context, req *agent.AnalyzeProjectRequest) (*agent.AnalyzeProjectResult, error) {

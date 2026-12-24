@@ -64,10 +64,9 @@ func IsSupportedSemanticMode(mode string) bool {
 	}
 }
 
-// SemanticConfig 控制语义增量门控、本地筛选阈值与可选 Agent 复审。
+// SemanticConfig 控制语义增量门控与本地筛选阈值。
 type SemanticConfig struct {
-	Mode             SemanticMode `yaml:"mode"`               // off / signature / full，默认 signature
-	AgentReview      bool         `yaml:"agent_review"`       // 是否显式开启 Agent 复审（ReviewKnowledge）；默认 false，走本地校验器
+	Mode             SemanticMode `yaml:"mode"`               // off / signature / full，默认 off
 	MinExportedDelta int          `yaml:"min_exported_delta"` // 本地筛选触发阈值，默认 1
 
 	defaultsApplied bool `yaml:"-"`
@@ -76,7 +75,6 @@ type SemanticConfig struct {
 func defaultSemanticConfig() SemanticConfig {
 	return SemanticConfig{
 		Mode:             SemanticModeOff,
-		AgentReview:      false,
 		MinExportedDelta: 1,
 		defaultsApplied:  true,
 	}

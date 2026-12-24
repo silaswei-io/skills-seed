@@ -25,7 +25,6 @@ type Scope struct {
 	Workflows bool
 	Profiles  bool
 	Cache     bool
-	History   bool
 }
 
 // AllScope 返回除配置、Context 和生成输出外的全部可重置知识范围。
@@ -36,13 +35,12 @@ func AllScope() Scope {
 		Workflows: true,
 		Profiles:  true,
 		Cache:     true,
-		History:   true,
 	}
 }
 
 // Empty 表示没有选择任何重置范围。
 func (s Scope) Empty() bool {
-	return !s.Patterns && !s.Rules && !s.Workflows && !s.Profiles && !s.Cache && !s.History
+	return !s.Patterns && !s.Rules && !s.Workflows && !s.Profiles && !s.Cache
 }
 
 // Result 描述一次重置移动的资源和对应备份目录。
@@ -136,9 +134,6 @@ func selectedResources(seedLayout layout.Layout, scope Scope) []resource {
 	}
 	if scope.Cache {
 		add("command-checkpoints", filepath.Join("cache", "commands"), seedLayout.CommandStates())
-	}
-	if scope.History {
-		add("learning-history", filepath.Join("store", "documents", "change-log.json"), seedLayout.ChangeLog())
 	}
 	return resources
 }

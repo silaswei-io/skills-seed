@@ -34,36 +34,6 @@ func TestNormalizePatternsPromptDataWritesCapabilityEntryIdentity(t *testing.T) 
 	require.JSONEq(t, `[{"id":"dispatcher-submit","name":"Submit work","category":"business","capability_entry":{"name":"Submit","current_location":"internal/job/dispatcher.go:41","historical_location":"internal/job/dispatcher.go:17"}}]`, string(content))
 }
 
-func TestReviewKnowledgePromptDataWritesEvidenceFocus(t *testing.T) {
-	session := &PromptInputSession{dir: t.TempDir()}
-	focus := domain.EvidenceFocus{
-		ID:          "lifecycle",
-		Name:        "Lifecycle",
-		EntryPaths:  []string{"internal/lifecycle.ext"},
-		ScopeReason: "The transition and persistence boundary must be reviewed together.",
-	}
-
-	data, err := ReviewKnowledgePromptData(session, &ReviewKnowledgeRequest{EvidenceFocus: focus})
-
-	require.NoError(t, err)
-	path, ok := data["EvidenceFocusPath"].(string)
-	require.True(t, ok)
-	content, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"id":"lifecycle","name":"Lifecycle","entry_paths":["internal/lifecycle.ext"],"scope_reason":"The transition and persistence boundary must be reviewed together."}`, string(content))
-}
-
-func TestReviewKnowledgePromptDataIncludesExactCandidateIDs(t *testing.T) {
-	session := &PromptInputSession{dir: t.TempDir()}
-	data, err := ReviewKnowledgePromptData(session, &ReviewKnowledgeRequest{Candidates: []domain.Pattern{
-		*domain.NewPattern(" state-transition ", "State transition", domain.CategoryBusiness),
-		*domain.NewPattern("", "Ignored", domain.CategoryBusiness),
-	}})
-
-	require.NoError(t, err)
-	require.Equal(t, []string{"state-transition"}, data["CandidateIDs"])
-}
-
 func TestLearningPromptDataWritesMaintainedGuidanceSeparately(t *testing.T) {
 	session := &PromptInputSession{dir: t.TempDir()}
 	data, err := AnalyzeCurrentCodebaseBatchPromptData(session, &AnalyzeCurrentCodebaseBatchRequest{

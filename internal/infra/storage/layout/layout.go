@@ -68,11 +68,6 @@ func (l Layout) State() string {
 	return l.StoreDocuments("state.json")
 }
 
-// ChangeLog returns the persistent changelog document path.
-func (l Layout) ChangeLog() string {
-	return l.StoreDocuments("change-log.json")
-}
-
 // SemanticBaseline returns the persistent semantic learning baseline document path.
 // It lives under store/documents so runtime cleanups and off-mode local syncs never erase it.
 func (l Layout) SemanticBaseline() string {
@@ -87,11 +82,6 @@ func (l Layout) CommandState(command string) string {
 // RuntimeLogs returns the default runtime log directory.
 func (l Layout) RuntimeLogs() string {
 	return l.Runtime("logs")
-}
-
-// RunJournal returns the persistent run journal directory.
-func (l Layout) RunJournal() string {
-	return l.Store("journal")
 }
 
 // Rules 返回用户权威规则根目录。

@@ -13,20 +13,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/utils/stringx"
 )
 
-// ParseUserDefinePatternResult 解析用户自定义模式结果。
-func ParseUserDefinePatternResult(output string) (*agent.UserDefinePatternResult, error) {
-	var payload aicontract.PatternOutput
-	if err := parseJSONPayload(output, &payload); err != nil {
-		return nil, err
-	}
-	if err := validatePatternOutput(payload, "pattern"); err != nil {
-		return nil, err
-	}
-
-	pattern := patternToDomain(payload, domain.SourceUserDefined, time.Now())
-	return &agent.UserDefinePatternResult{Pattern: &pattern}, nil
-}
-
 // ParseOptimizeContentResult 解析用户维护资源的优化结果。
 func ParseOptimizeContentResult(output string) (*agent.OptimizeContentResult, error) {
 	var result aicontract.OptimizedContentOutput
@@ -38,28 +24,6 @@ func ParseOptimizeContentResult(output string) (*agent.OptimizeContentResult, er
 		Summary:    strings.TrimSpace(result.Summary),
 		RouteTerms: stringx.UniqueNonBlank(result.RouteTerms),
 	}, nil
-}
-
-// ParseSemanticScreenResult 校验筛选回执，空列表表示所有候选继续分析。
-func ParseSemanticScreenResult(output string) (*agent.SemanticScreenResult, error) {
-	var payload aicontract.SemanticScreenOutput
-	if err := parseJSONPayload(output, &payload); err != nil {
-		return nil, err
-	}
-	if payload.Skip == nil {
-		return nil, missingRequiredOutputField("skip")
-	}
-	result := &agent.SemanticScreenResult{Skip: make([]agent.SemanticScreenDecision, 0, len(payload.Skip))}
-	seen := make(map[string]bool, len(payload.Skip))
-	for _, item := range payload.Skip {
-		path, reason := strings.TrimSpace(item.Path), strings.TrimSpace(item.Reason)
-		if path == "" || reason == "" || seen[path] {
-			return nil, fmt.Errorf("semantic screen has an invalid or duplicate path/reason: %q", item.Path)
-		}
-		seen[path] = true
-		result.Skip = append(result.Skip, agent.SemanticScreenDecision{Path: path, Reason: reason})
-	}
-	return result, nil
 }
 
 // ParseAnalyzeProjectResult 解析项目分析结果。
@@ -79,89 +43,6 @@ func ParseExtractAuthorityResult(output string) (*agent.ExtractAuthorityResult, 
 		return nil, err
 	}
 	return authorityExtractionToResult(result), nil
-}
-
-// ParseReviewKnowledgeResult 解析独立知识审查结果。
-func ParseReviewKnowledgeResult(output string) (*agent.ReviewKnowledgeResult, error) {
-	var payload aicontract.ReviewKnowledgeOutput
-	if err := parseJSONPayload(output, &payload); err != nil {
-		return nil, err
-	}
-	if payload.Decisions == nil {
-		return nil, missingRequiredOutputField("decisions")
-	}
-	now := time.Now()
-	result := &agent.ReviewKnowledgeResult{Decisions: make([]agent.KnowledgeReviewDecision, 0, len(payload.Decisions))}
-	for _, item := range payload.Decisions {
-		if err := validateKnowledgeReviewDecision(item); err != nil {
-			return nil, err
-		}
-		verdict := strings.TrimSpace(item.Verdict)
-		decision := agent.KnowledgeReviewDecision{
-			CandidateID: strings.TrimSpace(item.CandidateID),
-			Verdict:     verdict,
-			ReasonCode:  strings.TrimSpace(item.ReasonCode),
-			Reason:      strings.TrimSpace(item.Reason),
-		}
-		// 能力入口只有“完整替换”与“省略即移除”两种状态，避免判定字段与对象互相矛盾。
-		if item.BusinessMethod != nil {
-			decision.BusinessMethod = businessMethodToDomain(item.BusinessMethod, now)
-		}
-		if verdict == "revise" && item.Revision != nil {
-			decision.Revision = &agent.KnowledgeRevision{
-				Name: strings.TrimSpace(item.Revision.Name), Category: string(domain.NormalizePatternCategory(domain.Category(item.Revision.Category))),
-				Description: strings.TrimSpace(item.Revision.Description), Rule: strings.TrimSpace(item.Revision.Rule),
-				Confidence: item.Revision.Confidence, KnowledgeFlags: append([]string(nil), item.Revision.KnowledgeFlags...),
-			}
-		}
-		result.Decisions = append(result.Decisions, decision)
-	}
-	return result, nil
-}
-
-// validateKnowledgeReviewDecision 在解析边界拒绝缺失或越界的 AI 字段。
-// 结构化输出提供方可能只校验 JSON 语法，不能依赖其替我们执行业务契约校验。
-func validateKnowledgeReviewDecision(item aicontract.KnowledgeReviewDecisionOutput) error {
-	candidateID := strings.TrimSpace(item.CandidateID)
-	if candidateID == "" {
-		return missingRequiredOutputField("decisions[].candidate_id")
-	}
-	verdict := strings.TrimSpace(item.Verdict)
-	if !agent.ValidKnowledgeReviewVerdict(verdict) {
-		return fmt.Errorf("knowledge review decision %q has invalid verdict %q", candidateID, item.Verdict)
-	}
-	reasonCode := strings.TrimSpace(item.ReasonCode)
-	if !agent.ValidKnowledgeReviewReasonCode(reasonCode) {
-		return fmt.Errorf("knowledge review decision %q has invalid reason_code %q", candidateID, item.ReasonCode)
-	}
-	if strings.TrimSpace(item.Reason) == "" {
-		return missingRequiredOutputField("decisions[].reason")
-	}
-	if verdict != "revise" || item.Revision == nil {
-		if verdict == "revise" {
-			return missingRequiredOutputField("decisions[].revision")
-		}
-		return nil
-	}
-	if strings.TrimSpace(item.Revision.Name) == "" {
-		return missingRequiredOutputField("decisions[].revision.name")
-	}
-	if !domain.IsValidPatternCategory(domain.Category(strings.TrimSpace(item.Revision.Category))) {
-		return fmt.Errorf("knowledge review decision %q has invalid revision category %q", candidateID, item.Revision.Category)
-	}
-	if strings.TrimSpace(item.Revision.Description) == "" {
-		return missingRequiredOutputField("decisions[].revision.description")
-	}
-	if strings.TrimSpace(item.Revision.Rule) == "" {
-		return missingRequiredOutputField("decisions[].revision.rule")
-	}
-	if item.Revision.Confidence < 0 || item.Revision.Confidence > 1 {
-		return fmt.Errorf("knowledge review decision %q has revision confidence outside [0,1]", candidateID)
-	}
-	if !domain.ValidKnowledgeFlags(item.Revision.KnowledgeFlags) {
-		return fmt.Errorf("knowledge review decision %q has invalid revision flags", candidateID)
-	}
-	return nil
 }
 
 // ParseAnalyzeCurrentCodebaseBatchResult 解析当前代码库批量分析结果。

@@ -146,42 +146,6 @@ func TestStructuredOutputSchemaEncodesDTOValueConstraints(t *testing.T) {
 	require.Contains(t, schemaStringList(reasonCode["enum"]), "overfiltered_source_backed")
 }
 
-func TestKnowledgeReviewSchemaRequiresOneDecisionShape(t *testing.T) {
-	review := decodeSchema(t, ContractReviewKnowledge)
-	requireRequiredFields(t, review, "decisions")
-	decision := mustFindSchemaContainer(t, review, "candidate_id")
-	requireRequiredFields(t, decision, "candidate_id", "verdict", "reason_code", "reason")
-	candidateID, _, ok := findSchemaPropertyWithContainer(review, "candidate_id")
-	require.True(t, ok)
-	require.Equal(t, float64(1), candidateID["minLength"])
-	require.NotContains(t, schemaStringList(decision["required"]), "business_method")
-	decisionProperties := decision["properties"].(map[string]any)
-	require.NotContains(t, decisionProperties, "business_method_verdict")
-	require.Contains(t, decisionProperties, "business_method")
-	verdict, _, ok := findSchemaPropertyWithContainer(review, "verdict")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"accept", "revise", "reject"}, schemaStringList(verdict["enum"]))
-	revision := mustFindSchemaContainer(t, review, "knowledge_flags")
-	requireRequiredFields(t, revision, "name", "category", "description", "rule", "confidence", "knowledge_flags")
-}
-
-func TestKnowledgeReviewSchemaConstrainsCandidateIDsOneToOne(t *testing.T) {
-	data, err := StructuredOutputSchemaWithOptions(ContractReviewKnowledge, StructuredOutputOptions{
-		CandidateIDs: []string{"cert-b", "cert-a", "cert-a"},
-	})
-	require.NoError(t, err)
-
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(data), &schema))
-	decisions := schema["properties"].(map[string]any)["decisions"].(map[string]any)
-	require.Equal(t, float64(2), decisions["minItems"])
-	require.Equal(t, float64(2), decisions["maxItems"])
-	require.Equal(t, true, decisions["uniqueItems"])
-	candidateID, _, ok := findSchemaPropertyWithContainer(schema, "candidate_id")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"cert-a", "cert-b"}, schemaStringList(candidateID["enum"]))
-}
-
 func TestDeltaSchemaConstrainsFocusIDsOneToOne(t *testing.T) {
 	data, err := StructuredOutputSchemaWithOptions(ContractAnalyzeCurrentDeltaBatch, StructuredOutputOptions{
 		FocusIDs: []string{"frontend-routing", "auth", "auth"},
@@ -214,19 +178,6 @@ func TestCodebaseBatchSchemaConstrainsFocusIDsOneToOne(t *testing.T) {
 	focusID, _, ok := findSchemaPropertyWithContainer(schema, "focus_id")
 	require.True(t, ok)
 	require.ElementsMatch(t, []string{"auth", "frontend-routing"}, schemaStringList(focusID["enum"]))
-}
-
-func TestKnowledgeReviewSchemaConstrainsEmptyCandidateSet(t *testing.T) {
-	data, err := StrictStructuredOutputSchemaWithOptions(ContractReviewKnowledge, StructuredOutputOptions{
-		CandidateIDs: []string{},
-	})
-	require.NoError(t, err)
-
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(data), &schema))
-	decisions := schema["properties"].(map[string]any)["decisions"].(map[string]any)
-	require.Equal(t, float64(0), decisions["minItems"])
-	require.Equal(t, float64(0), decisions["maxItems"])
 }
 
 func TestAuthorityExtractionSchemaConstrainsSectionIDsOneToOne(t *testing.T) {

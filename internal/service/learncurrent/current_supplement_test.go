@@ -286,10 +286,6 @@ func TestSemanticModeOffMakesZeroAgentCalls(t *testing.T) {
 		t.Fatal("semantic.mode=off must never call Agent")
 		return nil, nil
 	}
-	mock.ReviewKnowledgeFn = func(context.Context, *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		t.Fatal("semantic.mode=off must never call ReviewKnowledge")
-		return nil, nil
-	}
 
 	var result learnCurrentProjectResult
 	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &result))
@@ -318,7 +314,7 @@ func TestColdStartModuleSynthesisStoresAlignedPatternsAndSecondRunMakesZeroCalls
 		Calls: []codegraph.Call{{Source: "create_order", Target: "charge"}},
 	}
 
-	analyses, reviews := 0, 0
+	analyses := 0
 	mock.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
 		analyses++
 		require.NotNil(t, agent.CurrentLearningSupplement(ctx))
@@ -354,11 +350,6 @@ func TestColdStartModuleSynthesisStoresAlignedPatternsAndSecondRunMakesZeroCalls
 		}
 		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: focuses}, nil
 	}
-	mock.ReviewKnowledgeFn = func(context.Context, *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		reviews++
-		t.Fatal("default review must use local deterministic validator without Agent call")
-		return nil, nil
-	}
 	mock.NormalizePatternsFn = func(context.Context, *agent.NormalizePatternsRequest) (*agent.NormalizePatternsResult, error) {
 		t.Fatal("module synthesis must not invoke extra AI normalization")
 		return nil, nil
@@ -367,7 +358,6 @@ func TestColdStartModuleSynthesisStoresAlignedPatternsAndSecondRunMakesZeroCalls
 	var first learnCurrentProjectResult
 	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, index, &first))
 	require.Equal(t, 1, analyses, "cold start of 2 modules must complete in 1 Agent call")
-	require.Zero(t, reviews)
 	require.Equal(t, 1, first.savedCount)
 	require.Zero(t, first.pendingCount)
 
@@ -805,11 +795,10 @@ func TestExplicitFocusOverridesDefaultFilterAndScopesBaseline(t *testing.T) {
 	require.Equal(t, []string{"helper.go"}, focusedPaths)
 }
 
-func TestModuleSynthesisAgentReviewOptInPersistsVerifiedCapability(t *testing.T) {
+func TestModuleSynthesisLocalReviewPersistsVerifiedCapability(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	cfg := cont.ConfigRepo.Get()
 	cfg.Semantic.Mode = config.SemanticModeSignature
-	cfg.Semantic.AgentReview = true
 	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	mock := cont.Agent.(*mocks.MockAgent)
@@ -841,17 +830,8 @@ func TestModuleSynthesisAgentReviewOptInPersistsVerifiedCapability(t *testing.T)
 			FocusID: req.Focuses[0].EvidenceFocus.ID, Patterns: []domain.Pattern{*candidate},
 		}}}, nil
 	}
-	reviews := 0
-	mock.ReviewKnowledgeFn = func(_ context.Context, req *agent.ReviewKnowledgeRequest) (*agent.ReviewKnowledgeResult, error) {
-		reviews++
-		return &agent.ReviewKnowledgeResult{Decisions: []agent.KnowledgeReviewDecision{{
-			CandidateID: req.Candidates[0].ID, Verdict: "accept", ReasonCode: "accepted",
-			Reason: "The source confirms this reusable entry.", BusinessMethod: &method,
-		}}}, nil
-	}
 
 	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{}, root, index, &learnCurrentProjectResult{}))
-	require.Equal(t, 1, reviews)
 	stored, err := cont.PatternRepo.GetAll(context.Background())
 	require.NoError(t, err)
 	require.Len(t, stored, 1)

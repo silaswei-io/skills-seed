@@ -274,9 +274,6 @@ other = "子项目 {{.ProjectName}} 不是 Git 仓库: {{.Path}}"
 [WorkflowChildModeInvalid]
 other = "子项目 {{.ProjectName}} 必须是 project 模式，当前为 {{.Mode}}"
 
-[WorkflowSkillsLoaderMissing]
-other = "工作流模板加载器未配置"
-
 [ProgressOptimizeWorkflowAI]
 other = "优化并保存用户工作流"
 
@@ -301,46 +298,6 @@ other = "初始化失败: {{.Error}}"
 [InitDocumentation]
 other = "文档参考: {{.URL}}"
 
-[InitAnalyzingProject]
-other = "正在分析项目..."
-
-[InitAnalysisStep1]
-other = "步骤 1/5: 获取项目结构..."
-
-[InitAnalysisStep2]
-other = "步骤 2/5: 读取 README 文件..."
-
-[InitAnalysisStep3]
-other = "步骤 3/5: 查找主要入口文件..."
-
-[InitAnalysisStep4]
-other = "步骤 4/5: 调用 AI 分析项目..."
-
-[InitAnalysisStep5]
-other = "步骤 5/5: 生成项目概览文档..."
-
-[InitAnalysisClaudeOutput]
-other = "Claude 原始输出:\n{{.Output}}"
-
-[InitAnalysisClaudeOutputTruncated]
-other = "Claude 原始输出 (前500字符):\n{{.Output}}"
-
-[InitAnalysisExtractedJSON]
-other = "提取的 JSON:\n{{.JSON}}"
-
-[InitAnalysisParseResult]
-other = "解析结果: 项目名={{.ProjectName}}, 语言={{.Language}}, 框架={{.Frameworks}}"
-
-[InitAnalysisWarning]
-other = "警告: 项目分析失败: {{.Error}}"
-
-[InitAnalysisSkip]
-other = "跳过项目分析，您可以稍后手动运行 'skills-seed learn current' 来学习项目模式"
-
-[InitAnalysisSuccess]
-other = "项目分析完成，已生成 skills-seed 项目概览文档"
-
-# 初始化命令 - 日志消息
 [InitSetProjectNameFailed]
 other = "设置项目名称失败"
 
@@ -373,15 +330,6 @@ other = "设置 locale 失败"
 
 [InitLoggerInitFailed]
 other = "初始化日志失败"
-
-[InitChildrenShort]
-other = "初始化 workspace 子项目"
-
-[InitChildrenLongDesc]
-other = "初始化 workspace 子项目的内部流程。每个子项目必须是独立 Git 仓库。已初始化的子项目会按 agent.engine 是否一致给出提示并跳过。"
-
-[InitChildrenExample]
-other = "  skills-seed init --workspace\n  skills-seed workspace add backend"
 
 [InitChildrenRequireWorkspaceMode]
 other = "workspace add 只能在 workspace 模式根仓中运行"
@@ -428,17 +376,11 @@ other = "优化规则失败"
 [AgentRenderProjectAnalysisPromptFailed]
 other = "渲染项目或工作区分析 prompt 失败"
 
-[AgentRenderInitSkillsPromptFailed]
-other = "渲染当前学习阶段 prompt 失败"
-
 [AgentPromptInputWriteFailed]
 other = "写入 prompt 输入文件 {{.Name}} 失败"
 
 [AgentCodexProjectAnalysisFailed]
 other = "Codex 项目分析失败"
-
-[AgentCodexCodebaseAnalysisFailed]
-other = "Codex 代码库分析失败"
 
 [AgentCodexCLIFailed]
 other = "Codex CLI 调用失败"
@@ -479,9 +421,6 @@ other = "{{.Agent}} 遇到可重试错误，{{.Wait}} 后重试：{{.Reason}}；
 [AgentRetryConsoleNoteWithDurationDiagnostics]
 other = "{{.Agent}} 遇到可重试错误（本次调用 {{.CallDuration}}），{{.Wait}} 后重试：{{.Reason}}；完整诊断：{{.DiagnosticsPath}}"
 
-[AgentCodexPrepareWorkDirFailed]
-other = "准备 Codex 临时工作目录失败"
-
 [AgentCodexExtractFinalContentWarn]
 other = "提取 Codex 最终输出失败"
 
@@ -509,47 +448,11 @@ other = "创建模式仓储失败"
 [ContainerPatternDBLockedHint]
 other = "数据库文件可能正在被其他 skills-seed 命令使用，请等待当前命令结束后重试；如果确认没有运行中的命令，请检查是否有残留进程占用 .skills-seed/store/project.db"
 
-[ContainerSubscribeLoggingFailed]
-other = "订阅日志处理器失败"
-
-[ContainerSubscribeStatsFailed]
-other = "订阅统计处理器失败"
-
 [UtilsReadConfigFailed]
 other = "读取配置文件失败"
 
 [UtilsParseConfigFailed]
 other = "解析配置文件失败"
-
-[HookCreateDirFailed]
-other = "创建 hooks 目录失败"
-
-[HookWriteFileFailed]
-other = "写入 hook 文件失败"
-
-[HookRemoveFileFailed]
-other = "删除 hook 文件失败"
-
-[GeneratorMarshalPatternsFailed]
-other = "序列化模式失败"
-
-[GeneratorGenerateSummaryFailed]
-other = "生成技能摘要失败"
-
-[GeneratorRenderPatternTemplateFailed]
-other = "渲染分类模式模板失败"
-
-[AnalyzerCreateSkillsDirFailed]
-other = "创建 skills 目录失败"
-
-[AnalyzerCreateReferencesDirFailed]
-other = "创建 references 目录失败"
-
-[AnalyzerWriteOverviewFailed]
-other = "写入项目概览失败"
-
-[AnalyzerAnalyzePatternsFailed]
-other = "AI 分析失败"
 
 [AnalyzerAnalyzeProjectFailed]
 other = "项目分析失败"
@@ -560,17 +463,11 @@ other = "代码库分析失败"
 [AnalyzerCollectEngineeringKnowledgeFailed]
 other = "收集工程知识失败"
 
-[AnalyzerResolveProjectProfileSymbolsFailed]
-other = "解析项目画像符号失败"
-
 [AnalyzerDroppedInvalidEngineeringRule]
 other = "已丢弃无效工程规则"
 
 [AnalyzerMarshalProjectProfileFailed]
 other = "序列化项目画像失败"
-
-[AnalyzerAnalyzeBatchNoFocusResults]
-other = "当前代码批次未返回证据焦点结果"
 
 [AnalyzerAnalyzeBatchUnknownFocus]
 other = "分析批次返回了未知证据焦点 {{.Focus}}"
@@ -598,9 +495,6 @@ other = "学习议程仍有未完成焦点: {{.Focuses}}"
 
 [LearnCurrentAgendaCoverageMissing]
 other = "学习议程已完成但未覆盖文件: {{.Paths}}"
-
-[AnalyzerStructuralCollectFailed]
-other = "结构化分析失败，将跳过结构化预扫描并继续使用普通文件分析。"
 
 [ConfigReadFailed]
 other = "读取配置失败"
@@ -631,9 +525,6 @@ other = "读取 Git 提交详情失败"
 
 [GitDiffCachedFailed]
 other = "读取 Git 暂存区差异失败"
-
-[GitListFilesFailed]
-other = "读取 Git 文件列表失败"
 
 [GitRevParseFailed]
 other = "读取当前 Git 分支失败"
@@ -683,241 +574,14 @@ other = "AI 输出缺少必填字段 {{.Field}}"
 [AgentDiagnosticError]
 other = "Agent 诊断: type={{.Kind}}, agent={{.Agent}}, operation={{.Operation}}, attempt={{.Attempt}}, cause={{.Cause}}, output_len={{.OutputLength}}, stderr_len={{.StderrLength}}, output_preview={{.OutputPreview}}, stderr_preview={{.StderrPreview}}, content={{.ContentPath}}, raw={{.RawPath}}, stderr={{.StderrPath}}, schema={{.SchemaPath}}, manifest={{.ManifestPath}}"
 
-[AgentAnalyzeCodebaseFailedSummary]
-other = "代码库分析失败"
-
-[AgentParseAnalysisResultFailedSummary]
-other = "分析结果解析失败"
-
-[AgentClaudeCallSucceeded]
-other = "Claude CLI 调用成功"
-
-[LearnerMarshalKnownPatternsFailed]
-other = "序列化已知模式失败"
-
-[LearnerGetCommitsFailed]
-other = "获取 Git 提交失败"
-
-[LearnerGetCommitFilesFailed]
-other = "获取提交变更文件失败"
-
-[LearnerAILearnFailed]
-other = "AI 学习失败"
-
-[InitSkipProjectAnalysisNoContainer]
-other = "跳过项目分析（容器未创建）"
-
-[InitAnalyzingCurrentCodebase]
-other = "正在分析当前代码库..."
-
-[InitAnalyzeCodebaseFailed]
-other = "分析代码库失败"
-
-[InitSkipCodebaseAnalysis]
-other = "跳过代码库分析，可以稍后运行 'skills-seed learn current' 学习编码模式"
-
-[InitSkipCodebaseAnalysisNoContainer]
-other = "跳过代码库分析（容器未创建）"
-
-[InitProjectAnalysisStart]
-other = "开始项目分析"
-
-[InitGetProjectStructure]
-other = "获取项目结构"
-
-[InitGetProjectStructureFailed]
-other = "获取项目结构失败"
-
-[InitProjectStructureSuccess]
-other = "项目结构获取成功"
-
-[InitReadmeReadSuccess]
-other = "README 读取成功"
-
-[InitReadmeNotExistOrFailed]
-other = "README 文件不存在或读取失败"
-
-[InitFoundMainFiles]
-other = "找到入口文件"
-
-[InitCallingAIAnalyzeProject]
-other = "调用 AI 分析项目"
-
-[InitAIAnalyzeFailed]
-other = "AI 分析失败"
-
-[InitAIAnalyzeComplete]
-other = "AI 分析完成"
-
-[InitGenerateOverviewFailed]
-other = "生成项目概览失败"
-
-[InitProjectAnalysisComplete]
-other = "项目分析完成"
-
-[InitCodebaseAnalysisStart]
-other = "开始分析代码库"
-
-[InitCallingAIAnalyzeCodebase]
-other = "调用 AI 分析代码库"
-
-[InitAIAnalyzeCodebaseComplete]
-other = "AI 分析完成"
-
-[InitSavePatternFailed]
-other = "保存模式失败"
-
-[InitSavePatternsToDatabase]
-other = "保存模式到数据库"
-
-[InitCodebaseAnalysisComplete]
-other = "代码库分析完成"
-
-[LearnShort]
-other = "从当前代码学习"
-
-[LearnNotInitialized]
-other = "skills-seed 未初始化"
-
-[LearnRunInitFirst]
-other = "请先运行 'skills-seed init' 初始化项目"
-
-[LearnLongDesc]
-other = "从当前代码库学习可复用业务知识。\n\n此命令将：\n  • 使用本地 CodeGraph 扫描文件、符号和调用关系\n  • 只为重要且无法由本地证据判断的业务语义调用 AI\n  • 独立审查候选知识后保存有源码证据的 patterns\n  • 为生成 skills 准备精简、可追溯的项目知识"
-
-[LearnExample]
-other = "  # 从当前代码增量学习\n  skills-seed learn current\n\n  # 只学习指定目录\n  skills-seed learn current --focus internal/service"
-
-[GenerateShort]
-other = "生成 AI Agent skills"
-
-[GenerateNotInitialized]
-other = "skills-seed 未初始化"
-
-[GenerateRunInitFirst]
-other = "请先运行 'skills-seed init' 初始化项目"
-
-[GenerateLongDesc]
-other = "生成 AI Agent 相关产物。\n\n当前支持：\n  skills  - 从 patterns 和项目画像生成 skills 文档"
-
-[GenerateExample]
-other = "  # 生成到当前 skills.target 的默认 skills.paths\n  skills-seed generate skills\n\n  # 临时指定输出目录\n  skills-seed generate skills --output .agents/skills/my-project"
-
-[GenerateGenerating]
-other = "生成 AI Agent skills..."
-
 [GenerateSuccess]
 other = "Skills 生成成功"
-
-[GenerateOutputLocation]
-other = "已生成到: {{.Path}}"
-
-[HookShort]
-other = "管理 Git hooks"
-
-[HookLongDesc]
-other = "管理 Git pre-commit hooks。\n\n此命令可以：\n  • 安装 pre-commit hook\n  • 卸载 pre-commit hook\n  • 手动运行 hook 菜单\n\n安装后，每次 git commit 前会弹出选择项，由用户决定是否同步或学习。"
-
-[HookExample]
-other = "  # 安装 pre-commit hook\n  skills-seed hook install\n\n  # 手动打开 hook 菜单\n  skills-seed hook run"
-
-[HookInstallShort]
-other = "安装 Git pre-commit hook"
-
-[HookInstallLongDesc]
-other = "在当前 Git 仓库写入 .git/hooks/pre-commit。生成的 hook 会在提交前打开选择菜单，可选择同步并生成 skills、只学习或跳过本次提交。"
-
-[HookInstallExample]
-other = "  # 在已初始化 skills-seed 的仓库中安装 hook\n  skills-seed hook install"
-
-[HookUninstallShort]
-other = "卸载 Git pre-commit hook"
-
-[HookUninstallLongDesc]
-other = "删除当前 Git 仓库的 .git/hooks/pre-commit 文件。此命令只移除 skills-seed 管理的 hook 文件，不会清理 .skills-seed 数据。"
-
-[HookUninstallExample]
-other = "  # 卸载 pre-commit hook\n  skills-seed hook uninstall"
-
-[HookRunShort]
-other = "手动运行 pre-commit hook"
-
-[HookRunLongDesc]
-other = "手动运行 pre-commit hook 菜单。交互式终端会展示可选操作；非交互式环境会直接跳过，不阻塞提交。"
-
-[HookRunExample]
-other = "  # 手动打开 hook 菜单\n  skills-seed hook run"
-
-[HookInstallSuccess]
-other = "Hook 已安装"
-
-[HookUninstallSuccess]
-other = "Hook 已卸载"
-
-[AnalyzeShort]
-other = "分析指定的文件"
-
-[AnalyzeNotInitialized]
-other = "skills-seed 未初始化"
-
-[AnalyzeRunInitFirst]
-other = "请先运行 'skills-seed init' 初始化项目"
-
-[AnalyzeLongDesc]
-other = "分析指定的文件或目录。\n\n此命令将：\n  • 分析指定的文件\n  • 使用 配置的 AI Agent 检查代码\n  • 不依赖 Git 状态\n\n适用于：\n  • 在暂存前分析文件\n  • 检查其他分支的文件\n  • 快速分析无需 Git 上下文\n\n示例：\n  # 分析单个文件\n  skills-seed analyze main.go\n\n  # 分析目录\n  skills-seed analyze src/\n\n  # 分析多个文件\n  skills-seed analyze *.go"
-
-[ScanShort]
-other = "扫描并分析项目"
-
-[ScanNotInitialized]
-other = "skills-seed 未初始化"
-
-[ScanRunInitFirst]
-other = "请先运行 'skills-seed init' 初始化项目"
-
-[ScanLongDesc]
-other = "扫描并分析整个项目。\n\n此命令将：\n  • 扫描项目中的所有文件\n  • 使用 配置的 AI Agent 分析代码\n  • 学习当前的代码库状态\n  • 可选生成 AI Agent skills\n\n适用于：\n  • 新项目初始化后\n  • 需要全面分析代码库\n  • 生成项目的 skills\n\n示例：\n  # 扫描项目\n  skills-seed scan\n\n  # 扫描并生成 skills\n  skills-seed scan --generate-skills\n\n  # 扫描所有文件类型\n  skills-seed scan --all"
-
-[ScanAnalyzingProject]
-other = "正在分析当前项目..."
-
-[ScanNoFiles]
-other = "未找到可分析的文件"
-
-[ScanFoundFiles]
-other = "找到 {{.Count}} 个文件"
-
-[ScanCompleted]
-other = "项目扫描完成"
-
-# 分析
-[AnalyzeNoFiles]
-other = "错误: 没有提供文件"
-
-[AnalyzeGetRootFailed]
-other = "获取项目根目录失败: {{.Error}}"
-
-[AnalyzeAnalyzing]
-other = "正在分析 {{.Count}} 个文件..."
 
 [AnalyzeFile]
 other = "  - {{.File}}"
 
 # 钩子
-[HookInstallFailed]
-other = "Hook 安装失败: {{.Error}}"
 
-[HookUninstallFailed]
-other = "Hook 卸载失败: {{.Error}}"
-
-[HookRunFailed]
-other = "Hook 运行失败: {{.Error}}"
-
-# 扫描
-[ScanProjectRoot]
-other = "  项目根目录: {{.Path}}"
-
-# 学习
 [ProgressLearnCurrentPrepareProject]
 other = "准备项目上下文"
 
@@ -932,9 +596,6 @@ other = "{{.Label}}：检查可恢复计划"
 
 [ProgressLearnCurrentDetectScanFiles]
 other = "{{.Label}}：扫描文件指纹"
-
-[ProgressLearnCurrentLocalFileSelection]
-other = "本地候选准备"
 
 [ProgressLearnCurrentFileSelectionSkipRestored]
 other = "已恢复分析计划"
@@ -957,26 +618,8 @@ other = "{{.Label}} · {{.Name}}"
 [ProgressLearnCurrentAnalyzePreparing]
 other = "{{.Label}} · 准备本地源码分析上下文"
 
-[ProgressLearnCurrentAnalyzeSourceFocus]
-other = "{{.Base}} · 源码证据分析"
-
-[ProgressLearnCurrentAnalyzeReviewFocus]
-other = "{{.Base}} · 独立知识审查 · 候选 {{.Candidates}}"
-
 [ProgressLearnCurrentAnalyzeBatches]
 other = "{{.Label}} · 证据组 {{.Focuses}} 个 · 调用批次 {{.Batches}} 个 · 并发 {{.Parallelism}}"
-
-[ProgressLearnCurrentAnalyzeParallel]
-other = "{{.Label}} · 完成 {{.Completed}}/{{.Total}} · 并发 {{.Parallelism}}"
-
-[ProgressLearnCurrentAnalyzeParallelItem]
-other = "  • {{.Base}} · {{.Stage}} ({{.Elapsed}})"
-
-[LearnCurrentFocusStageSourceEvidence]
-other = "源码证据分析"
-
-[LearnCurrentFocusStageKnowledgeReview]
-other = "独立知识审查 · 候选 {{.Candidates}}"
 
 [ProgressLearnCurrentCommitFiles]
 other = "{{.Label}} · 提交 {{.Count}} 个文件状态"
@@ -984,20 +627,8 @@ other = "{{.Label}} · 提交 {{.Count}} 个文件状态"
 [ProgressLearnCurrentNormalizeAndSavePatterns]
 other = "知识准入与模式入库"
 
-[ProgressLearnCurrentReviewKnowledge]
-other = "独立知识审查"
-
-[ProgressLearnCurrentReviewKnowledgeSkipped]
-other = "跳过独立知识审查（无候选或已复用）"
-
 [ProgressLearnCurrentReviewFocus]
 other = "{{.Label}} · 审查 {{.Name}} · 候选 {{.Candidates}}"
-
-[ProgressLearnCurrentReviewComplete]
-other = "{{.Label}} · 完成 {{.Completed}}/{{.Total}} 个焦点"
-
-[PatternReviewEmptyCandidateID]
-other = "知识审查返回了空候选 ID；每个决定必须引用输入候选 ID"
 
 [ProgressLearnCurrentPatternStageDetail]
 other = "{{.Label}} · {{.Detail}}"
@@ -1013,12 +644,6 @@ other = "AI 合并优化模式"
 
 [ProgressNormalizePatternsReplay]
 other = "重放已保存的规范化决策"
-
-[ProgressLearnCurrentSaveProfile]
-other = "权威规则与项目地图刷新"
-
-[ProgressLearnCurrentSkipProfile]
-other = "跳过权威规则与项目地图刷新"
 
 [ProgressLearnCurrentExtractAuthority]
 other = "提取权威规则"
@@ -1047,33 +672,20 @@ other = "完成 · 无学习变化 · 跳过生成"
 [SyncWorkspaceProjectProgressRestored]
 other = "完成 · 无学习变化 · 补全 skills"
 
-[ProgressUserDefinePatternAI]
-other = "生成用户定义模式"
-
 [LearnFailed]
 other = "学习失败: {{.Error}}"
 
 [LearnCompleted]
 other = "学习完成！"
 
-[LearnTotalPatterns]
-other = "总共学习的模式数: {{.Count}}"
-
-# 生成
 [GenerateStarting]
 other = "生成 AI Agent skills..."
 
 [GenerateCountFailed]
 other = "统计模式失败: {{.Error}}"
 
-[GenerateNoPatterns]
-other = "还没有学习任何模式，也没有保存工作流。请先运行 'skills-seed learn current' 或 'skills-seed workflow --name <名称> --content \"<Markdown>\"'。"
-
 [GenerateFoundPatterns]
 other = "找到 {{.Count}} 个模式"
-
-[ProgressGenerateCountPatterns]
-other = "统计已学习模式"
 
 [ProgressGenerateResolveOutput]
 other = "解析输出目录"
@@ -1093,24 +705,6 @@ other = "写入技能文件"
 [ProgressGenerateAuditReadiness]
 other = "写入技能文件 · 校验交付就绪状态"
 
-[ProgressGenerateWriteRootSkills]
-other = "写入工作区根 skills"
-
-[ProgressGenerateWorkspaceProjects]
-other = "生成工作区子项目 skills"
-
-[ProgressLearnWorkspaceAnalyzeProfile]
-other = "分析工作区画像"
-
-[ProgressLearnWorkspaceAnalyzeSpec]
-other = "分析工作区规范"
-
-[ProgressLearnWorkspaceSaveArtifacts]
-other = "保存工作区关系"
-
-[GenerateWorkspaceProjectProgressComplete]
-other = "完成"
-
 [GenerateWorkspaceProjectProgressFailed]
 other = "失败"
 
@@ -1126,355 +720,14 @@ other = "输出路径: {{.Path}}"
 [GenerateProjectProfileMissing]
 other = "缺少项目画像，无法生成项目概览。请先运行 'skills-seed learn current'。"
 
-[GenerateWorkspaceChildGenerating]
-other = "子项目 {{.ProjectName}} 开始生成 skills"
-
-[GenerateWorkspaceChildGenerated]
-other = "子项目 {{.ProjectName}} skills 生成完成"
-
-[GenerateWorkspaceChildNotInitialized]
-other = "子项目 {{.ProjectName}} 未初始化，请在 workspace 根仓执行: skills-seed workspace add {{.ProjectName}}"
-
-[GenerateWorkspaceChildNotGitRepo]
-other = "子项目 {{.ProjectName}} 不是独立 Git 仓库: {{.Path}}"
-
-[GenerateWorkspaceChildModeInvalid]
-other = "子项目 {{.ProjectName}} 必须使用 project 模式，当前为 {{.Mode}}"
-
-[GenerateFlagOutput]
-other = "skills 输出目录（默认使用当前 skills.target 的 skills.paths，例如 .claude/skills/... 或 .agents/skills/...）"
-
-[GenerateFlagContext]
-other = "本次生成的补充说明，会传给 AI Agent 作为额外约束"
-
-# 模式
-[PatternsShort]
-other = "管理已学习的 patterns"
-
-[PatternsLongDesc]
-other = "管理已学习的代码模式。\n\n当前支持：\n  add     - 通过 --content 添加用户自定义候选模式，并在入库前完成规范化\n  update  - 通过 --content 修订指定 pattern\n  delete  - 删除指定 pattern\n  compact - 本地整理已有 patterns，减少重复规则\n  show    - 查看数据库中的 pattern 字段、时间和代码位置元数据\n  stats   - 查看模式质量指标。\n\n整理前建议先运行 'skills-seed patterns show' 检查已有内容。"
-
-[PatternsExample]
-other = "  # 查看 patterns 数据库字段\n  skills-seed patterns show\n\n  # 查看单条 pattern 详情\n  skills-seed patterns show business-create-order\n\n  # 整理所有分类中的相似 patterns\n  skills-seed patterns compact"
-
-[PatternsCompactShort]
-other = "整理相似 patterns"
-
-[PatternsCompactLongDesc]
-other = "默认使用本地确定性规则整理已学习 patterns，将高度相似的条目合并为更少、更清晰的 patterns，不调用 Agent。\n\n默认会写回数据库；使用 --dry-run 可只预览整理摘要。可用 --category 限定分类。"
-
-[PatternsCompactExample]
-other = "  # 本地整理所有相似 patterns 并写回数据库\n  skills-seed patterns compact\n\n  # 只整理 api 分类\n  skills-seed patterns compact --category api\n\n  # 预览整理结果，不写入数据库\n  skills-seed patterns compact --dry-run"
-
-[PatternsCompactFlagCategory]
-other = "只整理指定分类，如 business、api、testing；留空表示所有分类"
-
-[PatternsCompactFlagDryRun]
-other = "只预览整理结果，不写入数据库"
-
-[PatternsCompactComplete]
-other = "Patterns 整理完成: 输入 {{.TotalInput}}，写入 {{.TotalWritten}}，丢弃 {{.TotalDropped}}，合并分组 {{.MergeCount}}"
-
-[PatternsAddShort]
-other = "用自然语言添加用户自定义模式"
-
-[PatternsAddLongDesc]
-other = "通过 --content 或 --content-path 使用自然语言描述编码规范或模式，AI 结合项目上下文生成结构化 Pattern。\n\nAI 会根据描述自动推断分类、生成示例和可操作规则。--content-path 可读取文件或目录，适合传入较长的说明、规范草稿或一次性参考材料。"
-
-[PatternsAddExample]
-other = "  # 直接传入内容\n  skills-seed patterns add --content \"所有 service 方法必须返回 domain error\"\n\n  # 指定分类\n  skills-seed patterns add --content \"分页查询统一使用 limit/offset\" --category api\n\n  # 从文件或目录读取较长内容；多个来源重复传入 --content-path\n  skills-seed patterns add --content-path docs/plan.md --content-path docs/specs --category api"
-
-[PatternsAddFlagCategory]
-other = "指定分类键：naming, error, structure, concurrency, testing, business(产品/领域), api(接口/契约), database(状态/持久化), utils, middleware(拦截/管道), config"
-
-[PatternsAddFlagContent]
-other = "用户输入的自然语言模式内容"
-
-[PatternsAddFlagContentPath]
-other = "从文件或目录读取自然语言模式内容或一次性参考材料，可重复传入"
-
-[PatternsAddRequireContent]
-other = "需要通过 --content 或 --content-path 提供模式内容：skills-seed patterns add --content \"规则内容\""
-
-[PatternsAddComplete]
-other = "用户模式已添加: {{.PatternName}} [{{.Category}}] ({{.PatternID}}, 来源: {{.Source}})"
-
-[PatternsUpdateShort]
-other = "修订指定 pattern"
-
-[PatternsUpdateLongDesc]
-other = "通过 --content 或 --content-path 使用自然语言修订指定 pattern。命令会读取现有 pattern，让 AI 根据修订内容重新生成结构化内容，并保留原 pattern ID、创建时间和 workspace 归属。"
-
-[PatternsUpdateExample]
-other = "  # 修订指定 pattern\n  skills-seed patterns update resp-extra-update-logging --content \"补充响应额外字段更新时必须记录审计日志\"\n\n  # 从文件或目录读取修订内容；多个来源重复传入 --content-path\n  skills-seed patterns update resp-extra-update-logging --content-path docs/plan.md --content-path docs/specs"
-
-[PatternsUpdateFlagContent]
-other = "用户输入的自然语言修订内容"
-
-[PatternsUpdateFlagContentPath]
-other = "从文件或目录读取自然语言修订内容或一次性参考材料，可重复传入"
-
-[PatternsUpdateRequireID]
-other = "需要提供 pattern ID：skills-seed patterns update <pattern-id> --content \"修订内容\""
-
-[PatternsUpdateRequireContent]
-other = "需要通过 --content 或 --content-path 提供修订内容：skills-seed patterns update <pattern-id> --content \"修订内容\""
-
-[PatternsContentInputConflict]
-other = "--content/--content-path 与已弃用的 --context/--context-path 不能同时使用"
-
-[PatternsFlagContextDeprecated]
-other = "已弃用，请使用 --content"
-
-[PatternsFlagContextPathDeprecated]
-other = "已弃用，请使用 --content-path"
-
-[PatternsUpdateComplete]
-other = "Pattern 已更新: {{.PatternName}} [{{.Category}}] ({{.PatternID}}, 来源: {{.Source}})"
-
-[PatternsUserDefineNoPattern]
-other = "AI 未返回可写入的 pattern"
-
-[PatternsDeleteShort]
-other = "删除指定 pattern"
-
-[PatternsDeleteLongDesc]
-other = "按 pattern ID 删除已学习模式。\n\nproject 模式只删除当前项目模式；workspace 根目录会先删除根模式，若根模式记录了子项目 ID，也会删除对应子项目模式。"
-
-[PatternsDeleteExample]
-other = "  # 删除指定 pattern\n  skills-seed patterns delete plugin-source-editing-rule"
-
-[PatternsDeleteRequireID]
-other = "需要提供 pattern ID：skills-seed patterns delete <pattern-id>"
-
-[PatternsDeleteComplete]
-other = "Pattern 已删除: {{.PatternID}}"
-
-[PatternsStatsShort]
-other = "查看 pattern 质量指标"
-
-[PatternsStatsLongDesc]
-other = "查看已学习 pattern 的质量指标，包括具体度、置信度和有效分。"
-
-[PatternsStatsExample]
-other = "skills-seed patterns stats"
-
-[PatternsStatsHeaderPattern]
-other = "PATTERN"
-
-[PatternsStatsHeaderCategory]
-other = "分类"
-
-[PatternsStatsHeaderSpecificity]
-other = "具体度"
-
-[PatternsStatsHeaderConfidence]
-other = "置信度"
-
-[PatternsStatsHeaderEffective]
-other = "有效分"
-
-[PatternsShowShort]
-other = "查看已学习 pattern 的概览或完整详情"
-
-[PatternsShowLongDesc]
-other = "无参数时查看已学习 pattern 概览；传入 pattern ID 时查看完整详情，包括示例、质量指标、workspace 归属、能力入口和代码位置元数据。"
-
-[PatternsShowExample]
-other = "skills-seed patterns show\nskills-seed patterns show --sort score\nskills-seed patterns show business-create-order\nskills-seed patterns show business-create-order --format json"
-
-[PatternsShowFlagFormat]
-other = "输出格式：table 或 json"
-
-[PatternsShowFlagSort]
-other = "概览排序：updated、score、hits 或 category；默认 updated"
-
-[PatternsShowUnsupportedFormat]
-other = "不支持的输出格式 {{.Format}}"
-
-[PatternsShowUnsupportedSort]
-other = "不支持的排序方式 {{.Sort}}"
-
-[PatternsShowHeaderID]
-other = "ID"
-
-[PatternsShowHeaderCategory]
-other = "分类"
-
-[PatternsShowHeaderSource]
-other = "来源"
-
-[PatternsShowHeaderConfidence]
-other = "置信度"
-
-[PatternsShowHeaderCreatedAt]
-other = "创建时间"
-
-[PatternsShowHeaderUpdatedAt]
-other = "更新时间"
-
-[PatternsShowHeaderLocationStatus]
-other = "位置状态"
-
-[PatternsShowHeaderCurrentLocation]
-other = "当前位置"
-
-[PatternsShowFieldID]
-other = "id"
-
-[PatternsShowFieldName]
-other = "名称"
-
-[PatternsShowFieldCategory]
-other = "分类"
-
-[PatternsShowFieldSource]
-other = "来源"
-
-[PatternsShowFieldConfidence]
-other = "置信度"
-
-[PatternsShowFieldFrequency]
-other = "频次"
-
-[PatternsShowFieldCreatedAt]
-other = "创建时间"
-
-[PatternsShowFieldUpdatedAt]
-other = "更新时间"
-
-[PatternsShowFieldDescription]
-other = "描述"
-
-[PatternsShowFieldRule]
-other = "规则"
-
-[PatternsShowFieldGoodExample]
-other = "正例"
-
-[PatternsShowFieldBadExample]
-other = "反例"
-
-[PatternsShowFieldEvidenceLocation]
-other = "证据位置"
-
-[PatternsShowFieldSpecificity]
-other = "具体度"
-
-[PatternsShowFieldEvidenceCount]
-other = "证据数"
-
-[PatternsShowFieldGenericPenalty]
-other = "泛化惩罚"
-
-[PatternsShowFieldEffectiveScore]
-other = "有效分"
-
-[PatternsShowFieldMerged]
-other = "已合并"
-
-[PatternsShowFieldMergedFrom]
-other = "合并来源"
-
-[PatternsShowFieldGenerated]
-other = "已生成"
-
-[PatternsShowFieldProjectID]
-other = "子项目"
-
-[PatternsShowFieldScopePath]
-other = "范围路径"
-
-[PatternsShowFieldWorkspaceRole]
-other = "工作区角色"
-
-[PatternsShowFieldBusinessMethod]
-other = "能力入口"
-
-[PatternsShowFieldBusinessDescription]
-other = "入口说明"
-
-[PatternsShowFieldBusinessUsage]
-other = "使用场景"
-
-[PatternsShowFieldBusinessType]
-other = "入口类型"
-
-[PatternsShowFieldBusinessFunction]
-other = "入口签名"
-
-[PatternsShowFieldBusinessPrerequisites]
-other = "前置条件"
-
-[PatternsShowFieldBusinessReturns]
-other = "返回值"
-
-[PatternsShowFieldCurrentLocation]
-other = "当前位置"
-
-[PatternsShowFieldHistoricalLocation]
-other = "历史位置"
-
-[PatternsShowFieldLocationStatus]
-other = "位置状态"
-
-[PatternsShowFieldChangeKinds]
-other = "变更类型"
-
-[PatternsShowFieldLocationConfidence]
-other = "位置置信度"
-
-[PatternsShowFieldLocationVerifiedAt]
-other = "位置验证时间"
-
-[PatternsShowFieldLocationCreatedAt]
-other = "位置创建时间"
-
-[PatternsShowFieldLocationUpdatedAt]
-other = "位置更新时间"
-
-[PatternsShowFieldSnapshotLanguage]
-other = "快照语言"
-
-[PatternsShowFieldSnapshotKind]
-other = "快照类型"
-
-[PatternsShowFieldSnapshotNamespace]
-other = "快照命名空间"
-
-[PatternsShowFieldSnapshotReceiver]
-other = "快照接收者"
-
-[PatternsShowFieldSnapshotName]
-other = "快照名称"
-
-[PatternsShowFieldSnapshotSignatureHash]
-other = "签名哈希"
-
-[PatternsShowFieldSnapshotInputs]
-other = "输入类型"
-
-[PatternsShowFieldSnapshotOutputs]
-other = "输出类型"
-
-[PatternsShowFieldSnapshotBodyHash]
-other = "代码体哈希"
-
-[PatternsShowFieldSnapshotDependencies]
-other = "依赖符号"
-
-[PatternsShowFieldLocationHistory]
-other = "位置历史"
-
-# sync 一条龙
 [SyncShort]
 other = "一键同步 skills"
 
 [SyncLongDesc]
-other = "一键完成完整流程，自动执行 learn current → generate skills。\n\n默认会优先恢复上一次未完成的 sync 分析计划；需要放弃恢复状态时使用 --restart。\n--context 只作为本次学习的额外背景传给分析提示词。需要手动添加用户模式时，请使用 patterns add 或 patterns update。"
+other = "从当前代码库增量学习并生成 AI Agent skills。\n\n默认会按 CodeGraph 索引与本地基线快速同步；需要语义精炼时使用 --semantic，限定子目录时使用 --focus，仅预览变更范围时使用 --dry-run。\n默认优先恢复上一次未完成的 sync 断点；需要放弃恢复状态并全量重扫时使用 --restart。"
 
 [SyncExample]
-other = "  # 完整流程：学习 + 生成\n  skills-seed sync\n\n  # 附加本次学习背景\n  skills-seed sync --context \"私有化部署，不是 SaaS\"\n\n  # 从多个文件或目录读取本次学习背景\n  skills-seed sync --context-path docs/plan.md --context-path docs/specs\n\n  # 放弃未完成状态并重新学习\n  skills-seed sync --restart"
+other = "  # 默认极速本地同步并生成 skills\n  skills-seed sync\n\n  # 仅预览本次将处理的变更文件（只读）\n  skills-seed sync --dry-run\n\n  # 仅针对指定子路径执行签名级增量语义精炼\n  skills-seed sync --semantic --focus internal/service\n\n  # 附加本次学习背景\n  skills-seed sync --context \"私有化部署，不是 SaaS\"\n\n  # 放弃未完成状态并全量重扫\n  skills-seed sync --restart"
 
 [SyncFlagContext]
 other = "本次学习的额外背景，只影响 learn current 提示词"
@@ -1512,82 +765,6 @@ other = "学习失败"
 [SyncGenerateFailed]
 other = "生成 skills 失败"
 
-[PatternNormalizerNotConfigured]
-other = "模式规范化服务未配置"
-
-[PreviewShort]
-other = "预览分析输入"
-
-[PreviewLongDesc]
-other = "预览 skills-seed 将分析的文件和 prompt 输入，不调用 AI Agent。"
-
-[PreviewExample]
-other = "skills-seed preview files\nskills-seed preview files --mode incremental --focus internal/service"
-
-[PreviewFilesShort]
-other = "预览将被分析的文件"
-
-[PreviewFilesLongDesc]
-other = "预览 full 或 incremental 分析会选中的源文件，并把完整结果写入 runtime 目录；终端只输出报告目录和报告文件名。默认跳过文档文件，但保留 docs/ 下的源代码文件。"
-
-[PreviewFilesExample]
-other = "skills-seed preview files --mode full\nskills-seed preview files --mode incremental --focus internal/service"
-
-[PreviewFilesReportTitle]
-other = "文件预览报告"
-
-[PreviewFilesReportSummary]
-other = "审查摘要"
-
-[PreviewFilesReportIncludedTree]
-other = "已包含文件树"
-
-[PreviewFilesReportDeletedTree]
-other = "已删除文件树"
-
-[PreviewFilesFlagMode]
-other = "分析模式：full 或 incremental"
-
-[PreviewFilesFlagFocus]
-other = "只预览这些路径下的文件"
-
-[PreviewFilesOutputSavedReport]
-other = "结果输出到 {{.Dir}}，报告文件 {{.File}}（可删除）"
-
-[PreviewFilesUnsupportedMode]
-other = "不支持的 preview 模式 {{.Mode}}"
-
-[PreviewFilesOutputMode]
-other = "模式"
-
-[PreviewFilesOutputIncluded]
-other = "已包含文件数"
-
-[PreviewFilesOutputDeleted]
-other = "已删除文件数"
-
-[PreviewFilesOutputSkippedDocuments]
-other = "跳过文档数"
-
-[PreviewFilesOutputSkippedOther]
-other = "其他跳过数"
-
-[PreviewFilesOutputIncludedFiles]
-other = "已包含文件"
-
-[PreviewFilesOutputDeletedFiles]
-other = "已删除文件"
-
-[PreviewFilesOutputNone]
-other = "无"
-
-[PreviewFilesOutputMore]
-other = "... 还有 {{.Count}} 个文件"
-
-[PreviewFilesReportDisposableNote]
-other = "此报告位于 runtime 目录，可删除。"
-
-# workspace
 [WorkspaceShort]
 other = "管理工作区子项目"
 
@@ -1607,49 +784,9 @@ other = "向 workspace 添加后续拷入或新增的子项目。命令会检测
 other = "  # 自动检测并添加所有子仓\n  skills-seed workspace add .\n\n  # 只添加指定子仓\n  skills-seed workspace add backend frontend"
 
 # generate skills 子命令
-[GenerateSkillsShort]
-other = "生成 AI Agent skills"
-
-[GenerateSkillsLongDesc]
-other = "从已核验的 patterns、权威规则和项目地图生成 AI Agent skills。\n\n此命令将：\n  • 从数据库读取已学习的 patterns\n  • 读取权威规则与项目地图\n  • 根据 skills.target 选择目标 skills 模板\n  • 确定性生成 SKILL.md 与 references/ 文档\n\n生成过程不调用 Agent。"
-
-[GenerateSkillsExample]
-other = "  # 生成到默认 skills.paths\n  skills-seed generate skills\n\n  # 临时指定输出目录\n  skills-seed generate skills --output .agents/skills/my-project"
-
-# agent 错误
-[AgentRenderUserDefinePatternPromptFailed]
-other = "渲染用户自定义模式提示词失败"
-
-[AgentUserDefinePatternFailed]
-other = "AI 生成用户自定义模式失败"
-
-# 画像
-[ProfileShort]
-other = "查看项目画像"
-
-[ProfileLongDesc]
-other = "查看已保存的项目画像。\n\n项目画像保存于 .skills-seed/store/documents/project-profile.json，可用于生成 references/project-overview.md。该命令只读取已有文件，不调用 AI。"
-
-[ProfileExample]
-other = "  # 查看当前项目画像摘要\n  skills-seed profile show"
-
-[ProfileShowShort]
-other = "显示当前项目画像摘要"
-
-[ProfileShowLongDesc]
-other = "读取 .skills-seed/store/documents/project-profile.json，并输出项目名称、语言、生成时间、摘要和统计信息。不会调用 AI Agent，也不会修改数据库。"
-
-[ProfileShowExample]
-other = "  # 显示当前项目画像摘要\n  skills-seed profile show"
 
 [ProfileMissing]
 other = "项目画像不存在。请先运行 'skills-seed learn current'。"
-
-[ProfileShowHeader]
-other = "项目画像: {{.ProjectName}} ({{.Language}})\n生成时间: {{.GeneratedAt}}"
-
-[ProfileShowStats]
-other = "统计: 框架 {{.Frameworks}}，依赖 {{.Dependencies}}，模块 {{.Modules}}，能力入口 {{.BusinessMethods}}"
 
 [ProjectProfileReadFailed]
 other = "读取项目画像失败"
@@ -1668,27 +805,6 @@ other = "序列化项目画像失败"
 
 [ProjectProfileWriteFailed]
 other = "写入项目画像失败"
-
-[ProjectSpecReadFailed]
-other = "读取项目规范失败"
-
-[ProjectSpecParseFailed]
-other = "解析项目规范失败"
-
-[ProjectSpecNil]
-other = "项目规范不能为空"
-
-[ProjectSpecCreateDirFailed]
-other = "创建项目规范目录失败"
-
-[ProjectSpecMarshalFailed]
-other = "序列化项目规范失败"
-
-[ProjectSpecWriteFailed]
-other = "写入项目规范失败"
-
-[ProjectSpecRenderFailed]
-other = "渲染项目规范失败"
 
 [WorkspaceProfileReadFailed]
 other = "读取工作区画像失败"
@@ -1727,17 +843,6 @@ other = "序列化工作区规范失败"
 other = "写入工作区规范失败"
 
 # 生成服务
-[GeneratorNoPatterns]
-other = "没有学习到任何模式，跳过 skills 生成"
-
-[GeneratorAnalyzingPatterns]
-other = "正在使用 AI 分析 {{.Count}} 个模式..."
-
-[GeneratorAIFailed]
-other = "AI 生成技能总结失败: {{.Error}}"
-
-[GeneratorCompleted]
-other = "Skills 生成完成"
 
 [LoggerGeneratorSkipEmptyCategoryPattern]
 other = "跳过空分类模式生成"
@@ -1749,110 +854,7 @@ other = "正在生成模式文件"
 other = "收集示例文件"
 
 # 代理消息
-[AgentJSONUnmarshalFailed]
-other = "JSON 解析失败"
 
-[AgentJSONContent]
-other = "JSON 内容"
-
-[AgentLanguageFieldEmpty]
-other = "AI 返回的语言字段为空，使用默认值"
-
-[AgentSummaryFieldEmpty]
-other = "AI 返回的摘要字段为空，使用默认值"
-
-[AgentNoProjectSummary]
-other = "无项目摘要"
-
-[AgentArchitectureFieldEmpty]
-other = "AI 返回的架构字段为空，使用默认值"
-
-[AgentUnknownArchitecture]
-other = "未知架构"
-
-[AgentParseSuccess]
-other = "AI 输出解析成功"
-
-[AgentParsingFailedSummary]
-other = "项目分析完成但解析失败。原始输出长度: {{.Length}} 字符"
-
-# 更新服务
-[UpdaterSummaryTemplate]
-other = "从 {{.Count}} 个模式中总结的 {{.Category}} 规范"
-
-# 事件统计
-[EventStatsTitle]
-other = "\n=== 事件统计 ==="
-
-[EventStatsLine]
-other = "{{.EventType}}: {{.Count}}"
-
-# ==================== 日志消息 ====================
-
-# 日志 - 学习服务
-[LoggerLearnerStart]
-other = "开始学习"
-
-[LoggerLearnerInvalidBatchSize]
-other = "批次大小无效，使用 1"
-
-[LoggerLearnerNoCommits]
-other = "没有待学习的提交"
-
-[LoggerLearnerCheckCommitStatusFailed]
-other = "无法检查commit状态"
-
-[LoggerLearnerCommitsToLearn]
-other = "待学习提交"
-
-[LoggerLearnerBatchStart]
-other = "批量学习"
-
-[LoggerLearnerBatchFailed]
-other = "批量学习失败"
-
-[LoggerLearnerBatchComplete]
-other = "批量学习完成"
-
-[LoggerLearnerSaveNewFailed]
-other = "保存新模式失败"
-
-[LoggerLearnerNewPattern]
-other = "新增模式"
-
-[LoggerLearnerMarkAnalyzedFailed]
-other = "标记commit为已分析失败"
-
-[LoggerLearnerComplete]
-other = "学习完成"
-
-# 日志 - 更新服务
-[LoggerUpdaterStart]
-other = "开始更新 Skills 文档"
-
-[LoggerUpdaterNoPatterns]
-other = "没有模式，跳过更新"
-
-[LoggerUpdaterPatternsLoaded]
-other = "获取模式完成"
-
-[LoggerUpdaterMainSkillComplete]
-other = "主 SKILL.md 生成完成"
-
-[LoggerUpdaterComplete]
-other = "Skills 文档更新完成"
-
-[LoggerUpdaterCreateDirFailed]
-other = "创建分类目录失败"
-
-[LoggerUpdaterRenderTemplateFailed]
-other = "渲染分类模板失败"
-
-[LoggerUpdaterWriteFileFailed]
-other = "写入分类文档失败"
-
-# 日志 - 合并服务
-# 日志 - 代理
 [LoggerAgentClaudeCallFailed]
 other = "Claude CLI 调用失败"
 
@@ -1862,26 +864,11 @@ other = "Claude CLI 调用触发可重试错误"
 [LoggerAgentCodexCallRetryable]
 other = "Codex CLI 调用触发可重试错误"
 
-[LoggerAgentNoValidJSON]
-other = "未找到有效的 JSON"
-
-[LoggerAgentPromptRenderFailed]
-other = "提示词模板渲染失败"
-
-[LoggerAgentClaudeCallFailedNonFallback]
-other = "Claude CLI 调用失败"
-
-[LoggerAgentParseResultFallback]
-other = "解析结果失败，返回空结果"
-
 [LoggerAgentParseResultFailedNonFallback]
 other = "解析结果失败"
 
 [LoggerPatternNormSanitized]
 other = "模式规范化结果包含无效或重复决策，已整理后继续"
-
-[LoggerAgentProjectPromptRenderFailed]
-other = "项目分析提示词模板渲染失败"
 
 [LoggerRuntimeInitialized]
 other = "运行时日志已初始化"
@@ -1911,56 +898,7 @@ other = "Agent 调用完成"
 other = "Agent 输出解析完成"
 
 # 日志 - 事件
-[LoggerEventTriggered]
-other = "事件触发"
 
-[LoggerEventHandlerFailed]
-other = "事件处理器执行失败"
-
-[LoggerEventSubscribed]
-other = "事件订阅成功"
-
-[LoggerEventUnsubscribed]
-other = "取消事件订阅"
-
-[LoggerEventNoSubscribers]
-other = "没有订阅者"
-
-[LoggerEventPublishedAsync]
-other = "事件已发布（异步）"
-
-[LoggerEventPublishedSync]
-other = "事件已发布（同步）"
-
-[LoggerEventStatsUpdated]
-other = "事件统计"
-
-# 学习命令 - 子命令
-[LearnCurrentShort]
-other = "从当前代码学习"
-
-[LearnCurrentLongDesc]
-other = "从当前代码库生产可复用项目知识。\n\n此命令将：\n  • 本地建立或更新 CodeGraph 索引\n  • 按调用关系、证据容量和业务重要性动态组批\n  • 只在本地无法判断业务决策时调用 AI，并独立审查结果\n  • 将有证据的业务 patterns 写入数据库，供 generate skills 使用"
-
-[LearnCurrentExample]
-other = "  # 从当前代码库增量学习\n  skills-seed learn current\n\n  # 只学习指定目录\n  skills-seed learn current --focus internal/service\n\n  # 多个 focus 可重复传入\n  skills-seed learn current -f internal/agent -f internal/service\n\n  # 从多个文件或目录读取本次学习补充说明\n  skills-seed learn current --context-path docs/plan.md --context-path docs/specs"
-
-[LearnFlagLanguage]
-other = "项目主要编程语言；留空时使用配置或自动识别"
-
-[LearnFlagFocus]
-other = "指定要扫描学习的目录或文件，可重复使用；路径必须在项目根目录内"
-
-[LearnFlagContext]
-other = "本次学习的补充说明，会传给 AI Agent 作为额外约束"
-
-[LearnFlagContextPath]
-other = "从文件或目录读取本次学习的补充说明，可重复传入；适合较长约束"
-
-[LearnFlagForce]
-other = "忽略文件指纹，强制重新学习当前扫描范围"
-
-# 当前学习命令消息
 [LearnCurrentStart]
 other = "开始当前代码增量学习"
 
@@ -1973,33 +911,6 @@ other = "指定扫描范围: {{.Focus}}"
 [LearnCurrentFallbackFocusName]
 other = "当前代码变更"
 
-[LearnCurrentFallbackFocusNameWithGroup]
-other = "当前代码变更: {{.Group}}"
-
-[LearnCurrentFallbackFocusRouteChange]
-other = "当前变更"
-
-[LearnCurrentFallbackFocusRouteLearning]
-other = "代码学习"
-
-[LearnCurrentFallbackFocusReason]
-other = "AI 未返回有效证据焦点时，使用当前待学习文件作为兜底分析范围"
-
-[LearnCurrentFallbackFocusReasonWithGroup]
-other = "AI 未将 {{.Group}} 归入已有高密度证据焦点时，按该语义路径簇作为兜底分析范围"
-
-[LearnCurrentUnassignedEvidenceFocusName]
-other = "待核验的剩余证据"
-
-[LearnCurrentUnassignedEvidenceFocusNameWithBatch]
-other = "待核验的剩余证据（批次 {{.Batch}}）"
-
-[LearnCurrentUnassignedEvidenceFocusReason]
-other = "学习议程遗漏了这些输入路径；在判断其是否包含可沉淀知识前，需要核验源码证据。"
-
-[LearnCurrentUnassignedEvidenceFocusReasonWithBatch]
-other = "AI 只返回高价值焦点；该兜底批次包含尚未分配的输入路径，需要逐批核验源码，不代表这些路径已被判定为无价值。"
-
 [LearnCurrentArtifactsCommittedWithPendingFocuses]
 other = "分析产物已提交，但仍有 {{.Count}} 个证据焦点待处理"
 
@@ -2008,9 +919,6 @@ other = "本地过滤统计:\n  • 文件范围: 扫描 {{.ScannedFiles}}，本
 
 [LearnCurrentResumeSummary]
 other = "恢复未完成的 {{.Command}} 执行计划:\n  • 本地过滤: 可学习 {{.SourceFiles}}，待处理 {{.LocalPlanInputs}}\n  • 候选准备: 输入 {{.SelectionInputs}}，保留 {{.SelectedFiles}}\n  • 恢复后: 待分析 {{.PendingAnalyzeFiles}}，证据批次 {{.Focuses}}\n  • 本次复用已保存议程，不重复执行文件扫描、本地过滤和候选准备"
-
-[LearnCurrentNoFileChanges]
-other = "未检测到可学习文件变化，已跳过 patterns 学习"
 
 [LearnCurrentGeneratedSkillsExcluded]
 other = "已排除生成的 skills 目录:\n {{.Paths}}"
@@ -2027,51 +935,6 @@ other = "本地保守候选准备"
 [LearnCurrentFileSelectionSkipped]
 other = "已跳过（{{.Reason}}）"
 
-[LearnCurrentSharedContextTitle]
-other = "当前学习共享上下文"
-
-[LearnCurrentSharedContextDescription]
-other = "在候选准备和议程规划后生成一次。将它作为独立 batch 调用的基准上下文；它不是源码证据。"
-
-[LearnCurrentSharedContextProject]
-other = "项目"
-
-[LearnCurrentSharedContextProjectName]
-other = "名称"
-
-[LearnCurrentSharedContextProjectPath]
-other = "路径"
-
-[LearnCurrentSharedContextProjectLanguage]
-other = "语言"
-
-[LearnCurrentSharedContextLearningMode]
-other = "学习模式"
-
-[LearnCurrentSharedContextChangeProfile]
-other = "变更画像"
-
-[LearnCurrentSharedContextCandidateSelection]
-other = "候选准备"
-
-[LearnCurrentSharedContextCandidateCount]
-other = "候选数"
-
-[LearnCurrentSharedContextSelectedCount]
-other = "选中数"
-
-[LearnCurrentSharedContextSelectionStatus]
-other = "状态"
-
-[LearnCurrentSharedContextAgenda]
-other = "分析议程"
-
-[LearnCurrentSharedContextEntryPaths]
-other = "入口路径"
-
-[LearnCurrentSharedContextRelatedPaths]
-other = "相关路径"
-
 [LearnCurrentFocusOutsideRoot]
 other = "focus 路径 {{.Path}} 位于项目根目录之外"
 
@@ -2084,26 +947,11 @@ other = "分析结果:\n  • 审查后候选模式数: {{.PatternsCount}}"
 [LearnCurrentAnalyzeFocusesSummary]
 other = "证据组完成：{{.Completed}}/{{.Total}} 个，调用批次 {{.Batches}} 个，项目内并发 {{.Parallelism}}"
 
-[LearnCurrentSavePatternFailed]
-other = "保存模式失败 [{{.ID}}]: {{.Error}}"
-
 [LearnCurrentPatternsSaved]
 other = "模式库变更完成: 写入 {{.Saved}} 个模式，移除 {{.Retired}} 个过期模式"
 
-[LearnCurrentProfileSaved]
-other = "权威规则与项目地图刷新完成"
-
-[LearnCurrentProfileSkipped]
-other = "权威规则与项目地图刷新已跳过"
-
-[LearnCurrentProfileFailed]
-other = "权威规则与项目地图刷新失败: {{.Error}}"
-
 [LearnWorkspaceStart]
 other = "开始工作区增量学习: 子项目 {{.Projects}} 个，子项目并发 {{.Parallelism}}；Agent 调用共享此上限，知识审查串行"
-
-[LearnWorkspaceProjectInfo]
-other = "项目根路径: {{.ProjectRoot}}\n项目名称: {{.ProjectName}}\n语言: {{.Language}}\n子项目路径: {{.Path}}"
 
 [LearnWorkspaceProjectStarted]
 other = "子项目 {{.ProjectName}} 开始增量学习"
@@ -2154,29 +1002,15 @@ other = "当前代码增量学习失败: {{.Error}}"
 other = "读取权威项目知识版本失败"
 
 # ==================== 命令错误消息 ====================
+
 [ErrNotInitialized]
 other = "skills-seed 未初始化，请先运行 'skills-seed init'"
-
-[ErrManualFixRequired]
-other = "需要手动修复"
-
-[ErrInvalidAction]
-other = "无效的操作"
 
 [ErrFailedToGetCurrentDir]
 other = "获取当前目录失败: {{.Error}}"
 
 [ErrFailedToAnalyzeCodebase]
 other = "分析代码库失败: {{.Error}}"
-
-[ErrHookNotGitRepo]
-other = "不是 Git 仓库"
-
-[ErrHookNotInitialized]
-other = "skills-seed 未初始化，请先运行 'skills-seed init'"
-
-[ErrHookNotFound]
-other = "未找到 pre-commit hook"
 
 [ErrInitNotGitRepo]
 other = "不是 Git 仓库: {{.Path}}"
@@ -2198,12 +1032,6 @@ other = "生成的 Skill 名称；不指定时根据项目名生成"
 
 [SkillsNameInvalid]
 other = "Skill 名称须为 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符"
-
-[InteractiveInitSkillsName]
-other = "Skill 名称（留空根据项目名生成）"
-
-[InteractiveInitSummarySkillsName]
-other = "Skill 名称"
 
 [InitFlagAgent]
 other = "初始化时写入的 Agent engine，例如 claude 或 codex"
@@ -2245,10 +1073,10 @@ other = "子项目添加完成"
 other = "备份并重置 skills-seed 初始化状态"
 
 [ResetLongDesc]
-other = "重置当前仓库的 skills-seed 状态。\n\n不带范围时，此命令会先把现有 .skills-seed 备份到 .skills-seed.backup/<timestamp>，再按指定模式重新初始化。带 all、patterns、rules 或 workflows 等范围时，只重置选中的知识，保留配置、Context 和生成输出。"
+other = "重置当前仓库的 skills-seed 状态。\n\n不带范围时，会先把现有 .skills-seed 备份到 .skills-seed.backup/<timestamp>，再按指定模式重新初始化。\n带 all、patterns、rules 或 workflows 范围时，只重置选中的知识，保留配置、Context 和生成输出。\n使用 --runtime 或 runtime 时，只清理 .skills-seed/runtime 下的临时运行产物。"
 
 [ResetExample]
-other = "  # 丢弃全部可重置知识后重新学习\n  skills-seed reset all\n\n  # 只丢弃模式及其学习状态\n  skills-seed reset patterns\n\n  # 重置为 workspace 模式\n  skills-seed reset --mode workspace"
+other = "  # 清理 .skills-seed/runtime 下的临时运行文件\n  skills-seed reset --runtime\n  skills-seed reset runtime --dry-run\n\n  # 丢弃全部可重置知识后重新学习\n  skills-seed reset all\n\n  # 只丢弃模式及其学习状态\n  skills-seed reset patterns\n\n  # 重置为 workspace 模式\n  skills-seed reset --mode workspace"
 
 [ResetBackupFailed]
 other = "备份 .skills-seed 失败"
@@ -2301,147 +1129,6 @@ other = "子项目画像"
 [ResetKnowledgeResourceCommandCheckpoints]
 other = "命令恢复状态"
 
-[ResetKnowledgeResourceLearningHistory]
-other = "学习变更历史"
-
-[LogShort]
-other = "查看学习变更记录"
-
-[LogLongDesc]
-other = "查看 skills-seed 最近沉淀到项目技能中的变更记录。\n\n此命令类似 git log，展示学习、同步和生成带来的可追溯变化，不打印详细诊断日志。"
-
-[LogExample]
-other = "  # 查看最近学习变更\n  skills-seed log"
-
-[LogNoChanges]
-other = "暂无变更记录，记录文件: {{.Path}}"
-
-[LogRecord]
-other = "记录"
-
-[LogRecordDate]
-other = "时间"
-
-[LogRecordCommand]
-other = "命令"
-
-[LogRecordScope]
-other = "作用域"
-
-[LogRecordLogPath]
-other = "日志"
-
-[LogRecordChildren]
-other = "子记录"
-
-[LogScopeProject]
-other = "项目"
-
-[LogScopeWorkspace]
-other = "工作区"
-
-[LogScopeChild]
-other = "子项目"
-
-[ChangeLogSummarySync]
-other = "同步当前代码并更新 skills"
-
-[ChangeLogSummaryPatternsAdd]
-other = "添加用户模式"
-
-[ChangeLogSummaryPatternsUpdate]
-other = "更新用户模式"
-
-[ChangeLogSummaryLearnCurrent]
-other = "学习当前代码"
-
-[ChangeLogSummaryGenerateSkills]
-other = "生成 skills"
-
-[ChangeLogLearnProjectSummary]
-other = "变更 {{.Changed}}，删除 {{.Deleted}}，跳过 {{.Skipped}}；发现候选模式 {{.Patterns}} 个，规范化写入 {{.Saved}} 个，移除过期 {{.Retired}} 个"
-
-[ChangeLogLearnWorkspaceSummary]
-other = "处理 {{.Projects}} 个子项目，{{.ChangedProjects}} 个有学习变化；变更 {{.Changed}}，删除 {{.Deleted}}，发现候选模式 {{.Patterns}} 个，规范化写入 {{.Saved}} 个，移除 {{.Retired}} 个"
-
-[ChangeLogLearnNoFileChanges]
-other = "未检测到需要学习的文件变化"
-
-[ChangeLogWorkspaceRelationshipsChanged]
-other = "workspace 关系产物已更新"
-
-[ChangeLogGenerateCompletedAll]
-other = "已生成 skills"
-
-[ChangeLogGenerateSkippedNoChanges]
-other = "未检测到学习变化，跳过 skills 生成"
-
-[LearnJournalSummaryCounts]
-other = "变更 {{.Changed}}，删除 {{.Deleted}}，跳过 {{.Skipped}}，发现候选模式 {{.Patterns}} 个，规范化写入 {{.Saved}} 个，移除 {{.Retired}} 个"
-
-[LearnJournalDroppedPatterns]
-other = "规范化丢弃 {{.Count}} 个候选：{{.Reasons}}"
-
-[ChangeLogLearnDroppedPatterns]
-other = "丢弃候选模式 {{.Count}} 个：{{.Reasons}}"
-
-[LearnJournalWorkspaceSummary]
-other = "处理 {{.Projects}} 个子项目，{{.ChangedProjects}} 个有变化"
-
-[LearnJournalWriteFailed]
-other = "学习运行记录写入失败：{{.Error}}"
-
-[GenerateJournalOutputPath]
-other = "输出路径 {{.Path}}"
-
-[GenerateJournalWriteFailed]
-other = "生成运行记录写入失败：{{.Error}}"
-
-[SyncJournalLearnSummary]
-other = "学习摘要：处理 {{.Projects}} 个子项目，{{.ChangedProjects}} 个有学习变化；变更 {{.Changed}}，删除 {{.Deleted}}，发现候选模式 {{.Patterns}} 个，规范化写入 {{.Saved}} 个，移除 {{.Retired}} 个"
-
-[SyncJournalWorkspaceRelationshipsChanged]
-other = "workspace 关系产物已更新"
-
-[SyncJournalWriteFailed]
-other = "同步运行记录写入失败：{{.Error}}"
-
-[ChangeLogPatternAdded]
-other = "已添加用户模式: {{.PatternName}} [{{.Category}}]"
-
-[ChangeLogPatternUpdated]
-other = "已更新用户模式: {{.PatternName}} [{{.Category}}]"
-
-[HookPromptTitle]
-other = "提交前要更新 skills 吗？"
-
-[HookChoiceSync]
-other = "同步并生成 skills"
-
-[HookChoiceSyncDesc]
-other = "学习当前代码并重新生成 skills，适合架构或规则变化后使用。"
-
-[HookChoiceLearn]
-other = "只学习"
-
-[HookChoiceLearnDesc]
-other = "更新 patterns 和项目画像，但不生成 skills。"
-
-[HookChoiceSkip]
-other = "跳过本次"
-
-[HookChoiceSkipDesc]
-other = "继续提交，不运行 skills-seed。"
-
-[HookNonInteractiveSkip]
-other = "skills-seed hook: 当前不是交互式终端，已跳过。"
-
-[HookSkipped]
-other = "已跳过 skills-seed hook。"
-
-[HookActionFailed]
-other = "Hook 操作失败 (skills-seed {{.Action}}): {{.Error}}"
-
 [KnowledgePolicyGroupRuleTitle]
 other = "用户规则"
 
@@ -2469,222 +1156,6 @@ other = "命中相同需求时先检查并优先复用这些入口；现有边�
 [KnowledgeClaimUsageObservation]
 other = "只能作为导航线索或复核清单，不能直接当作硬约束。"
 
-[KnowledgeValidationAreaAPIName]
-other = "接口 / 契约 / 生成链路"
-
-[KnowledgeValidationAreaAPIWhen]
-other = "接口、消息、事件、共享 schema、生成物或适配层变化后运行。"
-
-[KnowledgeValidationAreaBusinessName]
-other = "业务流程 / 状态 / 编排"
-
-[KnowledgeValidationAreaBusinessWhen]
-other = "业务规则、状态流转、跨模块编排或幂等逻辑变化后运行。"
-
-[KnowledgeValidationAreaPersistenceName]
-other = "状态 / 持久化 / 迁移"
-
-[KnowledgeValidationAreaPersistenceWhen]
-other = "状态结构、存储读写、事务、迁移、缓存或索引边界变化后运行。"
-
-[KnowledgeValidationAreaRuntimeName]
-other = "配置 / 管道 / 运行期"
-
-[KnowledgeValidationAreaRuntimeWhen]
-other = "配置结构、拦截/管道注册、启动参数、扩展装配或运行期行为变化后运行。"
-
-[InteractiveFlagNoInteractive]
-other = "禁用交互式向导，按命令参数和默认值直接执行"
-
-[InteractiveYes]
-other = "是"
-
-[InteractiveNo]
-other = "否"
-
-[InteractiveCancel]
-other = "取消"
-
-[InteractiveConfirmExecute]
-other = "确认执行"
-
-[InteractiveInitToolLocale]
-other = "选择工具语言"
-
-[InteractiveInitMode]
-other = "选择初始化类型"
-
-[InteractiveInitModeProject]
-other = "项目"
-
-[InteractiveInitModeProjectDesc]
-other = "初始化当前 Git 仓库为单项目模式。"
-
-[InteractiveInitModeWorkspace]
-other = "工作区"
-
-[InteractiveInitModeWorkspaceDesc]
-other = "初始化当前 Git 仓库为工作区，并处理检测到的子项目。"
-
-[InteractiveInitSkillsLocale]
-other = "选择 AI/Skills 内容语言"
-
-[InteractiveInitAgent]
-other = "选择 Agent"
-
-[InteractiveInitAgentModel]
-other = "填写 skills-seed 专用 Agent 模型名（留空使用本机 CLI 默认配置）"
-
-[InteractiveInitAgentModelDefault]
-other = "本机 CLI 默认"
-
-[InteractiveInitSkills]
-other = "选择 Skills 类型"
-
-[InteractiveInitAgentTotalParallelism]
-other = "填写 Agent 总并发数"
-
-[InteractiveInitCustomizeAdvanced]
-other = "是否自定义 Agent 模型、Skills 输出语言或类型？"
-
-[InteractiveInitGlobalCLISkills]
-other = "检测到当前环境的全局 skills-seed CLI Skill 未安装或已过期，是否安装/更新？"
-
-[InteractiveInitGlobalCLISkillsTarget]
-other = "选择要安装/更新的全局 CLI Skills"
-
-[InteractiveInitGlobalCLISkillsTargetAuto]
-other = "自动检测"
-
-[InteractiveInitGlobalCLISkillsTargetAutoDesc]
-other = "只写入当前机器检测到可用的 Claude 或 Codex 全局 Skills 目录。"
-
-[InteractiveInitGlobalCLISkillsTargetAll]
-other = "claude + codex"
-
-[InteractiveInitGlobalCLISkillsTargetAllDesc]
-other = "同时写入 Claude 与 Codex 的全局 Skills 目录。"
-
-[InteractiveInitGlobalCLISkillsTargetClaudeDesc]
-other = "只写入 Claude 的全局 Skills 目录。"
-
-[InteractiveInitGlobalCLISkillsTargetCodexDesc]
-other = "只写入 Codex 的全局 Skills 目录。"
-
-[InteractiveInitParallelismPlanProject]
-other = "单项目：agent.parallelism>1 时并发分析独立证据焦点批次"
-
-[InteractiveInitParallelismPlanWorkspace]
-other = "工作区：检测到 {{.Projects}} 个子项目，根 agent.parallelism={{.WorkspaceParallelism}} 控制子项目并发与共享 Agent 调用上限；知识审查串行"
-
-[InteractiveInitSummaryTitle]
-other = "即将执行"
-
-[InteractiveInitSummaryMode]
-other = "初始化类型"
-
-[InteractiveInitSummaryToolLocale]
-other = "工具语言"
-
-[InteractiveInitSummarySkillsLocale]
-other = "AI/Skills 内容语言"
-
-[InteractiveInitSummaryAgent]
-other = "Agent"
-
-[InteractiveInitSummaryAgentModel]
-other = "Agent 模型"
-
-[InteractiveInitSummarySkills]
-other = "Skills 类型"
-
-[InteractiveInitSummaryGlobalCLISkills]
-other = "全局 CLI Skills"
-
-[InteractiveInitSummaryGlobalCLISkillsTarget]
-other = "是（{{.Target}}）"
-
-[InteractiveInitSummaryAgentTotalParallelism]
-other = "Agent 总并发数"
-
-[InteractiveInitSummaryParallelismPlan]
-other = "并发配置"
-
-[InteractiveInitAlreadyInitializedTitle]
-other = "当前仓库已初始化 skills-seed，本次要做什么？"
-
-[InteractiveInitInspect]
-other = "查看当前初始化配置"
-
-[InteractiveInitInspectDesc]
-other = "显示当前配置摘要，不修改 {{.Path}}。"
-
-[InteractiveInitInstallGlobalCLISkills]
-other = "安装/更新全局 CLI Skills"
-
-[InteractiveInitInstallGlobalCLISkillsDesc]
-other = "自动检测当前环境中可用的 Claude/Codex 全局目录，并安装或刷新 skills-seed CLI 操作 Skill。"
-
-[InteractiveInitReset]
-other = "重新初始化"
-
-[InteractiveInitResetDesc]
-other = "先备份现有 .skills-seed，再重新选择模式、Agent、语言和执行计划。"
-
-[InteractiveInitExistingSummaryTitle]
-other = "当前初始化配置"
-
-[InitGlobalCLISkillsReady]
-other = "全局 skills-seed CLI Skills 已就绪：{{.Paths}}"
-
-[InitGlobalCLISkillsFailed]
-other = "安装/更新全局 skills-seed CLI Skills 失败"
-
-[CLISkillsShort]
-other = "管理全局 skills-seed CLI Skills"
-
-[CLISkillsLongDesc]
-other = "安装、刷新或卸载面向 AI Agent 的全局 skills-seed CLI 使用说明 Skill。"
-
-[CLISkillsExample]
-other = "skills-seed cli-skills install\nskills-seed cli-skills install --target claude\nskills-seed cli-skills uninstall --target codex"
-
-[CLISkillsInstallShort]
-other = "安装/更新全局 CLI Skills"
-
-[CLISkillsInstallLongDesc]
-other = "安装或刷新全局 skills-seed CLI Skill 树；默认只写入当前机器可用的 Claude/Codex 目标，并完整重建选中的固定目标目录。"
-
-[CLISkillsInstallExample]
-other = "skills-seed cli-skills install\nskills-seed cli-skills install -t claude\nskills-seed cli-skills install -t codex\nskills-seed cli-skills install -t all"
-
-[CLISkillsInstallFlagTarget]
-other = "安装目标：auto、all、claude 或 codex"
-
-[CLISkillsInstallReady]
-other = "全局 skills-seed CLI Skills 已就绪：{{.Paths}}"
-
-[CLISkillsUninstallShort]
-other = "卸载全局 CLI Skills"
-
-[CLISkillsUninstallLongDesc]
-other = "卸载全局 skills-seed CLI Skill 树；默认只处理当前机器可用的 Claude/Codex 目标，并直接删除选中的固定目标目录。"
-
-[CLISkillsUninstallExample]
-other = "skills-seed cli-skills uninstall\nskills-seed cli-skills uninstall -t claude\nskills-seed cli-skills uninstall -t codex\nskills-seed cli-skills uninstall -t all"
-
-[CLISkillsUninstallFlagTarget]
-other = "卸载目标：auto、all、claude 或 codex"
-
-[CLISkillsUninstallReady]
-other = "全局 skills-seed CLI Skills 已卸载或跳过：{{.Paths}}"
-
-[CLISkillsUnsupportedTarget]
-other = "不支持的 CLI Skills 目标：{{.Target}}，可选值为 auto、all、claude 或 codex"
-
-[CLISkillsNoAvailableTarget]
-other = "未检测到可用的 Claude 或 Codex 全局环境；请显式指定 --target claude、--target codex 或 --target all"
-
 [SyncFlagResume]
 other = "继续上一次未完成的 sync 状态"
 
@@ -2696,39 +1167,6 @@ other = "--resume 与 --restart 不能同时使用"
 
 [SyncResumeStateMissing]
 other = "没有可恢复的 sync 状态；请去掉 --resume 正常同步，或使用 --restart 重新开始"
-
-[InteractiveSyncInterruptedTitle]
-other = "检测到上一次 sync 未完成，本次如何执行？"
-
-[InteractiveSyncRunMode]
-other = "选择本次 sync 执行方式"
-
-[InteractiveSyncFirstRunTitle]
-other = "尚未生成 Skills，本次将建立第一版上下文"
-
-[InteractiveSyncFirstRun]
-other = "开始首次同步"
-
-[InteractiveSyncFirstRunDesc]
-other = "学习当前代码并在有学习结果时生成第一版 Skills。"
-
-[InteractiveSyncResume]
-other = "继续上次未完成的同步"
-
-[InteractiveSyncResumeDesc]
-other = "复用已有运行状态，跳过已完成焦点，继续未完成任务。"
-
-[InteractiveSyncRestart]
-other = "重新开始同步"
-
-[InteractiveSyncRestartDesc]
-other = "只清理本次 sync 的运行状态，重新计算变更和执行计划。"
-
-[InteractiveSyncAuto]
-other = "按当前状态同步"
-
-[InteractiveSyncAutoDesc]
-other = "保持 sync 默认行为，按当前变更决定学习、生成或跳过。"
 
 [SkillRendererLoaderMissing]
 other = "Skills 渲染器缺少模板加载器"
@@ -2964,15 +1402,6 @@ other = "跨项目改动先定边界"
 [WorkspaceRuleBoundaryDescription]
 other = "修改契约、共享代码或基础设施前，先确认受影响子项目并读取对应 skill。"
 
-[InteractiveSelectRequiresOption]
-other = "交互选择至少需要一个选项"
-
-[InteractiveInvalidInteger]
-other = "请输入有效整数"
-
-[InteractiveMinimumInteger]
-other = "数值不能小于 {{.Minimum}}"
-
 [WorkflowRepositoryMissing]
 other = "工作流仓储未配置"
 
@@ -2987,9 +1416,6 @@ other = "必须提供工作流名称"
 
 [WorkflowContentRequired]
 other = "必须通过 --content 提供工作流内容"
-
-[PatternsNotWritten]
-other = "模式未写入"
 
 [WorkspaceProjectPathOutsideRoot]
 other = "工作区子项目路径 {{.Path}} 超出工作区根目录 {{.Root}}"
@@ -3159,75 +1585,125 @@ other = "Skills Seed 已更新到 {{.Version}}：{{.Path}}"
 [UpdateRestartRequired]
 other = "Skills Seed 已下载 {{.Version}}，将在当前进程退出后替换：{{.Path}}。请重新运行命令。"
 
-[ClearShort]
-other = "清理可重建运行时数据"
-
-[ClearLongDesc]
-other = "清理 .skills-seed 下可重建的运行时数据。此命令只处理 runtime 目录，不会触碰 store 或 cache。"
-
-[ClearExample]
-other = "skills-seed clear runtime\nskills-seed clear runtime --dry-run"
-
-[ClearRuntimeShort]
-other = "清理 runtime 目录"
-
-[ClearRuntimeLongDesc]
-other = "删除 .skills-seed/runtime 下的全部运行时工件，包括日志、渲染后的提示词、Agent 输出、预览报告和临时输入。此命令不会删除 store 或 cache。"
-
-[ClearRuntimeExample]
-other = "skills-seed clear runtime\nskills-seed clear runtime --dry-run\nskills-seed clear runtime --force"
-
-[ClearRuntimeFlagDryRun]
-other = "只预览将要删除的 runtime 目录"
-
-[ClearRuntimeFlagForce]
-other = "跳过确认，直接清理 runtime 目录"
-
-[ClearRuntimeConfirmTitle]
-other = "确认清理 runtime 目录？"
-
-[ClearRuntimeDryRun]
-other = "将要清理 runtime 目录：{{.Path}}"
-
-[ClearRuntimeCompleted]
-other = "runtime 目录已清理：{{.Path}}"
-
-[LearnFlagSemantic]
-other = "开启签名级增量语义精炼（semantic.mode=signature）；可配合 --focus 缩小范围"
-[LearnFlagLocalOnly]
-other = "仅执行本地静态索引与文件变更追踪，不调用 Agent（等价于 semantic.mode=off）"
 [SyncFlagLocalOnly]
 other = "仅执行本地 CodeGraph 索引与技能生成，不调用 Agent（等价于 semantic.mode=off）"
+
 [SyncFlagSemantic]
 other = "本次 sync 开启签名级增量语义精炼（等价于 semantic.mode=signature）"
+
 [SemanticModeFlagsConflict]
 other = "--local-only 与 --semantic 不能同时使用"
-[LearnSemanticFocusRequired]
-other = "语义学习需要 --focus 指定重要源码范围；默认 learn current 自动选择关键语义缺口"
-[LearnSemanticProjectRequired]
-other = "请进入具体子项目后使用 --semantic --focus 补充语义，工作区默认只更新本地路由"
-[LearnLocalOptionsConflict]
-other = "默认本地扫描不接受局部范围或刷新语义画像；请使用 --semantic --focus 指定需要 AI 判断的范围"
-[LearnLocalScan]
-other = "更新本地 CodeGraph 索引，按需补充关键语义"
+
 [LearnLocalIndex]
 other = "更新本地 CodeGraph 索引"
+
 [LearnLocalPlan]
 other = "规划关键语义候选"
-[LearnLocalScreenComplete]
-other = "语义预筛选：检查 {{.Reviewed}} 个结构候选，排除 {{.Skipped}} 个无长期价值候选，保留 {{.Retained}} 个待分析文件"
+
 [LearnLocalCommitCoverage]
 other = "提交本地结构覆盖"
+
 [LearnLocalSupplement]
 other = "逐批补充关键业务语义"
+
 [LearnLocalSupplementDetail]
 other = "逐批补充关键业务语义 · 第 {{.Batch}} 批 · 已处理 {{.Completed}}/{{.Total}} 个候选文件"
+
 [LearnLocalFinalize]
 other = "保存学习状态"
+
 [LearnLocalComplete]
 other = "本地扫描完成：{{.Files}} 个索引文件，{{.Symbols}} 个符号，{{.Unindexed}} 个未索引文件；随后检查关键语义缺口"
+
 [CodeGraphShort]
 other = "查询本地代码结构与已有能力（不调用 AI）"
 
 [LearnLocalPending]
 other = "还有 {{.Count}} 个候选文件待评估业务语义，详情：{{.Path}}。{{.Reason}}"
+
+[SyncFlagFocus]
+other = "仅同步指定相对路径下的文件或目录（可重复指定）"
+
+[SyncFlagDryRun]
+other = "只预览本轮同步会处理的变更文件，不写入知识库或输出文件"
+
+[SyncDryRunHeader]
+other = "同步预览（模式: {{.Mode}}）"
+
+[SyncDryRunProjectTotals]
+other = "变更文件: {{.Changed}}，删除文件: {{.Deleted}}，跳过文档: {{.SkippedDocuments}}，跳过其他: {{.SkippedOther}}，缺少生成产物: {{.OutputMissing}}"
+
+[SyncDryRunWorkspaceTotals]
+other = "子项目数: {{.Projects}}，变更文件合计: {{.Changed}}，删除文件合计: {{.Deleted}}，跳过文件合计: {{.Skipped}}"
+
+[SyncDryRunWorkspaceProjectLine]
+other = "  • {{.Project}}: 变更 {{.Changed}}，删除 {{.Deleted}}，跳过 {{.Skipped}}，缺少产物 {{.OutputMissing}}"
+
+[SyncDryRunMoreFiles]
+other = "  ... 其余 {{.Count}} 个文件已省略"
+
+[ResetFlagRuntime]
+other = "清理 .skills-seed/runtime 下的临时运行产物"
+
+[ResetFlagDryRun]
+other = "仅预览将清理的 runtime 目录路径，不实际删除"
+
+[ResetRuntimeExclusive]
+other = "runtime 清理不能与其他知识重置范围混用"
+
+[ResetRuntimeDryRun]
+other = "将清理 runtime 目录（dry-run）: {{.Path}}"
+
+[ResetRuntimeCompleted]
+other = "已清理 runtime 目录: {{.Path}}"
+
+[StatusShort]
+other = "查看项目或工作区状态概览"
+
+[StatusLongDesc]
+other = "只读查看当前项目或工作区的状态概览，包括模式、子项目、.codegraph 索引、semantic-baseline.json 与已学模式统计。"
+
+[StatusExample]
+other = "  # 查看当前项目或工作区状态\n  skills-seed status"
+
+[StatusHeader]
+other = "项目/工作区: {{.Name}} (模式: {{.Mode}})"
+
+[StatusRootLine]
+other = "根目录: {{.Root}} | Agent: {{.Agent}} | Skills: {{.SkillsTarget}} ({{.SkillsPath}})"
+
+[StatusGuidanceLine]
+other = "手工维护资源: Rules {{.Rules}} 条，Workflows {{.Workflows}} 条"
+
+[StatusCodeGraphReady]
+other = "CodeGraph 索引: 已就绪（文件 {{.Files}}，符号 {{.Nodes}}，关系 {{.Edges}}，更新于 {{.UpdatedAt}}）"
+
+[StatusCodeGraphMissing]
+other = "CodeGraph 索引: 未生成"
+
+[StatusSemanticBaselineReady]
+other = "语义基线 (semantic-baseline.json): 已就绪（文件 {{.Files}}，导出符号 {{.Nodes}}，更新于 {{.UpdatedAt}}）"
+
+[StatusSemanticBaselineMissing]
+other = "语义基线 (semantic-baseline.json): 未生成"
+
+[StatusPatternsLine]
+other = "已学模式: 共 {{.Total}} 条（活跃 {{.Active}}，过期 {{.Stale}}）"
+
+[StatusProfileLine]
+other = "项目画像: 语言 {{.Language}}，模块 {{.Modules}}，能力入口 {{.Methods}}，框架 {{.Frameworks}}"
+
+[StatusWorkspaceProjectsHeader]
+other = "子项目 ({{.Count}}):"
+
+[StatusWorkspaceProjectsEmpty]
+other = "  （未配置子项目）"
+
+[StatusWorkspaceProjectLine]
+other = "  • {{.ID}} [{{.Path}}] ({{.Language}}) | 初始化: {{.Initialized}} | CodeGraph(文件/符号): {{.CodeGraph}} | 语义基线(文件/符号): {{.Baseline}} | 模式: {{.Patterns}}"
+
+[StatusStateReady]
+other = "已就绪"
+
+[StatusStateMissing]
+other = "未生成"

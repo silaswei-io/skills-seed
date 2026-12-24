@@ -419,8 +419,7 @@ func executeModuleBatch(
 		}
 	}
 
-	// 本地确定性校验（默认 UseAgentReview=false，零额外 Agent 调用；显式开启 semantic.agent_review 时仍兼容）。
-	useAgentReview := cont.ConfigRepo.GetSemanticConfig().AgentReview
+	// 本地确定性校验，零额外 Agent 调用。
 	var allVerified []domain.Pattern
 	for _, pack := range job.packs {
 		rawCandidates := patternsByFocus[pack.Focus.ID]
@@ -440,15 +439,14 @@ func executeModuleBatch(
 		reviewed := semanticCandidates
 		if cont.PatternNormSvc != nil {
 			reviewed, err = cont.PatternNormSvc.ReviewCurrentKnowledge(batchCtx, patternnorm.ReviewRequest{
-				ProjectName:    projectName,
-				RootPath:       root,
-				Language:       language,
-				RuntimeLabel:   fmt.Sprintf("module-batch-%03d-%s", job.number, pack.Focus.ID),
-				Focus:          pack.Focus,
-				Candidates:     semanticCandidates,
-				Evidence:       evidenceByFocus[pack.Focus.ID],
-				UserContext:    opts.userContext,
-				UseAgentReview: useAgentReview,
+				ProjectName:  projectName,
+				RootPath:     root,
+				Language:     language,
+				RuntimeLabel: fmt.Sprintf("module-batch-%03d-%s", job.number, pack.Focus.ID),
+				Focus:        pack.Focus,
+				Candidates:   semanticCandidates,
+				Evidence:     evidenceByFocus[pack.Focus.ID],
+				UserContext:  opts.userContext,
 			})
 			if err != nil {
 				return nil, nil, fmt.Errorf("review module %s knowledge: %w", pack.Module.Path, err)

@@ -139,7 +139,7 @@ func TestGenerateSkillsBuildsProjectSpecFromCurrentPatterns(t *testing.T) {
 	}
 	profileRepo := &mocks.MockProjectProfileRepository{
 		GetFn: func(context.Context) (*domain.ProjectProfile, error) {
-			return &domain.ProjectProfile{ProjectName: "demo", Language: "go"}, nil
+			return &domain.ProjectProfile{ProjectName: "demo", Language: "go", GeneratedAt: "2026-01-01 00:00:00"}, nil
 		},
 	}
 	svc := newGeneratorService(&mocks.MockPatternRepository{
@@ -165,7 +165,7 @@ func TestGenerateSkillsWritesReproducibleOutputManifest(t *testing.T) {
 	}
 	profileRepo := &mocks.MockProjectProfileRepository{
 		GetFn: func(context.Context) (*domain.ProjectProfile, error) {
-			return &domain.ProjectProfile{ProjectName: "demo", Language: "go"}, nil
+			return &domain.ProjectProfile{ProjectName: "demo", Language: "go", GeneratedAt: "2026-01-01 00:00:00"}, nil
 		},
 	}
 	svc := newGeneratorService(patternRepo, profileRepo, skills.NewLoader("zh-CN"), &mocks.MockConfigReader{
