@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -65,8 +66,14 @@ func TestLocalGenerationWithoutProfile(t *testing.T) {
 			entry, err := os.ReadFile(filepath.Join(output, "SKILL.md"))
 			require.NoError(t, err)
 			require.Contains(t, string(entry), "references/code-navigation.md")
+			require.NotContains(t, string(entry), "**最后更新**: -")
+			require.NotContains(t, string(entry), "**Last updated**: -")
 			require.NotContains(t, string(entry), "references/project-overview.md")
 			require.NoFileExists(t, filepath.Join(output, "references/project-overview.md"))
+			specContent, err := os.ReadFile(filepath.Join(output, "references/project-spec.md"))
+			require.NoError(t, err)
+			require.NotContains(t, string(specContent), "**生成时间**: -")
+			require.NotContains(t, string(specContent), "**Generated At**: -")
 			nav, err := os.ReadFile(filepath.Join(output, "references/code-navigation.md"))
 			require.NoError(t, err)
 			require.Contains(t, string(nav), "skills-seed codegraph query")
@@ -166,4 +173,18 @@ func TestGenerateSkillsReusesPrecomputedScanAndRetainsStaleSignaturePatterns(t *
 	require.Contains(t, moduleDoc, "Run policy")
 	require.Contains(t, moduleDoc, "Run enforces execution boundary")
 	assertNoBrokenMarkdownLinks(t, output)
+}
+
+func TestKnowledgeUpdatedAtFallback(t *testing.T) {
+	got := knowledgeUpdatedAt(nil, nil)
+	require.NotEqual(t, "-", got)
+	_, err := time.Parse("2006-01-02 15:04:05", got)
+	require.NoError(t, err)
+
+	profile := &domain.ProjectProfile{GeneratedAt: "2026-05-19 12:00:00"}
+	require.Equal(t, "2026-05-19 12:00:00", knowledgeUpdatedAt(profile, nil))
+
+	ts := time.Date(2026, 6, 1, 8, 30, 0, 0, time.UTC)
+	pattern := domain.Pattern{UpdatedAt: ts}
+	require.Equal(t, "2026-06-01 08:30:00", knowledgeUpdatedAt(nil, []domain.Pattern{pattern}))
 }

@@ -409,7 +409,7 @@ func knowledgeUpdatedAt(profile *domain.ProjectProfile, patterns []domain.Patter
 		}
 	}
 	if latest.IsZero() {
-		return "-"
+		return time.Now().Format("2006-01-02 15:04:05")
 	}
 	return latest.Format("2006-01-02 15:04:05")
 }
