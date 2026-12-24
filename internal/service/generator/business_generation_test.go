@@ -343,7 +343,7 @@ func TestGenerateSkills_GroupsBusinessMethodsBySourceModule(t *testing.T) {
 	methods := readGeneratedFile(t, tmpDir, "references", "business-methods.md")
 	assert.Contains(t, methods, "## Cmd")
 	assert.Contains(t, methods, "[Run](./business-methods/")
-	assert.Contains(t, methods, "## Vpn")
+	assert.Contains(t, methods, "## Internal / Plugin / Vpn")
 	detailFiles, err := filepath.Glob(filepath.Join(tmpDir, "references", "business-methods", "*.md"))
 	require.NoError(t, err)
 	require.Len(t, detailFiles, 2)
@@ -353,7 +353,7 @@ func TestGenerateSkills_GroupsBusinessMethodsBySourceModule(t *testing.T) {
 		require.NoError(t, err)
 		details += string(content)
 	}
-	assert.Contains(t, details, "- **归属模块**: `vpn`")
+	assert.Contains(t, details, "- **归属模块**: `internal/plugin/vpn`")
 	assert.NotContains(t, methods, "原始方法名")
 }
 

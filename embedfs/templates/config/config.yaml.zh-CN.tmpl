@@ -41,6 +41,8 @@ semantic:
   mode: "off"
   # 是否显式开启 Agent 知识复审（ReviewKnowledge）；默认 false，走本地确定性校验器
   agent_review: false
+  # signature 模式下触发语义分析的最小导出符号变更数，默认 1
+  min_exported_delta: 1
 
 ########################################################################
 # Agent 引擎
@@ -60,7 +62,7 @@ agent:
   max_turns: 80
   # 是否允许 Agent 加载用户插件；默认关闭以避免批处理被插件干扰
   allow_user_plugins: false
-  # Agent 并发数；workspace 根配置控制子项目并发，project 配置控制证据焦点批次并发，0 表示自动
+  # Agent 并发预算；仅限制外部 Agent 调用槽位（本地静态扫描与生成按 CPU 核数独立并发），0 表示自动
   parallelism: 0
   # skills-seed 专用模型名；空值表示继承本机 Agent CLI 默认配置
   model: ""
@@ -75,27 +77,12 @@ agent:
 
 ########################################################################
 # 学习
-# 控制 learn current 的学习策略和结构化上下文
+# 控制语义学习策略（仅在启用 semantic 时生效）
 ########################################################################
 learning:
   current:
     # 学习策略均以高精准率准入：fast 缩小探索范围；normal 为默认；deep 扩大证据探索范围但不降低准入标准
     mode: "normal"
-    # 模式候选入库阈值，取值 (0, 1]
-    pattern_admission:
-      # 多文件证据候选的最低置信度
-      min_confidence: 0.75
-      # 单文件证据候选的最低置信度
-      min_single_evidence_confidence: 0.85
-    structural:
-      # 启用有边界的结构化上下文；无边界输入时不会运行
-      enabled: true
-      # 结构化上下文来源：auto 优先 CodeGraph 并自动修复，不可用时降级 tree-sitter；也可设为 codegraph 或 treesitter
-      provider: "auto"
-      # 输出到结构化上下文的最大符号数
-      max_symbols: 30
-      # 跳过超过此大小的单个文件（KB）
-      max_file_size: 512
 
 ########################################################################
 # Skills 生成

@@ -41,6 +41,8 @@ semantic:
   mode: "off"
   # Explicitly enable Agent knowledge review (ReviewKnowledge); defaults to false (uses local deterministic validator)
   agent_review: false
+  # Minimum exported symbol delta required to trigger semantic analysis in signature mode (default 1)
+  min_exported_delta: 1
 
 ########################################################################
 # Agent
@@ -60,7 +62,7 @@ agent:
   max_turns: 80
   # Whether agents may load user plugins; disabled by default for batch stability
   allow_user_plugins: false
-  # Agent parallelism; workspace roots use it for child projects, project configs use it for evidence-focus batches, 0 means automatic
+  # Agent concurrency budget; caps external Agent calls only (local static scanning and rendering scale with CPU cores), 0 means automatic
   parallelism: 0
   # skills-seed specific model name; empty inherits the local Agent CLI default
   model: ""
@@ -75,28 +77,12 @@ agent:
 
 ########################################################################
 # Learning
-# Controls the learning strategy and structural context for learn current
+# Controls semantic learning strategy (effective when semantic mode is enabled)
 ########################################################################
 learning:
   current:
     # All learning strategies use high-precision admission: fast narrows exploration, normal is the default, and deep broadens evidence exploration without lowering admission standards
     mode: "normal"
-    # Pattern candidate admission thresholds, each in (0, 1]
-    pattern_admission:
-      # Minimum confidence for candidates with evidence in multiple files
-      min_confidence: 0.75
-      # Minimum confidence for candidates with evidence in one file
-      min_single_evidence_confidence: 0.85
-      # Deterministic fallback focus size for paths omitted by AI planning
-    structural:
-      # Enable bounded structural context; it does not run without bounded inputs
-      enabled: true
-      # Structural context provider: auto prefers CodeGraph with automatic repair, then falls back to tree-sitter; codegraph or treesitter can be forced
-      provider: "auto"
-      # Maximum symbols emitted into structural context
-      max_symbols: 30
-      # Skip individual files larger than this size (KB)
-      max_file_size: 512
 
 ########################################################################
 # Skills

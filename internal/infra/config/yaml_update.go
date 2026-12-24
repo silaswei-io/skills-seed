@@ -30,13 +30,10 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	setYAMLString(doc, []string{"codegraph", "runtime"}, cfg.CodeGraph.EffectiveRuntime())
 	setYAMLString(doc, []string{"semantic", "mode"}, string(cfg.Semantic.EffectiveMode()))
 	setYAMLBool(doc, []string{"semantic", "agent_review"}, cfg.Semantic.AgentReview)
+	setYAMLInt(doc, []string{"semantic", "min_exported_delta"}, cfg.Semantic.EffectiveMinExportedDelta())
 
 	setYAMLString(doc, []string{"learning", "current", "mode"}, string(cfg.Learning.Current.Mode))
-	removeYAMLMappingKeys(doc, []string{"learning", "current"}, "local", "scope", "budget", "max_focuses_per_call", "select_relevant_files", "select_relevant_files_min_candidates")
-	setYAMLBool(doc, []string{"learning", "current", "structural", "enabled"}, cfg.Learning.Current.Structural.Enabled)
-	setYAMLString(doc, []string{"learning", "current", "structural", "provider"}, string(cfg.Learning.Current.Structural.Provider))
-	setYAMLInt(doc, []string{"learning", "current", "structural", "max_symbols"}, cfg.Learning.Current.Structural.MaxSymbols)
-	setYAMLInt(doc, []string{"learning", "current", "structural", "max_file_size"}, cfg.Learning.Current.Structural.MaxFileSize)
+	removeYAMLMappingKeys(doc, []string{"learning", "current"}, "local", "scope", "budget", "max_focuses_per_call", "select_relevant_files", "select_relevant_files_min_candidates", "structural")
 
 	setYAMLString(doc, []string{"agent", "engine"}, cfg.Agent.Engine)
 	setYAMLStringMap(doc, []string{"agent", "commands"}, cfg.Agent.Commands)

@@ -38,8 +38,42 @@ func TestBuildBusinessMethodIndexKeepsEveryEntryAndGroupsBySource(t *testing.T) 
 		require.Len(t, group.Methods, 1)
 		groups[group.ID] = group.Methods[0].Name
 	}
-	require.Equal(t, "GenerateCurl", groups["gen_api_curl_test"])
-	require.Equal(t, "ApplyTransition", groups["order"])
+	require.Equal(t, "GenerateCurl", groups["tools/gen_api_curl_test"])
+	require.Equal(t, "ApplyTransition", groups["internal/service/order"])
+}
+
+func TestBuildBusinessMethodIndexSeparatesSameLeafDirectoriesAcrossModules(t *testing.T) {
+	index := buildBusinessMethodIndex([]domain.BusinessMethod{
+		{
+			Name:          "HandleOrder",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/handler/order/create.go:10"},
+			Description:   "handles HTTP order creation",
+			Usage:         "HTTP handler",
+			Type:          "domain",
+			Function:      "func HandleOrder()",
+			Prerequisites: "HTTP context",
+			Returns:       "HTTP response",
+		},
+		{
+			Name:          "CreateOrder",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/service/order/create.go:20"},
+			Description:   "executes order domain logic",
+			Usage:         "service layer",
+			Type:          "domain",
+			Function:      "func CreateOrder() error",
+			Prerequisites: "validated request",
+			Returns:       "error on failure",
+		},
+	}, "en-US")
+
+	require.Equal(t, 2, index.Total)
+	require.Len(t, index.Groups, 2)
+	slugs := map[string]string{}
+	for _, g := range index.Groups {
+		slugs[g.ID] = g.Slug
+	}
+	require.Equal(t, "internal-handler-order", slugs["internal/handler/order"])
+	require.Equal(t, "internal-service-order", slugs["internal/service/order"])
 }
 
 func TestRouteableBusinessMethodsDropsIncompleteContracts(t *testing.T) {

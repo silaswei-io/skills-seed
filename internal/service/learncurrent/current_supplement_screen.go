@@ -9,10 +9,11 @@ import (
 )
 
 // screenCandidatesLocally 使用纯本地确定性规则筛选候选文件（零 Agent 调用）：
-// 1. 始终保留受保护项（已有知识的变更候选、路由入口）；
-// 2. 排除通用生成产物、测试/mock/fixture 文件与无跨文件行为的纯样板访问器；
-// 3. 在存在旧 CodeGraph 基线时，结合导出符号变更阈值过滤无实质结构变化的候选。
-func screenCandidatesLocally(index *codegraph.Index, gaps []semanticGap, diff *codegraph.SignatureDiff, cfg config.SemanticConfig) map[string]string {
+//  1. 始终保留受保护项（已有知识的变更候选、路由入口）；
+//  2. 排除通用生成产物、测试/mock/fixture 文件与无跨文件行为的纯样板访问器；
+//  3. 仅在 semantic.mode=signature 且存在基线时，结合导出符号变更阈值过滤无实质结构变化的候选；
+//     semantic.mode=full 模式下绝不静默降级为 signature 门控。
+func screenCandidatesLocally(index *codegraph.Index, gaps []semanticGap, diff *codegraph.SignatureDiff, mode config.SemanticMode, cfg config.SemanticConfig) map[string]string {
 	skip := make(map[string]string)
 	if len(gaps) == 0 {
 		return skip
@@ -37,6 +38,7 @@ func screenCandidatesLocally(index *codegraph.Index, gaps []semanticGap, diff *c
 	}
 
 	minDelta := cfg.EffectiveMinExportedDelta()
+	applySignatureGate := mode == config.SemanticModeSignature && diff != nil && diff.HasBaseline
 	for _, gap := range gaps {
 		if gap.Existing {
 			continue
@@ -70,7 +72,7 @@ func screenCandidatesLocally(index *codegraph.Index, gaps []semanticGap, diff *c
 			continue
 		}
 
-		if diff != nil && diff.HasBaseline {
+		if applySignatureGate {
 			if !diff.HasStructuralChange(gap.Path) {
 				skip[gap.Path] = "no exported signature or route change"
 				continue

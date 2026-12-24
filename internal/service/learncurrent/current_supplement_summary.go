@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -60,21 +61,6 @@ func supplementOversizedSummary(root string, index *codegraph.Index, gap semanti
 	if len(verifiedSyms) > 0 {
 		verifiedSymbols[gap.Path] = verifiedSyms
 	}
-
-	// 若该文件关联既有语义知识，仅记录摘要提示而不强行塞入大文件原文。
-	relatedIDs := make([]string, 0)
-	for _, pattern := range domain.RetainedPatterns(patterns) {
-		if pattern.AllowsHardConstraint() || !pattern.IsSemanticKnowledge() {
-			continue
-		}
-		for _, evidence := range pattern.EvidenceLocations {
-			if evidence.Path == gap.Path {
-				relatedIDs = append(relatedIDs, pattern.ID)
-				break
-			}
-		}
-	}
-	sort.Strings(relatedIDs)
 
 	payload, err := json.Marshal(struct {
 		Questions []semanticGap     `json:"questions"`
@@ -338,7 +324,7 @@ func buildOversizedFileSummary(path string, content []byte, fileSize int64, tota
 
 	text := out.String()
 	if len(text) > oversizedSummaryMaxBytes {
-		text = text[:oversizedSummaryMaxBytes]
+		text = truncateUTF8ByBytes(text, oversizedSummaryMaxBytes)
 	}
 	return text, verifiedSymbols, calls
 }
@@ -417,5 +403,28 @@ func truncateSummaryLine(line string, maxBytes int) string {
 	if len(line) <= maxBytes {
 		return line
 	}
-	return line[:maxBytes] + "..."
+	return truncateUTF8ByBytes(line, maxBytes) + "..."
+}
+
+// truncateUTF8ByBytes 按合法 UTF-8 rune 边界安全截断字符串，避免截断中文等多字节字符产生乱码。
+func truncateUTF8ByBytes(text string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(text) <= maxBytes {
+		return text
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	for end > 0 && !utf8.ValidString(text[:end]) {
+		_, size := utf8.DecodeLastRuneInString(text[:end])
+		if size <= 0 {
+			end--
+		} else {
+			end -= size
+		}
+	}
+	return text[:end]
 }

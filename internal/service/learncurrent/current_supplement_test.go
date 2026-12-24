@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -166,7 +167,7 @@ func TestLocalDeterministicScreenFiltersGeneratedAndProtectsRoutesAndExisting(t 
 		{Path: "legacy/types_gen.go", Symbols: []string{"existing"}, Existing: true},
 		{Path: "service/order.go", Symbols: []string{"domain"}},
 	}
-	skipped := screenCandidatesLocally(index, gaps, nil, config.SemanticConfig{MinExportedDelta: 1})
+	skipped := screenCandidatesLocally(index, gaps, nil, config.SemanticModeSignature, config.SemanticConfig{MinExportedDelta: 1})
 	require.NotEmpty(t, skipped["api/types_gen.go"])
 	require.NotEmpty(t, skipped["mocks/repo_mock.go"])
 	require.NotEmpty(t, skipped["model/user.go"])
@@ -174,7 +175,7 @@ func TestLocalDeterministicScreenFiltersGeneratedAndProtectsRoutesAndExisting(t 
 	require.Empty(t, skipped["service/order.go"], "domain entrypoint must be retained")
 }
 
-func TestLocalDeterministicScreenEnforcesExportedDeltaThreshold(t *testing.T) {
+func TestLocalDeterministicScreenEnforcesExportedDeltaThresholdAndRespectsFullMode(t *testing.T) {
 	prev := &codegraph.Index{
 		Files: []codegraph.File{{Path: "service/a.go"}, {Path: "service/b.go"}},
 		Nodes: []codegraph.Node{
@@ -194,13 +195,21 @@ func TestLocalDeterministicScreenEnforcesExportedDeltaThreshold(t *testing.T) {
 		{Path: "service/a.go", Symbols: []string{"a1"}},
 		{Path: "service/b.go", Symbols: []string{"b1"}},
 	}
-	skipped := screenCandidatesLocally(curr, gaps, diff, config.SemanticConfig{MinExportedDelta: 1})
+	skipped := screenCandidatesLocally(curr, gaps, diff, config.SemanticModeSignature, config.SemanticConfig{MinExportedDelta: 1})
 	require.Empty(t, skipped["service/a.go"])
 	require.Contains(t, skipped["service/b.go"], "no exported signature")
 
-	// 阈值设为 2 时，单符号变更应被过滤。
-	skippedHigh := screenCandidatesLocally(curr, gaps, diff, config.SemanticConfig{MinExportedDelta: 2})
+	// 阈值设为 2 时，signature 模式下单符号变更应被过滤。
+	skippedHigh := screenCandidatesLocally(curr, gaps, diff, config.SemanticModeSignature, config.SemanticConfig{MinExportedDelta: 2})
 	require.Contains(t, skippedHigh["service/a.go"], "below threshold")
+
+	// P1-1: full 模式下即使存在旧基线也不得静默降级为 signature 门控。
+	skippedFull := screenCandidatesLocally(curr, gaps, diff, config.SemanticModeFull, config.SemanticConfig{MinExportedDelta: 2})
+	require.Empty(t, skippedFull["service/a.go"], "full mode must not apply signature delta threshold")
+	require.Empty(t, skippedFull["service/b.go"], "full mode must not screen out body-only edits")
+
+	// P2-3: index == nil 安全防御。
+	require.Nil(t, selectSemanticGapsWithOptions(nil, map[string]bool{"service/a.go": true}, nil, true, nil, config.SemanticModeSignature))
 }
 
 func TestSemanticGapSelectionIncludesPublicCapabilityWithoutKnownCaller(t *testing.T) {
@@ -437,7 +446,8 @@ func TestSignatureModeSkipsBodyOnlyEditsAndRetainsStaleKnowledge(t *testing.T) {
 		}}}, nil
 	}
 
-	// 1. 仅修改函数体注释，导出签名不变：不得触发 AnalyzeCurrentFocusBatch，保留旧知识并标为 stale。
+	// 1. 仅修改函数体注释，导出签名不变（即使通过 learn current --semantic 的 opts.semantic=true 触发）：
+	//    不得触发 AnalyzeCurrentFocusBatch，且应保留旧知识并标为 stale（P1-2）。
 	writeLearnFile(t, root, "order.go", "package order\nfunc Submit(id string) error { _ = id; return nil }\n")
 	currSameSig := &codegraph.Index{
 		Files: []codegraph.File{{Path: "order.go"}},
@@ -446,7 +456,7 @@ func TestSignatureModeSkipsBodyOnlyEditsAndRetainsStaleKnowledge(t *testing.T) {
 			Signature: "func Submit(id string) error", Exported: true, Line: 2, EndLine: 2,
 		}},
 	}
-	_, err := supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, currSameSig, prevIndex, nil, &learnCurrentProjectResult{}, nil)
+	_, err := supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, currSameSig, prevIndex, nil, &learnCurrentProjectResult{}, nil)
 	require.NoError(t, err)
 	require.Zero(t, analyses, "body-only edit with unchanged exported signature must not invoke Agent")
 
@@ -465,9 +475,105 @@ func TestSignatureModeSkipsBodyOnlyEditsAndRetainsStaleKnowledge(t *testing.T) {
 			Signature: "func Submit(id string, dryRun bool) error", Exported: true, Line: 2, EndLine: 2,
 		}},
 	}
-	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, currChangedSig, currSameSig, nil, &learnCurrentProjectResult{}, nil)
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, currChangedSig, nil, nil, &learnCurrentProjectResult{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, analyses, "exported signature change must trigger AnalyzeCurrentFocusBatch")
+}
+
+// TestOffModeSyncPreservesSemanticBaselineForLaterSemanticSync 验证 P1-3 核心端到端场景：
+// 平时连续跑 N 次默认 off 模式零 Agent sync（修改了签名与函数体），发版前跑一次 --semantic 仍能准确检出期间全部导出签名变更。
+func TestOffModeSyncPreservesSemanticBaselineForLaterSemanticSync(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	// 默认配置 semantic.mode = off
+	cfg := cont.ConfigRepo.Get()
+	require.Equal(t, config.SemanticModeOff, cfg.Semantic.EffectiveMode())
+	cont.PatternReader = cont.PatternRepo
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cfg.Project.RootPath
+
+	writeLearnFile(t, root, "service.go", "package app\nfunc Run(id string) error { return nil }\n")
+	writeLearnFile(t, root, "helper.go", "package app\nfunc Format(v string) string { return v }\n")
+	gitAddAll(t, root)
+
+	makeIndex := func(runSig, fmtSig string) *codegraph.Index {
+		return &codegraph.Index{
+			Files: []codegraph.File{{Path: "service.go"}, {Path: "helper.go"}},
+			Nodes: []codegraph.Node{
+				{ID: "run", Path: "service.go", Name: "Run", Kind: "function", Signature: runSig, Exported: true, Line: 2, EndLine: 2},
+				{ID: "fmt", Path: "helper.go", Name: "Format", Kind: "function", Signature: fmtSig, Exported: true, Line: 2, EndLine: 2},
+			},
+		}
+	}
+
+	var analyzedPaths []string
+	mock.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		var patterns []domain.Pattern
+		for _, path := range req.Focuses[0].FocusPaths {
+			analyzedPaths = append(analyzedPaths, path)
+			p := admittedLearnCurrentPatternForTest("pat-"+strings.TrimSuffix(path, ".go"), "Contract "+path, domain.CategoryBusiness, path)
+			p.EvidenceLocations[0].Line = 2
+			patterns = append(patterns, *p)
+		}
+		return &agent.AnalyzeCurrentCodebaseBatchResult{Assessment: "resolved", Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+			FocusID:  req.Focuses[0].EvidenceFocus.ID,
+			Patterns: patterns,
+		}}}, nil
+	}
+
+	// Day 0: 首次 --semantic 建立持久语义基线。
+	idxDay0 := makeIndex("func Run(id string) error", "func Format(v string) string")
+	_, err := supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, idxDay0, nil, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"service.go", "helper.go"}, analyzedPaths)
+
+	// Day 1: 修改 service.go 导出签名，运行默认 off 模式 sync（0 Agent 调用，但 FileTracker 与静态图会推进）。
+	analyzedPaths = nil
+	writeLearnFile(t, root, "service.go", "package app\nfunc Run(id string, timeout int) error { return nil }\n")
+	idxDay1 := makeIndex("func Run(id string, timeout int) error", "func Format(v string) string")
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, idxDay1, nil, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, analyzedPaths, "default off sync must make 0 Agent calls")
+
+	// Day 2: 仅修改 helper.go 函数体（签名不变），再次运行默认 off 模式 sync。
+	writeLearnFile(t, root, "helper.go", "package app\nfunc Format(v string) string { return \"[\" + v + \"]\" }\n")
+	idxDay2 := makeIndex("func Run(id string, timeout int) error", "func Format(v string) string")
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{}, root, idxDay2, nil, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, analyzedPaths, "second off sync must make 0 Agent calls")
+
+	// Day 3: 发版前跑一次 --semantic：必须检出 Day 1 签名变更的 service.go，跳过仅体微调的 helper.go 并保留其 stale 知识！
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, idxDay2, nil, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"service.go"}, analyzedPaths, "--semantic must detect signature change accumulated during prior off-mode syncs")
+
+	stored, err := cont.PatternRepo.GetAll(context.Background())
+	require.NoError(t, err)
+	byID := make(map[string]domain.Pattern, len(stored))
+	for _, p := range stored {
+		byID[p.ID] = p
+	}
+	require.Equal(t, domain.PatternStatusActive, byID["pat-service"].Status)
+	require.Equal(t, domain.PatternStatusStale, byID["pat-helper"].Status)
+
+	// Day 4: 无任何新改动再跑一次 --semantic -> 0 Agent 调用。
+	analyzedPaths = nil
+	_, err = supplementLocalProjectWithDetails(context.Background(), cont, learnCurrentProjectOptions{semantic: true, semanticMode: config.SemanticModeSignature}, root, idxDay2, nil, nil, &learnCurrentProjectResult{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, analyzedPaths, "repeat --semantic with no new changes must make 0 Agent calls")
+}
+
+func TestOversizedSummaryTruncatesUTF8Safely(t *testing.T) {
+	chinese := strings.Repeat("中文业务说明注释", 60)
+	truncated := truncateSummaryLine(chinese, 50)
+	require.True(t, utf8.ValidString(truncated), "truncated summary line must be valid UTF-8")
+	require.True(t, strings.HasSuffix(truncated, "..."))
+
+	huge := strings.Repeat("超长中文摘要内容。", 5000)
+	capped := truncateUTF8ByBytes(huge, oversizedSummaryMaxBytes)
+	require.LessOrEqual(t, len(capped), oversizedSummaryMaxBytes)
+	require.True(t, utf8.ValidString(capped), "capped oversized summary must remain valid UTF-8")
 }
 
 func TestSemanticModeOffMakesZeroAgentCalls(t *testing.T) {

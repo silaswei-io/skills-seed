@@ -79,7 +79,8 @@ func runSupplementJob(ctx context.Context, cont *container.Container, opts learn
 	}
 	semanticOpts := opts
 	semanticOpts.semantic = true
-	semanticOpts.force = opts.force || opts.semantic
+	// 单焦点补充任务只针对已门控选中的文件执行，强制分析以确保曾被 off 模式标为 selection_skipped 的文件正常完成分析并提交。
+	semanticOpts.force = true
 	semanticOpts.skipRuntimeCleanup = true
 	semanticOpts.userContext = fmt.Sprintf("%s\nLocal evidence revision: %x", opts.userContext, sha256.Sum256([]byte(input.Evidence)))
 	semanticOpts.focusPaths = input.Focus.EntryPaths

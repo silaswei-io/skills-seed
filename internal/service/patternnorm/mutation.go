@@ -73,6 +73,10 @@ func buildMutationPlan(normalized []domain.Pattern, dropped []Drop, existing []d
 func patternForSave(pattern domain.Pattern) domain.Pattern {
 	pattern = patternview.Normalize(pattern)
 	now := time.Now()
+	// 经本轮重新学习或规范化写入的模式恢复为 active 状态，清除历史 stale 标记。
+	pattern.Status = domain.PatternStatusActive
+	pattern.StaleReason = ""
+	pattern.LastSeenAt = now
 	pattern.Merged = len(pattern.MergedFrom) > 1
 	pattern.MergedFrom = append([]string(nil), pattern.MergedFrom...)
 	pattern.KnowledgeFlags = append([]string(nil), pattern.KnowledgeFlags...)

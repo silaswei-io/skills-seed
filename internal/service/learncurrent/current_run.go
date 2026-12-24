@@ -22,6 +22,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
+	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 )
 
@@ -190,7 +191,7 @@ func (r *learnCurrentProjectRun) prepareProject() error {
 		if err != nil {
 			return err
 		}
-		_, err = analyzer.EngineeringKnowledgeRevision(r.projectRoot)
+		_, err = analyzer.EngineeringKnowledgeRevisionWithExcludes(r.projectRoot, repositoryscopeconfig.WorkspaceProjectDirs(r.cont.ConfigRepo, r.projectRoot))
 		if err != nil {
 			return fmt.Errorf("%s: %w", i18n.Get("LearnCurrentAuthorityRevisionFailed"), err)
 		}

@@ -27,16 +27,18 @@ agent:
 	require.False(t, repo.GetSemanticConfig().AgentReview)
 	require.Equal(t, 1, repo.GetSemanticConfig().EffectiveMinExportedDelta())
 
-	// 显式更新为 signature 并开启 agent_review，应正确持久化并回读。
+	// 显式更新为 signature、开启 agent_review 并调整 min_exported_delta，应正确持久化并回读。
 	cfg := repo.Get()
 	cfg.Semantic.Mode = SemanticModeSignature
 	cfg.Semantic.AgentReview = true
+	cfg.Semantic.MinExportedDelta = 3
 	require.NoError(t, repo.Update(cfg))
 
 	reloaded, err := NewRepository(seedDir, "en-US")
 	require.NoError(t, err)
 	require.Equal(t, SemanticModeSignature, reloaded.GetSemanticConfig().EffectiveMode())
 	require.True(t, reloaded.GetSemanticConfig().AgentReview)
+	require.Equal(t, 3, reloaded.GetSemanticConfig().EffectiveMinExportedDelta())
 
 	// 支持 full 与非法值归一化。
 	require.Equal(t, SemanticModeOff, NormalizeSemanticMode(""))

@@ -48,7 +48,9 @@ func runLearnCurrentProjectWithOptions(ctx context.Context, cont *container.Cont
 	})
 	var postChanges *fileanalysis.FileChanges
 	if err == nil {
-		postChanges, err = supplementLocalProjectWithDetails(ctx, cont, opts, root, refresh.Index, refresh.Previous, refresh.Selection, result, steps)
+		// 语义基线由持久化 store/documents/semantic-baseline.json 独立维护，不传递静态 navigation.json 的旧快照，
+		// 避免默认 off 模式 sync 覆盖后续 --semantic 的签名 diff 基线。
+		postChanges, err = supplementLocalProjectWithDetails(ctx, cont, opts, root, refresh.Index, nil, refresh.Selection, result, steps)
 	}
 	if err == nil && refresh != nil {
 		generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{

@@ -140,11 +140,24 @@ func businessMethodGroupTitle(module, locale string) string {
 	if module == "" || module == "project" {
 		return generatorText(locale, "GeneratorBusinessMethodProjectGroupTitle")
 	}
-	words := knowledge.SplitIdentifierWords(module)
-	if len(words) == 0 {
+	segments := strings.Split(strings.Trim(filepath.ToSlash(module), "/"), "/")
+	parts := make([]string, 0, len(segments))
+	for _, seg := range segments {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		words := knowledge.SplitIdentifierWords(seg)
+		if len(words) == 0 {
+			parts = append(parts, seg)
+		} else {
+			parts = append(parts, knowledge.TitleFromWords(words))
+		}
+	}
+	if len(parts) == 0 {
 		return module
 	}
-	return knowledge.TitleFromWords(words)
+	return strings.Join(parts, " / ")
 }
 
 func businessMethodGroupSummary(group businessMethodGroup, locale string) string {
@@ -154,18 +167,11 @@ func businessMethodGroupSummary(group businessMethodGroup, locale string) string
 	return generatorText(locale, "GeneratorBusinessMethodModuleGroupSummary")
 }
 
+// businessMethodModule 返回稳定相对模块路径（而非仅叶子目录名），避免多处 handler/service 跨模块错误合并。
 func businessMethodModule(method domain.BusinessMethod) string {
 	path := pathx.CleanEvidenceLocationPath(method.DisplayLocation())
 	if path == "" || path == "." {
 		return ""
 	}
-	dir := filepath.Dir(path)
-	if dir != "." && dir != "/" {
-		return filepath.Base(dir)
-	}
-	base := filepath.Base(path)
-	if ext := filepath.Ext(base); ext != "" {
-		base = strings.TrimSuffix(base, ext)
-	}
-	return base
+	return moduleKeyFromFilePath(path)
 }

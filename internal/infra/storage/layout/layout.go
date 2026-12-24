@@ -73,6 +73,12 @@ func (l Layout) ChangeLog() string {
 	return l.StoreDocuments("change-log.json")
 }
 
+// SemanticBaseline returns the persistent semantic learning baseline document path.
+// It lives under store/documents so runtime cleanups and off-mode local syncs never erase it.
+func (l Layout) SemanticBaseline() string {
+	return l.StoreDocuments("semantic-baseline.json")
+}
+
 // CommandState returns a command-scoped resumable state path.
 func (l Layout) CommandState(command string) string {
 	return l.Cache("commands", command, "state.json")

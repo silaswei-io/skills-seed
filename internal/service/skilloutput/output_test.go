@@ -227,21 +227,27 @@ func TestReplaceWithinRootIncrementalUpdateAndCleansOrphanHashFiles(t *testing.T
 	projectRoot := t.TempDir()
 	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
 
-	// 预置旧版 64 位 SHA256 item 文件、16 位 group 哈希文件以及未变更文件。
+	// 预置旧版 64 位 SHA256 item 文件、16 位 group 哈希文件、用户自定义文件以及未变更文件。
 	legacyItemDir := filepath.Join(outputPath, "references", "patterns", "business", "items")
 	legacyGroupDir := filepath.Join(outputPath, "references", "patterns", "business", "groups")
 	legacyMethodDir := filepath.Join(outputPath, "references", "business-methods")
+	userCustomDir := filepath.Join(outputPath, "custom")
 	require.NoError(t, os.MkdirAll(legacyItemDir, 0o755))
 	require.NoError(t, os.MkdirAll(legacyGroupDir, 0o755))
 	require.NoError(t, os.MkdirAll(legacyMethodDir, 0o755))
+	require.NoError(t, os.MkdirAll(userCustomDir, 0o755))
 
 	legacyItem := filepath.Join(legacyItemDir, strings.Repeat("a", 64)+".md")
 	legacyGroup := filepath.Join(legacyGroupDir, strings.Repeat("b", 16)+".md")
 	legacyMethod := filepath.Join(legacyMethodDir, strings.Repeat("c", 64)+".md")
+	userCustomFile := filepath.Join(userCustomDir, "team-notes.md")
+	userRootFile := filepath.Join(outputPath, "USER_README.md")
 	unchangedPath := filepath.Join(outputPath, "SKILL.md")
 	require.NoError(t, os.WriteFile(legacyItem, []byte("legacy item\n"), 0o644))
 	require.NoError(t, os.WriteFile(legacyGroup, []byte("legacy group\n"), 0o644))
 	require.NoError(t, os.WriteFile(legacyMethod, []byte("legacy method\n"), 0o644))
+	require.NoError(t, os.WriteFile(userCustomFile, []byte("user owned note\n"), 0o644))
+	require.NoError(t, os.WriteFile(userRootFile, []byte("keep me\n"), 0o644))
 	require.NoError(t, os.WriteFile(unchangedPath, []byte("same skill content\n"), 0o644))
 
 	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
@@ -271,6 +277,65 @@ func TestReplaceWithinRootIncrementalUpdateAndCleansOrphanHashFiles(t *testing.T
 	require.NoDirExists(t, legacyItemDir)
 	require.NoDirExists(t, legacyGroupDir)
 	require.NoDirExists(t, legacyMethodDir)
+
+	// 用户自定义文件必须完好保留，严禁被无差别删除（P1-4）。
+	require.FileExists(t, userCustomFile)
+	require.FileExists(t, userRootFile)
+}
+
+func TestSyncWithinRootCleansExpiredManifestFilesAndHandlesFileDirSwaps(t *testing.T) {
+	projectRoot := t.TempDir()
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	manifestPath := RuntimeManifestPath(filepath.Join(projectRoot, ".skills-seed"), "codex")
+
+	// 第一轮发布：生成 references/old-module.md 与受管节点 references/swap-target（文件）和 references/dir-to-file/a.md（目录）。
+	require.NoError(t, SyncWithinRoot(projectRoot, outputPath, manifestPath, func(staging string) error {
+		require.NoError(t, os.MkdirAll(filepath.Join(staging, "references", "dir-to-file"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v1\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "old-module.md"), []byte("old\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "swap-target"), []byte("file-v1\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "dir-to-file", "a.md"), []byte("child\n"), 0o644))
+		return WriteManifest(staging, manifestPath, Manifest{TargetAgent: "codex"})
+	}))
+
+	// 用户手动新增自定义文件，必须保留。
+	userNote := filepath.Join(outputPath, "references", "user-note.md")
+	require.NoError(t, os.WriteFile(userNote, []byte("custom\n"), 0o644))
+
+	// 第二轮发布：移除 old-module.md；将 swap-target 从文件换成目录；将 dir-to-file 从目录换成文件。
+	require.NoError(t, SyncWithinRoot(projectRoot, outputPath, manifestPath, func(staging string) error {
+		require.NoError(t, os.MkdirAll(filepath.Join(staging, "references", "swap-target"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "swap-target", "child.md"), []byte("nested\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "dir-to-file"), []byte("now-a-file\n"), 0o644))
+		return WriteManifest(staging, manifestPath, Manifest{TargetAgent: "codex"})
+	}))
+
+	require.NoFileExists(t, filepath.Join(outputPath, "references", "old-module.md"))
+	require.FileExists(t, filepath.Join(outputPath, "references", "swap-target", "child.md"))
+	data, err := os.ReadFile(filepath.Join(outputPath, "references", "dir-to-file"))
+	require.NoError(t, err)
+	require.Equal(t, "now-a-file\n", string(data))
+	require.FileExists(t, userNote)
+
+	// 若目录内包含未受管用户文件，尝试用同名文件替换该目录时应报错保护用户数据。
+	protectedDir := filepath.Join(outputPath, "references", "protected")
+	require.NoError(t, os.MkdirAll(protectedDir, 0o755))
+	protectedUserFile := filepath.Join(protectedDir, "mine.md")
+	require.NoError(t, os.WriteFile(protectedUserFile, []byte("do not delete\n"), 0o644))
+
+	err = SyncWithinRoot(projectRoot, outputPath, manifestPath, func(staging string) error {
+		require.NoError(t, os.MkdirAll(filepath.Join(staging, "references"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v3\n"), 0o644))
+		return os.WriteFile(filepath.Join(staging, "references", "protected"), []byte("conflict\n"), 0o644)
+	})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "unmanaged file")
+	require.FileExists(t, protectedUserFile)
+	// 写失败回滚：SKILL.md 仍保持 v2。
+	skillBytes, err := os.ReadFile(filepath.Join(outputPath, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "v2\n", string(skillBytes))
 }
 
 type controlledOutputFS struct {

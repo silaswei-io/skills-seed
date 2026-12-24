@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/gofrs/flock"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
@@ -325,10 +326,21 @@ func backupPath(target string) string {
 	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".backup")
 }
 
+// SyncDirOptions 配置增量同步目录的权限、边界校验与受管文件清理范围。
+// 严禁无差别删除目标目录下未受管的用户自定义文件。
+type SyncDirOptions struct {
+	Mode            os.FileMode
+	Validate        func() error
+	ManagedFiles    []string              // 上一次发布托管的相对路径列表，仅允许清理在此清单中的过期文件
+	IsLegacyManaged func(rel string) bool // 可选：识别无清单历史版本遗留的受管哈希碎片文件
+}
+
 // SyncDirWithOptions 在 staging 目录完整构建并通过校验后，增量同步到目标目录：
 // - 目标目录不存在时直接原子 rename 发布；
-// - 目标目录已存在时仅更新字节内容变化的文件，保留未变文件不动，并平滑清理已孤立的旧文件与空目录（如历史哈希碎片文件）。
-func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(staging string) error) error {
+// - 目标目录已存在时仅更新字节内容变化的文件，保留未变文件不动；
+// - 安全处理文件与目录类型互换（避免 ENOTDIR/EISDIR），写失败时回滚已改文件；
+// - 仅清理受管清单或明确历史受管碎片中的过期文件，绝不误删用户自定义文件。
+func SyncDirWithOptions(target string, opts SyncDirOptions, build func(staging string) error) error {
 	if build == nil {
 		return fmt.Errorf("%s", i18n.Get("DirectoryBuilderMissing"))
 	}
@@ -339,11 +351,12 @@ func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(stagin
 	if err != nil {
 		return err
 	}
-	parent, _, unlock, err := prepareDirectoryReplacement(target, opts.Validate)
+	parent, transactionFile, unlock, err := prepareDirectoryReplacement(target, opts.Validate)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	managedStateFile := strings.TrimSuffix(transactionFile, ".transaction.json") + ".managed.json"
 
 	targetExists, err := directoryExists(target)
 	if err != nil {
@@ -372,10 +385,12 @@ func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(stagin
 	}
 
 	if !targetExists {
+		stagedPaths, _ := listRegularRelativeFiles(staging)
 		if err := os.Rename(staging, target); err != nil {
 			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
 		}
 		cleanupStaging = false
+		_ = saveManagedFilesState(managedStateFile, stagedPaths)
 		return nil
 	}
 
@@ -384,6 +399,7 @@ func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(stagin
 		return err
 	}
 	if !info.IsDir() {
+		stagedPaths, _ := listRegularRelativeFiles(staging)
 		if err := os.Remove(target); err != nil {
 			return err
 		}
@@ -391,13 +407,93 @@ func SyncDirWithOptions(target string, opts ReplaceDirOptions, build func(stagin
 			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
 		}
 		cleanupStaging = false
+		_ = saveManagedFilesState(managedStateFile, stagedPaths)
 		return nil
 	}
 
-	return syncDirectoryContents(staging, target, opts.Mode.Perm())
+	combinedOpts := opts
+	if persisted := loadManagedFilesState(managedStateFile); len(persisted) > 0 {
+		combinedOpts.ManagedFiles = append(append([]string(nil), opts.ManagedFiles...), persisted...)
+	}
+	writtenPaths, err := syncDirectoryContents(staging, target, combinedOpts)
+	if err != nil {
+		return err
+	}
+	_ = saveManagedFilesState(managedStateFile, writtenPaths)
+	return nil
 }
 
-func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
+type stagedFile struct {
+	rel     string
+	content []byte
+	perm    os.FileMode
+}
+
+type syncUndoEntry struct {
+	path      string
+	wasDir    bool
+	existed   bool
+	oldBytes  []byte
+	oldPerm   os.FileMode
+	oldLink   string
+	wasLink   bool
+	createdIt bool
+}
+
+func rollbackSyncUndo(entries []syncUndoEntry) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if entry.createdIt {
+			if entry.wasDir {
+				_ = os.RemoveAll(entry.path)
+			} else {
+				_ = os.Remove(entry.path)
+			}
+			continue
+		}
+		if !entry.existed {
+			continue
+		}
+		if entry.wasDir {
+			_ = os.Remove(entry.path)
+			_ = os.MkdirAll(entry.path, entry.oldPerm)
+			continue
+		}
+		if entry.wasLink {
+			_ = os.RemoveAll(entry.path)
+			_ = os.Symlink(entry.oldLink, entry.path)
+			continue
+		}
+		_ = os.RemoveAll(entry.path)
+		_ = os.MkdirAll(filepath.Dir(entry.path), 0o755)
+		perm := entry.oldPerm
+		if perm == 0 {
+			perm = 0o644
+		}
+		_ = WriteFileAtomic(entry.path, entry.oldBytes, perm)
+	}
+}
+
+func syncDirectoryContents(staging, target string, opts SyncDirOptions) ([]string, error) {
+	dirMode := opts.Mode.Perm()
+	managedSet := make(map[string]bool, len(opts.ManagedFiles))
+	for _, raw := range opts.ManagedFiles {
+		clean := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw))), "./")
+		if clean != "" && clean != "." && !strings.HasPrefix(clean, "../") {
+			managedSet[clean] = true
+		}
+	}
+	isManagedRel := func(rel string) bool {
+		rel = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if managedSet[rel] {
+			return true
+		}
+		return opts.IsLegacyManaged != nil && opts.IsLegacyManaged(rel)
+	}
+
+	// 1. 收集 staging 目录中的所有目录与文件。
+	var stagedDirs []string
+	var stagedFiles []stagedFile
 	expectedFiles := make(map[string]struct{})
 	if err := filepath.WalkDir(staging, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -410,9 +506,10 @@ func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
 		if rel == "." {
 			return nil
 		}
-		dstPath := filepath.Join(target, rel)
+		slashRel := filepath.ToSlash(rel)
 		if entry.IsDir() {
-			return os.MkdirAll(dstPath, dirMode)
+			stagedDirs = append(stagedDirs, slashRel)
+			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -421,27 +518,178 @@ func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		expectedFiles[filepath.ToSlash(rel)] = struct{}{}
-		desired, err := os.ReadFile(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
-		}
-		if existing, err := os.ReadFile(dstPath); err == nil && bytes.Equal(existing, desired) {
-			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(dstPath), dirMode); err != nil {
 			return err
 		}
 		perm := info.Mode().Perm()
 		if perm == 0 {
 			perm = 0o644
 		}
-		return WriteFileAtomic(dstPath, desired, perm)
+		expectedFiles[slashRel] = struct{}{}
+		stagedFiles = append(stagedFiles, stagedFile{rel: slashRel, content: data, perm: perm})
+		return nil
 	}); err != nil {
-		return err
+		return nil, err
+	}
+	sort.Strings(stagedDirs)
+	sort.Slice(stagedFiles, func(i, j int) bool { return stagedFiles[i].rel < stagedFiles[j].rel })
+
+	// 2. 预先检查文件↔目录类型互换冲突，避免写到一半触发 ENOTDIR/EISDIR 或误删未受管用户文件。
+	requiredDirs := make(map[string]struct{}, len(stagedDirs))
+	addRequiredDirChain := func(dirRel string) {
+		for cur := dirRel; cur != "" && cur != "."; cur = filepath.ToSlash(filepath.Dir(cur)) {
+			requiredDirs[cur] = struct{}{}
+			if !strings.Contains(cur, "/") {
+				break
+			}
+		}
+	}
+	for _, dirRel := range stagedDirs {
+		addRequiredDirChain(dirRel)
+	}
+	for _, file := range stagedFiles {
+		if parent := filepath.ToSlash(filepath.Dir(file.rel)); parent != "." && parent != "" {
+			addRequiredDirChain(parent)
+		}
+	}
+	sortedRequiredDirs := make([]string, 0, len(requiredDirs))
+	for dirRel := range requiredDirs {
+		sortedRequiredDirs = append(sortedRequiredDirs, dirRel)
+	}
+	sort.Strings(sortedRequiredDirs)
+
+	// 检查“需要建目录但目标路径是普通文件/符号链接”的冲突（ENOTDIR 防护）。
+	for _, dirRel := range sortedRequiredDirs {
+		dstDir := filepath.Join(target, filepath.FromSlash(dirRel))
+		info, err := os.Lstat(dstDir)
+		if err != nil {
+			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
+			return nil, err
+		}
+		if !info.IsDir() && !isManagedRel(dirRel) {
+			return nil, fmt.Errorf("cannot replace unmanaged file %q with directory", dirRel)
+		}
 	}
 
-	var dirsToCheck []string
+	// 检查“需要写文件但目标路径是目录”的冲突（EISDIR 防护）。
+	for _, file := range stagedFiles {
+		dstPath := filepath.Join(target, filepath.FromSlash(file.rel))
+		info, err := os.Lstat(dstPath)
+		if err != nil {
+			// 父路径为待替换的受管普通文件时 Lstat 会返回 ENOTDIR，该父路径已在上一步校验通过。
+			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
+			return nil, err
+		}
+		if info.IsDir() {
+			if err := verifyDirectoryContainsOnlyManagedFiles(target, dstPath, isManagedRel); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// 3. 写入阶段：记录每一步 undo，任意步骤失败立即回滚。
+	var undo []syncUndoEntry
+	failWithRollback := func(err error) ([]string, error) {
+		rollbackSyncUndo(undo)
+		return nil, err
+	}
+
+	// 3a. 确保所有必需目录存在（若冲突路径为受管文件则先备份并移除）。
+	for _, dirRel := range sortedRequiredDirs {
+		dstDir := filepath.Join(target, filepath.FromSlash(dirRel))
+		info, err := os.Lstat(dstDir)
+		if err == nil {
+			if info.IsDir() {
+				continue
+			}
+			// 受管文件与新目录同名：备份后移除再建目录。
+			backupEntry, bErr := snapshotPathForUndo(dstDir, info)
+			if bErr != nil {
+				return failWithRollback(bErr)
+			}
+			if rmErr := os.Remove(dstDir); rmErr != nil {
+				return failWithRollback(rmErr)
+			}
+			undo = append(undo, backupEntry)
+		} else if !os.IsNotExist(err) {
+			return failWithRollback(err)
+		}
+		if mkErr := os.Mkdir(dstDir, dirMode); mkErr != nil {
+			return failWithRollback(mkErr)
+		}
+		undo = append(undo, syncUndoEntry{path: dstDir, wasDir: true, createdIt: true})
+	}
+
+	// 3b. 增量写入变更文件（内容一致时跳过写入，保留 mtime）。
+	for _, file := range stagedFiles {
+		dstPath := filepath.Join(target, filepath.FromSlash(file.rel))
+		info, statErr := os.Lstat(dstPath)
+		if statErr == nil {
+			if info.IsDir() {
+				// 已在预检确认目录内仅含受管文件：先快照全部子文件供回滚，再移除目录。
+				dirBackups, snapErr := snapshotDirectoryForUndo(dstPath)
+				if snapErr != nil {
+					return failWithRollback(snapErr)
+				}
+				if rmErr := os.RemoveAll(dstPath); rmErr != nil {
+					return failWithRollback(rmErr)
+				}
+				undo = append(undo, dirBackups...)
+				if wErr := WriteFileAtomic(dstPath, file.content, file.perm); wErr != nil {
+					return failWithRollback(wErr)
+				}
+				undo = append(undo, syncUndoEntry{path: dstPath, createdIt: true})
+				continue
+			}
+			if info.Mode().IsRegular() {
+				existing, rErr := os.ReadFile(dstPath)
+				if rErr == nil && bytes.Equal(existing, file.content) {
+					continue
+				}
+				if rErr == nil {
+					if wErr := WriteFileAtomic(dstPath, file.content, file.perm); wErr != nil {
+						return failWithRollback(wErr)
+					}
+					undo = append(undo, syncUndoEntry{
+						path:     dstPath,
+						existed:  true,
+						oldBytes: existing,
+						oldPerm:  info.Mode().Perm(),
+					})
+					continue
+				}
+			}
+			// 符号链接或非常规文件：快照并覆盖。
+			backupEntry, bErr := snapshotPathForUndo(dstPath, info)
+			if bErr != nil {
+				return failWithRollback(bErr)
+			}
+			if rmErr := os.Remove(dstPath); rmErr != nil {
+				return failWithRollback(rmErr)
+			}
+			undo = append(undo, backupEntry)
+			if wErr := WriteFileAtomic(dstPath, file.content, file.perm); wErr != nil {
+				return failWithRollback(wErr)
+			}
+			undo = append(undo, syncUndoEntry{path: dstPath, createdIt: true})
+			continue
+		} else if !os.IsNotExist(statErr) {
+			return failWithRollback(statErr)
+		}
+
+		if wErr := WriteFileAtomic(dstPath, file.content, file.perm); wErr != nil {
+			return failWithRollback(wErr)
+		}
+		undo = append(undo, syncUndoEntry{path: dstPath, createdIt: true})
+	}
+
+	// 4. 全部写入成功后，仅清理受管清单或明确历史受管哈希碎片中的过期文件，绝不误删用户自定义文件。
+	touchedDirs := make(map[string]struct{})
 	if err := filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -450,24 +698,32 @@ func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
 		if err != nil {
 			return err
 		}
-		if rel == "." {
+		if rel == "." || entry.IsDir() {
 			return nil
 		}
-		if entry.IsDir() {
-			dirsToCheck = append(dirsToCheck, path)
+		slashRel := filepath.ToSlash(rel)
+		if _, keep := expectedFiles[slashRel]; keep {
 			return nil
 		}
-		if _, keep := expectedFiles[filepath.ToSlash(rel)]; !keep {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return err
-			}
+		if !isManagedRel(slashRel) {
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for dir := filepath.Dir(path); dir != target && strings.HasPrefix(dir, target+string(filepath.Separator)); dir = filepath.Dir(dir) {
+			touchedDirs[dir] = struct{}{}
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
-	// 自底向上清理因孤立文件移除而变空的旧目录（如 references/patterns/business/items）。
+	// 仅自底向上清理因移除受管过期文件而变空的目录，不碰用户无关目录。
+	dirsToCheck := make([]string, 0, len(touchedDirs))
+	for dir := range touchedDirs {
+		dirsToCheck = append(dirsToCheck, dir)
+	}
 	sort.Slice(dirsToCheck, func(i, j int) bool {
 		return len(dirsToCheck[i]) > len(dirsToCheck[j])
 	})
@@ -477,11 +733,124 @@ func syncDirectoryContents(staging, target string, dirMode os.FileMode) error {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return err
+			return nil, err
 		}
 		if len(entries) == 0 {
 			_ = os.Remove(dir)
 		}
 	}
-	return nil
+
+	written := make([]string, 0, len(stagedFiles))
+	for _, file := range stagedFiles {
+		written = append(written, file.rel)
+	}
+	return written, nil
+}
+
+func listRegularRelativeFiles(root string) ([]string, error) {
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(paths)
+	return paths, err
+}
+
+func loadManagedFilesState(statePath string) []string {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	if err := json.Unmarshal(data, &paths); err != nil {
+		return nil
+	}
+	return paths
+}
+
+func saveManagedFilesState(statePath string, paths []string) error {
+	if statePath == "" {
+		return nil
+	}
+	sorted := append([]string(nil), paths...)
+	sort.Strings(sorted)
+	data, err := json.Marshal(sorted)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(statePath, data, 0o600)
+}
+
+func verifyDirectoryContainsOnlyManagedFiles(targetRoot, dirPath string, isManagedRel func(string) bool) error {
+	return filepath.WalkDir(dirPath, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(targetRoot, path)
+		if err != nil {
+			return err
+		}
+		slashRel := filepath.ToSlash(rel)
+		if !isManagedRel(slashRel) {
+			dirRel, _ := filepath.Rel(targetRoot, dirPath)
+			return fmt.Errorf("cannot replace directory %q containing unmanaged file %q with file", filepath.ToSlash(dirRel), slashRel)
+		}
+		return nil
+	})
+}
+
+func snapshotPathForUndo(path string, info os.FileInfo) (syncUndoEntry, error) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(path)
+		if err != nil {
+			return syncUndoEntry{}, err
+		}
+		return syncUndoEntry{path: path, existed: true, wasLink: true, oldLink: link}, nil
+	}
+	if info.IsDir() {
+		return syncUndoEntry{path: path, existed: true, wasDir: true, oldPerm: info.Mode().Perm()}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return syncUndoEntry{}, err
+	}
+	return syncUndoEntry{path: path, existed: true, oldBytes: data, oldPerm: info.Mode().Perm()}, nil
+}
+
+func snapshotDirectoryForUndo(dirPath string) ([]syncUndoEntry, error) {
+	var entries []syncUndoEntry
+	err := filepath.WalkDir(dirPath, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		snap, err := snapshotPathForUndo(path, info)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, snap)
+		return nil
+	})
+	return entries, err
 }

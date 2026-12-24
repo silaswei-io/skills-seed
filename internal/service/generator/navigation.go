@@ -7,6 +7,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
@@ -40,7 +41,8 @@ func (s *GeneratorService) localKnowledgeWithChanges(ctx context.Context, root s
 		for _, file := range changes.Unchanged {
 			current[file] = true
 		}
-		revision, err := analyzer.EngineeringKnowledgeRevision(root)
+		excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(s.configRepo, root)
+		revision, err := analyzer.EngineeringKnowledgeRevisionWithExcludes(root, excludeDirs)
 		if err != nil {
 			return nil, nil, err
 		}

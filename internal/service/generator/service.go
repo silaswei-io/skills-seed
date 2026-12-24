@@ -221,7 +221,7 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	}
 
 	if err := runStep(i18n.Get("ProgressGenerateWriteSkills"), func() error {
-		return skilloutput.ReplaceWithinRoot(projectRoot, resolvedOutputPath, func(staging string) error {
+		return skilloutput.SyncWithinRoot(projectRoot, resolvedOutputPath, manifestPath, func(staging string) error {
 			if err := writeRuleOutputs(rules, staging); err != nil {
 				return err
 			}

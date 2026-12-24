@@ -89,7 +89,7 @@ func selectSemanticGaps(index *codegraph.Index, changed map[string]bool, pattern
 
 // selectSemanticGapsWithOptions 根据语义模式与新旧 CodeGraph 签名 diff 门控需要进入语义分析的文件。
 func selectSemanticGapsWithOptions(index *codegraph.Index, changed map[string]bool, patterns []domain.Pattern, initial bool, sigDiff *codegraph.SignatureDiff, mode config.SemanticMode) []semanticGap {
-	if mode == config.SemanticModeOff {
+	if mode == config.SemanticModeOff || index == nil {
 		return nil
 	}
 	signatureGated := mode == config.SemanticModeSignature && sigDiff != nil && sigDiff.HasBaseline
@@ -624,11 +624,28 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 	baseCtx := ctx
 	semanticCfg := cont.ConfigRepo.GetSemanticConfig()
 	effectiveMode := resolveEffectiveSemanticMode(cont, opts)
-	sigDiff := codegraph.DiffExportedSignatures(previousIndex, index)
+
+	var persistedBaseline *semanticBaseline
+	var baselineIndex *codegraph.Index
+	if effectiveMode != config.SemanticModeOff {
+		var err error
+		persistedBaseline, err = loadSemanticBaseline(cont.SeedPath)
+		if err != nil {
+			return nil, fmt.Errorf("load semantic baseline: %w", err)
+		}
+		if persistedBaseline != nil {
+			baselineIndex = persistedBaseline.toIndex()
+		} else if previousIndex != nil {
+			// 允许单测直接注入显式 previousIndex 作为内存基线。
+			baselineIndex = previousIndex
+		}
+	}
+	sigDiff := codegraph.DiffExportedSignatures(baselineIndex, index)
 
 	// 正常学习不设置总时长；单次 Agent 调用仍由 Agent 配置的 timeout 和重试策略保护。
 	var changes *fileanalysis.FileChanges
 	var patterns []domain.Pattern
+	currentHashes := make(map[string]string)
 	if err := runLocalStage(steps, i18n.Get("ProgressLearnCurrentDetectChanges"), func() error {
 		var err error
 		changes, err = fileanalysis.PrepareCurrentChangesWithOptions(baseCtx, cont.FileTracker, cont.ConfigRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{
@@ -637,6 +654,25 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 		})
 		if err != nil {
 			return err
+		}
+		if tracked, listErr := cont.FileTracker.ListAnalyzedFiles(baseCtx, domain.FileAnalysisScope{}); listErr == nil {
+			for _, rec := range tracked {
+				if rec.Path != "" && rec.Hash != "" {
+					currentHashes[filepath.ToSlash(rec.Path)] = rec.Hash
+				}
+			}
+		}
+		for _, rec := range changes.Records {
+			if rec.Path != "" && rec.Hash != "" {
+				currentHashes[rec.Path] = rec.Hash
+			}
+		}
+		if index != nil {
+			for _, file := range index.Files {
+				if file.Path != "" && currentHashes[file.Path] == "" && file.Hash != "" {
+					currentHashes[file.Path] = file.Hash
+				}
+			}
 		}
 		patterns, err = cont.PatternReader.GetAll(baseCtx)
 		return err
@@ -651,6 +687,7 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 	}
 	screenReasons := make(map[string]string)
 	signatureUnchangedPaths := make(map[string]bool)
+	var focusScopePaths map[string]bool
 	save := func() error {
 		data, err := json.MarshalIndent(status, "", "  ")
 		if err != nil {
@@ -663,14 +700,53 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 	}
 	if err := runLocalStage(steps, i18n.Get("LearnLocalPlan"), func() error {
 		changed := make(map[string]bool)
-		hashes := make(map[string]string, len(changes.Records))
 		for _, path := range changes.AddedOrModified {
 			changed[path] = true
 		}
-		for _, record := range changes.Records {
-			hashes[record.Path] = record.Hash
+		// 非 off 模式下基于持久化语义基线补齐在历次 off 模式 sync 期间变更的文件，
+		// 确保默认零 Agent sync 绝不吃掉后续 --semantic 的签名/内容变更。
+		if effectiveMode != config.SemanticModeOff {
+			if persistedBaseline == nil && previousIndex == nil {
+				// 首次执行语义学习：即使文件已被 off 模式写入 FileTracker，仍纳入初始语义扫描范围。
+				if index != nil {
+					for _, file := range index.Files {
+						if file.Path != "" {
+							changed[file.Path] = true
+						}
+					}
+					for _, path := range index.Unindexed {
+						if path != "" {
+							changed[path] = true
+						}
+					}
+				}
+			} else if persistedBaseline != nil {
+				candidatePaths := make(map[string]struct{}, len(currentHashes))
+				for path := range currentHashes {
+					candidatePaths[path] = struct{}{}
+				}
+				if index != nil {
+					for _, file := range index.Files {
+						if file.Path != "" {
+							candidatePaths[file.Path] = struct{}{}
+						}
+					}
+				}
+				for path := range candidatePaths {
+					if sigDiff.HasStructuralChange(path) {
+						changed[path] = true
+						continue
+					}
+					prevHash, existed := persistedBaseline.FileHashes[path]
+					if !existed || (currentHashes[path] != "" && prevHash != currentHashes[path]) {
+						changed[path] = true
+					}
+				}
+			}
 		}
-		if effectiveMode == config.SemanticModeSignature && sigDiff.HasBaseline && len(opts.focusPaths) == 0 && !opts.force && !opts.semantic {
+
+		// P1-2: 统一 learn current --semantic 与 sync --semantic 行为，不再因 opts.semantic 跳过 stale 标记。
+		if effectiveMode == config.SemanticModeSignature && sigDiff.HasBaseline && len(opts.focusPaths) == 0 && !opts.force {
 			for path := range changed {
 				if !sigDiff.HasStructuralChange(path) {
 					signatureUnchangedPaths[path] = true
@@ -682,13 +758,25 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 			}
 		}
 
+		isInitialSemantic := changes.PreviousAnalyzedCount == 0
+		if effectiveMode != config.SemanticModeOff && persistedBaseline == nil && previousIndex == nil {
+			isInitialSemantic = true
+		}
+		indexedCount, unindexedCount := 0, 0
+		if index != nil {
+			indexedCount = len(index.Files)
+			unindexedCount = len(index.Unindexed)
+		}
 		status = supplementStatus{
-			IndexedFiles:   len(index.Files),
-			UnindexedFiles: len(index.Unindexed),
-			ChangedFiles:   len(changes.AddedOrModified),
-			Pending:        selectSemanticGapsWithOptions(index, changed, patterns, changes.PreviousAnalyzedCount == 0, sigDiff, effectiveMode),
+			IndexedFiles:   indexedCount,
+			UnindexedFiles: unindexedCount,
+			ChangedFiles:   len(changed),
+			Pending:        selectSemanticGapsWithOptions(index, changed, patterns, isInitialSemantic, sigDiff, effectiveMode),
 		}
 		result.changedCount = len(changes.AddedOrModified)
+		if effectiveMode != config.SemanticModeOff && len(changed) > result.changedCount {
+			result.changedCount = len(changed)
+		}
 		result.deletedCount = len(changes.Deleted)
 
 		if len(opts.focusPaths) > 0 && effectiveMode != config.SemanticModeOff {
@@ -696,16 +784,23 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 			if err != nil {
 				return err
 			}
+			focusScopePaths = make(map[string]bool)
 			status.Pending = nil
-			files := append([]codegraph.File(nil), index.Files...)
-			for _, path := range index.Unindexed {
-				files = append(files, codegraph.File{Path: path})
+			var files []codegraph.File
+			if index != nil {
+				files = append(files, index.Files...)
+				for _, path := range index.Unindexed {
+					files = append(files, codegraph.File{Path: path})
+				}
 			}
 			for _, file := range files {
 				for _, focus := range focuses {
 					rel, err := filepath.Rel(focus, filepath.Join(root, filepath.FromSlash(file.Path)))
-					if err == nil && (rel == "." || filepath.IsLocal(rel)) && (changed[file.Path] || opts.force || opts.semantic) {
-						status.Pending = append(status.Pending, semanticGap{Path: file.Path, Reason: "explicit request: confirm important business semantics using current evidence"})
+					if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+						focusScopePaths[file.Path] = true
+						if changed[file.Path] || opts.force || opts.semantic {
+							status.Pending = append(status.Pending, semanticGap{Path: file.Path, Reason: "explicit request: confirm important business semantics using current evidence"})
+						}
 						break
 					}
 				}
@@ -720,13 +815,14 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 		}
 
 		// 纯本地确定性筛选（零 Agent 调用）：排除生成产物/测试/mock/低阈值候选，保护已有知识与路由。
+		// P1-1: 显式传入 effectiveMode，确保 semantic.mode=full 不会静默降级为 signature 门控。
 		var unscreened []semanticGap
 		status.Screened = make(map[string]string)
 		for _, gap := range status.Pending {
 			if gap.Existing {
 				continue
 			}
-			if hash := hashes[gap.Path]; hash != "" && previous.Screened[gap.Path] == hash {
+			if hash := currentHashes[gap.Path]; hash != "" && previous.Screened[gap.Path] == hash {
 				status.Screened[gap.Path] = hash
 				continue
 			}
@@ -735,7 +831,7 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 		if len(unscreened) == 0 {
 			return save()
 		}
-		skipped := screenCandidatesLocally(index, unscreened, sigDiff, semanticCfg)
+		skipped := screenCandidatesLocally(index, unscreened, sigDiff, effectiveMode, semanticCfg)
 		remaining := status.Pending[:0]
 		for _, gap := range status.Pending {
 			if reason, skippedHere := skipped[gap.Path]; skippedHere && !gap.Existing {
@@ -744,8 +840,8 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 				continue
 			}
 			remaining = append(remaining, gap)
-			if !gap.Existing && hashes[gap.Path] != "" {
-				status.Screened[gap.Path] = hashes[gap.Path]
+			if !gap.Existing && currentHashes[gap.Path] != "" {
+				status.Screened[gap.Path] = currentHashes[gap.Path]
 			}
 		}
 		status.Pending = remaining
@@ -919,6 +1015,28 @@ func supplementLocalProjectWithDetails(ctx context.Context, cont *container.Cont
 	if err := runLocalStage(steps, i18n.Get("LearnLocalFinalize"), func() error {
 		if err := save(); err != nil {
 			return err
+		}
+		// 仅在真正运行语义模式（signature/full）时推进持久化语义基线；
+		// off 模式绝不触碰 semantic-baseline.json，确保历次零 Agent 同步不丢失后续 --semantic 的签名 diff。
+		if effectiveMode != config.SemanticModeOff {
+			pendingMap := make(map[string]bool, len(status.Pending))
+			for _, gap := range status.Pending {
+				pendingMap[gap.Path] = true
+			}
+			// 若本次是显式内存 previousIndex 传入且磁盘尚无基线，以此作为合并起点。
+			prevBase := persistedBaseline
+			if prevBase == nil && previousIndex != nil {
+				prevBase = &semanticBaseline{
+					Version:    semanticBaselineVersion,
+					Files:      append([]codegraph.File(nil), previousIndex.Files...),
+					Nodes:      append([]codegraph.Node(nil), previousIndex.Nodes...),
+					FileHashes: map[string]string{},
+				}
+			}
+			nextBaseline := mergeSemanticBaseline(prevBase, index, currentHashes, pendingMap, focusScopePaths, changes.Deleted)
+			if err := saveSemanticBaseline(cont.SeedPath, nextBaseline); err != nil {
+				return fmt.Errorf("save semantic baseline: %w", err)
+			}
 		}
 		if errors.Is(baseCtx.Err(), context.Canceled) {
 			return baseCtx.Err()

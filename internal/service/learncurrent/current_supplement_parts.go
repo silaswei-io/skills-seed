@@ -124,11 +124,26 @@ func commitSupplementParts(ctx context.Context, cont *container.Container, root 
 		}
 	}
 	completed := &fileanalysis.FileChanges{Scope: changes.Scope}
+	found := make(map[string]bool, len(job.input.Focus.EntryPaths))
 	for _, record := range changes.Records {
 		if slices.Contains(job.input.Focus.EntryPaths, record.Path) {
 			record.AnalysisStatus = domain.FileAnalysisStatusAnalyzed
 			record.SelectionReason = ""
 			completed.Records = append(completed.Records, record)
+			found[record.Path] = true
+		}
+	}
+	// 若文件在先前的 off 模式 sync 中已提交为 selection_skipped，则从既有记录补齐并升级为 analyzed。
+	if len(found) < len(job.input.Focus.EntryPaths) && cont != nil && cont.FileTracker != nil {
+		if tracked, err := cont.FileTracker.ListAnalyzedFiles(ctx, changes.Scope); err == nil {
+			for _, record := range tracked {
+				if slices.Contains(job.input.Focus.EntryPaths, record.Path) && !found[record.Path] {
+					record.AnalysisStatus = domain.FileAnalysisStatusAnalyzed
+					record.SelectionReason = ""
+					completed.Records = append(completed.Records, record)
+					found[record.Path] = true
+				}
+			}
 		}
 	}
 	return fileanalysis.CommitCurrentChanges(ctx, cont.FileTracker, completed)

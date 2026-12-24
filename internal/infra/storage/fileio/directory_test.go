@@ -182,3 +182,38 @@ func TestReplaceDirValidatesAgainBeforePublish(t *testing.T) {
 	require.Equal(t, 2, calls)
 	require.NoDirExists(t, target)
 }
+
+func TestSyncDirPreservesUnmanagedFilesAndRollsBackOnWriteFailure(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "output")
+	require.NoError(t, os.MkdirAll(filepath.Join(target, "locked"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "a.txt"), []byte("original-a"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "user-note.md"), []byte("keep-me"), 0o644))
+
+	// 将 locked 目录设为只读，使第二个文件写入失败，触发已写入文件 a.txt 的回滚。
+	lockedDir := filepath.Join(target, "locked")
+	require.NoError(t, os.Chmod(lockedDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+
+	err := SyncDirWithOptions(target, SyncDirOptions{
+		Mode:         0o755,
+		ManagedFiles: []string{"a.txt"},
+	}, func(staging string) error {
+		if err := os.WriteFile(filepath.Join(staging, "a.txt"), []byte("updated-a"), 0o644); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Join(staging, "locked"), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(staging, "locked", "b.txt"), []byte("new-b"), 0o644)
+	})
+	require.Error(t, err)
+
+	// a.txt 必须回滚为原始版本，且用户自定义文件保持完好。
+	gotA, readErr := os.ReadFile(filepath.Join(target, "a.txt"))
+	require.NoError(t, readErr)
+	require.Equal(t, "original-a", string(gotA))
+
+	gotUser, readErr := os.ReadFile(filepath.Join(target, "user-note.md"))
+	require.NoError(t, readErr)
+	require.Equal(t, "keep-me", string(gotUser))
+}

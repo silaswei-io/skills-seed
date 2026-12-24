@@ -385,7 +385,10 @@ func currentBatchResultToDeltaResult(inputFocuses []agent.AnalyzeCurrentDeltaFoc
 			})
 		}
 	}
-	out := &agent.AnalyzeCurrentDeltaBatchResult{Changes: changes}
+	out := &agent.AnalyzeCurrentDeltaBatchResult{
+		Assessment: result.Assessment,
+		Changes:    changes,
+	}
 	for _, unitResult := range result.Focuses {
 		if unitResult.ProfileRefreshRecommended.Needed {
 			out.ProfileRefreshRecommended = unitResult.ProfileRefreshRecommended
