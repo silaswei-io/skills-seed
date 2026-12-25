@@ -1,6 +1,8 @@
 # 本地代码导航
 
-当前仓库本地结构索引覆盖 {{.Files}} 个文件、0 个可查询代码符号（未得到结构索引的文件：{{.Unindexed}}）。此时 CodeGraph 符号查询与调用图命令无有效结果，请直接检索并阅读源码、脚本、模板或配置文件。
+当前仓库本地结构索引覆盖 {{.Files}} 个文件、0 个可查询代码符号（未得到结构索引的文件：{{.Unindexed}}）。此时 CodeGraph 符号查询与调用图命令无有效结果，请直接检索并阅读源码、脚本、模板或配置文件。{{if .SkippedBindingFiles}}
+
+因生成代码头被跳过索引的绑定文件：{{.SkippedBindingFiles}} 个{{if .HasBindingsSummary}}（导出 API 签名摘要见[生成绑定 API 摘要](./bindings-summary.md)）{{end}}。{{end}}
 
 ## 定位与核对方式
 

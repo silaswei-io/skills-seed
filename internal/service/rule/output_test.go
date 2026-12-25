@@ -64,3 +64,48 @@ func TestWorkspaceBacklinkReferencesResolvesRelativePathAndScopesChildPaths(t *t
 	require.Equal(t, "../../../../../.agents/skills/platform-workspace-dev/rules/whole-child.md", refs[1].Path)
 	require.Empty(t, refs[1].Paths)
 }
+
+func TestApplicableToProjectSupportsGlobalWildcardAliasDotSlashAndRouteTermMatches(t *testing.T) {
+	rules := []domain.Rule{
+		{ID: "global-empty", Name: "Global Workspace Policy"},
+		{ID: "wildcard-project", AffectedProjects: []string{"*"}},
+		{ID: "alias-match", AffectedProjects: []string{"shared_kernel"}},
+		{ID: "dot-slash-path", Paths: []string{"./libs/shared-kernel/pkg/**"}},
+		{ID: "parent-glob", Paths: []string{"libs/**"}},
+		{ID: "segment-glob", Paths: []string{"*/go.mod"}},
+		{ID: "route-term-named", AffectedProjects: []string{"app-a"}, RouteTerms: []string{"shared-kernel", "gomod.sh"}},
+		{ID: "route-term-generic-word", AffectedProjects: []string{"app-a"}, RouteTerms: []string{"docs", "api", "agent"}},
+		{ID: "unrelated", AffectedProjects: []string{"app-b"}, Paths: []string{"apps/app-b/**"}},
+	}
+
+	gotLib := ApplicableToProject(rules, "shared-kernel", "libs/shared-kernel")
+	gotLibIDs := make([]string, 0, len(gotLib))
+	for _, r := range gotLib {
+		gotLibIDs = append(gotLibIDs, r.ID)
+	}
+	require.Equal(t, []string{
+		"global-empty",
+		"wildcard-project",
+		"alias-match",
+		"dot-slash-path",
+		"parent-glob",
+		"route-term-named",
+	}, gotLibIDs)
+
+	// 顶层单段路径子仓可命中 */go.mod，而通用单字项目名 agent 不被 route_terms 中的 "agent" 误命中。
+	gotTop := ApplicableToProject(rules, "agent", "agent")
+	gotTopIDs := make([]string, 0, len(gotTop))
+	for _, r := range gotTop {
+		gotTopIDs = append(gotTopIDs, r.ID)
+	}
+	require.Equal(t, []string{
+		"global-empty",
+		"wildcard-project",
+		"segment-glob",
+	}, gotTopIDs)
+
+	// 验证 scopePathsToChildProject 收敛 ./ 前缀与父目录/段级通配路径。
+	require.Equal(t, []string{"pkg/**"}, scopePathsToChildProject([]string{"./libs/shared-kernel/pkg/**"}, "libs/shared-kernel"))
+	require.Nil(t, scopePathsToChildProject([]string{"libs/**"}, "libs/shared-kernel"))
+	require.Equal(t, []string{"go.mod"}, scopePathsToChildProject([]string{"*/go.mod"}, "agent"))
+}

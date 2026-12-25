@@ -1,0 +1,24 @@
+# 生成绑定 API 摘要
+
+本页由 Go 标准库 `go/parser` 确定性提取（不调用 LLM）。当前仓库共有 {{.SkippedFileCount}} 个因生成代码头被跳过常规索引的 Go 绑定文件（占非测试 Go 代码 {{.SkippedFileCount}}/{{.TotalGoFileCount}} 个文件、{{.SkippedLineCount}}/{{.TotalGoLineCount}} 行），按架构/平台后缀去重后选取 {{.CanonicalFileCount}} 个规范代表文件，共提取导出符号：**函数/方法 {{.TotalExportedFuncs}} 个、类型 {{.TotalExportedTypes}} 个、常量 {{.TotalExportedConsts}} 个**。调用或封装前请回读对应规范代表文件核对错误码、内存释放与 CGO/ABI 约定。
+
+## 规范代表文件（按架构去重）
+{{range .RepresentativeFiles}}
+- `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}} — 导出函数 {{.ExportedFuncs}}、类型 {{.ExportedTypes}}、常量 {{.ExportedConsts}}{{if gt .VariantCount 1}}（已合并 {{.VariantCount}} 个架构/平台副本{{if .CollapsedVariants}}，同族副本含 {{range $i, $v := .CollapsedVariants}}{{if $i}}、`{{$v}}`{{else}}`{{$v}}`{{end}}{{end}}{{if .OmittedVariants}} 等{{end}}{{end}}）{{end}}{{end}}
+{{if .FuncGroups}}
+## 导出函数与方法签名（共 {{.TotalExportedFuncs}} 个）
+{{range .FuncGroups}}
+### `{{.Prefix}}` ({{.TotalCount}})
+{{range .Items}}- `{{.}}`
+{{end}}{{if .OmittedCount}}- *其余 {{.OmittedCount}} 个导出函数/方法请直接查阅规范代表文件*
+{{end}}{{end}}{{end}}{{if .TypeGroups}}
+## 导出类型（共 {{.TotalExportedTypes}} 个）
+{{range .TypeGroups}}
+### `{{.Prefix}}` ({{.TotalCount}})
+{{range .Items}}- `{{.}}`
+{{end}}{{if .OmittedCount}}- *其余 {{.OmittedCount}} 个导出类型请直接查阅规范代表文件*
+{{end}}{{end}}{{end}}{{if .ConstGroups}}
+## 导出常量分组（共 {{.TotalExportedConsts}} 个）
+{{range .ConstGroups}}
+- **`{{.Prefix}}`** ({{.TotalCount}})：{{range $i, $c := .Samples}}{{if $i}}、`{{$c}}`{{else}}`{{$c}}`{{end}}{{end}}{{if .OmittedCount}} 等其余 {{.OmittedCount}} 项{{end}}{{end}}
+{{end}}

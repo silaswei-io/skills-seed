@@ -1094,6 +1094,15 @@ other = "接口契约摘要"
 [GeneratorProfileReferenceIDLContractsDescription]
 other = "本地 CodeGraph 提取的 protobuf/OpenAPI/GraphQL 服务、路由与类型摘要"
 
+[GeneratorProfileReferenceBindingsSummaryTitle]
+other = "生成绑定 API 摘要"
+
+[GeneratorProfileReferenceBindingsSummaryDescription]
+other = "按架构去重并由 go/parser 零 LLM 提取的生成 Go 绑定导出函数、类型与常量摘要"
+
+[GeneratorBindingsOtherGroup]
+other = "其他"
+
 [GeneratorProfileReferenceProjectDocsTitle]
 other = "工程与测试文档"
 

@@ -1,6 +1,8 @@
 # Local code navigation
 
-The local structural index currently covers {{.Files}} files with 0 indexed code symbols (files without structural coverage: {{.Unindexed}}). Symbol queries and call-graph lookups have no indexed targets here; search and inspect source, scripts, templates, and configuration files directly.
+The local structural index currently covers {{.Files}} files with 0 indexed code symbols (files without structural coverage: {{.Unindexed}}). Symbol queries and call-graph lookups have no indexed targets here; search and inspect source, scripts, templates, and configuration files directly.{{if .SkippedBindingFiles}}
+
+Generated binding files skipped from indexing by generated-file headers: {{.SkippedBindingFiles}}{{if .HasBindingsSummary}} (see [Generated Bindings API Summary](./bindings-summary.md) for exported signatures){{end}}.{{end}}
 
 ## Search before implementing
 

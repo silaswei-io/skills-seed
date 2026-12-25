@@ -66,7 +66,11 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		templateLanguage = inferTemplateLanguageFromNavigation(opts.Navigation, templateLanguage)
 	}
 	locale := b.skillsLoader.GetLocale()
-	hasKnowledge := !opts.ResourceOnly
+	bindingsSummary := buildBindingsSummary(opts.ProjectRoot, opts.ExcludeDirs, locale)
+	if (templateLanguage == "" || templateLanguage == "unknown") && !bindingsSummary.Empty() {
+		templateLanguage = "go"
+	}
+	hasKnowledge := !opts.ResourceOnly || !bindingsSummary.Empty()
 	references := referenceAvailability(profile, patterns, hasKnowledge)
 	idlSummary := buildIDLContractSummary(opts.Navigation)
 	repoDocs := discoverRepoDocs(opts.ProjectRoot, opts.ExcludeDirs)
@@ -76,17 +80,16 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		rawAuthorityPaths = opts.Navigation.AuthorityPaths
 	}
 	activeAuthorityPaths, staleRootDocs := classifyAuthorityPaths(opts.ProjectRoot, rawAuthorityPaths)
-	if len(staleRootDocs) > 0 {
-		repoDocs.StaleNotes = append(repoDocs.StaleNotes, staleRootDocs...)
-	}
-	hasNavigation := opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(activeAuthorityPaths) > 0
+	repoDocs.mergeStaleNotes(staleRootDocs)
+	activeAuthorityPaths = filterStaleAuthorityPaths(activeAuthorityPaths, repoDocs.StaleNotes)
+	hasNavigation := (opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(activeAuthorityPaths) > 0) || bindingsSummary.SkippedFileCount > 0
 	guidanceCtx := skillGuidanceContext{
 		ProjectName:        templateProjectName,
 		Language:           templateLanguage,
 		Profile:            profile,
 		Patterns:           patterns,
 		Navigation:         opts.Navigation,
-		ResourceOnly:       opts.ResourceOnly,
+		ResourceOnly:       opts.ResourceOnly && bindingsSummary.Empty(),
 		RuleReferences:     opts.RuleReferences,
 		WorkflowReferences: opts.WorkflowReferences,
 	}
@@ -94,7 +97,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	shortDescription := buildSkillShortDescription(locale, guidanceCtx)
 	overviewRefs := conditionalProfileReferenceItems(profile, locale, "./references/", references.Enabled)
 	if references.Enabled {
-		overviewRefs = append(overviewRefs, deterministicOverviewReferenceItems(locale, "./references/", idlSummary, repoDocs)...)
+		overviewRefs = append(overviewRefs, deterministicOverviewReferenceItems(locale, "./references/", idlSummary, repoDocs, bindingsSummary)...)
 	}
 
 	// 准备模板数据
@@ -127,11 +130,11 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		if hasKnowledge {
 			methods = profile.BusinessMethods
 		}
-		appendNavigation(p, opts.Navigation, methods, activeAuthorityPaths)
+		appendNavigation(p, opts.Navigation, methods, activeAuthorityPaths, bindingsSummary.SkippedFileCount, !bindingsSummary.Empty())
 	}
 
 	if hasKnowledge {
-		if err := b.appendReferenceFiles(p, summaryResult.CategorySummaries, snapshot, references, opts.RuleReferences, activeAuthorityPaths, idlSummary, repoDocs); err != nil {
+		if err := b.appendReferenceFiles(p, summaryResult.CategorySummaries, snapshot, references, opts.RuleReferences, activeAuthorityPaths, idlSummary, repoDocs, bindingsSummary); err != nil {
 			logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),
 				"operation", "generator.append_reference_files",
 				"duration", time.Since(startedAt),
@@ -151,7 +154,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	return p, nil
 }
 
-func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[string]categorySummary, snapshot verifiedKnowledgeSnapshot, references ReferenceAvailability, ruleReferences []RuleReference, authorityPaths []string, idlSummary idlContractSummary, repoDocs repoDocsIndex) error {
+func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[string]categorySummary, snapshot verifiedKnowledgeSnapshot, references ReferenceAvailability, ruleReferences []RuleReference, authorityPaths []string, idlSummary idlContractSummary, repoDocs repoDocsIndex, bindingsSummary bindingsSummary) error {
 	patterns := snapshot.Patterns
 	profile := snapshot.RenderProfile
 	startedAt := time.Now()
@@ -162,7 +165,7 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 	)
 
 	if references.ProjectOverview {
-		if err := b.appendProjectOverview(p, profile, idlSummary, repoDocs); err != nil {
+		if err := b.appendProjectOverview(p, profile, idlSummary, repoDocs, bindingsSummary); err != nil {
 			return err
 		}
 	}
@@ -173,6 +176,9 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 	}
 	if !idlSummary.Empty() {
 		p.AddFile("references/idl-contracts.md", skillgen.RelativeTemplate, "project/references/idl-contracts", idlSummary)
+	}
+	if !bindingsSummary.Empty() {
+		p.AddFile("references/bindings-summary.md", skillgen.RelativeTemplate, "project/references/bindings-summary", bindingsSummary)
 	}
 	if !repoDocs.Empty() {
 		p.AddFile("references/project-docs.md", skillgen.RelativeTemplate, "project/references/project-docs", repoDocs)
@@ -249,10 +255,10 @@ func nonResourceEngineeringRules(rules []domain.EngineeringRule) []domain.Engine
 	return out
 }
 
-func (b *planBuilder) appendProjectOverview(p *skillgen.Plan, profile *domain.ProjectProfile, idlSummary idlContractSummary, repoDocs repoDocsIndex) error {
+func (b *planBuilder) appendProjectOverview(p *skillgen.Plan, profile *domain.ProjectProfile, idlSummary idlContractSummary, repoDocs repoDocsIndex, bindingsSummary bindingsSummary) error {
 	locale := b.skillsLoader.GetLocale()
 	refs := profileReferenceItems(profile, locale, "./")
-	refs = append(refs, deterministicOverviewReferenceItems(locale, "./", idlSummary, repoDocs)...)
+	refs = append(refs, deterministicOverviewReferenceItems(locale, "./", idlSummary, repoDocs, bindingsSummary)...)
 	data := projectOverviewTemplateData{
 		ProjectProfile:      *profile,
 		OverviewReferences:  refs,
@@ -266,13 +272,20 @@ func (b *planBuilder) appendProjectOverview(p *skillgen.Plan, profile *domain.Pr
 	return nil
 }
 
-func deterministicOverviewReferenceItems(locale, prefix string, idlSummary idlContractSummary, repoDocs repoDocsIndex) []skills.ReferenceItem {
-	items := make([]skills.ReferenceItem, 0, 2)
+func deterministicOverviewReferenceItems(locale, prefix string, idlSummary idlContractSummary, repoDocs repoDocsIndex, bindingsSummary bindingsSummary) []skills.ReferenceItem {
+	items := make([]skills.ReferenceItem, 0, 3)
 	if !idlSummary.Empty() {
 		items = append(items, skills.ReferenceItem{
 			Title:       generatorText(locale, "GeneratorProfileReferenceIDLContractsTitle"),
 			Description: generatorText(locale, "GeneratorProfileReferenceIDLContractsDescription"),
 			Path:        prefix + "idl-contracts.md",
+		})
+	}
+	if !bindingsSummary.Empty() {
+		items = append(items, skills.ReferenceItem{
+			Title:       generatorText(locale, "GeneratorProfileReferenceBindingsSummaryTitle"),
+			Description: generatorText(locale, "GeneratorProfileReferenceBindingsSummaryDescription"),
+			Path:        prefix + "bindings-summary.md",
 		})
 	}
 	if !repoDocs.Empty() {

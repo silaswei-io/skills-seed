@@ -99,6 +99,7 @@ func (s *GeneratorService) discoverEnclosingWorkspaceRules(projectRoot string) (
 	if err != nil {
 		return nil, "", ""
 	}
+	canonChildRoot := canonicalizeRulePath(cleanChildRoot)
 	locale := config.DefaultToolLocale
 	if s.configRepo != nil {
 		locale = s.configRepo.GetToolLocale()
@@ -123,7 +124,7 @@ func (s *GeneratorService) discoverEnclosingWorkspaceRules(projectRoot string) (
 		var matched *config.WorkspaceProjectConfig
 		for _, proj := range wsCfgRepo.GetWorkspaceConfig().Projects {
 			resolvedProjRoot, resolveErr := workspacediscovery.ResolveProjectRoot(cur, proj)
-			if resolveErr == nil && filepath.Clean(resolvedProjRoot) == cleanChildRoot {
+			if resolveErr == nil && (filepath.Clean(resolvedProjRoot) == cleanChildRoot || canonicalizeRulePath(resolvedProjRoot) == canonChildRoot) {
 				cp := proj
 				matched = &cp
 				break
@@ -150,9 +151,22 @@ func (s *GeneratorService) discoverEnclosingWorkspaceRules(projectRoot string) (
 			return nil, "", ""
 		}
 		wsSkillOut := filepath.Join(filepath.Dir(configuredOut), wsSkillName)
+		if info, statErr := os.Stat(filepath.Join(wsSkillOut, filepath.FromSlash(ruleoutput.RuleOutputDir()))); statErr != nil || !info.IsDir() {
+			if cfgInfo, cfgStatErr := os.Stat(filepath.Join(configuredOut, filepath.FromSlash(ruleoutput.RuleOutputDir()))); cfgStatErr == nil && cfgInfo.IsDir() {
+				wsSkillOut = configuredOut
+			}
+		}
 		return applicable, wsSkillOut, matched.Path
 	}
 	return nil, "", ""
+}
+
+func canonicalizeRulePath(path string) string {
+	cleaned := filepath.Clean(path)
+	if eval, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(eval)
+	}
+	return cleaned
 }
 
 func ruleReferences(rules []domain.Rule) []RuleReference {

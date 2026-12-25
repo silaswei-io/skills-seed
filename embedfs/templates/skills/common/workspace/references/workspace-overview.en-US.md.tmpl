@@ -81,6 +81,14 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 - No explicit infrastructure paths were analyzed; when touching environment, routing, middleware, or deployment config, confirm affected child projects first.
 {{end}}
 
+{{if .HasSiblingSkills}}
+## Sibling Root Skills
+
+The following hand-authored workspace-level skills live alongside this root skill. Read the matching `SKILL.md` when a task falls into its domain:
+
+{{range .SiblingSkills}}- **{{.Name}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}
+{{end}}
+{{end}}
 ## Decision Rules
 
 - Path matches one child project only: read only that child `SKILL.md` and keep writes inside that child project path.

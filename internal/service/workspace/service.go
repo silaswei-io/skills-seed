@@ -241,7 +241,7 @@ func workspaceNameOrDefault(name string) string {
 }
 
 func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, outputPath string, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) error {
-	data, err := g.workspaceTemplateData(ctx, projectConfig, workspaceConfig, profile, spec, opts)
+	data, err := g.workspaceTemplateDataWithOutput(ctx, outputPath, projectConfig, workspaceConfig, profile, spec, opts)
 	if err != nil {
 		return err
 	}
@@ -333,6 +333,11 @@ func workspaceKnowledgeSnapshotHash(data workspaceSkillTemplateData) string {
 }
 
 func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) (workspaceSkillTemplateData, error) {
+	outputPath, _ := g.resolveWorkspaceRootOutputPath(projectConfig.RootPath, projectConfig.Name, opts)
+	return g.workspaceTemplateDataWithOutput(ctx, outputPath, projectConfig, workspaceConfig, profile, spec, opts)
+}
+
+func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context, outputPath string, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) (workspaceSkillTemplateData, error) {
 	name := workspaceNameOrDefault(projectConfig.Name)
 	projects := make([]workspaceProjectTemplateData, 0, len(workspaceConfig.Projects))
 	for _, project := range workspaceConfig.Projects {
@@ -420,6 +425,7 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 		return workspaceSkillTemplateData{}, err
 	}
 	ruleReferences := generator.RuleReferences(userRules)
+	siblingSkills := workspacediscovery.DiscoverSiblingRootSkills(projectConfig.RootPath, outputPath)
 	summary := ""
 	if profile != nil {
 		summary = profile.Summary
@@ -459,6 +465,7 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 		LoadMultipleWhen:      loadMultipleWhen,
 		WorkflowReferences:    workflowReferences,
 		RuleReferences:        ruleReferences,
+		SiblingSkills:         siblingSkills,
 		HasWorkspaceFacts:     summary != "",
 		HasProjectNotes:       len(projectsWithNotes) > 0,
 		HasCrossProjectRules:  hasCrossProjectRules,
@@ -475,6 +482,7 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 		HasLoadMultipleWhen:   len(loadMultipleWhen) > 0,
 		HasWorkflowRefs:       len(workflowReferences) > 0,
 		HasRuleRefs:           len(ruleReferences) > 0,
+		HasSiblingSkills:      len(siblingSkills) > 0,
 	}, nil
 }
 

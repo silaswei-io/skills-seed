@@ -1017,3 +1017,51 @@ func TestGenerateWorkspaceSkillsAutoHealsStaleUnknownLanguagesAcrossEcosystems(t
 	require.Contains(t, overview, "`backend` / `csharp`")
 	require.Contains(t, overview, "`service` / `rust`")
 }
+
+func TestGenerateWorkspaceSkillsDiscoversAndRoutesSiblingHandAuthoredRootSkills(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "backend", "go.mod"), []byte("module example.com/backend\n\ngo 1.22\n"), 0o644))
+
+			// 在 .agents/skills/ 下放置同级手写根技能与另一份旧自动生成技能。
+			manualSkillDir := filepath.Join(root, ".agents", "skills", "deploy-checklist")
+			require.NoError(t, os.MkdirAll(manualSkillDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(manualSkillDir, "SKILL.md"), []byte("---\nname: deploy-checklist\ndescription: Release validation and rollback checklist\n---\n# Deploy Checklist\n"), 0o644))
+
+			staleGeneratedDir := filepath.Join(root, ".agents", "skills", "old-auto-ws")
+			require.NoError(t, os.MkdirAll(staleGeneratedDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(staleGeneratedDir, "SKILL.md"), []byte("---\nname: old-auto-ws\ndescription: stale auto skill\n---\n<!-- generated-by: skills-seed 0.20.0 -->\n"), 0o644))
+
+			seedDir := filepath.Join(root, ".skills-seed")
+			repo, err := config.NewRepository(seedDir, locale)
+			require.NoError(t, err)
+			cfg := repo.Get()
+			cfg.Project = config.ProjectConfig{Name: "acme", Mode: domain.ModeWorkspace, RootPath: root, Locale: locale}
+			cfg.Skills.Target = "codex"
+			cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+				{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+			}
+			require.NoError(t, repo.Update(cfg))
+
+			svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", locale), repo, nil, nil, nil, nil)
+			outDir := filepath.Join(root, ".agents", "skills", "acme-workspace-dev")
+			require.NoError(t, svc.GenerateWorkspaceSkillsWithOptions(context.Background(), WorkspaceGenerateOptions{
+				RootOutputPath: outDir,
+			}))
+
+			overview := readGeneratedFile(t, outDir, "references", "workspace-overview.md")
+			require.Contains(t, overview, "deploy-checklist")
+			require.Contains(t, overview, ".agents/skills/deploy-checklist/SKILL.md")
+			require.Contains(t, overview, "Release validation and rollback checklist")
+			require.NotContains(t, overview, "acme-workspace-dev/SKILL.md")
+			require.NotContains(t, overview, "old-auto-ws")
+			if locale == "zh-CN" {
+				require.Contains(t, overview, "## 同级根技能")
+			} else {
+				require.Contains(t, overview, "## Sibling Root Skills")
+			}
+		})
+	}
+}

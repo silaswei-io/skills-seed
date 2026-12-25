@@ -80,6 +80,14 @@ var genericStructuralDirStopwords = map[string]bool{
 	"misc": true, "other": true, "others": true, "extra": true, "ui": true, "ux": true,
 	"infra": true, "infrastructure": true, "adapter": true, "adapters": true, "transport": true,
 	"impl": true, "gen": true, "generated": true, "proto": true, "pb": true, "v1": true, "v2": true, "v3": true,
+	"system": true, "systems": true, "sys": true, "include": true, "includes": true, "inc": true,
+	"exclude": true, "excludes": true, "copy": true, "copies": true, "doc": true, "docs": true,
+	"spec": true, "specs": true, "source": true, "sources": true, "target": true, "targets": true,
+	"output": true, "outputs": true, "out": true, "entry": true, "entries": true, "manager": true, "mgr": true,
+	"support": true, "version": true, "versions": true, "release": true, "legacy": true, "archive": true,
+	"backup": true, "vendor": true, "external": true, "private": true, "platform": true, "runtime": true,
+	"env": true, "envs": true, "folder": true, "dirs": true, "dir": true, "paths": true, "tool": true,
+	"script": true, "template": true, "templates": true, "tpl": true, "tmpl": true, "dist": true, "obj": true,
 }
 
 // genericCompositeWords 定义跨语言通用 UI/CRUD/脚手架词根；当 ASCII 复合词全部由这些词根组成（如 submitData、user-list）时视为低区分度噪音词过滤。
@@ -125,6 +133,13 @@ var genericCompositeWords = map[string]bool{
 	"user": true, "users": true, "admin": true, "home": true, "dashboard": true, "detail": true, "details": true,
 	"default": true, "custom": true, "global": true, "local": true, "tmp": true, "temp": true, "test": true, "tests": true,
 	"mock": true, "demo": true, "example": true, "sample": true, "ui": true, "ux": true, "i18n": true, "locale": true,
+	"system": true, "systems": true, "sys": true, "include": true, "includes": true, "inc": true,
+	"exclude": true, "excludes": true, "copies": true, "source": true, "sources": true, "target": true, "targets": true,
+	"output": true, "outputs": true, "out": true, "entry": true, "entries": true, "manager": true, "mgr": true,
+	"support": true, "version": true, "versions": true, "release": true, "legacy": true, "archive": true,
+	"backup": true, "vendor": true, "external": true, "private": true, "platform": true, "runtime": true,
+	"env": true, "envs": true, "folder": true, "dirs": true, "paths": true, "tool": true, "script": true,
+	"template": true, "templates": true, "tpl": true, "tmpl": true, "doc": true, "docs": true, "spec": true, "specs": true,
 }
 
 // uiShellSuffixWords 标识虽携带业务前缀但属于常见 UI 壳层后缀的词，适度降低权重让核心业务概念优先排前。
@@ -153,6 +168,12 @@ var genericTopicStopwords = map[string]bool{
 	"json": true, "yaml": true, "toml": true, "xml": true, "html": true, "css": true, "sql": true, "db": true,
 	"http": true, "https": true, "api": true, "rpc": true, "cli": true, "sdk": true, "todo": true,
 	"go": true, "golang": true, "ts": true, "js": true, "typescript": true, "javascript": true, "python": true, "java": true, "rust": true,
+	"system": true, "systems": true, "sys": true, "include": true, "includes": true, "inc": true,
+	"exclude": true, "excludes": true, "copy": true, "copies": true, "source": true, "sources": true,
+	"target": true, "targets": true, "output": true, "outputs": true, "entry": true, "entries": true,
+	"manager": true, "mgr": true, "support": true, "version": true, "versions": true, "release": true,
+	"legacy": true, "archive": true, "backup": true, "vendor": true, "external": true, "private": true,
+	"platform": true, "runtime": true, "env": true, "envs": true, "template": true, "templates": true,
 	"项目": true, "概览": true, "摘要": true, "模式": true, "规范": true, "约定": true, "规则": true,
 	"流程": true, "业务流程": true, "业务逻辑": true, "方法": true, "函数": true, "入口": true, "能力": true,
 	"实现": true, "逻辑": true, "处理": true, "配置": true, "接口": true, "模块": true, "代码": true, "文件": true,
@@ -637,7 +658,7 @@ func extractLearnedDomainTopics(project, lang string, profile *domain.ProjectPro
 		if excluded[key] || genericTopicStopwords[key] || genericStructuralDirStopwords[key] || isGenericCompositeTopic(term) {
 			return
 		}
-		if isNoiseTableOrHashToken(key) {
+		if isNoiseTableOrHashToken(key) || isStandaloneDigitNoiseToken(term) {
 			return
 		}
 		effectiveWeight := adjustTopicDistinctivenessWeight(term, weight)
@@ -778,7 +799,7 @@ func extractDomainModuleSegments(rawPath, rawName string) []string {
 				continue
 			}
 			lower := strings.ToLower(seg)
-			if genericStructuralDirStopwords[lower] || genericTopicStopwords[lower] || isGenericCompositeTopic(seg) || isNoiseTableOrHashToken(lower) {
+			if genericStructuralDirStopwords[lower] || genericTopicStopwords[lower] || isGenericCompositeTopic(seg) || isNoiseTableOrHashToken(lower) || isStandaloneDigitNoiseToken(seg) {
 				continue
 			}
 			out = append(out, seg)
@@ -847,13 +868,51 @@ func stripGenericTopicSuffix(term string) string {
 }
 
 func extractTechnicalIdentifierTokens(text string) []string {
-	fields := strings.FieldsFunc(text, func(r rune) bool {
-		return !(unicode.IsLetter(r) && r <= unicode.MaxASCII) && !unicode.IsDigit(r) && r != '_' && r != '-'
-	})
-	tokens := make([]string, 0, len(fields))
-	for _, f := range fields {
-		tok := strings.Trim(f, "-_")
+	type rawSpan struct {
+		token string
+		start int
+		end   int
+	}
+	isIdentRune := func(r rune) bool {
+		return (unicode.IsLetter(r) && r <= unicode.MaxASCII) || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.'
+	}
+
+	var spans []rawSpan
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if !isIdentRune(r) {
+			i += size
+			continue
+		}
+		start := i
+		for i < len(text) {
+			nr, nsize := utf8.DecodeRuneInString(text[i:])
+			if !isIdentRune(nr) {
+				break
+			}
+			i += nsize
+		}
+		tok := strings.Trim(text[start:i], "-_.")
+		if tok != "" {
+			spans = append(spans, rawSpan{token: tok, start: start, end: i})
+		}
+	}
+
+	tokens := make([]string, 0, len(spans))
+	for i := 0; i < len(spans); i++ {
+		tok := spans[i].token
+		// 将相邻的“字母标识 + 单空格 + 短版本/代次后缀”（如 "Engine 8s"、"TLS 1.3"、"Spec 11"）保持为复合词，
+		// 绝不把版本后缀拆成孤立碎片（如 "8s"）。
+		if i+1 < len(spans) && isSingleSpaceSeparator(text[spans[i].end:spans[i+1].start]) &&
+			startsWithASCIILetter(tok) && isShortVersionOrEditionSuffix(spans[i+1].token) {
+			combined := tok + " " + spans[i+1].token
+			i++
+			tok = combined
+		}
 		if len(tok) < 2 || len(tok) > 28 {
+			continue
+		}
+		if isStandaloneDigitNoiseToken(tok) {
 			continue
 		}
 		hasUpperOrDigit := false
@@ -873,6 +932,83 @@ func extractTechnicalIdentifierTokens(text string) []string {
 		tokens = append(tokens, tok)
 	}
 	return tokens
+}
+
+func isSingleSpaceSeparator(sep string) bool {
+	return sep == " "
+}
+
+func startsWithASCIILetter(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// isShortVersionOrEditionSuffix 识别紧随技术名词后的短版本/代次标识（如 8s、11、2.0、1.3、v2、3.x）。
+func isShortVersionOrEditionSuffix(tok string) bool {
+	if len(tok) == 0 || len(tok) > 8 {
+		return false
+	}
+	lower := strings.ToLower(tok)
+	c0 := lower[0]
+	if c0 >= '0' && c0 <= '9' {
+		for i := 1; i < len(lower); i++ {
+			c := lower[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '.') {
+				return false
+			}
+		}
+		return true
+	}
+	if c0 == 'v' && len(lower) >= 2 && lower[1] >= '0' && lower[1] <= '9' {
+		for i := 2; i < len(lower); i++ {
+			c := lower[i]
+			if !((c >= '0' && c <= '9') || c == '.' || c == 'x') {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isStandaloneDigitNoiseToken 过滤脱离前置主体后无独立区分度的数字开头碎片（如 8s、30s、500ms、2x、16g、2026、1st）。
+func isStandaloneDigitNoiseToken(tok string) bool {
+	if tok == "" || tok[0] < '0' || tok[0] > '9' {
+		return false
+	}
+	lower := strings.ToLower(tok)
+	// 纯数字或版本号（如 2026、1.0、2.2.0）
+	allDigitOrDot := true
+	digitPrefixEnd := 0
+	for i := 0; i < len(lower); i++ {
+		c := lower[i]
+		if c >= '0' && c <= '9' || c == '.' {
+			if allDigitOrDot {
+				digitPrefixEnd = i + 1
+			}
+			continue
+		}
+		allDigitOrDot = false
+	}
+	if allDigitOrDot {
+		return true
+	}
+	// 短数字开头碎片（<=3 字符，如 8s、2x、3d、4g）一律视为噪音
+	if len(lower) <= 3 {
+		return true
+	}
+	// 常见时间/容量/序数/倍率单位后缀
+	suffix := lower[digitPrefixEnd:]
+	switch suffix {
+	case "s", "ms", "us", "ns", "m", "min", "h", "hr", "d", "w",
+		"k", "kb", "mb", "gb", "tb", "g", "b", "x", "px", "em", "rem",
+		"bit", "bits", "st", "nd", "rd", "th":
+		return true
+	}
+	return false
 }
 
 func isCleanSymbolTopic(raw string) bool {

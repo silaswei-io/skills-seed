@@ -4,6 +4,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
+	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 )
 
 // WorkspaceGenerateOptions 控制工作区根 skill 的生成行为。
@@ -35,6 +36,7 @@ type workspaceSkillTemplateData struct {
 	LoadMultipleWhen      []domain.WorkspaceLoadMultipleSkill
 	WorkflowReferences    []generator.WorkflowReference
 	RuleReferences        []generator.RuleReference
+	SiblingSkills         []workspacediscovery.SiblingSkill
 	HasWorkspaceFacts     bool
 	HasProjectNotes       bool
 	HasCrossProjectRules  bool
@@ -51,6 +53,7 @@ type workspaceSkillTemplateData struct {
 	HasLoadMultipleWhen   bool
 	HasWorkflowRefs       bool
 	HasRuleRefs           bool
+	HasSiblingSkills      bool
 }
 
 type workspaceProjectTemplateData struct {

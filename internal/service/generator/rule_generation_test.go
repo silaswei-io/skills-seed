@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
@@ -181,4 +182,77 @@ func TestGenerateSkillsAutoDiscoversEnclosingWorkspaceRuleBacklinks(t *testing.T
 	require.Contains(t, skillDoc, "Contract Generation Policy")
 	require.Contains(t, skillDoc, "../../../../../.agents/skills/suite-workspace-dev/rules/contract-generation.md")
 	require.NotContains(t, skillDoc, "docs-style.md")
+}
+
+func TestGenerateSkillsLinksWorkspaceRulesToLibraryRepoViaGlobalGlobAndRouteTerm(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsSeedDir := filepath.Join(wsRoot, ".skills-seed")
+	wsCfgRepo, err := config.NewRepository(wsSeedDir, "zh-CN")
+	require.NoError(t, err)
+	wsCfg := wsCfgRepo.Get()
+	wsCfg.Project.Name = "suite"
+	wsCfg.Project.Mode = domain.ModeWorkspace
+	wsCfg.Project.RootPath = wsRoot
+	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/suite-workspace-dev"}
+	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "web-app", Path: "web-app", Type: "backend", Language: "go"},
+		{ID: "shared-sdk", Path: "shared-sdk", Type: "library", Language: "go"},
+	}
+	require.NoError(t, wsCfgRepo.Update(wsCfg))
+
+	wsRuleRepo := rulestore.NewRepository(wsSeedDir)
+	coreLockRule := domain.Rule{
+		ID:               "core-lock",
+		Name:             "共享库版本锁定规范",
+		Summary:          "保护共享库边界与依赖版本锁定",
+		Content:          "# 共享库版本锁定规范\n\n通过统一脚本升级共享库版本。",
+		AffectedProjects: []string{"web-app"},
+		RouteTerms:       []string{"shared-sdk", "gomod.sh"},
+	}
+	globalRule := domain.Rule{
+		ID:      "workspace-security",
+		Name:    "工作区安全底线",
+		Summary: "所有子仓禁止硬编码密钥",
+		Content: "# 工作区安全底线\n\n严禁提交明文密钥。",
+	}
+	appOnlyRule := domain.Rule{
+		ID:               "web-only",
+		Name:             "仅 Web 端规则",
+		Content:          "# 仅 Web 端规则\n\n仅约束 web-app。",
+		AffectedProjects: []string{"web-app"},
+	}
+	require.NoError(t, wsRuleRepo.Save(coreLockRule))
+	require.NoError(t, wsRuleRepo.Save(globalRule))
+	require.NoError(t, wsRuleRepo.Save(appOnlyRule))
+
+	wsSkillOut := filepath.Join(wsRoot, ".agents", "skills", "suite-workspace-dev")
+	require.NoError(t, ruleoutput.Write([]domain.Rule{coreLockRule, globalRule, appOnlyRule}, wsSkillOut))
+
+	libRoot := filepath.Join(wsRoot, "shared-sdk")
+	require.NoError(t, os.MkdirAll(libRoot, 0o755))
+	libCfgRepo, err := config.NewRepository(filepath.Join(libRoot, ".skills-seed"), "zh-CN")
+	require.NoError(t, err)
+	libCfg := libCfgRepo.Get()
+	libCfg.Project.Name = "shared-sdk"
+	libCfg.Project.RootPath = libRoot
+	libCfg.Skills.Target = "codex"
+	require.NoError(t, libCfgRepo.Update(libCfg))
+
+	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+		return nil, profilestore.ErrProfileNotFound
+	}}
+	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "zh-CN"), libCfgRepo, nil, nil)
+	libOut := filepath.Join(libRoot, ".agents", "skills", "shared-sdk-dev")
+	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), libOut, GenerateOptions{
+		NavigationIndex: &codegraph.Index{},
+		NavigationHash:  "lib-nav-hash",
+	}))
+
+	skillDoc := readGeneratedFile(t, libOut, "SKILL.md")
+	require.Contains(t, skillDoc, "## 用户规则")
+	require.Contains(t, skillDoc, "rules/core-lock.md")
+	require.Contains(t, skillDoc, "rules/workspace-security.md")
+	require.NotContains(t, skillDoc, "rules/web-only.md")
+	assertNoBrokenMarkdownLinks(t, libOut)
 }

@@ -1,6 +1,6 @@
 # 接口契约摘要
 
-本页由本地 CodeGraph IDL 索引确定性生成（不调用 LLM），共索引 {{.TotalFiles}} 个契约文件（服务 {{.ServiceCount}} 个，接口/路由/根操作 {{.OperationCount}} 个，顶层数据结构/枚举 {{.TypeCount}} 个）。修改线上传输结构、RPC 签名或 HTTP 路由前，须回到原始契约文件核对字段与兼容性约束。
+本页由本地 CodeGraph IDL 索引确定性生成（不调用 LLM），共索引 {{.TotalFiles}} 个现役契约文件（服务 {{.ServiceCount}} 个，去重接口/路由/根操作 {{.OperationCount}} 个，去重顶层数据结构/枚举 {{.TypeCount}} 个{{if .DeduplicatedFiles}}；已自动折叠去重 {{.DeduplicatedFiles}} 个重复/派生契约文件{{end}}）。修改线上传输结构、RPC 签名或 HTTP 路由前，须回到原始契约文件核对字段与兼容性约束。
 {{range .Groups}}
 ## {{.Title}}
 {{range .Files}}
@@ -12,4 +12,10 @@
 - `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
 - *其余 {{.OmittedOperations}} 个接口/操作请直接查看原始契约文件*{{end}}{{end}}{{if .TopTypes}}
 - 顶层消息/类型 ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}、`{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} 等共 {{.TotalTopTypeCount}} 项{{end}}{{end}}
-{{end}}{{end}}
+{{end}}{{end}}{{if .ExternalReferenceDocs}}
+## 参考文档目录下的外部接口规范（未计入现役契约统计）
+
+以下位于 `docs/`/`doc/` 等参考文档目录下的 OpenAPI/Swagger 文件已与仓内现役契约隔离，按需直接查阅原文：
+{{range .ExternalReferenceDocs}}
+- `{{.}}`{{end}}
+{{end}}

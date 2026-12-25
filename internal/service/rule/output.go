@@ -122,8 +122,8 @@ func scopePathsToChildProject(paths []string, childProjectPath string) []string 
 	if len(paths) == 0 {
 		return nil
 	}
-	cleanChild := strings.Trim(filepath.ToSlash(strings.TrimSpace(childProjectPath)), "/")
-	if cleanChild == "" || cleanChild == "." {
+	cleanChild := normalizeRuleScopePath(childProjectPath)
+	if cleanChild == "" {
 		return append([]string(nil), paths...)
 	}
 
@@ -131,14 +131,22 @@ func scopePathsToChildProject(paths []string, childProjectPath string) []string 
 	matchedChildPrefix := false
 	coversEntireChild := false
 	for _, raw := range paths {
-		cleaned := strings.Trim(filepath.ToSlash(strings.TrimSpace(raw)), "/")
+		cleaned := normalizeRuleScopePath(raw)
 		if cleaned == "" {
 			continue
 		}
-		if cleaned == cleanChild || cleaned == cleanChild+"/**" {
+		if cleaned == "**" || cleaned == "*" || cleaned == cleanChild || cleaned == cleanChild+"/**" {
 			matchedChildPrefix = true
 			coversEntireChild = true
 			continue
+		}
+		if strings.HasSuffix(cleaned, "/**") {
+			base := strings.TrimSuffix(cleaned, "/**")
+			if base == "" || cleanChild == base || strings.HasPrefix(cleanChild, base+"/") {
+				matchedChildPrefix = true
+				coversEntireChild = true
+				continue
+			}
 		}
 		if strings.HasPrefix(cleaned, cleanChild+"/") {
 			matchedChildPrefix = true
@@ -146,6 +154,15 @@ func scopePathsToChildProject(paths []string, childProjectPath string) []string 
 			if sub == "" || sub == "**" {
 				coversEntireChild = true
 			} else {
+				scoped = append(scoped, sub)
+			}
+			continue
+		}
+		if sub, coversAll, ok := matchGlobRelativeToProject(cleaned, cleanChild); ok {
+			matchedChildPrefix = true
+			if coversAll {
+				coversEntireChild = true
+			} else if sub != "" {
 				scoped = append(scoped, sub)
 			}
 		}
@@ -159,36 +176,213 @@ func scopePathsToChildProject(paths []string, childProjectPath string) []string 
 	return append([]string(nil), paths...)
 }
 
-// ApplicableToProject 返回明确适用于指定工作区子项目的根规则。
+var genericProjectRouteTermStopwords = map[string]bool{
+	"api": true, "app": true, "apps": true, "web": true, "ui": true, "ux": true,
+	"doc": true, "docs": true, "test": true, "tests": true, "cli": true, "sdk": true,
+	"agent": true, "admin": true, "core": true, "lib": true, "libs": true,
+	"common": true, "shared": true, "server": true, "client": true, "service": true,
+	"services": true, "config": true, "model": true, "models": true, "logic": true,
+	"handler": true, "utils": true, "scripts": true, "templates": true, "template": true,
+	"plugins": true, "plugin": true, "system": true, "internal": true, "pkg": true,
+	"src": true, "cmd": true, "bin": true, "build": true, "deploy": true,
+}
+
+// ApplicableToProject 返回适用于指定工作区子项目的根规则。
+// 支持：1) 空范围全局规则（AffectedProjects 与 Paths 均为空）；2) AffectedProjects 通配/大小写/连字符与下划线映射；
+// 3) Paths 的 ./ 前缀、父目录通配（如 libs/**）与段级 glob 命中；4) RouteTerms 中对非泛化项目标识的精确点名。
 func ApplicableToProject(rules []domain.Rule, projectID, projectPath string) []domain.Rule {
 	var out []domain.Rule
 	for _, rule := range rules {
-		if contains(rule.AffectedProjects, projectID) || pathTargetsProject(rule.Paths, projectPath) {
+		if isGlobalWorkspaceRule(rule) ||
+			projectMatchesAffected(rule.AffectedProjects, projectID, projectPath) ||
+			pathTargetsProject(rule.Paths, projectPath) ||
+			routeTermsTargetProject(rule.RouteTerms, projectID, projectPath) {
 			out = append(out, rule)
 		}
 	}
 	return out
 }
 
-func pathTargetsProject(paths []string, projectPath string) bool {
-	projectPath = strings.Trim(filepath.ToSlash(strings.TrimSpace(projectPath)), "/")
-	if projectPath == "" {
+func isGlobalWorkspaceRule(rule domain.Rule) bool {
+	return len(rule.AffectedProjects) == 0 && len(rule.Paths) == 0
+}
+
+func projectMatchesAffected(affected []string, projectID, projectPath string) bool {
+	if len(affected) == 0 {
 		return false
 	}
-	for _, path := range paths {
-		path = strings.Trim(filepath.ToSlash(strings.TrimSpace(path)), "/")
-		if path == projectPath || strings.HasPrefix(path, projectPath+"/") {
+	idNorm := normalizeProjectToken(projectID)
+	pathNorm := normalizeRuleScopePath(projectPath)
+	pathBaseNorm := ""
+	if pathNorm != "" {
+		pathBaseNorm = normalizeProjectToken(filepath.Base(pathNorm))
+	}
+	idCanonical := canonicalProjectAlias(idNorm)
+	pathCanonical := canonicalProjectAlias(pathBaseNorm)
+
+	for _, raw := range affected {
+		val := strings.TrimSpace(raw)
+		if val == "" {
+			continue
+		}
+		if val == "*" || strings.EqualFold(val, "all") {
+			return true
+		}
+		norm := normalizeProjectToken(val)
+		if idNorm != "" && norm == idNorm {
+			return true
+		}
+		if pathNorm != "" && strings.EqualFold(normalizeRuleScopePath(val), pathNorm) {
+			return true
+		}
+		if pathBaseNorm != "" && norm == pathBaseNorm {
+			return true
+		}
+		alias := canonicalProjectAlias(norm)
+		if alias != "" && (alias == idCanonical || (pathCanonical != "" && alias == pathCanonical)) {
 			return true
 		}
 	}
 	return false
 }
 
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if strings.TrimSpace(value) == strings.TrimSpace(target) {
+func routeTermsTargetProject(routeTerms []string, projectID, projectPath string) bool {
+	if len(routeTerms) == 0 {
+		return false
+	}
+	candidates := make([]string, 0, 2)
+	addCandidate := func(raw string) {
+		norm := normalizeProjectToken(raw)
+		if norm == "" || len(norm) < 3 {
+			return
+		}
+		// 仅允许非泛化的单段标识或含连字符/下划线/路径分隔符的具名标识，避免通用词误命中无关子仓。
+		if !strings.ContainsAny(norm, "-_/") && genericProjectRouteTermStopwords[norm] {
+			return
+		}
+		candidates = append(candidates, norm)
+	}
+	addCandidate(projectID)
+	normPath := normalizeRuleScopePath(projectPath)
+	if normPath != "" && !strings.EqualFold(normPath, strings.TrimSpace(projectID)) {
+		addCandidate(normPath)
+		if base := filepath.Base(normPath); base != normPath {
+			addCandidate(base)
+		}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, rawTerm := range routeTerms {
+		term := normalizeProjectToken(normalizeRuleScopePath(rawTerm))
+		if term == "" || strings.ContainsAny(term, "*?") {
+			continue
+		}
+		for _, cand := range candidates {
+			if term == cand {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathTargetsProject(paths []string, projectPath string) bool {
+	cleanProject := normalizeRuleScopePath(projectPath)
+	if cleanProject == "" {
+		return false
+	}
+	for _, raw := range paths {
+		p := normalizeRuleScopePath(raw)
+		if p == "" {
+			continue
+		}
+		if p == "**" || p == "*" || p == cleanProject || strings.HasPrefix(p, cleanProject+"/") {
+			return true
+		}
+		if strings.HasPrefix(p, "**/") {
+			return true
+		}
+		if strings.HasSuffix(p, "/**") {
+			base := strings.TrimSuffix(p, "/**")
+			if base == "" || cleanProject == base || strings.HasPrefix(cleanProject, base+"/") {
+				return true
+			}
+		}
+		if strings.HasSuffix(p, "/*") {
+			base := strings.TrimSuffix(p, "/*")
+			if base == "" && !strings.Contains(cleanProject, "/") {
+				return true
+			}
+			if base != "" && filepath.ToSlash(filepath.Dir(cleanProject)) == base {
+				return true
+			}
+		}
+		if _, _, matched := matchGlobRelativeToProject(p, cleanProject); matched {
 			return true
 		}
 	}
 	return false
+}
+
+// matchGlobRelativeToProject 判定带通配符的规则路径（如 */docs/**、core-*/**、services/*/go.mod）是否覆盖或落入目标子项目，
+// 并返回收敛到子项目内的相对路径。
+func matchGlobRelativeToProject(pattern, projectPath string) (relSub string, coversAll bool, matched bool) {
+	if !strings.ContainsAny(pattern, "*?") {
+		return "", false, false
+	}
+	patSegs := strings.Split(pattern, "/")
+	projSegs := strings.Split(projectPath, "/")
+
+	// 逐段匹配直至消耗完 projectPath 或遇到 **。
+	for i := 0; i < len(projSegs); i++ {
+		if i >= len(patSegs) {
+			return "", false, false
+		}
+		if patSegs[i] == "**" {
+			if i == len(patSegs)-1 {
+				return "", true, true
+			}
+			return strings.Join(patSegs[i:], "/"), false, true
+		}
+		ok, err := filepath.Match(patSegs[i], projSegs[i])
+		if err != nil || !ok {
+			return "", false, false
+		}
+	}
+	if len(patSegs) == len(projSegs) {
+		return "", true, true
+	}
+	rest := strings.Join(patSegs[len(projSegs):], "/")
+	if rest == "**" || rest == "*" {
+		return "", true, true
+	}
+	return rest, false, true
+}
+
+func normalizeRuleScopePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	slash := filepath.ToSlash(trimmed)
+	for strings.HasPrefix(slash, "./") {
+		slash = strings.TrimPrefix(slash, "./")
+	}
+	slash = strings.Trim(slash, "/")
+	if slash == "." {
+		return ""
+	}
+	return slash
+}
+
+func normalizeProjectToken(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func canonicalProjectAlias(lower string) string {
+	if lower == "" {
+		return ""
+	}
+	return strings.ReplaceAll(lower, "_", "-")
 }

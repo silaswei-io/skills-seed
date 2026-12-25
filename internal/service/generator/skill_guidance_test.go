@@ -357,3 +357,44 @@ func TestExtractLearnedDomainTopicsFiltersFrontendAndScaffoldNoiseAndPrioritizes
 	tieBreakTopics := extractLearnedDomainTopics("ops-ui", "typescript", tieBreakProfile, nil, 2)
 	require.Equal(t, []string{"settlement", "invoice-table"}, tieBreakTopics)
 }
+
+func TestSkillGuidancePreservesCompoundVersionTermsAndFiltersLowDistinctivenessWords(t *testing.T) {
+	// 1. 复合词（如 VendorDB 8s、TLS 1.3）保持整体，绝不拆成孤立的 8s / 30s / 1.3。
+	tokens := extractTechnicalIdentifierTokens("支持 MySQL / PostgreSQL / VendorDB 8s 三方言迁移与 TLS 1.3 握手，超时 30s 容忍 2x 重试")
+	require.Contains(t, tokens, "VendorDB 8s")
+	require.Contains(t, tokens, "TLS 1.3")
+	require.NotContains(t, tokens, "8s")
+	require.NotContains(t, tokens, "30s")
+	require.NotContains(t, tokens, "2x")
+	require.NotContains(t, tokens, "1.3")
+
+	// 2. 低区分度词（system / include / copy / 8s）不得污染最终主题词与触发描述。
+	profile := &domain.ProjectProfile{
+		ProjectName: "ledger-engine",
+		Language:    "go",
+		KeyModules: []domain.ModuleInfo{
+			{Name: "system", Path: "internal/system"},
+			{Name: "include", Path: "pkg/include"},
+			{Name: "copy", Path: "internal/copy"},
+			{Name: "ledger", Path: "internal/ledger"},
+		},
+	}
+	patterns := []domain.Pattern{
+		*domain.NewPattern("p1", "VendorDB 8s 迁移方言兼容", domain.CategoryDatabase),
+		*domain.NewPattern("p2", "system include copy convention", domain.CategoryUtils),
+	}
+
+	topics := extractLearnedDomainTopics("ledger-engine", "go", profile, patterns, 6)
+	for _, banned := range []string{"system", "include", "copy", "8s"} {
+		require.NotContains(t, topics, banned, "low-distinctiveness or split fragment %q must be filtered", banned)
+	}
+	require.Contains(t, topics, "ledger")
+	foundCompound := false
+	for _, topic := range topics {
+		if strings.Contains(topic, "VendorDB 8s") {
+			foundCompound = true
+			break
+		}
+	}
+	require.True(t, foundCompound, "compound term VendorDB 8s should be preserved intact in %v", topics)
+}

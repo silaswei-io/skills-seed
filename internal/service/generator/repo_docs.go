@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/infra/gitignore"
 )
@@ -24,6 +26,7 @@ type repoDocEntry struct {
 	Path         string
 	Title        string
 	MissingPaths int
+	modTime      time.Time
 }
 
 type repoDocsIndex struct {
@@ -183,9 +186,14 @@ func discoverRepoDocs(projectRoot string, excludeDirs []string) repoDocsIndex {
 		if category == "" {
 			return nil
 		}
+		var modTime time.Time
+		if fi, fiErr := entry.Info(); fiErr == nil {
+			modTime = fi.ModTime()
+		}
 		doc := repoDocEntry{
-			Path:  relSlash,
-			Title: extractMarkdownFirstHeading(cleanPath),
+			Path:    relSlash,
+			Title:   extractMarkdownFirstHeading(cleanPath),
+			modTime: modTime,
 		}
 		switch category {
 		case "testing":
@@ -209,12 +217,70 @@ func discoverRepoDocs(projectRoot string, excludeDirs []string) repoDocsIndex {
 		engineeringDocs = engineeringDocs[:maxRepoEngineeringDocs]
 	}
 
+	var staleNotes []repoDocEntry
+	if stale, missingCount := detectStaleRootClaudeDoc(cleanRoot, "CLAUDE.md"); stale {
+		staleNotes = append(staleNotes, repoDocEntry{
+			Path:         "CLAUDE.md",
+			Title:        extractMarkdownFirstHeading(filepath.Join(cleanRoot, "CLAUDE.md")),
+			MissingPaths: missingCount,
+		})
+	}
+
 	return repoDocsIndex{
 		TestingDocs:            testingDocs,
 		EngineeringDocs:        engineeringDocs,
+		StaleNotes:             staleNotes,
 		OmittedTestingDocs:     omittedTesting,
 		OmittedEngineeringDocs: omittedEngineering,
 	}
+}
+
+func (r *repoDocsIndex) mergeStaleNotes(extra []repoDocEntry) {
+	if r == nil || len(extra) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(r.StaleNotes))
+	for _, note := range r.StaleNotes {
+		seen[strings.ToLower(normalizeRepoDocPath(note.Path))] = true
+	}
+	for _, note := range extra {
+		key := strings.ToLower(normalizeRepoDocPath(note.Path))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		r.StaleNotes = append(r.StaleNotes, note)
+	}
+}
+
+func normalizeRepoDocPath(raw string) string {
+	return strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw))), "./")
+}
+
+// filterStaleAuthorityPaths 根据 discoverRepoDocs/classifyAuthorityPaths 判定的过时说明清单，
+// 同步将其从 code-navigation.md 与 project-spec.md 的 AuthorityPaths 入口中移除。
+func filterStaleAuthorityPaths(authorityPaths []string, staleNotes []repoDocEntry) []string {
+	if len(authorityPaths) == 0 || len(staleNotes) == 0 {
+		return authorityPaths
+	}
+	staleSet := make(map[string]bool, len(staleNotes))
+	for _, note := range staleNotes {
+		if norm := strings.ToLower(normalizeRepoDocPath(note.Path)); norm != "" {
+			staleSet[norm] = true
+		}
+	}
+	if len(staleSet) == 0 {
+		return authorityPaths
+	}
+	filtered := make([]string, 0, len(authorityPaths))
+	for _, raw := range authorityPaths {
+		norm := strings.ToLower(normalizeRepoDocPath(raw))
+		if norm != "" && staleSet[norm] {
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	return filtered
 }
 
 func (r *repoDocsIndex) populateOmittedNotes(locale string) {
@@ -281,15 +347,180 @@ func isTestingDocStem(lowerStem string) bool {
 	return false
 }
 
-func sortRepoDocEntries(entries []repoDocEntry) {
-	sort.Slice(entries, func(i, j int) bool {
-		di := strings.Count(entries[i].Path, "/")
-		dj := strings.Count(entries[j].Path, "/")
-		if di != dj {
-			return di < dj
+type repoDocSortKey struct {
+	tier       int
+	depth      int
+	isReadme   bool
+	modBucket  int64
+	versionKey []int
+	path       string
+}
+
+func buildRepoDocSortKey(entry repoDocEntry) repoDocSortKey {
+	depth := strings.Count(entry.Path, "/")
+	isReadme := strings.EqualFold(filepath.Base(entry.Path), "README.md")
+	tier := 2
+	switch {
+	case depth == 0 && isReadme:
+		tier = 0
+	case depth == 0 || (isReadme && depth <= 2):
+		tier = 1
+	}
+	var modBucket int64
+	if !entry.modTime.IsZero() {
+		// 按分钟分桶，避免同秒 clone 或批量写入的微秒抖动，同时让真实较新的文档优先保留。
+		modBucket = entry.modTime.Unix() / 60
+	}
+	return repoDocSortKey{
+		tier:       tier,
+		depth:      depth,
+		isReadme:   isReadme,
+		modBucket:  modBucket,
+		versionKey: extractPathRecencyVersion(entry.Path),
+		path:       entry.Path,
+	}
+}
+
+func compareIntTupleDesc(a, b []int) int {
+	n := len(a)
+	if len(b) > n {
+		n = len(b)
+	}
+	for i := 0; i < n; i++ {
+		av := 0
+		if i < len(a) {
+			av = a[i]
 		}
-		return entries[i].Path < entries[j].Path
+		bv := 0
+		if i < len(b) {
+			bv = b[i]
+		}
+		if av != bv {
+			if av > bv {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+var (
+	pathSemverRe  = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?$`)
+	pathDateHypRe = regexp.MustCompile(`^(\d{4})[-_](\d{1,2})(?:[-_](\d{1,2}))?$`)
+	pathYearRe    = regexp.MustCompile(`^(20\d{2}|19\d{2})$`)
+	pathCompactDt = regexp.MustCompile(`^(20\d{2})(\d{2})(\d{2})?$`)
+)
+
+// extractPathRecencyVersion 从目录或文件名段提取版本/年月序号（如 v2.2.0、2.1.0、2026-12、2026），
+// 在同层或同克隆时间下优先保留较新版本/日期目录中的文档。
+func extractPathRecencyVersion(relSlash string) []int {
+	parts := strings.Split(relSlash, "/")
+	var best []int
+	for idx, seg := range parts {
+		if idx == len(parts)-1 {
+			seg = strings.TrimSuffix(seg, filepath.Ext(seg))
+		}
+		if m := pathSemverRe.FindStringSubmatch(seg); len(m) > 0 {
+			nums := parseSubmatchInts(m[1:])
+			if len(best) == 0 || compareIntTupleDesc(nums, best) < 0 {
+				best = nums
+			}
+			continue
+		}
+		if m := pathDateHypRe.FindStringSubmatch(seg); len(m) > 0 {
+			nums := parseSubmatchInts(m[1:])
+			if len(best) == 0 || compareIntTupleDesc(nums, best) < 0 {
+				best = nums
+			}
+			continue
+		}
+		if m := pathYearRe.FindStringSubmatch(seg); len(m) > 0 {
+			nums := parseSubmatchInts(m[1:])
+			if len(best) == 0 || compareIntTupleDesc(nums, best) < 0 {
+				best = nums
+			}
+			continue
+		}
+		if m := pathCompactDt.FindStringSubmatch(seg); len(m) > 0 {
+			nums := parseSubmatchInts(m[1:])
+			if len(best) == 0 || compareIntTupleDesc(nums, best) < 0 {
+				best = nums
+			}
+		}
+	}
+	return best
+}
+
+func parseSubmatchInts(raw []string) []int {
+	out := make([]int, 0, len(raw))
+	for _, s := range raw {
+		if s == "" {
+			continue
+		}
+		v, err := strconv.Atoi(s)
+		if err != nil {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// sortRepoDocEntries 按严格传递的全序优先级排序：
+// 1) 根 README 与浅层模块 README（depth<=2）及根目录文档优先保留；
+// 2) 其余文档按修改时间（分钟分桶降序）-> 较浅目录深度 -> 较新版本/日期目录 -> README -> 路径字典序排序。
+func sortRepoDocEntries(entries []repoDocEntry) {
+	if len(entries) <= 1 {
+		return
+	}
+	keys := make([]repoDocSortKey, len(entries))
+	for i, e := range entries {
+		keys[i] = buildRepoDocSortKey(e)
+	}
+	order := make([]int, len(entries))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool {
+		ka := keys[order[a]]
+		kb := keys[order[b]]
+		if ka.tier != kb.tier {
+			return ka.tier < kb.tier
+		}
+		if ka.tier <= 1 {
+			if ka.depth != kb.depth {
+				return ka.depth < kb.depth
+			}
+			if ka.isReadme != kb.isReadme {
+				return ka.isReadme
+			}
+			return ka.path < kb.path
+		}
+		if ka.modBucket != kb.modBucket {
+			return ka.modBucket > kb.modBucket
+		}
+		if ka.depth != kb.depth {
+			return ka.depth < kb.depth
+		}
+		if len(ka.versionKey) > 0 || len(kb.versionKey) > 0 {
+			if (len(ka.versionKey) > 0) != (len(kb.versionKey) > 0) {
+				return len(ka.versionKey) > 0
+			}
+			if cmp := compareIntTupleDesc(ka.versionKey, kb.versionKey); cmp != 0 {
+				return cmp < 0
+			}
+		}
+		if ka.isReadme != kb.isReadme {
+			return ka.isReadme
+		}
+		return ka.path < kb.path
 	})
+	sorted := make([]repoDocEntry, len(entries))
+	for i, idx := range order {
+		sorted[i] = entries[idx]
+	}
+	copy(entries, sorted)
 }
 
 var (
@@ -415,29 +646,51 @@ func detectStaleRootClaudeDoc(projectRoot, relPath string) (bool, int) {
 	return missing >= 2 && missing*2 >= len(candidates), missing
 }
 
+var mdLocalLinkRe = regexp.MustCompile(`!?\[[^\]]*\]\(([^)\r\n\s]{2,140})\)`)
+
+var commonRepoTopLevelDirs = map[string]bool{
+	"internal": true, "cmd": true, "src": true, "app": true, "apps": true,
+	"pkg": true, "lib": true, "libs": true, "services": true, "service": true,
+	"modules": true, "docs": true, "doc": true, "test": true, "tests": true,
+	"scripts": true, "configs": true, "config": true, "deploy": true,
+	"api": true, "proto": true, "web": true, "ui": true, "frontend": true,
+	"backend": true, "server": true, "client": true, "components": true,
+	"views": true, "pages": true, "assets": true, "templates": true,
+	"etc": true, "sql": true, "migrations": true, "charts": true, "desc": true,
+}
+
 func extractBacktickRepoPathCandidates(content string) []string {
 	stripped := stripMarkdownFencedCodeBlocks(content)
-	matches := backtickCodeSpanRe.FindAllStringSubmatch(stripped, -1)
 	seen := make(map[string]bool)
 	out := make([]string, 0)
-	for _, m := range matches {
-		if len(m) < 2 {
-			continue
+	addCandidate := func(raw string) {
+		token := strings.TrimSpace(raw)
+		if hashIdx := strings.IndexByte(token, '#'); hashIdx >= 0 {
+			token = strings.TrimSpace(token[:hashIdx])
 		}
-		token := strings.TrimSpace(m[1])
 		if !looksLikeRepoRelativePath(token) {
-			continue
+			return
 		}
 		if colon := strings.LastIndexByte(token, ':'); colon > 0 {
 			token = token[:colon]
 		}
 		cleaned := strings.Trim(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(token)), "./"), "/")
 		if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-			continue
+			return
 		}
 		if !seen[cleaned] {
 			seen[cleaned] = true
 			out = append(out, cleaned)
+		}
+	}
+	for _, m := range backtickCodeSpanRe.FindAllStringSubmatch(stripped, -1) {
+		if len(m) >= 2 {
+			addCandidate(m[1])
+		}
+	}
+	for _, m := range mdLocalLinkRe.FindAllStringSubmatch(stripped, -1) {
+		if len(m) >= 2 {
+			addCandidate(m[1])
 		}
 	}
 	return out
@@ -514,6 +767,11 @@ func looksLikeRepoRelativePath(token string) bool {
 	body := strings.TrimSuffix(strings.TrimPrefix(trimmed, "./"), "/")
 	parts := strings.Split(body, "/")
 	if len(parts) < 2 {
+		// 显式 ./ 开头的单段路径（如 ./legacy/ 或 ./old.go）仍属于明确的仓内相对路径候选。
+		if hasDotSlash && len(parts) == 1 && parts[0] != "" && parts[0] != "." && parts[0] != ".." &&
+			(hasTrailingSlash || hasPlausibleFileExtension(parts[0])) {
+			return true
+		}
 		return false
 	}
 	for _, seg := range parts {
@@ -539,8 +797,9 @@ func looksLikeRepoRelativePath(token string) bool {
 	if isUppercaseSlashEnum(parts) {
 		return false
 	}
-	// 无 ./ 前缀且仅 2 段无扩展名 token（如 net/http、encoding/json、os/exec）不作为仓内文件候选。
-	if !hasDotSlash && len(parts) == 2 && !hasTrailingSlash && !hasPlausibleFileExtension(parts[1]) {
+	// 无 ./ 前缀且仅 2 段无扩展名 token（如 net/http、encoding/json、os/exec）不作为仓内文件候选，
+	// 但首段命中常见仓内顶层目录名（如 internal/old_svc、cmd/legacy、src/modules）时保留。
+	if !hasDotSlash && len(parts) == 2 && !hasTrailingSlash && !hasPlausibleFileExtension(parts[1]) && !commonRepoTopLevelDirs[strings.ToLower(parts[0])] {
 		return false
 	}
 	return true

@@ -1,0 +1,24 @@
+# Generated Bindings API Summary
+
+Deterministically extracted with Go's standard `go/parser` without LLM calls. This repository contains {{.SkippedFileCount}} generated-header Go binding files skipped from normal indexing ({{.SkippedFileCount}}/{{.TotalGoFileCount}} non-test Go files, {{.SkippedLineCount}}/{{.TotalGoLineCount}} lines). Deduplicated across architecture/OS suffixes into {{.CanonicalFileCount}} canonical representative file(s), exposing **{{.TotalExportedFuncs}} exported functions/methods, {{.TotalExportedTypes}} exported types, and {{.TotalExportedConsts}} exported constants**. Inspect the canonical representative file(s) directly before calling or wrapping to verify error codes, ownership, and ABI contracts.
+
+## Canonical Representative Files (Architecture-Deduplicated)
+{{range .RepresentativeFiles}}
+- `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}} — {{.ExportedFuncs}} funcs, {{.ExportedTypes}} types, {{.ExportedConsts}} consts{{if gt .VariantCount 1}} (deduplicated {{.VariantCount}} arch/OS variants{{if .CollapsedVariants}}; collapsed siblings include {{range $i, $v := .CollapsedVariants}}{{if $i}}, `{{$v}}`{{else}}`{{$v}}`{{end}}{{end}}{{if .OmittedVariants}}, etc.{{end}}{{end}}){{end}}{{end}}
+{{if .FuncGroups}}
+## Exported Functions & Methods ({{.TotalExportedFuncs}} total)
+{{range .FuncGroups}}
+### `{{.Prefix}}` ({{.TotalCount}})
+{{range .Items}}- `{{.}}`
+{{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported functions/methods omitted; inspect the canonical representative file directly*
+{{end}}{{end}}{{end}}{{if .TypeGroups}}
+## Exported Types ({{.TotalExportedTypes}} total)
+{{range .TypeGroups}}
+### `{{.Prefix}}` ({{.TotalCount}})
+{{range .Items}}- `{{.}}`
+{{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported types omitted; inspect the canonical representative file directly*
+{{end}}{{end}}{{end}}{{if .ConstGroups}}
+## Exported Constants by Prefix ({{.TotalExportedConsts}} total)
+{{range .ConstGroups}}
+- **`{{.Prefix}}`** ({{.TotalCount}}): {{range $i, $c := .Samples}}{{if $i}}, `{{$c}}`{{else}}`{{$c}}`{{end}}{{end}}{{if .OmittedCount}} (+{{.OmittedCount}} more){{end}}{{end}}
+{{end}}

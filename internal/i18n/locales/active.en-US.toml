@@ -1094,6 +1094,15 @@ other = "IDL Contract Summary"
 [GeneratorProfileReferenceIDLContractsDescription]
 other = "Deterministic protobuf/OpenAPI/GraphQL services, routes, and schemas from local CodeGraph"
 
+[GeneratorProfileReferenceBindingsSummaryTitle]
+other = "Generated Bindings API Summary"
+
+[GeneratorProfileReferenceBindingsSummaryDescription]
+other = "Architecture-deduplicated exported Go binding functions, types, and constants extracted via go/parser without LLM calls"
+
+[GeneratorBindingsOtherGroup]
+other = "Other"
+
 [GeneratorProfileReferenceProjectDocsTitle]
 other = "Engineering & Testing Docs"
 
