@@ -87,6 +87,11 @@ func packModuleBatchesWithContext(packs []*moduleStructuralPack, maxBytesPerBatc
 	if targetPerBatch <= 0 {
 		targetPerBatch = defaultModuleBatchTargetSize
 	}
+	// 扣除注入上下文（RepoDocs + GeneratedBindings）的字节开销，确保单批总载荷不超 maxBytesPerBatch。
+	effectiveMaxBytes := maxBytesPerBatch - len(digest.RepoDocs) - len(digest.GeneratedBindings)
+	if effectiveMaxBytes <= 0 {
+		effectiveMaxBytes = maxBytesPerBatch
+	}
 
 	var fresh, delta []*moduleStructuralPack
 	for _, pack := range packs {
@@ -98,14 +103,14 @@ func packModuleBatchesWithContext(packs []*moduleStructuralPack, maxBytesPerBatc
 	}
 
 	var jobs []moduleBatchJob
-	packSlice := func(group []*moduleStructuralPack, mode analyzer.FocusAnalysisMode, capPerBatch int) error {
+	packSlice := func(group []*moduleStructuralPack, mode analyzer.FocusAnalysisMode, capPerBatch int, preferFullCap bool) error {
 		if len(group) == 0 {
 			return nil
 		}
 		sort.Slice(group, func(i, j int) bool { return group[i].Module.Path < group[j].Module.Path })
 
 		perBatch := targetPerBatch
-		if capPerBatch > maxModuleBatchSize {
+		if capPerBatch > maxModuleBatchSize || preferFullCap {
 			perBatch = capPerBatch
 		} else if len(group) >= 8 && perBatch < capPerBatch {
 			// 中大型项目（>= 8 模块）提前升至 4 模块/批，稳定削减 25%~33% LLM 批次数。
@@ -130,8 +135,8 @@ func packModuleBatchesWithContext(packs []*moduleStructuralPack, maxBytesPerBatc
 			chunk := group[offset:end]
 			offset = end
 
-			// 若该均衡块总字节超过 maxBytesPerBatch，则按字节上限做二级切分。
-			subChunks := splitChunkByByteLimit(chunk, maxBytesPerBatch)
+			// 若该均衡块总字节超过扣除上下文开销后的单批预算，则按字节上限做二级切分。
+			subChunks := splitChunkByByteLimit(chunk, effectiveMaxBytes)
 			for _, sub := range subChunks {
 				input, err := buildModuleBatchSupplementWithContext(sub, digest)
 				if err != nil {
@@ -160,15 +165,17 @@ func packModuleBatchesWithContext(packs []*moduleStructuralPack, maxBytesPerBatc
 				regular = append(regular, pack)
 			}
 		}
-		// 若仅存在单个紧凑模板模块且同时存在常规模块，并入常规分组避免多出一个孤儿批次。
-		if len(declarative) == 1 && len(regular) > 0 {
-			regular = append(regular, declarative[0])
+		// 小型混合仓（常规+模板总数 <= maxModuleBatchSize）合并为单批打包，避免无谓拆成两批；
+		// 若仅存在单个紧凑模板模块且同时存在常规模块，也并入常规分组避免多出孤儿批次。
+		mergedSmallMixed := len(declarative) > 0 && len(regular) > 0 && len(regular)+len(declarative) <= maxModuleBatchSize
+		if mergedSmallMixed || (len(declarative) == 1 && len(regular) > 0) {
+			regular = append(regular, declarative...)
 			declarative = nil
 		}
-		if err := packSlice(regular, mode, maxModuleBatchSize); err != nil {
+		if err := packSlice(regular, mode, maxModuleBatchSize, mergedSmallMixed); err != nil {
 			return err
 		}
-		return packSlice(declarative, mode, maxDeclarativeModuleBatchSize)
+		return packSlice(declarative, mode, maxDeclarativeModuleBatchSize, true)
 	}
 
 	if err := appendGroup(fresh, analyzer.FocusAnalysisModeFull); err != nil {

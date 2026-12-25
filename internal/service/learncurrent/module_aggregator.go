@@ -683,6 +683,7 @@ type graphFileEdge struct {
 // repoGraphReachability 汇总全仓 CodeGraph 的文件级入度、符号最大入度与入口可达性（BFS 跳数）。
 type repoGraphReachability struct {
 	connectedDirs   int
+	entrySeedCount  int
 	fileInDegree    map[string]int
 	fileOutDegree   map[string]int
 	maxNodeInDegree map[string]int
@@ -812,6 +813,7 @@ func computeRepoGraphReachability(index *codegraph.Index) *repoGraphReachability
 		}
 	}
 
+	r.entrySeedCount = len(seedSet)
 	if len(seedSet) == 0 {
 		return r
 	}
@@ -843,8 +845,9 @@ func computeRepoGraphReachability(index *codegraph.Index) *repoGraphReachability
 	return r
 }
 
-// filterIsolatedDeadDirectories 在存在真实跨目录图边的仓库中，跳过 0 入度、入口不可达且孤立/无导出能力的死目录，
-// 避免废弃目录与独立一次性脚本挤占核心模块预算和 LLM 批次。
+// filterIsolatedDeadDirectories 在存在真实入口种子与跨目录图边的应用仓库中，
+// 仅跳过叶子级、0 外部入度、入口不可达且无导出 API 的纯未导出/独立一次性脚本目录；
+// 严禁在无入口种子时（如纯公共库、动态路由前端、Node/TS 服务）或对含导出符号的库/插件目录及高层祖先目录做物理删除。
 func filterIsolatedDeadDirectories(
 	candidates []string,
 	fileStats map[string]fileSymbolStats,
@@ -852,98 +855,84 @@ func filterIsolatedDeadDirectories(
 	reach *repoGraphReachability,
 	filteredReasons map[string]string,
 ) []string {
-	if len(candidates) == 0 || reach == nil || reach.connectedDirs < 2 {
+	if len(candidates) == 0 || reach == nil || reach.connectedDirs < 2 || reach.entrySeedCount == 0 || len(reach.entryReachable) == 0 {
 		return candidates
 	}
 
-	dirFiles := make(map[string][]string)
+	directFiles := make(map[string][]string)
+	hasChildCandidateDir := make(map[string]bool)
 	for _, f := range candidates {
 		dir := filepath.ToSlash(filepath.Dir(f))
 		if dir == "" || dir == "." {
 			continue
 		}
+		directFiles[dir] = append(directFiles[dir], f)
 		cur := dir
-		for cur != "" && cur != "." {
-			dirFiles[cur] = append(dirFiles[cur], f)
+		for {
 			parent := filepath.ToSlash(filepath.Dir(cur))
-			if parent == "" || parent == cur {
+			if parent == "" || parent == "." || parent == cur {
 				break
 			}
+			hasChildCandidateDir[parent] = true
 			cur = parent
 		}
 	}
-	if len(dirFiles) == 0 {
+	if len(directFiles) == 0 {
 		return candidates
 	}
 
-	dirs := make([]string, 0, len(dirFiles))
-	for d := range dirFiles {
-		dirs = append(dirs, d)
-	}
-	// 先检查高层子树，再检查嵌套子目录，确保活跃父目录下的死子目录也能被精准剔除。
-	sort.Slice(dirs, func(i, j int) bool {
-		di := strings.Count(dirs[i], "/")
-		dj := strings.Count(dirs[j], "/")
-		if di != dj {
-			return di < dj
+	leafDirs := make([]string, 0, len(directFiles))
+	for d := range directFiles {
+		// 严禁对包含嵌套候选子目录的高层祖先目录（如 pkg/src/internal）整棵清空。
+		if hasChildCandidateDir[d] {
+			continue
 		}
-		return dirs[i] < dirs[j]
-	})
+		leafDirs = append(leafDirs, d)
+	}
+	sort.Strings(leafDirs)
 
 	deadFiles := make(map[string]bool)
-	for _, dir := range dirs {
-		files := dirFiles[dir]
+	for _, dir := range leafDirs {
+		files := directFiles[dir]
 		if len(files) == 0 {
 			continue
 		}
-		allAlreadyDead := true
 		protected := false
-		hasExportedCallable := false
-		allStandaloneScripts := true
+		allPureUnexportedOrScript := true
 		for _, f := range files {
-			if !deadFiles[f] {
-				allAlreadyDead = false
-			}
 			st := fileStats[f]
 			if existingPaths[f] || st.isDeclarative || st.hasRoute || st.hasComponent || st.hasProcessEntrypoint || reach.entryReachable[f] {
 				protected = true
 				break
 			}
-			if st.exportedCallables > 0 {
-				hasExportedCallable = true
-			}
-			if !st.standaloneScriptOnly {
-				allStandaloneScripts = false
+			// 含导出符号的公共库、独立插件或动态加载模块绝不物理删除（仅在配额竞争时排序降权）。
+			if !st.standaloneScriptOnly && (st.exportedSymbols > 0 || st.exportedCallables > 0) {
+				allPureUnexportedOrScript = false
+				break
 			}
 		}
-		if allAlreadyDead || protected {
+		if protected || !allPureUnexportedOrScript {
 			continue
 		}
 
 		prefix := dir + "/"
-		inSubtree := func(p string) bool {
-			return p == dir || strings.HasPrefix(p, prefix)
+		inLeafDir := func(p string) bool {
+			return filepath.ToSlash(filepath.Dir(p)) == dir || strings.HasPrefix(p, prefix)
 		}
 		extIn := 0
-		extOut := 0
 		for _, e := range reach.fileEdges {
-			srcIn := inSubtree(e.src)
-			dstIn := inSubtree(e.dst)
-			if !srcIn && dstIn {
+			if !inLeafDir(e.src) && inLeafDir(e.dst) {
 				extIn++
-			} else if srcIn && !dstIn {
-				extOut++
+				break
 			}
 		}
 		if extIn > 0 {
 			continue
 		}
-		if extOut == 0 || !hasExportedCallable || allStandaloneScripts {
-			for _, f := range files {
-				deadFiles[f] = true
-				if filteredReasons != nil {
-					filteredReasons[f] = "isolated 0-in-degree unreachable directory"
-				}
+		for _, f := range files {
+			deadFiles[f] = true
+			if filteredReasons != nil {
+				filteredReasons[f] = "isolated 0-in-degree unreachable directory"
 			}
 		}
 	}
@@ -1028,27 +1017,33 @@ func collectFileSymbolStatsWithReachability(index *codegraph.Index, reach *repoG
 		if isCallableCodeGraphKind(node.Kind) {
 			tr.callables++
 			crossIn := node.CrossFileInDegree
-			if reach != nil && reach.nodeInDegree[node.ID] > crossIn {
-				crossIn = reach.nodeInDegree[node.ID]
+			fileHasExtIn := false
+			if reach != nil {
+				if reach.nodeInDegree[node.ID] > crossIn {
+					crossIn = reach.nodeInDegree[node.ID]
+				}
+				fileHasExtIn = reach.fileInDegree[path] > 0
 			}
 			sym := sourcecode.Symbol{
-				Name:                node.Name,
-				Kind:                node.Kind,
-				Line:                node.Line,
-				Signature:           node.Signature,
-				Exported:            node.Exported || node.Kind == "route" || node.Kind == "component",
-				TopLevelSelfInvoked: node.TopLevelSelfInvoked,
-				CrossFileInDegree:   crossIn,
+				Name:                     node.Name,
+				Kind:                     node.Kind,
+				Line:                     node.Line,
+				Signature:                node.Signature,
+				Exported:                 node.Exported || node.Kind == "route" || node.Kind == "component",
+				TopLevelSelfInvoked:      node.TopLevelSelfInvoked,
+				CrossFileInDegree:        crossIn,
+				FileHasExternalImporters: fileHasExtIn,
 			}
 			if sourcecode.IsProcessEntrypointSymbol(path, sym) {
 				st.hasProcessEntrypoint = true
 			}
-			if sourcecode.IsStandaloneScriptEntrypointSymbol(path, sym) {
+			isStandalone := sourcecode.IsStandaloneScriptEntrypointSymbol(path, sym)
+			if isStandalone {
 				tr.standaloneScripts++
 			}
 			if !isTrivialAccessorSymbol(node.Name) {
 				st.hasNonTrivialCallable = true
-				if node.Exported || node.Kind == "route" || node.Kind == "component" {
+				if !isStandalone && (node.Exported || node.Kind == "route" || node.Kind == "component") {
 					st.exportedCallables++
 				}
 			}

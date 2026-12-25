@@ -562,7 +562,11 @@ func buildModuleStructuralPackWithGraph(
 					writtenEntryBytes += lineBytes
 				}
 			}
-			if isEligibleBusinessMethodNode(info.path, node, fullSig, graphIdx.inCallsByNode[node.ID]) {
+			fileExtIn := 0
+			if graphIdx.reach != nil {
+				fileExtIn = graphIdx.reach.fileInDegree[info.path]
+			}
+			if isEligibleBusinessMethodNode(info.path, node, fullSig, graphIdx.inCallsByNode[node.ID], fileExtIn) {
 				verifiedSymbols[info.path] = append(verifiedSymbols[info.path], agent.SupplementSymbol{
 					Name:      node.Name,
 					Line:      node.Line,
@@ -775,7 +779,7 @@ func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int)
 	return ranked
 }
 
-func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig string, graphInDegree int) bool {
+func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig string, graphInDegree, fileExternalInDegree int) bool {
 	if node.DeclarationOnly || node.Line < 1 || !isCallableCodeGraphKind(node.Kind) {
 		return false
 	}
@@ -786,17 +790,20 @@ func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig stri
 		return false
 	}
 	if ext != ".go" && node.Kind != "route" && node.Kind != "component" &&
-		!node.Exported && crossIn == 0 && node.TopLevelSelfInvoked {
-		return false
+		crossIn == 0 && node.TopLevelSelfInvoked {
+		if !node.Exported || ((ext == ".py" || ext == ".pyi") && fileExternalInDegree == 0) {
+			return false
+		}
 	}
 	return sourcecode.IsEligibleBusinessMethodSymbol(path, sourcecode.Symbol{
-		Name:                node.Name,
-		Kind:                node.Kind,
-		Line:                node.Line,
-		Signature:           fullSig,
-		Exported:            node.Exported || node.Kind == "route" || node.Kind == "component",
-		TopLevelSelfInvoked: node.TopLevelSelfInvoked,
-		CrossFileInDegree:   crossIn,
+		Name:                     node.Name,
+		Kind:                     node.Kind,
+		Line:                     node.Line,
+		Signature:                fullSig,
+		Exported:                 node.Exported || node.Kind == "route" || node.Kind == "component",
+		TopLevelSelfInvoked:      node.TopLevelSelfInvoked,
+		CrossFileInDegree:        crossIn,
+		FileHasExternalImporters: fileExternalInDegree > 0,
 	})
 }
 

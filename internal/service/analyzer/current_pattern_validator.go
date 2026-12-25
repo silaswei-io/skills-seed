@@ -196,7 +196,11 @@ func matchZeroSymbolLineWindow(lines []string, line int, rawSymbol string) (int,
 
 	hasSpace := strings.ContainsAny(rawSymbol, " \t")
 	if !hasSpace {
-		// 作用域限定符（如 Service.Method / pkg::Type / .FieldName）：优先全词元命中，其次叶子符号在 line±3 内精确命中。
+		// 作用域限定符（如 Service.Method / pkg::Type / .FieldName）：
+		// 1. 优先全词元在单行精确命中；
+		// 2. 其次全部词元在 line±3 窗口内共同出现且叶子词元在候选行命中；
+		// 3. 若限定前缀声明在窗口外，仅当叶子词元具备足够区分度（>=4 字符且非高频泛词）时允许精确大小写叶子降级，
+		//    避免 `GhostTable.id` / `Fake.name` 等高频短词误匹配。
 		leaf := tokens[len(tokens)-1]
 		leafLower := strings.ToLower(leaf)
 		for _, ln := range orderedLines {
@@ -211,14 +215,35 @@ func matchZeroSymbolLineWindow(lines []string, line int, rawSymbol string) (int,
 				return ln, true
 			}
 		}
-		for _, ln := range orderedLines {
-			if lineTokens[ln][leaf] {
-				return ln, true
+		if len(tokens) == 1 {
+			if len(leaf) >= 4 {
+				for _, ln := range orderedLines {
+					if lineTokensLower[ln][leafLower] {
+						return ln, true
+					}
+				}
+			}
+			return 0, false
+		}
+		allInWindow := true
+		for _, tok := range tokens {
+			if !windowTokensLower[strings.ToLower(tok)] {
+				allInWindow = false
+				break
 			}
 		}
-		for _, ln := range orderedLines {
-			if lineTokensLower[ln][leafLower] {
-				return ln, true
+		if allInWindow {
+			for _, ln := range orderedLines {
+				if lineTokens[ln][leaf] || lineTokensLower[ln][leafLower] {
+					return ln, true
+				}
+			}
+		}
+		if isDistinctiveLeafEvidenceToken(leaf) {
+			for _, ln := range orderedLines {
+				if lineTokens[ln][leaf] {
+					return ln, true
+				}
 			}
 		}
 		return 0, false
@@ -252,6 +277,23 @@ func matchZeroSymbolLineWindow(lines []string, line int, rawSymbol string) (int,
 		return 0, false
 	}
 	return bestLine, true
+}
+
+// isDistinctiveLeafEvidenceToken 限制无限定前缀时的叶子降级校验仅接受具备区分度的词元，
+// 避免 id/name/type/key 等短高频词导致幻觉作用域符号（如 GhostTable.id）误通过。
+func isDistinctiveLeafEvidenceToken(token string) bool {
+	if len(token) < 4 {
+		return false
+	}
+	switch strings.ToLower(token) {
+	case "type", "name", "data", "item", "list", "info", "code", "text", "body",
+		"args", "opts", "conf", "init", "main", "func", "true", "false", "null",
+		"none", "void", "else", "case", "from", "with", "into", "char", "bool",
+		"self", "this", "value", "error", "field", "index", "count", "state", "status":
+		return false
+	default:
+		return true
+	}
 }
 
 func extractEvidenceIdentifierTokens(text string) []string {

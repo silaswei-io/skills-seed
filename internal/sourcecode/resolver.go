@@ -113,9 +113,15 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 	if activeIndex != nil {
 		covered := indexedPathSet(activeIndex)
 		nodesByPath := groupNodesByPath(activeIndex)
+		importedPaths := importedTargetPathSet(activeIndex)
 		for _, path := range validPaths {
 			if covered[path] {
 				if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
+					if importedPaths[path] {
+						for i := range symbols {
+							symbols[i].FileHasExternalImporters = true
+						}
+					}
 					catalog[path] = symbols
 					continue
 				}
@@ -153,14 +159,35 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 				return nil, err
 			}
 			nodesByPath := groupNodesByPath(scanned)
+			importedPaths := importedTargetPathSet(scanned)
 			for _, path := range scanPaths {
 				if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
+					if importedPaths[path] {
+						for i := range symbols {
+							symbols[i].FileHasExternalImporters = true
+						}
+					}
 					catalog[path] = symbols
 				}
 			}
 		}
 	}
 	return catalog, nil
+}
+
+func importedTargetPathSet(index *codegraph.Index) map[string]bool {
+	set := make(map[string]bool)
+	if index == nil {
+		return set
+	}
+	for _, dep := range index.Dependencies {
+		src := normalizeReferencePath(dep.Source)
+		dst := normalizeReferencePath(dep.Target)
+		if dst != "" && dst != src {
+			set[dst] = true
+		}
+	}
+	return set
 }
 
 func indexedPathSet(index *codegraph.Index) map[string]bool {

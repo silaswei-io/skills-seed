@@ -229,13 +229,45 @@ async function main() {
       }
       const declaredDependencies = collectDeclaredDependencies(root, graph, files, nodes, indexed, rawCallEdges);
 
-      // 计算同文件顶层自调用标记（file -> same-file callable）与依赖图背书的跨文件入度。
+      // 计算同文件顶层自调用标记（file -> same-file callable，并沿同文件未导出调用链 BFS 向下传播，
+      // 覆盖 JS/TS `main().catch(...) -> helper` 与 Python `run_job() -> helper()` 间接自调用）与依赖图背书的跨文件入度。
       const topLevelSelfInvoked = new Set();
+      const topLevelQueue = [];
       for (const edge of fileCallEdges) {
         const src = nodeById.get(edge.source);
         const dst = nodeById.get(edge.target);
         if (src && dst && src.kind === 'file' && exportedNodeIds.has(dst.id) && src.filePath && src.filePath === dst.filePath) {
-          topLevelSelfInvoked.add(dst.id);
+          if (!topLevelSelfInvoked.has(dst.id)) {
+            topLevelSelfInvoked.add(dst.id);
+            if (!dst.isExported) {
+              topLevelQueue.push(dst.id);
+            }
+          }
+        }
+      }
+      const sameFileOutCalls = new Map();
+      for (const edge of rawCallEdges) {
+        const src = nodeById.get(edge.source);
+        const dst = nodeById.get(edge.target);
+        if (!src || !dst || !exportedNodeIds.has(src.id) || !exportedNodeIds.has(dst.id)) continue;
+        if (!src.filePath || src.filePath !== dst.filePath) continue;
+        if (dst.isExported) continue;
+        let bucket = sameFileOutCalls.get(src.id);
+        if (!bucket) {
+          bucket = [];
+          sameFileOutCalls.set(src.id, bucket);
+        }
+        bucket.push(dst.id);
+      }
+      for (let head = 0; head < topLevelQueue.length; head++) {
+        const curId = topLevelQueue[head];
+        const nexts = sameFileOutCalls.get(curId);
+        if (!nexts) continue;
+        for (const nextId of nexts) {
+          if (!topLevelSelfInvoked.has(nextId)) {
+            topLevelSelfInvoked.add(nextId);
+            topLevelQueue.push(nextId);
+          }
         }
       }
       const fileDepSet = new Set();

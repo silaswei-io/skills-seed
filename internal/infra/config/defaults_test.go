@@ -57,6 +57,7 @@ func TestDefaultExcludePatternsPreservesNestedTemplateDirsAndBlocksHiddenToolDir
 
 	scope := repositoryscope.New(patterns)
 	for _, allowed := range []string{
+		"app/.template/a.tpl",
 		"internal/.template/handler.tpl",
 		"services/api/.templates/route.tmpl",
 		"pkg/.specs/schema.sql",
@@ -64,6 +65,25 @@ func TestDefaultExcludePatternsPreservesNestedTemplateDirsAndBlocksHiddenToolDir
 	} {
 		require.Equal(t, repositoryscope.PathClassProject, scope.Classify(allowed), "nested source/template path %s must not be excluded by default", allowed)
 	}
+
+	toolMetaPaths := []string{
+		".codegraph/codegraph.db",
+		"subproj/.codegraph/codegraph.db",
+		".skills-seed/config.yaml",
+		"subproj/.skills-seed/store/project.db",
+		".agents/skills/demo/SKILL.md",
+		"subproj/.agents/skills/demo/SKILL.md",
+		".claude/skills/demo/SKILL.md",
+		"subproj/.claude/skills/demo/SKILL.md",
+		".skills/demo/SKILL.md",
+		"subproj/.skills/demo/SKILL.md",
+	}
+	builtinScope := repositoryscope.New(LearnBuiltinExcludePatterns())
+	for _, blocked := range toolMetaPaths {
+		require.Equal(t, repositoryscope.PathClassExcluded, scope.Classify(blocked), "DefaultExcludePatterns must exclude root and nested meta dir %s", blocked)
+		require.Equal(t, repositoryscope.PathClassExcluded, builtinScope.Classify(blocked), "LearnBuiltinExcludePatterns must exclude root and nested meta dir %s", blocked)
+	}
+	require.Equal(t, repositoryscope.PathClassProject, builtinScope.Classify("app/.template/a.tpl"))
 
 	for _, blocked := range []string{
 		".test/quality/cache/go-mod/dependency/service.go",

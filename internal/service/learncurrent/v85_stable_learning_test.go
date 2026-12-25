@@ -38,12 +38,12 @@ func TestVerifySupplementPatternsStrippingOptionalBusinessMethodDoesNotKillPatte
 		},
 	}
 
-	// 1. 非 business 模式携带有效可选 BusinessMethod，但指向未导出符号被剥离后，模式本体必须保留（不反杀）。
-	utilsPattern := domain.NewPattern("util-retry", "Retry Backoff Policy", domain.CategoryUtils)
-	utilsPattern.Rule = "Use bounded exponential backoff for transient storage failures."
-	utilsPattern.Confidence = 0.88
-	utilsPattern.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/util/retry.go", Line: 18}}
-	utilsPattern.BusinessMethod = &domain.BusinessMethod{
+	// 1. 高置信架构契约模式（CategoryAPI）携带指向未导出符号的可选 BusinessMethod：剥离入口后仍满足 IsSemanticKnowledge，模式保留不反杀。
+	apiContract := domain.NewPattern("api-retry", "Retry Backoff Contract", domain.CategoryAPI)
+	apiContract.Rule = "Use bounded exponential backoff for transient upstream RPC failures."
+	apiContract.Confidence = 0.88
+	apiContract.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/util/retry.go", Line: 18}}
+	apiContract.BusinessMethod = &domain.BusinessMethod{
 		Name:          "internalBackoffHelper",
 		CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/util/retry.go:18"},
 		Function:      "func internalBackoffHelper()",
@@ -70,26 +70,44 @@ func TestVerifySupplementPatternsStrippingOptionalBusinessMethodDoesNotKillPatte
 		Type:          "common",
 	}
 
-	// 3. 普通 error 样板（无 BusinessMethod、非声明式、非高风险）仍应被过滤。
+	// 3. 普通 error/utils 样板即便挂一个幻觉/未验证的 BusinessMethod，剥离后也必须被统一门控 IsSemanticKnowledge 拦截，防止僵尸模式绕过。
+	hallucinatedUtils := domain.NewPattern("util-hallucinated", "Generic Helper", domain.CategoryUtils)
+	hallucinatedUtils.Rule = "Format helper string."
+	hallucinatedUtils.Confidence = 0.72
+	hallucinatedUtils.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/util/retry.go", Line: 18}}
+	hallucinatedUtils.BusinessMethod = &domain.BusinessMethod{
+		Name:          "nonExistentHelper",
+		CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/util/retry.go:18"},
+		Function:      "func nonExistentHelper()",
+		Description:   "Formats helper value.",
+		Usage:         "Call internally.",
+		Prerequisites: "non-empty input",
+		Returns:       "formatted string",
+		Type:          "common",
+	}
+
 	genericErr := domain.NewPattern("err-generic", "Generic Error", domain.CategoryError)
 	genericErr.Rule = "Return errors to caller."
 	genericErr.Confidence = 0.9
 	genericErr.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/err/wrap.go", Line: 4}}
 
-	verified := verifySupplementPatterns([]domain.Pattern{*utilsPattern, *tplPattern, *genericErr}, input)
+	verified := verifySupplementPatterns([]domain.Pattern{*apiContract, *tplPattern, *hallucinatedUtils, *genericErr}, input)
 	require.Len(t, verified, 2)
 
 	byID := map[string]domain.Pattern{}
 	for _, p := range verified {
 		byID[p.ID] = p
+		require.True(t, p.IsSemanticKnowledge(), "every verified pattern must satisfy downstream IsSemanticKnowledge invariant")
 	}
-	require.Contains(t, byID, "util-retry")
-	require.Nil(t, byID["util-retry"].BusinessMethod, "unverified optional BusinessMethod must be stripped")
-	require.Equal(t, "hash-retry", byID["util-retry"].EvidenceLocations[0].ContentHash)
+	require.Contains(t, byID, "api-retry")
+	require.Nil(t, byID["api-retry"].BusinessMethod, "unverified optional BusinessMethod must be stripped")
+	require.Equal(t, "hash-retry", byID["api-retry"].EvidenceLocations[0].ContentHash)
 
 	require.Contains(t, byID, "tpl-layout")
 	require.Nil(t, byID["tpl-layout"].BusinessMethod)
 	require.Equal(t, "hash-tpl", byID["tpl-layout"].EvidenceLocations[0].ContentHash)
+	require.NotContains(t, byID, "util-hallucinated")
+	require.NotContains(t, byID, "err-generic")
 }
 
 func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDirs(t *testing.T) {
@@ -98,7 +116,8 @@ func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDir
 	writeLearnFile(t, root, "internal/core/hot_engine.go", "package core\nfunc RunEngine() error { return nil }\n")
 	writeLearnFile(t, root, "internal/core/cold_helper.go", "package core\nfunc UnusedHelper() error { return nil }\n")
 	writeLearnFile(t, root, "internal/store/repo.go", "package store\nfunc SaveRecord() error { return nil }\n")
-	writeLearnFile(t, root, "legacy/dead_island/old.go", "package dead\nfunc AbandonedFlow() error { return nil }\n")
+	writeLearnFile(t, root, "plugins/auth/plugin.go", "package auth\nfunc InitPlugin() error { return nil }\n")
+	writeLearnFile(t, root, "legacy/dead_island/old.go", "package dead\nfunc abandonedHelper() error { return nil }\n")
 	writeLearnFile(t, root, "scripts/adhoc/sync.js", "function runOnce() { return 1; }\nrunOnce();\n")
 	writeLearnFile(t, root, "codegen/api/handler.tpl", "{{- define \"Handler\" -}}\nfunc Handle() {}\n{{- end -}}\n")
 
@@ -108,6 +127,7 @@ func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDir
 			{Path: "internal/core/hot_engine.go", Language: "go"},
 			{Path: "internal/core/cold_helper.go", Language: "go"},
 			{Path: "internal/store/repo.go", Language: "go"},
+			{Path: "plugins/auth/plugin.go", Language: "go"},
 			{Path: "legacy/dead_island/old.go", Language: "go"},
 			{Path: "scripts/adhoc/sync.js", Language: "javascript"},
 		},
@@ -117,7 +137,8 @@ func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDir
 			{ID: "engine", Path: "internal/core/hot_engine.go", Name: "RunEngine", Kind: "function", Exported: true, Line: 2, EndLine: 2, CrossFileInDegree: 3},
 			{ID: "cold", Path: "internal/core/cold_helper.go", Name: "UnusedHelper", Kind: "function", Exported: true, Line: 2, EndLine: 2},
 			{ID: "save", Path: "internal/store/repo.go", Name: "SaveRecord", Kind: "function", Exported: true, Line: 2, EndLine: 2, CrossFileInDegree: 2},
-			{ID: "dead", Path: "legacy/dead_island/old.go", Name: "AbandonedFlow", Kind: "function", Exported: true, Line: 2, EndLine: 2},
+			{ID: "plugin", Path: "plugins/auth/plugin.go", Name: "InitPlugin", Kind: "function", Exported: true, Line: 2, EndLine: 2},
+			{ID: "dead", Path: "legacy/dead_island/old.go", Name: "abandonedHelper", Kind: "function", Exported: false, Line: 2, EndLine: 2},
 			{ID: "script", Path: "scripts/adhoc/sync.js", Name: "runOnce", Kind: "function", Exported: false, Line: 1, EndLine: 1, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
 		},
 		Dependencies: []codegraph.Dependency{
@@ -135,8 +156,10 @@ func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDir
 	require.Contains(t, agg.FileToModule, "internal/core/hot_engine.go")
 	require.Contains(t, agg.FileToModule, "internal/store/repo.go")
 	require.Contains(t, agg.FileToModule, "codegen/api/handler.tpl")
+	// 含导出符号的独立插件目录绝不可被物理删除。
+	require.Contains(t, agg.FileToModule, "plugins/auth/plugin.go")
 
-	// 0 入度孤立死目录与独立自调用脚本目录必须被确定性跳过。
+	// 叶子级纯未导出孤立死目录与独立自调用脚本目录必须被确定性跳过。
 	require.NotContains(t, agg.FileToModule, "legacy/dead_island/old.go")
 	require.Equal(t, "isolated 0-in-degree unreachable directory", agg.FilteredReason["legacy/dead_island/old.go"])
 	require.NotContains(t, agg.FileToModule, "scripts/adhoc/sync.js")
@@ -388,4 +411,223 @@ func TestModulePackDualSideGateBlocksGoMainAndNonGoStandaloneScripts(t *testing.
 	require.Empty(t, symNames("scripts/sync.js"), "JS unexported 0-indegree self-invoked script must be blocked")
 	require.Equal(t, []string{"runShared"}, symNames("scripts/cli.ts"), "TS local standalone script blocked while exported function kept")
 	require.Equal(t, []string{"reused_helper"}, symNames("scripts/job.py"), "Python adhoc script blocked while cross-file-called helper kept")
+}
+
+func TestAggregateCodeModulesZeroFalseKillAcrossRepoArchetypes(t *testing.T) {
+	t.Run("pure public Go library keeps all packages", func(t *testing.T) {
+		index := &codegraph.Index{
+			Files: []codegraph.File{
+				{Path: "pkg/auth/verifier.go", Language: "go"},
+				{Path: "pkg/token/jwt.go", Language: "go"},
+				{Path: "pkg/codec/json.go", Language: "go"},
+			},
+			Nodes: []codegraph.Node{
+				{ID: "verify", Path: "pkg/auth/verifier.go", Name: "VerifyToken", Kind: "function", Exported: true, Line: 3, EndLine: 10},
+				{ID: "parse", Path: "pkg/token/jwt.go", Name: "ParseJWT", Kind: "function", Exported: true, Line: 3, EndLine: 12},
+				{ID: "encode", Path: "pkg/codec/json.go", Name: "Encode", Kind: "function", Exported: true, Line: 3, EndLine: 9},
+			},
+			Dependencies: []codegraph.Dependency{
+				{Source: "pkg/auth/verifier.go", Target: "pkg/token/jwt.go"},
+				{Source: "pkg/token/jwt.go", Target: "pkg/codec/json.go"},
+			},
+			Calls: []codegraph.Call{
+				{Source: "verify", Target: "parse"},
+				{Source: "parse", Target: "encode"},
+			},
+		}
+		agg := aggregateCodeModules(index, nil)
+		require.NotEmpty(t, agg.Modules)
+		require.Empty(t, agg.FilteredReason)
+		for _, f := range index.Files {
+			require.Contains(t, agg.FileToModule, f.Path, "pure Go library file %s must never be killed", f.Path)
+		}
+	})
+
+	t.Run("dynamic-route TSX frontend without component nodes keeps all modules", func(t *testing.T) {
+		index := &codegraph.Index{
+			Files: []codegraph.File{
+				{Path: "src/pages/orders.tsx", Language: "tsx"},
+				{Path: "src/api/orders.ts", Language: "typescript"},
+				{Path: "src/utils/http.ts", Language: "typescript"},
+			},
+			Nodes: []codegraph.Node{
+				{ID: "orders-page", Path: "src/pages/orders.tsx", Name: "OrdersPage", Kind: "function", Exported: true, Line: 4, EndLine: 30},
+				{ID: "fetch-orders", Path: "src/api/orders.ts", Name: "fetchOrders", Kind: "function", Exported: true, Line: 3, EndLine: 15},
+				{ID: "request", Path: "src/utils/http.ts", Name: "requestJSON", Kind: "function", Exported: true, Line: 2, EndLine: 18},
+			},
+			Dependencies: []codegraph.Dependency{
+				{Source: "src/pages/orders.tsx", Target: "src/api/orders.ts"},
+				{Source: "src/api/orders.ts", Target: "src/utils/http.ts"},
+			},
+			Calls: []codegraph.Call{
+				{Source: "orders-page", Target: "fetch-orders"},
+				{Source: "fetch-orders", Target: "request"},
+			},
+		}
+		agg := aggregateCodeModules(index, nil)
+		require.NotEmpty(t, agg.Modules)
+		require.Empty(t, agg.FilteredReason)
+		for _, f := range index.Files {
+			require.Contains(t, agg.FileToModule, f.Path, "dynamic-route TSX file %s must never be killed", f.Path)
+		}
+	})
+
+	t.Run("multi-plugin repo preserves independent exported plugins", func(t *testing.T) {
+		index := &codegraph.Index{
+			Files: []codegraph.File{
+				{Path: "cmd/host/main.go", Language: "go"},
+				{Path: "internal/core/runtime.go", Language: "go"},
+				{Path: "plugins/audit/plugin.go", Language: "go"},
+				{Path: "plugins/billing/plugin.go", Language: "go"},
+			},
+			Nodes: []codegraph.Node{
+				{ID: "host-main", Path: "cmd/host/main.go", Name: "main", Kind: "function", Exported: false, Line: 3, EndLine: 5, Signature: "func main()"},
+				{ID: "boot", Path: "internal/core/runtime.go", Name: "BootHost", Kind: "function", Exported: true, Line: 3, EndLine: 15},
+				{ID: "audit", Path: "plugins/audit/plugin.go", Name: "RegisterAuditPlugin", Kind: "function", Exported: true, Line: 3, EndLine: 12},
+				{ID: "billing", Path: "plugins/billing/plugin.go", Name: "RegisterBillingPlugin", Kind: "function", Exported: true, Line: 3, EndLine: 12},
+			},
+			Dependencies: []codegraph.Dependency{
+				{Source: "cmd/host/main.go", Target: "internal/core/runtime.go"},
+			},
+			Calls: []codegraph.Call{
+				{Source: "host-main", Target: "boot"},
+			},
+		}
+		agg := aggregateCodeModules(index, nil)
+		require.NotEmpty(t, agg.Modules)
+		for _, f := range index.Files {
+			require.Contains(t, agg.FileToModule, f.Path, "plugin or host file %s must never be killed", f.Path)
+		}
+	})
+
+	t.Run("Node/TS application entry keeps entire src tree", func(t *testing.T) {
+		index := &codegraph.Index{
+			Files: []codegraph.File{
+				{Path: "src/server/index.ts", Language: "typescript"},
+				{Path: "src/routes/orders.ts", Language: "typescript"},
+				{Path: "src/services/orders.ts", Language: "typescript"},
+			},
+			Nodes: []codegraph.Node{
+				{ID: "srv", Path: "src/server/index.ts", Name: "startServer", Kind: "function", Exported: false, Line: 4, EndLine: 20, TopLevelSelfInvoked: true},
+				{ID: "rt", Path: "src/routes/orders.ts", Name: "mountOrderRoutes", Kind: "function", Exported: true, Line: 3, EndLine: 16},
+				{ID: "svc", Path: "src/services/orders.ts", Name: "createOrder", Kind: "function", Exported: true, Line: 3, EndLine: 18},
+			},
+			Dependencies: []codegraph.Dependency{
+				{Source: "src/server/index.ts", Target: "src/routes/orders.ts"},
+				{Source: "src/routes/orders.ts", Target: "src/services/orders.ts"},
+			},
+			Calls: []codegraph.Call{
+				{Source: "srv", Target: "rt"},
+				{Source: "rt", Target: "svc"},
+			},
+		}
+		agg := aggregateCodeModules(index, nil)
+		require.NotEmpty(t, agg.Modules)
+		require.Empty(t, agg.FilteredReason)
+		for _, f := range index.Files {
+			require.Contains(t, agg.FileToModule, f.Path, "Node/TS app file %s must never be killed", f.Path)
+		}
+	})
+}
+
+func TestRealCodeGraphScanBlocksPythonAndAsyncJSStandaloneScriptsPreservesExportedTSMain(t *testing.T) {
+	root := t.TempDir()
+	writeLearnFile(t, root, "scripts/job.py", "def helper():\n    return 1\ndef run_job():\n    return helper()\nrun_job()\n")
+	writeLearnFile(t, root, "scripts/async_sync.js", "function reloadRoutes() { return 1; }\nasync function main() { return reloadRoutes(); }\nmain().catch((err) => { console.error(err); });\n")
+	writeLearnFile(t, root, "scripts/async_tool.ts", "function reloadRoutes(): number { return 1; }\nasync function main(): Promise<number> { return reloadRoutes(); }\nmain().catch((err) => { console.error(err); });\n")
+	writeLearnFile(t, root, "web/entry.ts", "export function main(req: string): string { return req; }\n")
+	writeLearnFile(t, root, "lib/shared.py", "def shared_fn():\n    return 2\nshared_fn()\n")
+	writeLearnFile(t, root, "app/caller.py", "from lib.shared import shared_fn\ndef use_shared():\n    return shared_fn()\n")
+
+	paths := []string{
+		"scripts/job.py",
+		"scripts/async_sync.js",
+		"scripts/async_tool.ts",
+		"web/entry.ts",
+		"lib/shared.py",
+		"app/caller.py",
+	}
+	index, err := codegraph.Scan(context.Background(), root, paths, "embedded")
+	require.NoError(t, err)
+
+	fileToMod := map[string]string{}
+	for _, p := range paths {
+		fileToMod[p] = "."
+	}
+	pack, err := buildModuleStructuralPack(root, index, candidateModule{
+		ID:            "mod-real-scripts",
+		Path:          ".",
+		Files:         paths,
+		ExportedCount: 6,
+	}, fileToMod, nil, nil)
+	require.NoError(t, err)
+
+	symNames := func(path string) []string {
+		var out []string
+		for _, s := range pack.Symbols[path] {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	require.Empty(t, symNames("scripts/job.py"), "Python non-underscore standalone script run_job/helper without external importers must be blocked")
+	require.Empty(t, symNames("scripts/async_sync.js"), "JS async main().catch(...) and its same-file unexported helper reloadRoutes must be blocked")
+	require.Empty(t, symNames("scripts/async_tool.ts"), "TS async main().catch(...) and its same-file unexported helper reloadRoutes must be blocked")
+	require.Equal(t, []string{"main"}, symNames("web/entry.ts"), "TS export function main must remain eligible")
+	require.Equal(t, []string{"shared_fn"}, symNames("lib/shared.py"), "imported Python module function must remain eligible")
+}
+
+func TestPackModuleBatchesAccountsForContextDigestBudgetAndMergesSmallMixedRepo(t *testing.T) {
+	// 1. 扣除 RepoDocs + GeneratedBindings 字节开销，确保单批总载荷（模块摘要 + 注入上下文）不超 56KB。
+	digest := repoContextDigest{
+		RepoDocs:          strings.Repeat("d", 2048),
+		GeneratedBindings: strings.Repeat("b", 6*1024),
+	}
+	fullPacks := make([]*moduleStructuralPack, 0, 4)
+	for i := 0; i < 4; i++ {
+		modPath := fmt.Sprintf("internal/mod_%02d", i)
+		fullPacks = append(fullPacks, &moduleStructuralPack{
+			Module:  candidateModule{ID: fmt.Sprintf("m-%d", i), Path: modPath, Files: []string{modPath + "/svc.go"}},
+			Summary: strings.Repeat("s", modulePackMaxBytes),
+			Focus:   domain.EvidenceFocus{ID: fmt.Sprintf("m-%d", i), Name: modPath, EntryPaths: []string{modPath + "/svc.go"}},
+		})
+	}
+	jobs, err := packModuleBatchesWithContext(fullPacks, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize, digest)
+	require.NoError(t, err)
+	require.Len(t, jobs, 2, "4×14KB packs plus 8KB digest must split to stay within 56KB total budget")
+	for _, job := range jobs {
+		total := len(digest.RepoDocs) + len(digest.GeneratedBindings)
+		for _, p := range job.packs {
+			total += len(p.Summary)
+		}
+		require.LessOrEqual(t, total, defaultModuleBatchByteLimit, "batch summary + repo context digest must not exceed 56KB")
+	}
+
+	// 2. 小型混合仓（2 个常规模块 + 2 个紧凑模板模块 <= 4）：应合并为 1 个批次而非无谓拆成 2 批。
+	smallMixed := []*moduleStructuralPack{
+		{
+			Module:  candidateModule{ID: "reg-1", Path: "internal/orders", Files: []string{"internal/orders/svc.go"}},
+			Summary: strings.Repeat("r", 3000),
+			Focus:   domain.EvidenceFocus{ID: "reg-1", Name: "internal/orders", EntryPaths: []string{"internal/orders/svc.go"}},
+		},
+		{
+			Module:  candidateModule{ID: "reg-2", Path: "internal/billing", Files: []string{"internal/billing/svc.go"}},
+			Summary: strings.Repeat("r", 3000),
+			Focus:   domain.EvidenceFocus{ID: "reg-2", Name: "internal/billing", EntryPaths: []string{"internal/billing/svc.go"}},
+		},
+		{
+			Module:  candidateModule{ID: "tpl-1", Path: "codegen/api", Files: []string{"codegen/api/handler.tpl"}},
+			Summary: strings.Repeat("t", 1500),
+			Focus:   domain.EvidenceFocus{ID: "tpl-1", Name: "codegen/api", EntryPaths: []string{"codegen/api/handler.tpl"}},
+		},
+		{
+			Module:  candidateModule{ID: "tpl-2", Path: "codegen/rpc", Files: []string{"codegen/rpc/service.tmpl"}},
+			Summary: strings.Repeat("t", 1500),
+			Focus:   domain.EvidenceFocus{ID: "tpl-2", Name: "codegen/rpc", EntryPaths: []string{"codegen/rpc/service.tmpl"}},
+		},
+	}
+	mixedJobs, err := packModuleBatchesWithContext(smallMixed, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize, repoContextDigest{})
+	require.NoError(t, err)
+	require.Len(t, mixedJobs, 1, "small mixed repo with <= maxModuleBatchSize modules should merge into a single batch")
+	require.Len(t, mixedJobs[0].packs, 4)
 }

@@ -10,19 +10,21 @@ import (
 
 // Symbol 是源码结构核验使用的统一符号定义。
 type Symbol struct {
-	Name                string
-	Kind                string
-	Line                int
-	Signature           string
-	Exported            bool
-	TopLevelSelfInvoked bool
-	CrossFileInDegree   int
+	Name                     string
+	Kind                     string
+	Line                     int
+	Signature                string
+	Exported                 bool
+	TopLevelSelfInvoked      bool
+	CrossFileInDegree        int
+	FileHasExternalImporters bool
 }
 
 // IsEligibleBusinessMethodSymbol 判断符号是否满足跨模块可复用能力入口（BusinessMethod）的可见性门控。
 // 跨语言统一排除 OS/运行时进程入口（如 Go/C/C++/Rust/Java/Kotlin/C#/Dart/Swift/Scala/Zig 的 main/Main、
 // Python 的 main/__main__/if __name__ == "__main__" 等不可被跨模块调用复用的进程启动函数），
-// 以及非 Go 语言中“未导出 + 0 跨文件入度 + 顶层自调用”的独立脚本入口；
+// 以及非 Go 语言中“未导出 + 0 跨文件入度 + 顶层自调用（含同文件未导出调用链）”的独立脚本入口，
+// 和 Python 无外部导入且 0 跨文件入度的顶层自调用独立脚本函数；
 // Go 语言同时要求符号必须导出（Exported==true），显式 route 与前端/SFC component 节点不受导出性限制。
 func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 	kind := canonicalKind(symbol.Kind)
@@ -41,17 +43,25 @@ func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 	return true
 }
 
-// IsStandaloneScriptEntrypointSymbol 判断非 Go 语言的可调用符号是否为
-// “未导出 + 0 跨文件入度 + 顶层自调用”的独立脚本入口，避免把一次性执行脚本误收为可复用能力卡片。
+// IsStandaloneScriptEntrypointSymbol 判断非 Go 语言的可调用符号是否为独立脚本入口：
+// 1. 任意非 Go 语言：未导出 + 0 跨文件入度 + 顶层自调用（含同文件未导出间接调用链，如 main().catch(...) -> reloadRoutes）；
+// 2. Python（无显式 export 关键字）：0 跨文件入度 + 文件无外部导入入边 + 顶层自调用（覆盖非下划线 `def run_job(); run_job()`）。
 func IsStandaloneScriptEntrypointSymbol(path string, symbol Symbol) bool {
 	kind := canonicalKind(symbol.Kind)
 	if kind != "function" && kind != "method" {
 		return false
 	}
-	if strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))))
+	if ext == ".go" {
 		return false
 	}
-	return !symbol.Exported && symbol.CrossFileInDegree == 0 && symbol.TopLevelSelfInvoked
+	if !symbol.TopLevelSelfInvoked || symbol.CrossFileInDegree > 0 {
+		return false
+	}
+	if !symbol.Exported {
+		return true
+	}
+	return (ext == ".py" || ext == ".pyi") && !symbol.FileHasExternalImporters
 }
 
 // IsProcessEntrypointSymbol 判断符号是否为跨语言通用的 OS/运行时进程入口点。

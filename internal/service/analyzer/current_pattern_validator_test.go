@@ -201,9 +201,21 @@ func TestCurrentPatternValidatorDegradesZeroSymbolFilesToLineWindowTokenMatch(t 
 	hallucinated.EvidenceLocations = []domain.PatternEvidenceLocation{
 		{Path: "codegen/schema.sql", Line: 3, Symbol: "ghost_table", Kind: "table"},
 	}
+	// 4. 作用域限定符（Scope.Leaf）若前缀不在窗口内且叶子词元是过短高频词（如 id），必须拒绝防止误匹配。
+	shortLeafHallucinated := domain.NewPattern("sql-short-leaf", "Hallucinated Short Leaf", domain.CategoryDatabase)
+	shortLeafHallucinated.Rule = "Should reject hallucinated qualifier with short leaf token."
+	shortLeafHallucinated.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/schema.sql", Line: 4, Symbol: "GhostTable.id", Kind: "column"},
+	}
+	// 5. 作用域限定符的前缀与叶子均在 line±3 窗口内时应通过校验。
+	scopedValid := domain.NewPattern("sql-scoped-valid", "Scoped Ledger Column", domain.CategoryDatabase)
+	scopedValid.Rule = "Keep tenant_id non-null on ledger_entries."
+	scopedValid.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/schema.sql", Line: 5, Symbol: "ledger_entries.tenant_id", Kind: "column"},
+	}
 
-	validated := validateCurrentPatternsForTest(t, root, []domain.Pattern{*tplPattern, *sqlPattern, *tooFar, *hallucinated})
-	require.Len(t, validated, 2)
+	validated := validateCurrentPatternsForTest(t, root, []domain.Pattern{*tplPattern, *sqlPattern, *tooFar, *hallucinated, *shortLeafHallucinated, *scopedValid})
+	require.Len(t, validated, 3)
 
 	byID := map[string]domain.Pattern{}
 	for _, p := range validated {
@@ -217,6 +229,10 @@ func TestCurrentPatternValidatorDegradesZeroSymbolFilesToLineWindowTokenMatch(t 
 	require.Contains(t, byID, "sql-ledger")
 	require.Equal(t, 3, byID["sql-ledger"].EvidenceLocations[0].Line)
 	require.Equal(t, "CREATE TABLE ledger_entries", byID["sql-ledger"].EvidenceLocations[0].Symbol)
+
+	require.Contains(t, byID, "sql-scoped-valid")
+	require.Equal(t, 5, byID["sql-scoped-valid"].EvidenceLocations[0].Line)
+	require.NotContains(t, byID, "sql-short-leaf")
 }
 
 func validateCurrentPatternsForTest(t *testing.T, root string, patterns []domain.Pattern) []domain.Pattern {

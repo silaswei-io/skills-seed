@@ -67,6 +67,9 @@ func normalizeIndex(root string, index *Index) {
 		}
 	}
 
+	// 先回填跨文件符号入度并统计文件级外部入边，供 Python 等无显式 export 关键字语言识别独立脚本。
+	fileExtIn := populateCrossFileInDegree(index)
+
 	// Pass 1: 为 CodeGraph 未实现 isExported 提取器的语言补齐顶层符号导出性。
 	for i := range index.Nodes {
 		node := &index.Nodes[i]
@@ -78,6 +81,13 @@ func normalizeIndex(root string, index *Index) {
 		}
 		lang := resolveLang(node.Path)
 		if lang == "go" || hasNativeTopLevelExportExtractor(lang) {
+			continue
+		}
+		// Python 无显式 export 关键字：若文件无任何外部导入/跨文件入边，且函数为 0 跨文件入度的顶层自调用入口/同文件链，
+		// 判定为独立执行脚本而非对外导出库 API，避免把非下划线脚本函数误标为 Exported=true。
+		normPath := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(node.Path)), "./"))
+		if lang == "python" && node.TopLevelSelfInvoked && node.CrossFileInDegree == 0 && fileExtIn[normPath] == 0 {
+			node.Exported = false
 			continue
 		}
 		header := extractDeclarationHeader(getFileLines(node.Path), *node)
@@ -152,19 +162,21 @@ func normalizeIndex(root string, index *Index) {
 			break
 		}
 	}
-
-	// Pass 3: 为未直接携带 CrossFileInDegree 的内存或历史索引快照按依赖背书的跨文件调用边回填入度。
-	populateCrossFileInDegree(index)
 }
 
-func populateCrossFileInDegree(index *Index) {
-	if index == nil || len(index.Nodes) == 0 || len(index.Calls) == 0 {
-		return
+func populateCrossFileInDegree(index *Index) map[string]int {
+	fileExtIn := make(map[string]int)
+	if index == nil || len(index.Nodes) == 0 {
+		return fileExtIn
 	}
 	nodePathByID := make(map[string]string, len(index.Nodes))
 	for _, n := range index.Nodes {
 		if n.ID != "" && n.Path != "" {
-			nodePathByID[n.ID] = filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(n.Path)), "./"))
+			norm := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(n.Path)), "./"))
+			nodePathByID[n.ID] = norm
+			if n.CrossFileInDegree > 0 {
+				fileExtIn[norm] += n.CrossFileInDegree
+			}
 		}
 	}
 	enforceDepFilter := index.Dependencies != nil
@@ -177,6 +189,7 @@ func populateCrossFileInDegree(index *Index) {
 		if src == "" || dst == "" || src == dst {
 			continue
 		}
+		fileExtIn[dst]++
 		if fileDeps[src] == nil {
 			fileDeps[src] = make(map[string]bool)
 		}
@@ -229,6 +242,7 @@ func populateCrossFileInDegree(index *Index) {
 			}
 		}
 		inDegree[call.Target]++
+		fileExtIn[dstPath]++
 	}
 	for i := range index.Nodes {
 		if index.Nodes[i].CrossFileInDegree == 0 {
@@ -237,6 +251,7 @@ func populateCrossFileInDegree(index *Index) {
 			}
 		}
 	}
+	return fileExtIn
 }
 
 func isTopLevelNode(node Node) bool {

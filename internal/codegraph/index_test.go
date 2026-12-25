@@ -474,8 +474,11 @@ func TestScanExportsTopLevelSelfInvokedAndCrossFileInDegreeAcrossLanguages(t *te
 	}
 	write("go.mod", "module example.com/graphmeta\n\ngo 1.22\n")
 	write("scripts/task.js", "function helper() { return 1; }\nfunction runTask() { return helper(); }\nrunTask();\n")
+	write("scripts/async_task.js", "function reloadRoutes() { return 1; }\nasync function main() { return reloadRoutes(); }\nmain().catch((err) => { console.error(err); });\n")
 	write("scripts/tool.ts", "function execTool() { return 2; }\nexecTool();\n")
-	write("scripts/job.py", "def run_job():\n    return 3\nrun_job()\n")
+	write("scripts/job.py", "def py_helper():\n    return 1\ndef run_job():\n    return py_helper()\nrun_job()\n")
+	write("lib/shared.py", "def shared_fn():\n    return 2\nshared_fn()\n")
+	write("app/caller.py", "from lib.shared import shared_fn\ndef use_shared():\n    return shared_fn()\n")
 	write("lib/calc.js", "export function computeTotal(x) { return x + 1; }\n")
 	write("app/consumer.js", "import { computeTotal } from '../lib/calc.js';\nexport function checkout(x) { return computeTotal(x); }\n")
 	write("pkg/core/core.go", "package core\nfunc Serve() {}\n")
@@ -483,8 +486,11 @@ func TestScanExportsTopLevelSelfInvokedAndCrossFileInDegreeAcrossLanguages(t *te
 
 	paths := []string{
 		"scripts/task.js",
+		"scripts/async_task.js",
 		"scripts/tool.ts",
 		"scripts/job.py",
+		"lib/shared.py",
+		"app/caller.py",
 		"lib/calc.js",
 		"app/consumer.js",
 		"pkg/core/core.go",
@@ -508,6 +514,12 @@ func TestScanExportsTopLevelSelfInvokedAndCrossFileInDegreeAcrossLanguages(t *te
 	require.False(t, jsRun.Exported)
 	require.Zero(t, jsRun.CrossFileInDegree)
 
+	jsReload, ok := findNode("scripts/async_task.js", "reloadRoutes")
+	require.True(t, ok)
+	require.True(t, jsReload.TopLevelSelfInvoked, "same-file helper called transitively from main().catch(...) must inherit topLevelSelfInvoked")
+	require.False(t, jsReload.Exported)
+	require.Zero(t, jsReload.CrossFileInDegree)
+
 	tsExec, ok := findNode("scripts/tool.ts", "execTool")
 	require.True(t, ok)
 	require.True(t, tsExec.TopLevelSelfInvoked)
@@ -517,7 +529,14 @@ func TestScanExportsTopLevelSelfInvokedAndCrossFileInDegreeAcrossLanguages(t *te
 	pyJob, ok := findNode("scripts/job.py", "run_job")
 	require.True(t, ok)
 	require.True(t, pyJob.TopLevelSelfInvoked)
+	require.False(t, pyJob.Exported, "unimported Python standalone script entry must not be promoted to Exported")
 	require.Zero(t, pyJob.CrossFileInDegree)
+
+	pyHelper, ok := findNode("scripts/job.py", "py_helper")
+	require.True(t, ok)
+	require.True(t, pyHelper.TopLevelSelfInvoked)
+	require.False(t, pyHelper.Exported)
+	require.Zero(t, pyHelper.CrossFileInDegree)
 
 	jsUtil, ok := findNode("lib/calc.js", "computeTotal")
 	require.True(t, ok)

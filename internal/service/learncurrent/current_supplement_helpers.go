@@ -30,12 +30,11 @@ func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSu
 	}
 	verified := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
-		hadMethod := pattern.BusinessMethod != nil
-		hadSemanticBeforeStrip := pattern.IsSemanticKnowledge()
 		pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
-		// BusinessMethod 是可选可复用能力入口；若因符号门控或行号偏差被剥离，
-		// 仅移除入口卡片，不得反杀原本已具语义价值且证据完备的模式本体。
-		valid := (pattern.IsSemanticKnowledge() || (hadMethod && hadSemanticBeforeStrip)) && len(pattern.EvidenceLocations) > 0
+		// 统一以 domain.Pattern.IsSemanticKnowledge() 作为上下游单一语义判据：
+		// 业务模式、声明式/模板/IDL 契约与高置信非 business 契约在剥离可选 BusinessMethod 后仍自然保留，
+		// 同时杜绝下游 generator/navigation.go 僵尸模式与幻觉 BusinessMethod 绕过低置信样板门控。
+		valid := pattern.IsSemanticKnowledge() && len(pattern.EvidenceLocations) > 0
 		for i, evidence := range pattern.EvidenceLocations {
 			hash := input.SourceHashes[evidence.Path]
 			if hash == "" {

@@ -194,6 +194,30 @@ func TestIsEligibleBusinessMethodSymbolInterceptsNonGoStandaloneScriptsAndGoMain
 			want:   false,
 		},
 		{
+			name:   "python non-underscore standalone script without external importers blocked",
+			path:   "tools/run_job.py",
+			symbol: Symbol{Name: "run_job", Kind: "function", Exported: true, TopLevelSelfInvoked: true, CrossFileInDegree: 0, FileHasExternalImporters: false},
+			want:   false,
+		},
+		{
+			name:   "python imported module with top-level init allowed",
+			path:   "pkg/shared.py",
+			symbol: Symbol{Name: "init_registry", Kind: "function", Exported: true, TopLevelSelfInvoked: true, CrossFileInDegree: 0, FileHasExternalImporters: true},
+			want:   true,
+		},
+		{
+			name:   "js indirect helper called by async main.catch blocked",
+			path:   "scripts/reload.js",
+			symbol: Symbol{Name: "reloadRoutes", Kind: "function", Exported: false, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
+			want:   false,
+		},
+		{
+			name:   "ts exported main allowed",
+			path:   "src/entry.ts",
+			symbol: Symbol{Name: "main", Kind: "function", Signature: "export function main(req: string): string", Exported: true, TopLevelSelfInvoked: false, CrossFileInDegree: 0},
+			want:   true,
+		},
+		{
 			name:   "ts exported self-invoked function still allowed",
 			path:   "src/boot.ts",
 			symbol: Symbol{Name: "bootstrap", Kind: "function", Exported: true, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
