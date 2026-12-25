@@ -13,6 +13,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
+	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 )
 
 // planBuilder 负责把已学习知识转换成可渲染的 Skills 生成计划。
@@ -25,17 +26,8 @@ func newPlanBuilder(loader *skills.Loader) *planBuilder {
 }
 
 func inferTemplateLanguageFromNavigation(index *codegraph.Index, fallback string) string {
-	if index != nil {
-		tplCount := 0
-		for _, p := range index.Unindexed {
-			ext := strings.ToLower(filepath.Ext(p))
-			if ext == ".tpl" || ext == ".tmpl" {
-				tplCount++
-			}
-		}
-		if len(index.Files) == 0 && tplCount > 0 {
-			return "template"
-		}
+	if lang := workspacediscovery.InferLanguageFromNavigation(index); lang != "" {
+		return lang
 	}
 	return fallback
 }
@@ -307,6 +299,7 @@ func moduleReferenceData(profile *domain.ProjectProfile) moduleReferenceTemplate
 		}
 		nameCounts[strings.ToLower(name)]++
 	}
+	titles := make([]string, 0, len(profile.KeyModules))
 	for _, module := range profile.KeyModules {
 		displayName := strings.TrimSpace(module.Name)
 		if displayName == "" {
@@ -317,7 +310,9 @@ func moduleReferenceData(profile *domain.ProjectProfile) moduleReferenceTemplate
 		}
 		module.DisplayName = displayName
 		data.KeyModules = append(data.KeyModules, module)
+		titles = append(titles, displayName)
 	}
+	data.TOCItems = buildTOCEntries(titles)
 	return data
 }
 
@@ -368,11 +363,25 @@ func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName strin
 		})
 	}
 
+	patternObjects := patternsForTemplate(categoryPatterns)
+	claimGroups := knowledge.ClaimGroups(claimPatterns, locale)
+	tocTitles := make([]string, 0)
+	if templateCategoryName(categoryName) != "utils" && len(claimGroups) > 0 {
+		for _, cg := range claimGroups {
+			tocTitles = append(tocTitles, cg.Title)
+		}
+	} else {
+		for _, item := range patternObjects {
+			tocTitles = append(tocTitles, item.Name)
+		}
+	}
+
 	data := categoryPatternTemplateData{
 		Category:          summary.Category,
 		Summary:           summary.Summary,
-		PatternObjects:    patternsForTemplate(categoryPatterns),
-		ClaimGroups:       knowledge.ClaimGroups(claimPatterns, locale),
+		PatternObjects:    patternObjects,
+		ClaimGroups:       claimGroups,
+		TOCItems:          buildTOCEntries(tocTitles),
 		PatternCount:      len(categoryPatterns),
 		LastUpdated:       knowledgeUpdatedAt(nil, categoryPatterns),
 		CodeFenceLanguage: codeFenceLanguage(language),
@@ -434,10 +443,15 @@ func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatt
 	)
 
 	for _, module := range modules {
+		tocTitles := make([]string, 0, len(module.Items))
+		for _, item := range module.Items {
+			tocTitles = append(tocTitles, item.Name)
+		}
 		data := businessDetailTemplateData{
 			Category:          string(domain.CategoryBusiness),
 			GroupTitle:        module.Title,
 			PatternObjects:    module.Items,
+			TOCItems:          buildTOCEntries(tocTitles),
 			LastUpdated:       renderedKnowledgeUpdatedAt(module.Items),
 			RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "../patterns/"),
 		}

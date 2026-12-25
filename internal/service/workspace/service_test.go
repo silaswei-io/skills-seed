@@ -923,3 +923,97 @@ func TestGenerateWorkspaceSkillsQuotesWorkspaceNameInFrontmatterWithoutYAMLTrunc
 		})
 	}
 }
+
+func TestGenerateWorkspaceSkillsAutoHealsStaleUnknownLanguagesAcrossEcosystems(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	seedDir := filepath.Join(root, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedDir, 0o755))
+
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	}
+	write("py-svc/pyproject.toml", "[project]\nname = \"py-svc\"\n")
+	write("vue-app/src/App.vue", "<template><div/></template>\n")
+	write("tpl-pack/templates/api.tpl", "package {{.Pkg}}\n")
+	write("cpp-lib/src/core.cpp", "int run() { return 0; }\n")
+	write("cs-api/Suite.Api.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n")
+	write("rust-core/Cargo.toml", "[package]\nname = \"rust_core\"\n")
+
+	repo, err := config.NewRepository(seedDir, "zh-CN")
+	require.NoError(t, err)
+	cfgData := repo.Get()
+	cfgData.Project = config.ProjectConfig{
+		Name:     "polyglot-ws",
+		Mode:     domain.ModeWorkspace,
+		RootPath: root,
+		Locale:   "zh-CN",
+	}
+	cfgData.Skills.Target = "codex"
+	cfgData.Workspace = config.WorkspaceConfig{
+		Projects: []config.WorkspaceProjectConfig{
+			{ID: "py-svc", Path: "py-svc", Type: "backend", Language: "unknown"},
+			{ID: "vue-app", Path: "vue-app", Type: "frontend", Language: ""},
+			{ID: "tpl-pack", Path: "tpl-pack", Type: "library", Language: "unknown"},
+			{ID: "cpp-lib", Path: "cpp-lib", Type: "library", Language: "unknown"},
+			{ID: "cs-api", Path: "cs-api", Type: "backend", Language: "unknown"},
+			{ID: "rust-core", Path: "rust-core", Type: "service", Language: "rust"},
+		},
+	}
+	require.NoError(t, repo.Update(cfgData))
+
+	profileRepo := &memoryWorkspaceProfileRepo{
+		profile: &domain.WorkspaceProfile{
+			Name:     "polyglot-ws",
+			RootPath: root,
+			Summary:  "multi-language workspace",
+			Projects: []domain.WorkspaceProject{
+				{ID: "py-svc", Path: "py-svc", Type: "backend", Language: "unknown", Responsibility: "python service"},
+				{ID: "vue-app", Path: "vue-app", Type: "frontend", Language: "", Responsibility: "vue ui"},
+				{ID: "tpl-pack", Path: "tpl-pack", Type: "library", Language: "unknown", Responsibility: "templates"},
+				{ID: "cpp-lib", Path: "cpp-lib", Type: "library", Language: "unknown", Responsibility: "cpp core"},
+				{ID: "cs-api", Path: "cs-api", Type: "backend", Language: "unknown", Responsibility: "dotnet api"},
+				{ID: "rust-core", Path: "rust-core", Type: "service", Language: "rust", Responsibility: "rust core"},
+			},
+		},
+	}
+
+	svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "zh-CN"), repo, profileRepo, nil, nil, nil)
+	outDir := filepath.Join(root, ".agents", "skills", "polyglot-ws-workspace-dev")
+	require.NoError(t, svc.GenerateWorkspaceSkillsWithOptions(context.Background(), WorkspaceGenerateOptions{
+		RootOutputPath: outDir,
+	}))
+
+	// 重新从磁盘加载根 .skills-seed/config.yaml，验证已原子写回自愈后的具体语言。
+	reloaded, err := config.NewRepository(seedDir, "zh-CN")
+	require.NoError(t, err)
+	langByID := make(map[string]string)
+	for _, p := range reloaded.GetWorkspaceConfig().Projects {
+		langByID[p.ID] = p.Language
+	}
+	require.Equal(t, map[string]string{
+		"py-svc":    "python",
+		"vue-app":   "vue",
+		"tpl-pack":  "template",
+		"cpp-lib":   "cpp",
+		"cs-api":    "csharp",
+		"rust-core": "rust",
+	}, langByID)
+
+	// 持久化工作区画像同步刷新。
+	for _, p := range profileRepo.profile.Projects {
+		require.Equal(t, langByID[p.ID], p.Language)
+	}
+
+	// 根 workspace-overview.md 彻底消除过时的 unknown。
+	overview := readGeneratedFile(t, outDir, "references", "workspace-overview.md")
+	require.NotContains(t, overview, "`unknown`")
+	require.Contains(t, overview, "`backend` / `python`")
+	require.Contains(t, overview, "`frontend` / `vue`")
+	require.Contains(t, overview, "`library` / `template`")
+	require.Contains(t, overview, "`library` / `cpp`")
+	require.Contains(t, overview, "`backend` / `csharp`")
+	require.Contains(t, overview, "`service` / `rust`")
+}

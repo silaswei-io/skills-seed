@@ -259,3 +259,132 @@ func TestBuildBusinessMethodIndexDisambiguatesCollidingMethodNamesInMergedGroup(
 		"./business-methods/internal-logic-invoice.md#validate-void",
 	}, []string{grp.Methods[0].ReferencePath, grp.Methods[1].ReferencePath, grp.Methods[2].ReferencePath})
 }
+
+func TestBuildBusinessMethodIndexUsesStrictGFMAnchorsForUnderscoresDotsAndPointers(t *testing.T) {
+	makeMethod := func(name, loc string) domain.BusinessMethod {
+		return domain.BusinessMethod{
+			Name:          name,
+			CodeLocation:  domain.CodeLocation{CurrentLocation: loc},
+			Description:   "executes " + name,
+			Usage:         "when calling " + name,
+			Type:          "domain",
+			Function:      "func " + name + "() error",
+			Prerequisites: "initialized state",
+			Returns:       "error on failure",
+		}
+	}
+
+	index := buildBusinessMethodIndex([]domain.BusinessMethod{
+		makeMethod("Foo_Bar", "internal/service/api/foo.go:10"),
+		makeMethod("pkg.Interface", "internal/service/api/iface.go:20"),
+		makeMethod("(*Client).Call_V2", "internal/service/api/client.go:30"),
+	}, "en-US")
+
+	require.Len(t, index.Groups, 1)
+	anchorByName := make(map[string]string, 3)
+	for _, m := range index.Groups[0].Methods {
+		anchorByName[m.Name] = m.ReferencePath
+	}
+	require.Equal(t, "./business-methods/internal-service-api.md#foo_bar", anchorByName["Foo_Bar"])
+	require.Equal(t, "./business-methods/internal-service-api.md#pkginterface", anchorByName["pkg.Interface"])
+	require.Equal(t, "./business-methods/internal-service-api.md#clientcall_v2", anchorByName["(*Client).Call_V2"])
+}
+
+func TestBuildBusinessMethodIndexReducesSingletonMicroFileRatioBelow15Percent(t *testing.T) {
+	makeMethod := func(name, loc string) domain.BusinessMethod {
+		return domain.BusinessMethod{
+			Name:          name,
+			CodeLocation:  domain.CodeLocation{CurrentLocation: loc},
+			Description:   "executes " + name,
+			Usage:         "when invoking " + name,
+			Type:          "domain",
+			Function:      "func " + name + "() error",
+			Prerequisites: "validated context",
+			Returns:       "error on failure",
+		}
+	}
+
+	methods := []domain.BusinessMethod{
+		// 2 个充实模块（>=3 入口），应保持独立分组。
+		makeMethod("CreateOrder", "internal/logic/order/create.go:10"),
+		makeMethod("CancelOrder", "internal/logic/order/cancel.go:20"),
+		makeMethod("QueryOrder", "internal/logic/order/query.go:30"),
+		makeMethod("DispatchEvent", "internal/logic/event/dispatch.go:10"),
+		makeMethod("RetryEvent", "internal/logic/event/retry.go:20"),
+		makeMethod("AckEvent", "internal/logic/event/ack.go:30"),
+
+		// 同父域下多个被列入 KeyModules 的单函数/双函数叶子模块 -> 向上归并到 internal/logic。
+		makeMethod("Validate", "internal/logic/audit/check.go:12"),
+		makeMethod("Validate", "internal/logic/quota/check.go:15"),
+		makeMethod("SyncLedger", "internal/logic/ledger/sync.go:18"),
+		makeMethod("RotateToken", "internal/logic/token/rotate.go:22"),
+
+		// 同父域下 4 个稀疏兄弟模块 -> 向上归并到 pkg（4 个方法收敛为 1 份文件）。
+		makeMethod("SignPayload", "pkg/crypto_sign/sign.go:10"),
+		makeMethod("VerifyPayload", "pkg/crypto_verify/verify.go:10"),
+		makeMethod("FormatID", "pkg/idgen/id.go:10"),
+		makeMethod("ParseClock", "pkg/clock/clock.go:10"),
+
+		// 同顶层父域下仅 2 个同前缀稀疏兄弟模块 -> 触发同前缀归并（lib/crypto_sign + lib/crypto_verify -> lib/crypto）。
+		makeMethod("EncryptBlock", "lib/crypto_encrypt/enc.go:10"),
+		makeMethod("DecryptBlock", "lib/crypto_decrypt/dec.go:10"),
+
+		// 跨无关顶层目录残余的零散单函数 -> 紧凑归并到 project 分组。
+		makeMethod("RunMigration", "scripts/migrate/run.go:10"),
+		makeMethod("DumpSchema", "tools/schema/dump.go:10"),
+		makeMethod("LoadDefaults", "config/defaults/load.go:10"),
+	}
+
+	// 刻意将稀疏叶子也列入 KeyModules，验证不会把 1 函数叶子永久冻结为微文件。
+	keyModules := []domain.ModuleInfo{
+		{Path: "internal/logic/audit", Description: "audit module"},
+		{Path: "internal/logic/quota", Description: "quota module"},
+		{Path: "internal/logic/ledger", Description: "ledger module"},
+		{Path: "internal/logic/token", Description: "token module"},
+	}
+
+	index := buildBusinessMethodIndex(methods, "en-US", keyModules...)
+	require.Equal(t, len(methods), index.Total)
+
+	singletonGroups := 0
+	byID := make(map[string]businessMethodGroup, len(index.Groups))
+	for _, g := range index.Groups {
+		byID[g.ID] = g
+		if len(g.Methods) == 1 {
+			singletonGroups++
+		}
+		// 组内所有 ReferencePath 锚点必须严格唯一且非空。
+		seenRefs := make(map[string]bool, len(g.Methods))
+		for _, m := range g.Methods {
+			require.NotEmpty(t, m.ReferencePath)
+			require.False(t, seenRefs[m.ReferencePath], "duplicate anchor in group %s: %s", g.ID, m.ReferencePath)
+			seenRefs[m.ReferencePath] = true
+		}
+	}
+
+	ratio := float64(singletonGroups) / float64(len(index.Groups))
+	require.Less(t, ratio, 0.15, "singleton micro-file ratio %.2f (%d/%d) must stay below 15%%", ratio, singletonGroups, len(index.Groups))
+	require.Len(t, byID["internal/logic/order"].Methods, 3)
+	require.Len(t, byID["internal/logic/event"].Methods, 3)
+	require.Len(t, byID["internal/logic"].Methods, 4)
+	require.Len(t, byID["pkg"].Methods, 4)
+	require.Len(t, byID["lib/crypto"].Methods, 2)
+	require.Len(t, byID["project"].Methods, 3)
+}
+
+func TestBuildTOCEntriesMatchesStrictGFMAnchorAndDuplicateRules(t *testing.T) {
+	entries := buildTOCEntries([]string{
+		"Foo_Bar",
+		"Foo_Bar",
+		"pkg.Interface",
+		"(*Client).Call_V2",
+		"中文_模块.v1",
+	})
+	require.Equal(t, []tocEntry{
+		{Title: "Foo_Bar", Anchor: "foo_bar"},
+		{Title: "Foo_Bar", Anchor: "foo_bar-1"},
+		{Title: "pkg.Interface", Anchor: "pkginterface"},
+		{Title: "(*Client).Call_V2", Anchor: "clientcall_v2"},
+		{Title: "中文_模块.v1", Anchor: "中文_模块v1"},
+	}, entries)
+}

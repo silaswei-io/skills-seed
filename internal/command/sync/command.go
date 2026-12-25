@@ -393,6 +393,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	}
 	var mu stdsync.Mutex
 	changedProjects := map[string]bool{}
+	languageHintsByID := map[string][]string{}
 	childTotals := domain.LearnCurrentSummary{}
 	childGenerated := false
 	childProgress := progress.NewMulti(commandutil.WorkspaceProjectProgressNames(selectedProjects))
@@ -459,8 +460,13 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 		childProgress.Complete(progressName, syncWorkspaceProjectProgressLabel(result, outputMissing))
 
+		childHints := collectChildConcreteLanguageHints(ctx, childCont, collector.Latest())
+
 		mu.Lock()
 		mergeProjectLearnSummary(&childTotals, result.Summary)
+		if len(childHints) > 0 {
+			languageHintsByID[project.ID] = append(languageHintsByID[project.ID], childHints...)
+		}
 		if learnChanged {
 			changedProjects[workspaceProjectScope(project)] = true
 		}
@@ -473,14 +479,19 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		return domain.LearnCurrentResult{}, err
 	}
 
+	languageHealed, err := healStaleWorkspaceLanguages(ctx, cont, projectRoot, languageHintsByID)
+	if err != nil {
+		return domain.LearnCurrentResult{}, err
+	}
+
 	relationshipsChanged, err := dependencies.LearnWorkspaceRelationships(cont, userContext)
 	if err != nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 	}
 	childTotals.Projects = len(selectedProjects)
 	childTotals.ChangedProjects = len(changedProjects)
-	childTotals.WorkspaceChanged = relationshipsChanged
-	childTotals.NoFileChanges = !relationshipsChanged && len(changedProjects) == 0
+	childTotals.WorkspaceChanged = relationshipsChanged || languageHealed
+	childTotals.NoFileChanges = !relationshipsChanged && !languageHealed && len(changedProjects) == 0
 	result := domain.LearnCurrentResult{Summary: childTotals}
 	logger.InfoAfterProgress(i18n.GetWithParams("SyncWorkspaceLearnCompleted", map[string]interface{}{
 		"Projects":        childTotals.Projects,
@@ -492,13 +503,77 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		"Retired":         childTotals.PatternsRetired,
 	}))
 
-	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) || rootRulesChanged
+	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) || rootRulesChanged || languageHealed
 	if err := syncflow.RunAfterLearn(result, childGenerated || rootMissing, func() error {
 		return dependencies.GenerateWorkspaceRoot(cont)
 	}); err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
 	return result, nil
+}
+
+func collectChildConcreteLanguageHints(ctx context.Context, childCont *container.Container, precomputed *generator.PrecomputedScan) []string {
+	if childCont == nil {
+		return nil
+	}
+	var hints []string
+	if childCont.ConfigRepo != nil {
+		if lang := workspacediscovery.NormalizeConcreteLanguage(childCont.ConfigRepo.GetProjectConfig().Language); lang != "" {
+			hints = append(hints, lang)
+		}
+	}
+	if childCont.ProfileRepo != nil {
+		if profile, err := childCont.ProfileRepo.Get(ctx); err == nil && profile != nil {
+			if lang := workspacediscovery.NormalizeConcreteLanguage(profile.Language); lang != "" {
+				hints = append(hints, lang)
+			}
+		}
+	}
+	if precomputed != nil && precomputed.NavigationIndex != nil {
+		if lang := workspacediscovery.InferLanguageFromNavigation(precomputed.NavigationIndex); lang != "" {
+			hints = append(hints, lang)
+		}
+	}
+	return hints
+}
+
+// healStaleWorkspaceLanguages 在工作区 sync 阶段自动自愈根 .skills-seed/config.yaml 与持久化工作区画像中陈旧的空/"unknown" 语言。
+func healStaleWorkspaceLanguages(ctx context.Context, cont *container.Container, workspaceRoot string, hintsByID map[string][]string) (bool, error) {
+	if cont == nil || cont.ConfigRepo == nil {
+		return false, nil
+	}
+	workspaceConfig := cont.ConfigRepo.GetWorkspaceConfig()
+	healedProjects, changed := workspacediscovery.HealWorkspaceProjectsLanguage(workspaceRoot, workspaceConfig.Projects, cont.ConfigRepo, hintsByID)
+	if !changed {
+		return false, nil
+	}
+	workspaceConfig.Projects = healedProjects
+	if err := cont.ConfigRepo.SetWorkspaceConfig(workspaceConfig); err != nil {
+		return false, err
+	}
+	if cont.WorkspaceProfileRepo != nil {
+		if storedProfile, err := cont.WorkspaceProfileRepo.Get(ctx); err == nil && storedProfile != nil {
+			healedByID := make(map[string]string, len(healedProjects))
+			for _, p := range healedProjects {
+				healedByID[p.ID] = p.Language
+			}
+			profileChanged := false
+			for i := range storedProfile.Projects {
+				if workspacediscovery.IsUnknownLanguage(storedProfile.Projects[i].Language) {
+					if lang := healedByID[storedProfile.Projects[i].ID]; !workspacediscovery.IsUnknownLanguage(lang) {
+						storedProfile.Projects[i].Language = lang
+						profileChanged = true
+					}
+				}
+			}
+			if profileChanged {
+				if err := cont.WorkspaceProfileRepo.Save(ctx, storedProfile); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return true, nil
 }
 
 func syncOpenWorkspaceChild(ctx context.Context, projectRoot string, project config.WorkspaceProjectConfig) (*container.Container, error) {

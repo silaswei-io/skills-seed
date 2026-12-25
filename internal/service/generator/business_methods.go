@@ -15,10 +15,8 @@ const (
 	// businessMethodDenseThreshold 定义无需继续向上层父域归并的最小模块入口数。
 	businessMethodDenseThreshold = 3
 	// businessMethodMaxMergedGroupSize 控制父域自适应归并后的单组最大入口数，防止合并出超大单文件。
-	businessMethodMaxMergedGroupSize = 16
-	// businessMethodCompactRepoMaxTotal 标识总入口极少的小型仓库阈值，当分散成大量单函数组时紧凑归并。
-	businessMethodCompactRepoMaxTotal = 4
-	// businessMethodCompactMinSingletons 触发顶层/单层紧凑归并所需的最少稀疏分组数。
+	businessMethodMaxMergedGroupSize = 24
+	// businessMethodCompactMinSingletons 触发顶层/单层紧凑归并所需的最少分组数。
 	businessMethodCompactMinSingletons = 3
 )
 
@@ -414,8 +412,9 @@ func isDefaultBusinessMethodGroupSummary(summary string) bool {
 
 // assignAdaptiveBusinessMethodGroups 自适应归并稀疏叶子目录中的单函数微文件：
 //  1. 优先将稀疏叶子目录（入口数 <3）对齐到最具体的已知模块路径（KeyModules）；
-//  2. 自底向上按最近公共父域归并入口数 <3 的稀疏子目录，同时保持充实子域独立、避免跨顶层层域误合并；
-//  3. 当全仓总入口极少且散落为多份单函数微文件时，紧凑归并到项目分组。
+//  2. 自底向上按最近公共父域归并入口数 <3 的稀疏子目录；超阈值时先按同子前缀再分组并贪心吸收单函数叶子，避免全量放弃归并；
+//  3. 合并同父域下的同前缀稀疏兄弟模块（如 cert_create/cert_revoke -> cert）；
+//  4. 在多分组仓库中将同一顶层父域下残留的 >=2 个单函数微文件上卷至顶层父域，并将跨无关顶层目录残余的零散单函数归并到 project 分组。
 func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[string]bool) []string {
 	n := len(rawModules)
 	if n == 0 {
@@ -452,11 +451,32 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 		}
 	}
 
-	// 阶段 2：按所有祖先前缀自底向上（深度从深到浅）归并同一父域下的稀疏分支。
 	buckets := make(map[string][]int, n)
-	ancestorSet := make(map[string]struct{})
 	for i, id := range assigned {
 		buckets[id] = append(buckets[id], i)
+	}
+	mergeBucketsInto := func(target string, sources []string) {
+		if len(sources) == 0 {
+			return
+		}
+		sort.Strings(sources)
+		combined := append([]int(nil), buckets[target]...)
+		for _, src := range sources {
+			if src == target {
+				continue
+			}
+			for _, methodIdx := range buckets[src] {
+				assigned[methodIdx] = target
+				combined = append(combined, methodIdx)
+			}
+			delete(buckets, src)
+		}
+		buckets[target] = combined
+	}
+
+	// 阶段 2：按所有祖先前缀自底向上（深度从深到浅）归并同一父域下的稀疏分支。
+	ancestorSet := make(map[string]struct{})
+	for id := range buckets {
 		if id == "project" {
 			continue
 		}
@@ -464,7 +484,6 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 			ancestorSet[anc] = struct{}{}
 		}
 	}
-
 	ancestors := make([]string, 0, len(ancestorSet))
 	for anc := range ancestorSet {
 		ancestors = append(ancestors, anc)
@@ -479,25 +498,34 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 
 	for _, parent := range ancestors {
 		depth := moduleSegmentDepth(parent)
-		directIndices := buckets[parent]
-		directCount := len(directIndices)
+		directCount := len(buckets[parent])
 
-		sparseBuckets := make([]string, 0)
-		sparseMethodCount := 0
-		hasDirectLeafChildren := true
-		for bucketID, idxs := range buckets {
-			if bucketID == "project" || bucketID == parent || !strings.HasPrefix(bucketID, parent+"/") {
-				continue
+		collectSparseChildren := func() ([]string, int, bool) {
+			sparse := make([]string, 0)
+			total := 0
+			allDirect := true
+			for bucketID, idxs := range buckets {
+				if bucketID == "project" || bucketID == parent || !strings.HasPrefix(bucketID, parent+"/") {
+					continue
+				}
+				if len(idxs) >= businessMethodDenseThreshold {
+					continue
+				}
+				// 小型 2 模块仓在 depth==1 保留已知独立模块边界，其余深层稀疏叶子均允许向上归并。
+				if depth == 1 && knownModules[bucketID] && len(buckets) < businessMethodCompactMinSingletons {
+					continue
+				}
+				sparse = append(sparse, bucketID)
+				total += len(idxs)
+				if parentModulePath(bucketID) != parent {
+					allDirect = false
+				}
 			}
-			if len(idxs) >= businessMethodDenseThreshold || knownModules[bucketID] {
-				continue
-			}
-			sparseBuckets = append(sparseBuckets, bucketID)
-			sparseMethodCount += len(idxs)
-			if parentModulePath(bucketID) != parent {
-				hasDirectLeafChildren = false
-			}
+			sort.Strings(sparse)
+			return sparse, total, allDirect
 		}
+
+		sparseBuckets, sparseMethodCount, hasDirectLeafChildren := collectSparseChildren()
 		if len(sparseBuckets) == 0 {
 			continue
 		}
@@ -505,49 +533,262 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 		if directCount == 0 && len(sparseBuckets) < 2 {
 			continue
 		}
-		// 顶层单段目录（如 internal/、src/、pkg/）无直接方法时，仅在存在 >=3 个零散稀疏分支或显式属于 KeyModules 时合并，
-		// 从而保护 internal/handler 与 internal/service 等双层结构不发生跨层混淆。
+		// 顶层单段目录（如 internal/、src/、pkg/）无直接方法时，优先保护双层结构不发生跨层混淆；
+		// 仅在存在 >=3 个零散稀疏分支或显式属于 KeyModules 时在此阶段整组归并。
 		if depth == 1 && directCount == 0 && !knownModules[parent] && len(sparseBuckets) < businessMethodCompactMinSingletons {
 			continue
 		}
+
 		mergedTotal := directCount + sparseMethodCount
-		if mergedTotal > businessMethodMaxMergedGroupSize && !hasDirectLeafChildren {
+		if mergedTotal <= businessMethodMaxMergedGroupSize || (hasDirectLeafChildren && mergedTotal <= businessMethodMaxMergedGroupSize*2) {
+			mergeBucketsInto(parent, sparseBuckets)
 			continue
 		}
 
-		sort.Strings(sparseBuckets)
-		combined := append([]int(nil), directIndices...)
+		// 超出单组上限时，先按 parent 下的子前缀归并同族稀疏分支，再重新吸收剩余稀疏叶子，避免全量放弃归并。
+		subPrefixGroups := make(map[string][]string)
 		for _, sb := range sparseBuckets {
-			for _, methodIdx := range buckets[sb] {
-				assigned[methodIdx] = parent
-				combined = append(combined, methodIdx)
+			rel := strings.TrimPrefix(sb, parent+"/")
+			if subKey := sparseSubPrefixKey(rel); subKey != "" {
+				subPrefixGroups[subKey] = append(subPrefixGroups[subKey], sb)
 			}
-			delete(buckets, sb)
 		}
-		buckets[parent] = combined
-	}
-
-	// 阶段 3：极小规模仓库（总入口 <=4）散落为 >=3 个顶层单函数微文件时，紧凑合并为 project 分组。
-	if n <= businessMethodCompactRepoMaxTotal && len(buckets) >= businessMethodCompactMinSingletons {
-		singletonBuckets := make([]string, 0, len(buckets))
-		for bucketID, idxs := range buckets {
-			if bucketID == "project" || knownModules[bucketID] {
+		subKeys := make([]string, 0, len(subPrefixGroups))
+		for k := range subPrefixGroups {
+			subKeys = append(subKeys, k)
+		}
+		sort.Strings(subKeys)
+		for _, subKey := range subKeys {
+			groupIDs := subPrefixGroups[subKey]
+			if len(groupIDs) < 2 {
 				continue
 			}
-			if len(idxs) == 1 {
-				singletonBuckets = append(singletonBuckets, bucketID)
+			target := parent + "/" + subKey
+			groupTotal := len(buckets[target])
+			for _, id := range groupIDs {
+				if id != target {
+					groupTotal += len(buckets[id])
+				}
+			}
+			if groupTotal <= businessMethodMaxMergedGroupSize {
+				mergeBucketsInto(target, groupIDs)
 			}
 		}
-		if len(singletonBuckets) >= businessMethodCompactMinSingletons {
-			for _, sb := range singletonBuckets {
-				for _, methodIdx := range buckets[sb] {
-					assigned[methodIdx] = "project"
+
+		// 子前缀归并后重新检查剩余稀疏分支，能全收则全收，否则优先贪心吸收单函数微文件至上限。
+		directCount = len(buckets[parent])
+		sparseBuckets, sparseMethodCount, hasDirectLeafChildren = collectSparseChildren()
+		if len(sparseBuckets) == 0 || (directCount == 0 && len(sparseBuckets) < 2) {
+			continue
+		}
+		if directCount+sparseMethodCount <= businessMethodMaxMergedGroupSize || (hasDirectLeafChildren && directCount+sparseMethodCount <= businessMethodMaxMergedGroupSize*2) {
+			mergeBucketsInto(parent, sparseBuckets)
+			continue
+		}
+		sort.SliceStable(sparseBuckets, func(i, j int) bool {
+			li, lj := len(buckets[sparseBuckets[i]]), len(buckets[sparseBuckets[j]])
+			if li != lj {
+				return li < lj
+			}
+			return sparseBuckets[i] < sparseBuckets[j]
+		})
+		selected := make([]string, 0, len(sparseBuckets))
+		running := directCount
+		for _, sb := range sparseBuckets {
+			sz := len(buckets[sb])
+			if running+sz > businessMethodMaxMergedGroupSize {
+				continue
+			}
+			selected = append(selected, sb)
+			running += sz
+		}
+		if len(selected) >= 2 || (directCount > 0 && len(selected) >= 1) {
+			mergeBucketsInto(parent, selected)
+		}
+	}
+
+	// 阶段 2.5：同父域下同前缀的稀疏兄弟模块归并（如 cert_create + cert_revoke -> cert，api-v1 + api-v2 -> api）。
+	mergeSamePrefixSparseSiblings(buckets, mergeBucketsInto)
+
+	// 阶段 2.6：在多分组仓库（>=3 个分组）中，将同一顶层父域下残余的 >=2 个单函数微文件上卷到顶层父域。
+	if len(buckets) >= businessMethodCompactMinSingletons {
+		singletonsByTop := make(map[string][]string)
+		for bucketID, idxs := range buckets {
+			if bucketID == "project" || len(idxs) != 1 || !strings.Contains(bucketID, "/") {
+				continue
+			}
+			top := strings.SplitN(bucketID, "/", 2)[0]
+			if top != "" {
+				singletonsByTop[top] = append(singletonsByTop[top], bucketID)
+			}
+		}
+		topKeys := make([]string, 0, len(singletonsByTop))
+		for top := range singletonsByTop {
+			topKeys = append(topKeys, top)
+		}
+		sort.Strings(topKeys)
+		for _, top := range topKeys {
+			candidates := singletonsByTop[top]
+			sort.Strings(candidates)
+			existing := len(buckets[top])
+			if existing == 0 && len(candidates) < 2 {
+				continue
+			}
+			selected := make([]string, 0, len(candidates))
+			running := existing
+			for _, sb := range candidates {
+				if running+1 > businessMethodMaxMergedGroupSize {
+					break
 				}
+				selected = append(selected, sb)
+				running++
+			}
+			if len(selected) >= 2 || (existing > 0 && len(selected) >= 1) {
+				mergeBucketsInto(top, selected)
+			}
+		}
+	}
+
+	// 阶段 3：在多分组仓库（>=3 个分组）中，将跨无关顶层目录残余的零散单函数微文件紧凑归并到 project 分组。
+	if len(buckets) >= businessMethodCompactMinSingletons {
+		singletonBuckets := make([]string, 0, len(buckets))
+		for bucketID, idxs := range buckets {
+			if bucketID == "project" || len(idxs) != 1 {
+				continue
+			}
+			singletonBuckets = append(singletonBuckets, bucketID)
+		}
+		sort.Strings(singletonBuckets)
+		existingProject := len(buckets["project"])
+		if len(singletonBuckets) >= 2 || (existingProject > 0 && len(singletonBuckets) >= 1) {
+			selected := make([]string, 0, len(singletonBuckets))
+			running := existingProject
+			for _, sb := range singletonBuckets {
+				if running+1 > businessMethodMaxMergedGroupSize {
+					break
+				}
+				selected = append(selected, sb)
+				running++
+			}
+			if len(selected) >= 2 || (existingProject > 0 && len(selected) >= 1) {
+				mergeBucketsInto("project", selected)
 			}
 		}
 	}
 
 	return assigned
+}
+
+func mergeSamePrefixSparseSiblings(buckets map[string][]int, mergeFn func(target string, sources []string)) {
+	type siblingKey struct {
+		parent string
+		prefix string
+	}
+	byParent := make(map[string][]string)
+	for bucketID, idxs := range buckets {
+		if bucketID == "project" || len(idxs) >= businessMethodDenseThreshold {
+			continue
+		}
+		parent := parentModulePath(bucketID)
+		byParent[parent] = append(byParent[parent], bucketID)
+	}
+	parents := make([]string, 0, len(byParent))
+	for p := range byParent {
+		parents = append(parents, p)
+	}
+	sort.Strings(parents)
+	for _, parent := range parents {
+		siblings := byParent[parent]
+		if len(siblings) < 2 {
+			continue
+		}
+		sort.Strings(siblings)
+		groups := make(map[siblingKey][]string)
+		hasSplitToken := make(map[siblingKey]bool)
+		for _, id := range siblings {
+			leaf := id
+			if parent != "" {
+				leaf = strings.TrimPrefix(id, parent+"/")
+			}
+			prefix, split := moduleLeafPrefixToken(leaf)
+			if prefix == "" {
+				continue
+			}
+			key := siblingKey{parent: parent, prefix: prefix}
+			groups[key] = append(groups[key], id)
+			if split {
+				hasSplitToken[key] = true
+			}
+		}
+		keys := make([]siblingKey, 0, len(groups))
+		for k := range groups {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].parent != keys[j].parent {
+				return keys[i].parent < keys[j].parent
+			}
+			return keys[i].prefix < keys[j].prefix
+		})
+		for _, key := range keys {
+			members := groups[key]
+			if len(members) < 2 || !hasSplitToken[key] {
+				continue
+			}
+			target := key.prefix
+			if key.parent != "" {
+				target = key.parent + "/" + key.prefix
+			}
+			total := len(buckets[target])
+			for _, id := range members {
+				if id != target {
+					total += len(buckets[id])
+				}
+			}
+			if total <= businessMethodMaxMergedGroupSize {
+				mergeFn(target, members)
+			}
+		}
+	}
+}
+
+func sparseSubPrefixKey(rel string) string {
+	rel = strings.Trim(filepath.ToSlash(strings.TrimSpace(rel)), "/")
+	if rel == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(rel, '/'); idx > 0 {
+		return rel[:idx]
+	}
+	prefix, split := moduleLeafPrefixToken(rel)
+	if split && prefix != "" {
+		return prefix
+	}
+	return ""
+}
+
+// moduleLeafPrefixToken 提取模块叶子名的主前缀词（支持 _ / - 分隔与驼峰词首），
+// 同时返回该叶子名是否包含可拆分的后缀，避免把完全无关的单词兄弟误合。
+func moduleLeafPrefixToken(leaf string) (string, bool) {
+	trimmed := strings.TrimSpace(leaf)
+	if trimmed == "" || strings.Contains(trimmed, "/") {
+		return "", false
+	}
+	lower := strings.ToLower(trimmed)
+	if idx := strings.IndexAny(lower, "_-"); idx > 0 {
+		prefix := lower[:idx]
+		if len(prefix) >= 2 && idx < len(lower)-1 {
+			return prefix, true
+		}
+	}
+	words := knowledge.SplitIdentifierWords(trimmed)
+	if len(words) >= 2 && len(words[0]) >= 2 {
+		return strings.ToLower(words[0]), true
+	}
+	if len(lower) >= 2 {
+		return lower, false
+	}
+	return "", false
 }
 
 func deepestMatchingKnownModule(dir string, knownModules map[string]bool, subtreeCounts map[string]int) string {

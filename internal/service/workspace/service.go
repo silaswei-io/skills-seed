@@ -76,6 +76,10 @@ func (g *WorkspaceGenerator) ResolveWorkspaceRootOutputPath(opts WorkspaceGenera
 	return g.resolveWorkspaceRootOutputPath(projectConfig.RootPath, projectConfig.Name, opts)
 }
 
+type workspaceConfigWriter interface {
+	SetWorkspaceConfig(config.WorkspaceConfig) error
+}
+
 func (g *WorkspaceGenerator) generateWorkspaceSkills(ctx context.Context, opts WorkspaceGenerateOptions) error {
 	startedAt := time.Now()
 	projectConfig := g.configRepo.GetProjectConfig()
@@ -85,6 +89,11 @@ func (g *WorkspaceGenerator) generateWorkspaceSkills(ctx context.Context, opts W
 	}
 
 	projectRoot := projectConfig.RootPath
+	var err error
+	workspaceConfig, err = g.healWorkspaceProjectLanguages(ctx, projectRoot, workspaceConfig)
+	if err != nil {
+		return err
+	}
 	rootOutputPath, err := g.resolveWorkspaceRootOutputPath(projectRoot, projectConfig.Name, opts)
 	if err != nil {
 		return err
@@ -103,6 +112,43 @@ func (g *WorkspaceGenerator) generateWorkspaceSkills(ctx context.Context, opts W
 		"projects_count", len(workspaceConfig.Projects),
 	)
 	return nil
+}
+
+// healWorkspaceProjectLanguages 自愈根工作区配置与已持久化工作区画像中陈旧的空/"unknown" 语言字段。
+func (g *WorkspaceGenerator) healWorkspaceProjectLanguages(ctx context.Context, projectRoot string, workspaceConfig config.WorkspaceConfig) (config.WorkspaceConfig, error) {
+	healedProjects, changed := workspacediscovery.HealWorkspaceProjectsLanguage(projectRoot, workspaceConfig.Projects, g.configRepo, nil)
+	if !changed {
+		return workspaceConfig, nil
+	}
+	workspaceConfig.Projects = healedProjects
+	if writer, ok := g.configRepo.(workspaceConfigWriter); ok {
+		if err := writer.SetWorkspaceConfig(workspaceConfig); err != nil {
+			return workspaceConfig, err
+		}
+	}
+	if g.workspaceProfileRepo != nil {
+		if storedProfile, err := g.workspaceProfileRepo.Get(ctx); err == nil && storedProfile != nil {
+			healedByID := make(map[string]string, len(healedProjects))
+			for _, p := range healedProjects {
+				healedByID[p.ID] = p.Language
+			}
+			profileChanged := false
+			for i := range storedProfile.Projects {
+				if workspacediscovery.IsUnknownLanguage(storedProfile.Projects[i].Language) {
+					if lang := healedByID[storedProfile.Projects[i].ID]; !workspacediscovery.IsUnknownLanguage(lang) {
+						storedProfile.Projects[i].Language = lang
+						profileChanged = true
+					}
+				}
+			}
+			if profileChanged {
+				if err := g.workspaceProfileRepo.Save(ctx, storedProfile); err != nil {
+					return workspaceConfig, err
+				}
+			}
+		}
+	}
+	return workspaceConfig, nil
 }
 
 func (g *WorkspaceGenerator) resolveWorkspaceRootOutputPath(projectRoot, workspaceName string, opts WorkspaceGenerateOptions) (string, error) {

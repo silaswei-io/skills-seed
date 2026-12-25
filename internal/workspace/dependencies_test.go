@@ -207,3 +207,152 @@ func TestEnrichAndReconcilePreserveManualWorkspaceDependenciesAndShared(t *testi
 	require.Contains(t, sharedByPath, "core")
 	require.Equal(t, []string{"api", "worker"}, sharedByPath["core"].Consumers)
 }
+
+func TestScanStaticDependenciesRecursiveNestedManifestsAcrossMainstreamEcosystems(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 1. Go 嵌套插件清单 + 必须跳过 vendor 与隐藏目录中的清单。
+	write("go-core/go.mod", "module example.com/suite/go-core\n\ngo 1.26\n")
+	write("go-host/go.mod", "module example.com/suite/go-host\n\ngo 1.26\n")
+	write("go-host/plugins/auth/go.mod", "module example.com/suite/go-host/plugins/auth\n\nrequire example.com/suite/go-core v1.0.0\n")
+	write("go-host/vendor/fake/go.mod", "module fake\n\nrequire example.com/suite/unused-go v1.0.0\n")
+	write("go-host/.hidden/go.mod", "module hidden\n\nrequire example.com/suite/unused-go v1.0.0\n")
+	write("go-worker/submodules/runner/go.mod", "module example.com/suite/go-worker/runner\n\nreplace example.com/legacy => ../../../go-core\n")
+	write("unused-go/go.mod", "module example.com/suite/unused-go\n\ngo 1.26\n")
+
+	// 2. Node/TS 嵌套包清单 + 必须跳过 node_modules 与 dist。
+	write("ui-shared/packages/components/package.json", `{"name":"@suite/components","version":"1.0.0"}`)
+	write("web-portal/apps/console/package.json", `{"name":"console","dependencies":{"@suite/components":"workspace:*"}}`)
+	write("web-portal/node_modules/ghost/package.json", `{"name":"ghost","dependencies":{"@suite/unused":"1.0.0"}}`)
+	write("web-portal/dist/package.json", `{"name":"dist-ghost","dependencies":{"@suite/unused":"1.0.0"}}`)
+	write("unused-ui/package.json", `{"name":"@suite/unused","version":"1.0.0"}`)
+
+	// 3. Python 嵌套 pyproject.toml（PEP 621 + Poetry + uv sources，含 PEP 503 名称归一化，跳过 .venv）。
+	write("py-sdk/pyproject.toml", "[project]\nname = \"Suite_Core.SDK\"\nversion = \"0.1.0\"\n")
+	write("py-utils/pyproject.toml", "[tool.poetry]\nname = \"suite-utils\"\nversion = \"0.1.0\"\n")
+	write("py-service/services/ingest/pyproject.toml", `
+[project]
+name = "ingest-worker"
+dependencies = ["suite-core-sdk>=0.1.0; python_version>='3.11'"]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+suite_utils = { path = "../../../py-utils" }
+`)
+	write("py-cli/apps/cli/pyproject.toml", `
+[project]
+name = "suite-cli"
+dependencies = ["suite-core-sdk"]
+
+[tool.uv.sources]
+suite-core-sdk = { path = "../../../py-sdk" }
+`)
+	write("py-service/.venv/lib/pyproject.toml", "[project]\nname = \"venv\"\ndependencies = [\"suite-unused\"]\n")
+
+	// 4. JVM 跨构建工具嵌套清单：Maven pom.xml + Gradle build.gradle.kts / settings.gradle.kts。
+	write("jvm-common/modules/model/pom.xml", `<project>
+  <groupId>com.suite.platform</groupId>
+  <artifactId>common-model</artifactId>
+</project>`)
+	write("gradle-lib/settings.gradle.kts", "rootProject.name = \"gradle-crypto\"\n")
+	write("gradle-lib/build.gradle.kts", "group = \"com.suite.platform\"\n")
+	write("gradle-app/services/gateway/settings.gradle.kts", "rootProject.name = \"gateway\"\nincludeBuild(\"../../../gradle-lib\")\n")
+	write("gradle-app/services/gateway/build.gradle.kts", `
+// implementation("com.suite.platform:commented-out:1.0.0")
+dependencies {
+    implementation("com.suite.platform:common-model:1.2.0")
+    api(project(":gradle-crypto"))
+}
+`)
+
+	// 5. Rust 嵌套 Cargo.toml（含 workspace.dependencies，跳过 target）。
+	write("rust-core/crates/core/Cargo.toml", "[package]\nname = \"suite_rs_core\"\nversion = \"0.1.0\"\n")
+	write("rust-agent/Cargo.toml", "[workspace.dependencies]\nsuite_rs_core = { path = \"../rust-core/crates/core\" }\n")
+	write("rust-agent/target/debug/Cargo.toml", "[package]\nname = \"ignored\"\n[dependencies]\nsuite_rs_unused = \"0.1\"\n")
+
+	// 6. .NET 嵌套 *.csproj（ProjectReference 兼容 Windows 反斜杠 + PackageReference，跳过 bin/obj）。
+	write("dotnet-core/src/Suite.Core/Suite.Core.csproj", `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Suite.Core.Lib</PackageId>
+    <AssemblyName>Suite.Core</AssemblyName>
+  </PropertyGroup>
+</Project>`)
+	write("dotnet-api/src/Suite.Api/Suite.Api.csproj", `<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\dotnet-core\src\Suite.Core\Suite.Core.csproj" />
+  </ItemGroup>
+</Project>`)
+	write("dotnet-worker/src/Suite.Worker/Suite.Worker.csproj", `<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Suite.Core.Lib" Version="1.0.0" />
+  </ItemGroup>
+</Project>`)
+	write("dotnet-api/obj/Debug/Fake.csproj", `<Project><ItemGroup><PackageReference Include="Suite.Core.Lib" /></ItemGroup></Project>`)
+
+	projects := []domain.WorkspaceProject{
+		{ID: "go-core", Path: "go-core", Type: "library", Language: "go"},
+		{ID: "go-host", Path: "go-host", Type: "backend", Language: "go"},
+		{ID: "go-worker", Path: "go-worker", Type: "backend", Language: "go"},
+		{ID: "unused-go", Path: "unused-go", Type: "library", Language: "go"},
+		{ID: "ui-shared", Path: "ui-shared", Type: "library", Language: "typescript"},
+		{ID: "web-portal", Path: "web-portal", Type: "frontend", Language: "typescript"},
+		{ID: "unused-ui", Path: "unused-ui", Type: "library", Language: "typescript"},
+		{ID: "py-sdk", Path: "py-sdk", Type: "library", Language: "python"},
+		{ID: "py-utils", Path: "py-utils", Type: "library", Language: "python"},
+		{ID: "py-service", Path: "py-service", Type: "backend", Language: "python"},
+		{ID: "py-cli", Path: "py-cli", Type: "backend", Language: "python"},
+		{ID: "jvm-common", Path: "jvm-common", Type: "library", Language: "java"},
+		{ID: "gradle-lib", Path: "gradle-lib", Type: "library", Language: "kotlin"},
+		{ID: "gradle-app", Path: "gradle-app", Type: "backend", Language: "kotlin"},
+		{ID: "rust-core", Path: "rust-core", Type: "library", Language: "rust"},
+		{ID: "rust-agent", Path: "rust-agent", Type: "service", Language: "rust"},
+		{ID: "dotnet-core", Path: "dotnet-core", Type: "library", Language: "csharp"},
+		{ID: "dotnet-api", Path: "dotnet-api", Type: "backend", Language: "csharp"},
+		{ID: "dotnet-worker", Path: "dotnet-worker", Type: "backend", Language: "csharp"},
+	}
+
+	deps, shared := ScanStaticDependencies(root, projects, "en-US")
+	depSet := make(map[string]string, len(deps))
+	for _, d := range deps {
+		require.NotEqual(t, d.FromProjectID, d.To.Value, "must never emit self-loop")
+		depSet[d.FromProjectID+"->"+d.To.Value] = d.Reason
+	}
+
+	// 验证各主流生态的嵌套清单依赖全部准确识别。
+	require.Contains(t, depSet["go-host->go-core"], "go.mod require example.com/suite/go-core")
+	require.Contains(t, depSet["go-worker->go-core"], "go.mod replace example.com/legacy => ../../../go-core")
+	require.NotContains(t, depSet, "go-host->unused-go", "vendor and hidden manifests must be skipped")
+
+	require.Contains(t, depSet["web-portal->ui-shared"], "package.json dependencies @suite/components")
+	require.NotContains(t, depSet, "web-portal->unused-ui", "node_modules and dist manifests must be skipped")
+
+	require.Contains(t, depSet["py-service->py-sdk"], "pyproject.toml suite-core-sdk")
+	require.Contains(t, depSet["py-service->py-utils"], "path ../../../py-utils")
+	require.Contains(t, depSet["py-cli->py-sdk"], "pyproject.toml")
+
+	require.Contains(t, depSet["gradle-app->jvm-common"], "build.gradle.kts com.suite.platform:common-model")
+	require.Contains(t, depSet["gradle-app->gradle-lib"], "includeBuild ../../../gradle-lib")
+
+	require.Contains(t, depSet["rust-agent->rust-core"], "Cargo.toml suite_rs_core")
+
+	require.Contains(t, depSet["dotnet-api->dotnet-core"], "Suite.Api.csproj ProjectReference")
+	require.Contains(t, depSet["dotnet-worker->dotnet-core"], "Suite.Worker.csproj PackageReference Suite.Core.Lib")
+
+	// go-core、py-sdk、dotnet-core 均被 >=2 个子项目依赖，应自动进入 Shared。
+	sharedByPath := make(map[string]domain.WorkspacePath, len(shared))
+	for _, s := range shared {
+		sharedByPath[s.Path] = s
+	}
+	require.Contains(t, sharedByPath, "go-core")
+	require.Equal(t, []string{"go-host", "go-worker"}, sharedByPath["go-core"].Consumers)
+	require.Contains(t, sharedByPath, "py-sdk")
+	require.Equal(t, []string{"py-service", "py-cli"}, sharedByPath["py-sdk"].Consumers)
+	require.Contains(t, sharedByPath, "dotnet-core")
+	require.Equal(t, []string{"dotnet-api", "dotnet-worker"}, sharedByPath["dotnet-core"].Consumers)
+}

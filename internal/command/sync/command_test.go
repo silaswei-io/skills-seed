@@ -860,3 +860,146 @@ func TestSyncWorkspaceLearnCleansStaleChildRuleBacklinksAfterExternalRuleDeletio
 	require.True(t, rootGenerated, "removed workspace rule must trigger workspace root regeneration")
 	require.NoDirExists(t, filepath.Join(wsSkillOut, "rules"))
 }
+
+func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(opts container.AgentFactoryOptions) agent.Agent {
+		return &mocks.MockAgent{NameVal: "mock", AvailableVal: true}
+	})
+	t.Cleanup(restoreFactory)
+	wsRoot := t.TempDir()
+	wsSeed := filepath.Join(wsRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(wsSeed, 0o755))
+
+	initChild := func(id, childLang string, files map[string]string) {
+		childRoot := filepath.Join(wsRoot, id)
+		require.NoError(t, os.MkdirAll(filepath.Join(childRoot, ".git"), 0o755))
+		childSeed := filepath.Join(childRoot, ".skills-seed")
+		require.NoError(t, os.MkdirAll(childSeed, 0o755))
+		for rel, body := range files {
+			p := filepath.Join(childRoot, filepath.FromSlash(rel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+		}
+		childRepo, err := config.NewRepository(childSeed, "zh-CN")
+		require.NoError(t, err)
+		childCfg := childRepo.Get()
+		childCfg.Project = config.ProjectConfig{
+			Name:     id,
+			Mode:     domain.ModeProject,
+			RootPath: childRoot,
+			Language: childLang,
+			Locale:   "zh-CN",
+		}
+		childCfg.Agent.Engine = "mock"
+		childCfg.Skills.Target = "codex"
+		require.NoError(t, childRepo.Update(childCfg))
+		// 预先准备子项目 SKILL.md 与最新 manifest，使 NoFileChanges 时子项目无需重生成。
+		childSkillOut := filepath.Join(childRoot, ".agents", "skills", id+"-dev")
+		require.NoError(t, os.MkdirAll(childSkillOut, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(childSkillOut, "SKILL.md"), []byte("---\nname: "+id+"-dev\ndescription: child\n---\n"), 0o644))
+		navPath := navigation.SnapshotPath(childRoot)
+		require.NoError(t, os.MkdirAll(filepath.Dir(navPath), 0o755))
+		require.NoError(t, os.WriteFile(navPath, []byte(`{"files":[]}`), 0o600))
+		navHash, hashErr := navigation.Hash(childRoot)
+		require.NoError(t, hashErr)
+		manifestPath := skilloutput.RuntimeManifestPath(childSeed, "codex")
+		require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0o755))
+		require.NoError(t, skilloutput.WriteManifest(childSkillOut, manifestPath, skilloutput.Manifest{
+			NavigationHash: navHash,
+			TemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
+		}))
+	}
+
+	// py-api 通过子项目自身 config.yaml 已知 python；tpl-pack 自身也是 unknown，靠目录 .tpl 自愈为 template；
+	// rust-svc 自身是 unknown 且无清单文件，靠 LearnCurrent 预计算 NavigationIndex 自愈为 rust；
+	// ts-web 在根配置中已明确为 typescript，不得被覆盖。
+	initChild("py-api", "python", map[string]string{"app/main.py": "print('ok')\n"})
+	initChild("tpl-pack", "unknown", map[string]string{"templates/handler.tpl": "package {{.Pkg}}\n"})
+	initChild("rust-svc", "unknown", map[string]string{"README.md": "# rust svc\n"})
+	initChild("ts-web", "typescript", map[string]string{"src/app.ts": "export const x = 1;\n"})
+
+	wsRepo, err := config.NewRepository(wsSeed, "zh-CN")
+	require.NoError(t, err)
+	wsCfg := wsRepo.Get()
+	wsCfg.Project = config.ProjectConfig{
+		Name:     "heal-ws",
+		Mode:     domain.ModeWorkspace,
+		RootPath: wsRoot,
+		Locale:   "zh-CN",
+	}
+	wsCfg.Agent.Engine = "mock"
+	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Name = "heal-ws-workspace-dev"
+	wsCfg.Workspace = config.WorkspaceConfig{
+		Projects: []config.WorkspaceProjectConfig{
+			{ID: "py-api", Path: "py-api", Type: "backend", Language: "unknown"},
+			{ID: "tpl-pack", Path: "tpl-pack", Type: "library", Language: ""},
+			{ID: "rust-svc", Path: "rust-svc", Type: "service", Language: "unknown"},
+			{ID: "ts-web", Path: "ts-web", Type: "frontend", Language: "typescript"},
+		},
+	}
+	require.NoError(t, wsRepo.Update(wsCfg))
+
+	// 预先存在工作区根 SKILL.md，验证仅因语言自愈即可强制触发根技能重生成。
+	wsSkillOut := filepath.Join(wsRoot, ".agents", "skills", "heal-ws-workspace-dev")
+	require.NoError(t, os.MkdirAll(wsSkillOut, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wsSkillOut, "SKILL.md"), []byte("---\nname: heal-ws-workspace-dev\ndescription: ws\n---\n"), 0o644))
+
+	cont := &container.Container{
+		SeedPath:   wsSeed,
+		ConfigRepo: wsRepo,
+	}
+
+	rootGenerated := false
+	_, err = syncLearnWithOptions(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, false, Dependencies{
+		LearnCurrent: func(ctx context.Context, childCont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			if childCont.ConfigRepo.GetProjectConfig().Name == "rust-svc" {
+				generator.RecordPrecomputedScan(ctx, &generator.PrecomputedScan{
+					NavigationIndex: &codegraph.Index{
+						Files: []codegraph.File{
+							{Path: "src/lib.rs", Language: "rust"},
+							{Path: "src/main.rs", Language: "rust"},
+						},
+					},
+				})
+			}
+			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
+		},
+		GenerateChild: func(childCont *container.Container, opts GenerateChildOptions) error {
+			return nil
+		},
+		LearnWorkspaceRelationships: func(cont *container.Container, userContext string) (bool, error) {
+			// 在关系学习阶段前，根 config.yaml 与内存配置都必须已经完成自愈。
+			langs := make(map[string]string)
+			for _, p := range cont.ConfigRepo.GetWorkspaceConfig().Projects {
+				langs[p.ID] = p.Language
+			}
+			require.Equal(t, "python", langs["py-api"])
+			require.Equal(t, "template", langs["tpl-pack"])
+			require.Equal(t, "rust", langs["rust-svc"])
+			require.Equal(t, "typescript", langs["ts-web"])
+			return false, nil
+		},
+		GenerateWorkspaceRoot: func(cont *container.Container) error {
+			rootGenerated = true
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, rootGenerated, "healed stale workspace language must trigger workspace root regeneration even when no source files changed")
+
+	// 重新从磁盘读取根 .skills-seed/config.yaml 验证已原子持久化。
+	reloaded, err := config.NewRepository(wsSeed, "zh-CN")
+	require.NoError(t, err)
+	persisted := make(map[string]string)
+	for _, p := range reloaded.GetWorkspaceConfig().Projects {
+		persisted[p.ID] = p.Language
+	}
+	require.Equal(t, map[string]string{
+		"py-api":   "python",
+		"tpl-pack": "template",
+		"rust-svc": "rust",
+		"ts-web":   "typescript",
+	}, persisted)
+}

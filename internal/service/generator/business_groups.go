@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
@@ -61,13 +62,7 @@ func groupBusinessPatternsByModule(patterns []domain.Pattern) []businessModuleGr
 		})
 		usedAnchors := make(map[string]int, len(group.Items))
 		for i := range group.Items {
-			anchor := stableHeadingAnchor(group.Items[i].Name)
-			if anchor != "" {
-				count := usedAnchors[anchor]
-				usedAnchors[anchor] = count + 1
-				if count > 0 {
-					anchor = anchor + "-" + strconv.Itoa(count)
-				}
+			if anchor := skilloutput.AllocateGFMHeadingAnchor(group.Items[i].Name, usedAnchors); anchor != "" {
 				group.Items[i].ReferencePath = group.ReferencePath + "#" + anchor
 			} else {
 				group.Items[i].ReferencePath = group.ReferencePath
@@ -215,23 +210,20 @@ func allocateStableSlug(base string, used map[string]int) string {
 }
 
 func stableHeadingAnchor(value string) string {
-	text := strings.ToLower(strings.TrimSpace(value))
-	var b strings.Builder
-	previousHyphen := false
-	for _, r := range text {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-			previousHyphen = false
-		case r == ' ' || r == '-' || r == '_' || r == '.':
-			if !previousHyphen && b.Len() > 0 {
-				b.WriteRune('-')
-				previousHyphen = true
-			}
-		case r >= 0x4e00 && r <= 0x9fff:
-			b.WriteRune(r)
-			previousHyphen = false
-		}
+	return skilloutput.GFMHeadingAnchor(value)
+}
+
+func buildTOCEntries(titles []string) []tocEntry {
+	if len(titles) == 0 {
+		return nil
 	}
-	return strings.Trim(b.String(), "-")
+	used := make(map[string]int, len(titles))
+	entries := make([]tocEntry, 0, len(titles))
+	for _, title := range titles {
+		entries = append(entries, tocEntry{
+			Title:  title,
+			Anchor: skilloutput.AllocateGFMHeadingAnchor(title, used),
+		})
+	}
+	return entries
 }

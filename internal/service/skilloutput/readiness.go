@@ -310,25 +310,11 @@ func hasMarkdownHeadingAnchor(anchors map[string]bool, rawFragment string) bool 
 	return false
 }
 
-// extractMarkdownHeadingAnchors 从 Markdown AST 提取标题锚点集合，严格遵循 GFM 重复标题 `-1`/`-2` 递增规则。
+// extractMarkdownHeadingAnchors 从 Markdown AST 提取标题锚点集合，严格遵循单一 GFM slug 规则与重复标题 `-1`/`-2` 递增规范。
 func extractMarkdownHeadingAnchors(source []byte) map[string]bool {
 	document := goldmark.DefaultParser().Parse(text.NewReader(source))
 	anchors := make(map[string]bool)
-	primaryCounts := make(map[string]int)
-	gfmCounts := make(map[string]int)
-
-	registerSlug := func(slug string, counts map[string]int) {
-		if slug == "" {
-			return
-		}
-		count := counts[slug]
-		counts[slug] = count + 1
-		if count == 0 {
-			anchors[slug] = true
-		} else {
-			anchors[slug+"-"+strconv.Itoa(count)] = true
-		}
-	}
+	counts := make(map[string]int)
 
 	_ = markdownast.Walk(document, func(n markdownast.Node, entering bool) (markdownast.WalkStatus, error) {
 		if !entering {
@@ -339,11 +325,8 @@ func extractMarkdownHeadingAnchors(source []byte) map[string]bool {
 			return markdownast.WalkContinue, nil
 		}
 		plain := extractHeadingPlainText(heading, source)
-		primary := templateHeadingAnchorSlug(plain)
-		gfm := gfmHeadingAnchorSlug(plain)
-		registerSlug(primary, primaryCounts)
-		if gfm != "" && gfm != primary {
-			registerSlug(gfm, gfmCounts)
+		if anchor := AllocateGFMHeadingAnchor(plain, counts); anchor != "" {
+			anchors[anchor] = true
 		}
 		return markdownast.WalkSkipChildren, nil
 	})
@@ -370,42 +353,38 @@ func extractHeadingPlainText(heading *markdownast.Heading, source []byte) string
 	return strings.TrimSpace(b.String())
 }
 
-// templateHeadingAnchorSlug 与模板函数 anchor / stableHeadingAnchor 保持一致的标题锚点归一化。
-func templateHeadingAnchorSlug(value string) string {
-	lower := strings.ToLower(strings.TrimSpace(value))
-	var b strings.Builder
-	previousHyphen := false
-	for _, r := range lower {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-			previousHyphen = false
-		case r == ' ' || r == '-' || r == '_' || r == '.':
-			if !previousHyphen && b.Len() > 0 {
-				b.WriteRune('-')
-				previousHyphen = true
-			}
-		case r >= 0x4e00 && r <= 0x9fff, unicode.IsLetter(r), unicode.IsNumber(r):
-			b.WriteRune(r)
-			previousHyphen = false
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-// gfmHeadingAnchorSlug 遵循 GitHub Flavored Markdown 原生标题锚点规则（保留下划线与连续连字符）。
-func gfmHeadingAnchorSlug(value string) string {
+// GFMHeadingAnchor 生成严格遵循 GitHub Flavored Markdown 规范的标题锚点 slug：
+// 小写化、保留 Unicode 字母/数字（含 CJK）/下划线 `_`/连字符 `-`、空白字符转为 `-`、
+// 删除 `.`/`*` 及其他标点符号（严禁将 `_` 或 `.` 替换为 `-`）。
+func GFMHeadingAnchor(value string) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	var b strings.Builder
 	for _, r := range lower {
 		switch {
 		case unicode.IsLetter(r), unicode.IsNumber(r), r == '_', r == '-':
 			b.WriteRune(r)
-		case r == ' ':
+		case r == ' ' || r == '\t':
 			b.WriteByte('-')
 		}
 	}
 	return b.String()
+}
+
+// AllocateGFMHeadingAnchor 按 GFM 重复标题 `-1`/`-2` 规范分配唯一锚点，并更新计数器。
+func AllocateGFMHeadingAnchor(value string, used map[string]int) string {
+	slug := GFMHeadingAnchor(value)
+	if slug == "" {
+		return ""
+	}
+	if used == nil {
+		return slug
+	}
+	count := used[slug]
+	used[slug] = count + 1
+	if count == 0 {
+		return slug
+	}
+	return slug + "-" + strconv.Itoa(count)
 }
 
 func requireRegularFile(root, path string) error {

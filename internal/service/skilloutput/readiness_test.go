@@ -412,3 +412,84 @@ func TestAuditReadinessAcceptsAllowedExternalRootAndRejectsMissingOrUnauthorized
 	})
 	require.ErrorContains(t, err, "escapes skill root")
 }
+
+func TestGFMHeadingAnchorStrictRules(t *testing.T) {
+	cases := []struct {
+		heading string
+		want    string
+	}{
+		{heading: "Foo_Bar", want: "foo_bar"},
+		{heading: "pkg.Interface", want: "pkginterface"},
+		{heading: "(*Client).Call_V2", want: "clientcall_v2"},
+		{heading: "中文_标题.v1", want: "中文_标题v1"},
+		{heading: "Foo - Bar", want: "foo---bar"},
+		{heading: "Validate (sub/path)", want: "validate-subpath"},
+		{heading: "a*b.c_d-e", want: "abc_d-e"},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, GFMHeadingAnchor(tc.heading), "heading=%q", tc.heading)
+	}
+
+	used := make(map[string]int)
+	require.Equal(t, "foo_bar", AllocateGFMHeadingAnchor("Foo_Bar", used))
+	require.Equal(t, "foo_bar-1", AllocateGFMHeadingAnchor("Foo_Bar", used))
+	require.Equal(t, "foo_bar-2", AllocateGFMHeadingAnchor("foo_bar", used))
+}
+
+func TestAuditReadinessEnforcesStrictGFMAnchorsAndRejectsLegacyHyphenSubstitutions(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
+
+	detail := strings.Join([]string{
+		"# API",
+		"",
+		"## Foo_Bar",
+		"",
+		"first",
+		"",
+		"## Foo_Bar",
+		"",
+		"second",
+		"",
+		"## pkg.Interface",
+		"",
+		"iface",
+		"",
+		"## (*Client).Call_V2",
+		"",
+		"ptr",
+		"",
+		"## 中文_标题.v1",
+		"",
+		"cjk",
+		"",
+		"## `Code_Span.Name`",
+		"",
+		"code",
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "references", "api.md"), []byte(detail), 0o644))
+
+	validSkill := strings.Join([]string{
+		"---",
+		"name: demo-dev",
+		"description: Demo skill",
+		"---",
+		"",
+		"- [Foo0](./references/api.md#foo_bar)",
+		"- [Foo1](./references/api.md#foo_bar-1)",
+		"- [Iface](./references/api.md#pkginterface)",
+		"- [Ptr](./references/api.md#clientcall_v2)",
+		"- [CJK](./references/api.md#中文_标题v1)",
+		"- [Code](./references/api.md#code_spanname)",
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(validSkill), 0o644))
+	require.NoError(t, AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md", "references/api.md"}}))
+
+	// 旧规则把 `_` 或 `.` 替换成 `-` 的错误锚点必须被严格拒绝。
+	for _, badAnchor := range []string{"#foo-bar", "#pkg-interface", "#foo_bar-2", "#中文-标题-v1"} {
+		badSkill := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n[Bad](./references/api.md" + badAnchor + ")\n"
+		require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(badSkill), 0o644))
+		err := AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md", "references/api.md"}})
+		require.ErrorContains(t, err, "broken anchor", "legacy non-GFM anchor %s must be rejected", badAnchor)
+	}
+}

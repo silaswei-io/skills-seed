@@ -94,7 +94,9 @@ func reconcileProjects(base, stored []domain.WorkspaceProject, issues *validatio
 		if i >= len(result) || result[i].ID != id {
 			issues.add(fmt.Sprintf("projects[%d].id", i), "stored project order does not match configuration")
 		}
-		if cleanRelativePath(candidate.Path) != configured.Path || strings.TrimSpace(candidate.Type) != configured.Type || strings.TrimSpace(candidate.Language) != configured.Language {
+		storedLang := strings.TrimSpace(candidate.Language)
+		langMatches := storedLang == configured.Language || (IsUnknownLanguage(storedLang) && !IsUnknownLanguage(configured.Language))
+		if cleanRelativePath(candidate.Path) != configured.Path || strings.TrimSpace(candidate.Type) != configured.Type || !langMatches {
 			issues.add(fmt.Sprintf("projects[%d]", i), "stored identity for %q does not match configuration", id)
 		}
 		for j := range result {

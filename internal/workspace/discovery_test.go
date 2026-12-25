@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/stretchr/testify/require"
 )
@@ -191,6 +192,57 @@ func TestInferProjectKindAndLanguageDetectsTemplateRepositoriesAsTemplate(t *tes
 	require.Len(t, projects, 1)
 	require.Equal(t, "scaffold-templates", projects[0].ID)
 	require.Equal(t, "template", projects[0].Language)
+}
+
+func TestDetectProjectKindAndLanguageSupportsAllMainstreamLanguagesAndHybridRepos(t *testing.T) {
+	// 1. 多语言混合仓（5 个 Python + 1 个 Go 辅助脚本）必须按主导语言识别为 python，严禁偏向 Go。
+	hybridPy := t.TempDir()
+	writeFile(t, filepath.Join(hybridPy, "src", "a.py"), "print(1)\n")
+	writeFile(t, filepath.Join(hybridPy, "src", "b.py"), "print(2)\n")
+	writeFile(t, filepath.Join(hybridPy, "src", "c.py"), "print(3)\n")
+	writeFile(t, filepath.Join(hybridPy, "src", "d.py"), "print(4)\n")
+	writeFile(t, filepath.Join(hybridPy, "src", "e.py"), "print(5)\n")
+	writeFile(t, filepath.Join(hybridPy, "src", "helper.go"), "package main\n")
+	_, lang, ok := DetectProjectKindAndLanguage(hybridPy)
+	require.True(t, ok)
+	require.Equal(t, "python", lang)
+
+	// 2. Dockerfile + 源码文件不应停留为 unknown，而应补充识别出真实源码语言。
+	dockerCpp := t.TempDir()
+	writeFile(t, filepath.Join(dockerCpp, "Dockerfile"), "FROM alpine\n")
+	writeFile(t, filepath.Join(dockerCpp, "src", "engine.cpp"), "int main() { return 0; }\n")
+	writeFile(t, filepath.Join(dockerCpp, "src", "engine.h"), "#pragma once\n")
+	projectType, lang, ok := DetectProjectKindAndLanguage(dockerCpp)
+	require.True(t, ok)
+	require.Equal(t, "service", projectType)
+	require.Equal(t, "cpp", lang)
+
+	// 3. 纯 C / Vue / Kotlin 源码仓探测。
+	cRepo := t.TempDir()
+	writeFile(t, filepath.Join(cRepo, "src", "main.c"), "int main(void) { return 0; }\n")
+	writeFile(t, filepath.Join(cRepo, "src", "util.h"), "void util(void);\n")
+	_, lang, ok = DetectProjectKindAndLanguage(cRepo)
+	require.True(t, ok)
+	require.Equal(t, "c", lang)
+
+	vueRepo := t.TempDir()
+	writeFile(t, filepath.Join(vueRepo, "src", "App.vue"), "<template><div/></template>\n")
+	projectType, lang, ok = DetectProjectKindAndLanguage(vueRepo)
+	require.True(t, ok)
+	require.Equal(t, "frontend", projectType)
+	require.Equal(t, "vue", lang)
+
+	// 4. InferLanguageFromNavigation 按索引文件数主导判定，支持多语言混合与纯模板仓。
+	require.Equal(t, "rust", InferLanguageFromNavigation(&codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "src/lib.rs", Language: "rust"},
+			{Path: "src/main.rs", Language: "rust"},
+			{Path: "scripts/tool.go", Language: "go"},
+		},
+	}))
+	require.Equal(t, "template", InferLanguageFromNavigation(&codegraph.Index{
+		Unindexed: []string{"templates/api.tpl", "templates/model.tmpl"},
+	}))
 }
 
 func writeFile(t *testing.T, path, content string) {

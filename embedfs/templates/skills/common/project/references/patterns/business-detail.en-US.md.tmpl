@@ -19,8 +19,9 @@ This page only covers product/domain rules. If the task touches cross-boundary c
 {{if gt (len .PatternObjects) 5}}
 ## Table Of Contents
 
-{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
-{{end}}
+{{if ne (printf "%T" .) "map[string]interface {}"}}{{range .TOCItems}}- [{{.Title}}](#{{.Anchor}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
+{{end}}{{end}}
 {{end}}
 
 ## Reusable Solutions And Evidence

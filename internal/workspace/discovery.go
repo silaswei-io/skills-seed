@@ -188,6 +188,11 @@ func DetectProjectKindAndLanguage(root string) (string, string, bool) {
 	if len(markers) > 0 {
 		projectType, language := inferTypeAndLanguage(markerRoot, markers)
 		projectType = refineSubdirProjectType(subHint, projectType)
+		if IsUnknownLanguage(language) {
+			if _, extLang, ok := detectSubdirSourceExtensionLanguage(root); ok && !IsUnknownLanguage(extLang) {
+				language = extLang
+			}
+		}
 		return projectType, language, true
 	}
 	if projectType, language, ok := detectSubdirSourceExtensionLanguage(root); ok {
@@ -229,35 +234,102 @@ func refineSubdirProjectType(subHint, projectType string) string {
 	return projectType
 }
 
-func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
-	type extRule struct {
-		ext         string
-		projectType string
-		language    string
-	}
-	rules := []extRule{
-		{ext: ".go", projectType: "backend", language: "go"},
-		{ext: ".ts", projectType: "backend", language: "typescript"},
-		{ext: ".tsx", projectType: "frontend", language: "typescript"},
-		{ext: ".vue", projectType: "frontend", language: "typescript"},
-		{ext: ".js", projectType: "backend", language: "javascript"},
-		{ext: ".jsx", projectType: "frontend", language: "javascript"},
-		{ext: ".py", projectType: "backend", language: "python"},
-		{ext: ".rs", projectType: "service", language: "rust"},
-		{ext: ".java", projectType: "backend", language: "java"},
-		{ext: ".cs", projectType: "backend", language: "csharp"},
-		{ext: ".php", projectType: "backend", language: "php"},
-		{ext: ".rb", projectType: "backend", language: "ruby"},
-		{ext: ".ex", projectType: "backend", language: "elixir"},
-		{ext: ".exs", projectType: "backend", language: "elixir"},
-		{ext: ".cpp", projectType: "library", language: "cpp"},
-		{ext: ".cc", projectType: "library", language: "cpp"},
-		{ext: ".tpl", projectType: "library", language: "template"},
-		{ext: ".tmpl", projectType: "library", language: "template"},
-		{ext: ".proto", projectType: "contracts", language: "protobuf"},
-		{ext: ".sh", projectType: "infra", language: "shell"},
-	}
+type sourceExtensionRule struct {
+	projectType string
+	language    string
+}
 
+var sourceExtensionRuleByExt = map[string]sourceExtensionRule{
+	".go":    {projectType: "backend", language: "go"},
+	".ts":    {projectType: "backend", language: "typescript"},
+	".tsx":   {projectType: "frontend", language: "typescript"},
+	".mts":   {projectType: "backend", language: "typescript"},
+	".cts":   {projectType: "backend", language: "typescript"},
+	".vue":   {projectType: "frontend", language: "vue"},
+	".js":    {projectType: "backend", language: "javascript"},
+	".jsx":   {projectType: "frontend", language: "javascript"},
+	".mjs":   {projectType: "backend", language: "javascript"},
+	".cjs":   {projectType: "backend", language: "javascript"},
+	".py":    {projectType: "backend", language: "python"},
+	".pyi":   {projectType: "backend", language: "python"},
+	".rs":    {projectType: "service", language: "rust"},
+	".java":  {projectType: "backend", language: "java"},
+	".kt":    {projectType: "backend", language: "kotlin"},
+	".kts":   {projectType: "backend", language: "kotlin"},
+	".scala": {projectType: "backend", language: "scala"},
+	".cs":    {projectType: "backend", language: "csharp"},
+	".fs":    {projectType: "backend", language: "fsharp"},
+	".c":     {projectType: "library", language: "c"},
+	".cpp":   {projectType: "library", language: "cpp"},
+	".cc":    {projectType: "library", language: "cpp"},
+	".cxx":   {projectType: "library", language: "cpp"},
+	".hpp":   {projectType: "library", language: "cpp"},
+	".hh":    {projectType: "library", language: "cpp"},
+	".php":   {projectType: "backend", language: "php"},
+	".rb":    {projectType: "backend", language: "ruby"},
+	".ex":    {projectType: "backend", language: "elixir"},
+	".exs":   {projectType: "backend", language: "elixir"},
+	".swift": {projectType: "backend", language: "swift"},
+	".dart":  {projectType: "frontend", language: "dart"},
+	".zig":   {projectType: "library", language: "zig"},
+	".lua":   {projectType: "backend", language: "lua"},
+	".tpl":   {projectType: "library", language: "template"},
+	".tmpl":  {projectType: "library", language: "template"},
+	".proto": {projectType: "contracts", language: "protobuf"},
+	".sh":    {projectType: "infra", language: "shell"},
+}
+
+func dominantLanguageFromExtensionCounts(counts map[string]int) (string, string, bool) {
+	if len(counts) == 0 {
+		return "", "", false
+	}
+	langTotals := make(map[string]int)
+	langTypes := make(map[string]map[string]int)
+	hasCPP := counts[".cpp"]+counts[".cc"]+counts[".cxx"]+counts[".hpp"]+counts[".hh"] > 0
+
+	for ext, cnt := range counts {
+		if cnt <= 0 {
+			continue
+		}
+		rule, ok := sourceExtensionRuleByExt[ext]
+		if !ok {
+			if ext == ".h" {
+				if hasCPP {
+					rule = sourceExtensionRule{projectType: "library", language: "cpp"}
+				} else {
+					rule = sourceExtensionRule{projectType: "library", language: "c"}
+				}
+			} else {
+				continue
+			}
+		}
+		langTotals[rule.language] += cnt
+		if langTypes[rule.language] == nil {
+			langTypes[rule.language] = make(map[string]int)
+		}
+		langTypes[rule.language][rule.projectType] += cnt
+	}
+	dominantLang := dominantLanguageFromCounts(langTotals)
+	if dominantLang == "" {
+		return "", "", false
+	}
+	bestType := "project"
+	bestTypeCount := -1
+	typeCandidates := make([]string, 0, len(langTypes[dominantLang]))
+	for pt := range langTypes[dominantLang] {
+		typeCandidates = append(typeCandidates, pt)
+	}
+	sort.Strings(typeCandidates)
+	for _, pt := range typeCandidates {
+		if langTypes[dominantLang][pt] > bestTypeCount {
+			bestTypeCount = langTypes[dominantLang][pt]
+			bestType = pt
+		}
+	}
+	return bestType, dominantLang, true
+}
+
+func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
 	for _, sub := range fallbackSourceSubdirs {
 		subAbs := filepath.Join(root, sub)
 		entries, err := os.ReadDir(subAbs)
@@ -274,21 +346,14 @@ func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
 				counts[ext]++
 			}
 		}
-		for _, rule := range rules {
-			if counts[rule.ext] > 0 {
-				return refineSubdirProjectType(sub, rule.projectType), rule.language, true
-			}
+		if projectType, language, ok := dominantLanguageFromExtensionCounts(counts); ok {
+			return refineSubdirProjectType(sub, projectType), language, true
 		}
 	}
 
-	// 顶层与常见一级子目录均未命中工程清单时，浅层扫描前 3 层目录后缀以识别纯模板仓（.tpl/.tmpl）或契约仓（.proto）。
+	// 顶层与常见一级子目录均未命中工程清单时，浅层扫描前 3 层目录后缀以识别多语言源码、纯模板仓（.tpl/.tmpl）或契约仓（.proto）。
 	treeCounts := collectShallowExtensionCounts(root, 3)
-	for _, rule := range rules {
-		if treeCounts[rule.ext] > 0 {
-			return rule.projectType, rule.language, true
-		}
-	}
-	return "", "", false
+	return dominantLanguageFromExtensionCounts(treeCounts)
 }
 
 func collectShallowExtensionCounts(root string, maxDepth int) map[string]int {

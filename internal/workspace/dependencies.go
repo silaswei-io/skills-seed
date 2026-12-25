@@ -1,33 +1,25 @@
 package workspace
 
 import (
-	"encoding/json"
-	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/utils/stringx"
 )
 
 type projectManifestInfo struct {
-	project        domain.WorkspaceProject
-	absRoot        string
-	goModDir       string
-	goModData      goModParsed
-	pkgJSONDir     string
-	pkgJSONData    packageJSONParsed
-	cargoDir       string
-	cargoData      cargoTomlParsed
-	pomDir         string
-	pomData        pomXMLParsed
-	hasGoMod       bool
-	hasPackageJSON bool
-	hasCargoToml   bool
-	hasPomXML      bool
+	project      domain.WorkspaceProject
+	absRoot      string
+	goMods       []goModEntry
+	packageJSONs []packageJSONEntry
+	cargoTomls   []cargoTomlEntry
+	pomXMLs      []pomXMLEntry
+	pyprojects   []pyprojectEntry
+	gradles      []gradleEntry
+	dotnetProjs  []dotnetProjEntry
 }
 
 type goModParsed struct {
@@ -52,10 +44,15 @@ type packageJSONParsed struct {
 
 type cargoTomlParsed struct {
 	Package           cargoPackageSection               `toml:"package"`
+	Workspace         cargoWorkspaceSection             `toml:"workspace"`
 	Dependencies      map[string]any                    `toml:"dependencies"`
 	DevDependencies   map[string]any                    `toml:"dev-dependencies"`
 	BuildDependencies map[string]any                    `toml:"build-dependencies"`
 	Target            map[string]cargoTargetDepsSection `toml:"target"`
+}
+
+type cargoWorkspaceSection struct {
+	Dependencies map[string]any `toml:"dependencies"`
 }
 
 type cargoPackageSection struct {
@@ -96,7 +93,9 @@ func EnrichProfileWithStaticDependencies(profile *domain.WorkspaceProfile, local
 	profile.Shared = cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), profile.Shared...), multiShared...))
 }
 
-// ScanStaticDependencies 零 Agent 解析工作区子项目的 go.mod、package.json、Cargo.toml 与 pom.xml，提取确定性跨子项目依赖与多方共享模块。
+// ScanStaticDependencies 零 Agent 递归解析工作区各子项目内部的全部标准多语言构建清单
+// （go.mod、package.json、Cargo.toml、pom.xml、pyproject.toml、build.gradle[.kts]/settings.gradle[.kts]、*.csproj 等），
+// 提取确定性跨子项目依赖与多方共享模块。
 func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, locale string) ([]domain.WorkspaceDependency, []domain.WorkspacePath) {
 	root = strings.TrimSpace(root)
 	if root == "" || len(projects) < 2 {
@@ -110,15 +109,17 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 	infos := make([]projectManifestInfo, 0, len(projects))
 	projectOrder := make(map[string]int, len(projects))
 	projectByAbsRoot := make(map[string]string, len(projects)*2)
-	goModuleIndex := make(map[string]string, len(projects))
-	goModuleTrimGitCounts := make(map[string]int, len(projects))
-	goModuleTrimGitOwner := make(map[string]string, len(projects))
-	npmPackageIndex := make(map[string]string, len(projects))
-	cargoCrateIndex := make(map[string]string, len(projects))
-	mavenGAIndex := make(map[string]string, len(projects))
-	mavenArtifactCounts := make(map[string]int, len(projects))
-	mavenArtifactOwner := make(map[string]string, len(projects))
+	goModuleIndex := newUniqueOwnerIndex(len(projects))
+	goModuleTrimGitIndex := newUniqueOwnerIndex(len(projects))
+	npmPackageIndex := newUniqueOwnerIndex(len(projects))
+	cargoCrateIndex := newUniqueOwnerIndex(len(projects))
+	mavenGAIndex := newUniqueOwnerIndex(len(projects))
+	mavenArtifactIndex := newUniqueOwnerIndex(len(projects))
+	pythonPkgIndex := newUniqueOwnerIndex(len(projects))
+	gradleProjectIndex := newUniqueOwnerIndex(len(projects))
+	dotnetPkgIndex := newUniqueOwnerIndex(len(projects))
 
+	// 先建立全部子项目绝对路径索引，避免递归扫描时越界进入嵌套的另一个工作区子项目。
 	for idx, project := range projects {
 		id := strings.TrimSpace(project.ID)
 		relPath := cleanRelativePath(project.Path)
@@ -128,57 +129,86 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 		projectOrder[id] = idx
 		childAbs := filepath.Clean(filepath.Join(absWorkspaceRoot, filepath.FromSlash(relPath)))
 		projectByAbsRoot[childAbs] = id
-		if realChild, err := filepath.EvalSymlinks(childAbs); err == nil {
+		if realChild, evalErr := filepath.EvalSymlinks(childAbs); evalErr == nil {
 			projectByAbsRoot[filepath.Clean(realChild)] = id
 		}
-
-		info := projectManifestInfo{
+		infos = append(infos, projectManifestInfo{
 			project: project,
 			absRoot: childAbs,
-		}
+		})
+	}
 
-		if dir, data, ok := loadProjectGoMod(childAbs); ok {
-			info.hasGoMod = true
-			info.goModDir = dir
-			info.goModData = data
-			if data.modulePath != "" {
-				goModuleIndex[data.modulePath] = id
-				trimmed := strings.TrimSuffix(data.modulePath, ".git")
-				goModuleTrimGitCounts[trimmed]++
-				goModuleTrimGitOwner[trimmed] = id
+	for i := range infos {
+		info := &infos[i]
+		id := strings.TrimSpace(info.project.ID)
+		walkProjectManifests(info, projectByAbsRoot)
+
+		for _, entry := range info.goMods {
+			if mod := strings.TrimSpace(entry.data.modulePath); mod != "" {
+				goModuleIndex.add(mod, id)
+				goModuleTrimGitIndex.add(strings.TrimSuffix(mod, ".git"), id)
 			}
 		}
-		if dir, data, ok := loadProjectPackageJSON(childAbs); ok {
-			info.hasPackageJSON = true
-			info.pkgJSONDir = dir
-			info.pkgJSONData = data
-			if name := strings.TrimSpace(data.Name); name != "" {
-				npmPackageIndex[name] = id
+		for _, entry := range info.packageJSONs {
+			if name := strings.TrimSpace(entry.data.Name); name != "" {
+				npmPackageIndex.add(name, id)
 			}
 		}
-		if dir, data, ok := loadProjectCargoToml(childAbs); ok {
-			info.hasCargoToml = true
-			info.cargoDir = dir
-			info.cargoData = data
-			if name := strings.TrimSpace(data.Package.Name); name != "" {
-				cargoCrateIndex[name] = id
+		for _, entry := range info.cargoTomls {
+			if name := strings.TrimSpace(entry.data.Package.Name); name != "" {
+				cargoCrateIndex.add(name, id)
 			}
 		}
-		if dir, data, ok := loadProjectPomXML(childAbs); ok {
-			info.hasPomXML = true
-			info.pomDir = dir
-			info.pomData = data
-			groupID := effectivePomGroupID(data)
-			artifactID := strings.TrimSpace(data.ArtifactID)
+		for _, entry := range info.pomXMLs {
+			groupID := effectivePomGroupID(entry.data)
+			artifactID := strings.TrimSpace(entry.data.ArtifactID)
 			if artifactID != "" {
 				if groupID != "" {
-					mavenGAIndex[groupID+":"+artifactID] = id
+					mavenGAIndex.add(groupID+":"+artifactID, id)
 				}
-				mavenArtifactCounts[artifactID]++
-				mavenArtifactOwner[artifactID] = id
+				mavenArtifactIndex.add(artifactID, id)
 			}
 		}
-		infos = append(infos, info)
+		for _, entry := range info.pyprojects {
+			if norm := normalizePythonPackageName(entry.data.Project.Name); norm != "" {
+				pythonPkgIndex.add(norm, id)
+			}
+			if norm := normalizePythonPackageName(entry.data.Tool.Poetry.Name); norm != "" {
+				pythonPkgIndex.add(norm, id)
+			}
+		}
+		// 同一目录下 settings.gradle* 的 rootProject.name 与 build.gradle* 的 group 可组合成 Maven/Gradle 坐标。
+		gradleRootNameByDir := make(map[string]string)
+		for _, entry := range info.gradles {
+			if entry.data.rootProjectName != "" {
+				gradleRootNameByDir[entry.dir] = entry.data.rootProjectName
+				gradleProjectIndex.add(entry.data.rootProjectName, id)
+				mavenArtifactIndex.add(entry.data.rootProjectName, id)
+			}
+		}
+		for _, entry := range info.gradles {
+			if entry.data.groupID != "" {
+				artifact := gradleRootNameByDir[entry.dir]
+				if artifact == "" {
+					artifact = filepath.Base(entry.dir)
+				}
+				if artifact != "" && artifact != "." {
+					mavenGAIndex.add(entry.data.groupID+":"+artifact, id)
+					mavenArtifactIndex.add(artifact, id)
+				}
+			}
+		}
+		for _, entry := range info.dotnetProjs {
+			if entry.data.PackageID != "" {
+				dotnetPkgIndex.add(strings.ToLower(entry.data.PackageID), id)
+			}
+			if entry.data.AssemblyName != "" {
+				dotnetPkgIndex.add(strings.ToLower(entry.data.AssemblyName), id)
+			}
+			if entry.data.ProjectStem != "" {
+				dotnetPkgIndex.add(strings.ToLower(entry.data.ProjectStem), id)
+			}
+		}
 	}
 
 	resolveGoModule := func(mod string) (string, bool) {
@@ -186,12 +216,11 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 		if mod == "" {
 			return "", false
 		}
-		if id, ok := goModuleIndex[mod]; ok {
+		if id, ok := goModuleIndex.lookup(mod); ok {
 			return id, true
 		}
-		trimmed := strings.TrimSuffix(mod, ".git")
-		if goModuleTrimGitCounts[trimmed] == 1 {
-			return goModuleTrimGitOwner[trimmed], true
+		if id, ok := goModuleTrimGitIndex.lookup(strings.TrimSuffix(mod, ".git")); ok {
+			return id, true
 		}
 		return "", false
 	}
@@ -201,16 +230,17 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 		if relOrPath == "" {
 			return "", false
 		}
+		normalized := strings.ReplaceAll(relOrPath, "\\", "/")
 		var candidate string
-		if filepath.IsAbs(relOrPath) {
-			candidate = filepath.Clean(relOrPath)
+		if filepath.IsAbs(normalized) {
+			candidate = filepath.Clean(normalized)
 		} else {
-			candidate = filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relOrPath)))
+			candidate = filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(normalized)))
 		}
 		if id, ok := resolvePathOwnerProject(candidate, projectByAbsRoot, absWorkspaceRoot); ok {
 			return id, true
 		}
-		if realCandidate, err := filepath.EvalSymlinks(candidate); err == nil {
+		if realCandidate, evalErr := filepath.EvalSymlinks(candidate); evalErr == nil {
 			if id, ok := resolvePathOwnerProject(filepath.Clean(realCandidate), projectByAbsRoot, absWorkspaceRoot); ok {
 				return id, true
 			}
@@ -237,15 +267,15 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 	for _, info := range infos {
 		fromID := strings.TrimSpace(info.project.ID)
 
-		if info.hasGoMod {
-			for _, reqMod := range info.goModData.requires {
+		for _, entry := range info.goMods {
+			for _, reqMod := range entry.data.requires {
 				if toID, ok := resolveGoModule(reqMod); ok {
 					addEdge(fromID, toID, "go.mod require "+reqMod)
 				}
 			}
-			for _, rep := range info.goModData.replaces {
+			for _, rep := range entry.data.replaces {
 				if rep.isLocal {
-					if toID, ok := resolveLocalDirToProject(info.goModDir, rep.newPath); ok && toID != fromID {
+					if toID, ok := resolveLocalDirToProject(entry.dir, rep.newPath); ok && toID != fromID {
 						addEdge(fromID, toID, "go.mod replace "+rep.oldPath+" => "+rep.newPath)
 						continue
 					}
@@ -259,28 +289,28 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 			}
 		}
 
-		if info.hasPackageJSON {
+		for _, entry := range info.packageJSONs {
 			scanNPMSection := func(section string, deps map[string]string) {
 				for _, depName := range sortedMapKeys(deps) {
 					spec := strings.TrimSpace(deps[depName])
 					if localTarget, ok := extractNPMLocalPath(spec); ok {
-						if toID, matched := resolveLocalDirToProject(info.pkgJSONDir, localTarget); matched && toID != fromID {
+						if toID, matched := resolveLocalDirToProject(entry.dir, localTarget); matched && toID != fromID {
 							addEdge(fromID, toID, "package.json "+section+" "+depName+" ("+spec+")")
 							continue
 						}
 					}
-					if toID, ok := npmPackageIndex[depName]; ok && toID != fromID {
+					if toID, ok := npmPackageIndex.lookup(depName); ok && toID != fromID {
 						addEdge(fromID, toID, "package.json "+section+" "+depName)
 					}
 				}
 			}
-			scanNPMSection("dependencies", info.pkgJSONData.Dependencies)
-			scanNPMSection("devDependencies", info.pkgJSONData.DevDependencies)
-			scanNPMSection("peerDependencies", info.pkgJSONData.PeerDependencies)
-			scanNPMSection("optionalDependencies", info.pkgJSONData.OptionalDependencies)
+			scanNPMSection("dependencies", entry.data.Dependencies)
+			scanNPMSection("devDependencies", entry.data.DevDependencies)
+			scanNPMSection("peerDependencies", entry.data.PeerDependencies)
+			scanNPMSection("optionalDependencies", entry.data.OptionalDependencies)
 		}
 
-		if info.hasCargoToml {
+		for _, entry := range info.cargoTomls {
 			scanCargoSection := func(deps map[string]any) {
 				for _, depKey := range sortedAnyMapKeys(deps) {
 					raw := deps[depKey]
@@ -295,45 +325,170 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 						}
 					}
 					if localPath != "" {
-						if toID, ok := resolveLocalDirToProject(info.cargoDir, localPath); ok && toID != fromID {
+						if toID, ok := resolveLocalDirToProject(entry.dir, localPath); ok && toID != fromID {
 							addEdge(fromID, toID, "Cargo.toml "+depKey+" (path "+localPath+")")
 							continue
 						}
 					}
-					if toID, ok := cargoCrateIndex[crateName]; ok && toID != fromID {
+					if toID, ok := cargoCrateIndex.lookup(crateName); ok && toID != fromID {
 						addEdge(fromID, toID, "Cargo.toml "+crateName)
 					}
 				}
 			}
-			scanCargoSection(info.cargoData.Dependencies)
-			scanCargoSection(info.cargoData.DevDependencies)
-			scanCargoSection(info.cargoData.BuildDependencies)
-			for _, targetKey := range sortedTargetKeys(info.cargoData.Target) {
-				targetDeps := info.cargoData.Target[targetKey]
+			scanCargoSection(entry.data.Dependencies)
+			scanCargoSection(entry.data.DevDependencies)
+			scanCargoSection(entry.data.BuildDependencies)
+			scanCargoSection(entry.data.Workspace.Dependencies)
+			for _, targetKey := range sortedTargetKeys(entry.data.Target) {
+				targetDeps := entry.data.Target[targetKey]
 				scanCargoSection(targetDeps.Dependencies)
 				scanCargoSection(targetDeps.DevDependencies)
 				scanCargoSection(targetDeps.BuildDependencies)
 			}
 		}
 
-		if info.hasPomXML {
-			ownGroup := effectivePomGroupID(info.pomData)
-			for _, dep := range info.pomData.Dependencies {
+		for _, entry := range info.pomXMLs {
+			ownGroup := effectivePomGroupID(entry.data)
+			for _, dep := range entry.data.Dependencies {
 				depGroup := resolvePomGroupPlaceholder(strings.TrimSpace(dep.GroupID), ownGroup)
 				depArtifact := strings.TrimSpace(dep.ArtifactID)
 				if depArtifact == "" {
 					continue
 				}
 				if depGroup != "" {
-					if toID, ok := mavenGAIndex[depGroup+":"+depArtifact]; ok && toID != fromID {
+					if toID, ok := mavenGAIndex.lookup(depGroup + ":" + depArtifact); ok && toID != fromID {
 						addEdge(fromID, toID, "pom.xml "+depGroup+":"+depArtifact)
 						continue
 					}
 				}
-				if (depGroup == "" || strings.Contains(depGroup, "${")) && mavenArtifactCounts[depArtifact] == 1 {
-					if toID := mavenArtifactOwner[depArtifact]; toID != "" && toID != fromID {
+				if depGroup == "" || strings.Contains(depGroup, "${") {
+					if toID, ok := mavenArtifactIndex.lookup(depArtifact); ok && toID != fromID {
 						addEdge(fromID, toID, "pom.xml "+depArtifact)
 					}
+				}
+			}
+		}
+
+		for _, entry := range info.pyprojects {
+			scanPEP508List := func(specs []string) {
+				for _, spec := range specs {
+					pkgName, localPath := parsePEP508Dependency(spec)
+					if localPath != "" {
+						if toID, ok := resolveLocalDirToProject(entry.dir, localPath); ok && toID != fromID {
+							addEdge(fromID, toID, "pyproject.toml "+strings.TrimSpace(spec))
+							continue
+						}
+					}
+					if pkgName != "" {
+						if toID, ok := pythonPkgIndex.lookup(pkgName); ok && toID != fromID {
+							addEdge(fromID, toID, "pyproject.toml "+pkgName)
+						}
+					}
+				}
+			}
+			scanPEP508List(entry.data.Project.Dependencies)
+			for _, groupName := range sortedStringSliceMapKeys(entry.data.Project.OptionalDependencies) {
+				scanPEP508List(entry.data.Project.OptionalDependencies[groupName])
+			}
+			for _, groupName := range sortedAnySliceMapKeys(entry.data.DependencyGroups) {
+				var specs []string
+				for _, item := range entry.data.DependencyGroups[groupName] {
+					if s, ok := item.(string); ok {
+						specs = append(specs, s)
+					}
+				}
+				scanPEP508List(specs)
+			}
+
+			scanPoetrySection := func(deps map[string]any) {
+				for _, depKey := range sortedAnyMapKeys(deps) {
+					if strings.EqualFold(strings.TrimSpace(depKey), "python") {
+						continue
+					}
+					raw := deps[depKey]
+					localPath := ""
+					if table, ok := raw.(map[string]any); ok {
+						if p, ok := table["path"].(string); ok && strings.TrimSpace(p) != "" {
+							localPath = strings.TrimSpace(p)
+						}
+					}
+					if localPath != "" {
+						if toID, ok := resolveLocalDirToProject(entry.dir, localPath); ok && toID != fromID {
+							addEdge(fromID, toID, "pyproject.toml "+depKey+" (path "+localPath+")")
+							continue
+						}
+					}
+					if norm := normalizePythonPackageName(depKey); norm != "" {
+						if toID, ok := pythonPkgIndex.lookup(norm); ok && toID != fromID {
+							addEdge(fromID, toID, "pyproject.toml "+norm)
+						}
+					}
+				}
+			}
+			scanPoetrySection(entry.data.Tool.Poetry.Dependencies)
+			scanPoetrySection(entry.data.Tool.Poetry.DevDependencies)
+			for _, grpName := range sortedPoetryGroupKeys(entry.data.Tool.Poetry.Group) {
+				scanPoetrySection(entry.data.Tool.Poetry.Group[grpName].Dependencies)
+			}
+
+			for _, depKey := range sortedAnyMapKeys(entry.data.Tool.UV.Sources) {
+				for _, localPath := range extractUVSourcePaths(entry.data.Tool.UV.Sources[depKey]) {
+					if toID, ok := resolveLocalDirToProject(entry.dir, localPath); ok && toID != fromID {
+						addEdge(fromID, toID, "pyproject.toml uv source "+depKey+" (path "+localPath+")")
+					}
+				}
+			}
+		}
+
+		for _, entry := range info.gradles {
+			for _, inc := range entry.data.includeBuilds {
+				if toID, ok := resolveLocalDirToProject(entry.dir, inc); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" includeBuild "+inc)
+				}
+			}
+			for _, projDir := range entry.data.projectDirs {
+				if toID, ok := resolveLocalDirToProject(entry.dir, projDir); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" projectDir "+projDir)
+				}
+			}
+			for _, coord := range entry.data.mavenCoords {
+				if coord.groupID != "" && !strings.Contains(coord.groupID, "$") {
+					if toID, ok := mavenGAIndex.lookup(coord.groupID + ":" + coord.artifactID); ok && toID != fromID {
+						addEdge(fromID, toID, entry.fileName+" "+coord.raw)
+						continue
+					}
+				}
+				if coord.groupID == "" || strings.Contains(coord.groupID, "$") {
+					if toID, ok := mavenArtifactIndex.lookup(coord.artifactID); ok && toID != fromID {
+						addEdge(fromID, toID, entry.fileName+" "+coord.artifactID)
+					}
+				}
+			}
+			for _, ref := range entry.data.projectRefs {
+				parts := strings.Split(strings.Trim(ref, ":"), ":")
+				leaf := strings.TrimSpace(parts[len(parts)-1])
+				if leaf == "" {
+					continue
+				}
+				if toID, ok := gradleProjectIndex.lookup(leaf); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" project("+ref+")")
+					continue
+				}
+				if toID, ok := mavenArtifactIndex.lookup(leaf); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" project("+ref+")")
+				}
+			}
+		}
+
+		for _, entry := range info.dotnetProjs {
+			for _, refPath := range entry.data.ProjectReferences {
+				if toID, ok := resolveLocalDirToProject(entry.dir, refPath); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" ProjectReference "+strings.ReplaceAll(refPath, "\\", "/"))
+				}
+			}
+			for _, pkgName := range entry.data.PackageReferences {
+				if toID, ok := dotnetPkgIndex.lookup(strings.ToLower(pkgName)); ok && toID != fromID {
+					addEdge(fromID, toID, entry.fileName+" PackageReference "+pkgName)
 				}
 			}
 		}
@@ -639,33 +794,6 @@ func resolvePathOwnerProject(candidateAbs string, projectByAbsRoot map[string]st
 	}
 }
 
-func findManifestPath(childAbs, fileName string) (string, string, bool) {
-	direct := filepath.Join(childAbs, fileName)
-	if info, err := os.Stat(direct); err == nil && !info.IsDir() {
-		return childAbs, direct, true
-	}
-	for _, sub := range fallbackSourceSubdirs {
-		subDir := filepath.Join(childAbs, sub)
-		subFile := filepath.Join(subDir, fileName)
-		if info, err := os.Stat(subFile); err == nil && !info.IsDir() {
-			return subDir, subFile, true
-		}
-	}
-	return "", "", false
-}
-
-func loadProjectGoMod(childAbs string) (string, goModParsed, bool) {
-	dir, path, ok := findManifestPath(childAbs, "go.mod")
-	if !ok {
-		return "", goModParsed{}, false
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", goModParsed{}, false
-	}
-	return dir, parseGoMod(string(content)), true
-}
-
 func parseGoMod(content string) goModParsed {
 	var parsed goModParsed
 	inBlock := ""
@@ -793,20 +921,40 @@ func unquoteGoModToken(token string) string {
 	return token
 }
 
-func loadProjectPackageJSON(childAbs string) (string, packageJSONParsed, bool) {
-	dir, path, ok := findManifestPath(childAbs, "package.json")
-	if !ok {
-		return "", packageJSONParsed{}, false
+func sortedStringSliceMapKeys(m map[string][]string) []string {
+	if len(m) == 0 {
+		return nil
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", packageJSONParsed{}, false
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	var parsed packageJSONParsed
-	if err := json.Unmarshal(content, &parsed); err != nil {
-		return "", packageJSONParsed{}, false
+	sortStrings(keys)
+	return keys
+}
+
+func sortedAnySliceMapKeys(m map[string][]any) []string {
+	if len(m) == 0 {
+		return nil
 	}
-	return dir, parsed, true
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	return keys
+}
+
+func sortedPoetryGroupKeys(m map[string]pyprojectPoetryDepGroup) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	return keys
 }
 
 func extractNPMLocalPath(spec string) (string, bool) {
@@ -822,38 +970,6 @@ func extractNPMLocalPath(spec string) (string, bool) {
 		return spec, true
 	}
 	return "", false
-}
-
-func loadProjectCargoToml(childAbs string) (string, cargoTomlParsed, bool) {
-	dir, path, ok := findManifestPath(childAbs, "Cargo.toml")
-	if !ok {
-		return "", cargoTomlParsed{}, false
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", cargoTomlParsed{}, false
-	}
-	var parsed cargoTomlParsed
-	if err := toml.Unmarshal(content, &parsed); err != nil {
-		return "", cargoTomlParsed{}, false
-	}
-	return dir, parsed, true
-}
-
-func loadProjectPomXML(childAbs string) (string, pomXMLParsed, bool) {
-	dir, path, ok := findManifestPath(childAbs, "pom.xml")
-	if !ok {
-		return "", pomXMLParsed{}, false
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", pomXMLParsed{}, false
-	}
-	var parsed pomXMLParsed
-	if err := xml.Unmarshal(content, &parsed); err != nil {
-		return "", pomXMLParsed{}, false
-	}
-	return dir, parsed, true
 }
 
 func effectivePomGroupID(pom pomXMLParsed) string {
