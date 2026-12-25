@@ -583,14 +583,16 @@ func extractClausePathCandidates(clause string) []string {
 		add(tok)
 	}
 	for _, field := range strings.FieldsFunc(clause, func(r rune) bool {
-		switch r {
-		case ' ', '\t', '\n', '\r', '`', '\'', '"', '(', ')', '[', ']', '{', '}', ',', ';', '，', '。', '；', '、':
-			return true
-		default:
-			return false
-		}
+		return !isASCIIPathCandidateRune(r)
 	}) {
 		add(field)
 	}
 	return out
+}
+
+func isASCIIPathCandidateRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') ||
+		(r >= 'A' && r <= 'Z') ||
+		(r >= '0' && r <= '9') ||
+		r == '/' || r == '.' || r == '_' || r == '-' || r == '@' || r == '~' || r == ':'
 }

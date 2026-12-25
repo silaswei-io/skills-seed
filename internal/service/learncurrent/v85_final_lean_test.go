@@ -515,6 +515,18 @@ func TestStripSourceCommentsHandlesJSRegexLiteralsAndTemplateEscapes(t *testing.
 	strippedGo := stripSourceComments(goRaw, ".go")
 	require.NotContains(t, strippedGo, "dead_go_comment", "Go raw backtick string must not treat backslash as escape")
 	require.Contains(t, strippedGo, "const live = 1")
+
+	// 5. Vue/HTML 结束标签 `</tag>` 与自闭合标签 `/>` 及 TSX `</div>; // dead` 绝不可被误判为正则字面量。
+	vueSrc := "<template><div>ok</div><a href=\"https://example.com/docs\">doc</a><img src=\"/logo.png\" /></template>\n<script setup lang=\"ts\">\n// import '@/modules/dead_vue/Page.vue'\nimport '@/modules/orders/Page.vue'\n</script>\n"
+	strippedVue := stripSourceComments(vueSrc, ".vue")
+	require.NotContains(t, strippedVue, "dead_vue", "Vue </tag> and /> must not corrupt string/comment state")
+	require.Contains(t, strippedVue, "@/modules/orders/Page.vue")
+
+	tsxSrc := "export const View = () => <div><span>hi</span></div>; // import '@/modules/dead_tsx/Page'\nexport const Live = () => <Comp />; // import '@/modules/dead_self_close/Page'\nimport '@/modules/billing/Page';\n"
+	strippedTSX := stripSourceComments(tsxSrc, ".tsx")
+	require.NotContains(t, strippedTSX, "dead_tsx", "TSX </div> must not start a regex literal and leak trailing line comment")
+	require.NotContains(t, strippedTSX, "dead_self_close", "TSX /> must not start a regex literal and leak trailing line comment")
+	require.Contains(t, strippedTSX, "@/modules/billing/Page")
 }
 
 func TestRegistryReachabilityZeroFalseKillOnPublicLibraryBarrelsAndBusinessBackupCopyDirs(t *testing.T) {

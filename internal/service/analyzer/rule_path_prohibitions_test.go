@@ -119,6 +119,15 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	zhPromoteConflict.Rule = "可直接修改 internal/dao_gen/user_model.go 作为可复用扩展点。"
 	zhPromoteConflict.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
 
+	// 4c. 无空格中文直接拼接受禁路径的违规推广，以及无空格中文指向允许目录的合规警示。
+	zhNoSpaceConflict := domain.NewPattern("zh-nospace-conflict", "无空格违规推广", domain.CategoryBusiness)
+	zhNoSpaceConflict.Rule = "可直接修改internal/dao_gen/user_model.go作为可复用扩展点。"
+	zhNoSpaceConflict.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	zhNoSpaceContrastKeep := domain.NewPattern("zh-nospace-contrast", "无空格合规落点指引", domain.CategoryStructure)
+	zhNoSpaceContrastKeep.Rule = "禁止直接修改internal/dao_gen/，手写扩展请放在internal/custom/。"
+	zhNoSpaceContrastKeep.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
 	// 5. Go func main() 证据符号必须被拦截，TS export function main() 必须放行。
 	goMainPattern := domain.NewPattern("go-main-ev", "Go Main Entry", domain.CategoryBusiness)
 	goMainPattern.Rule = "Boot application via main."
@@ -130,8 +139,8 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 
 	all := []domain.Pattern{
 		*conflictExt, *wsConflict, *mixedAllowed,
-		*warningKeep, *zhWarningKeep, *zhContrastKeep, *enContrastKeep,
-		*sneakyConflict, *zhPromoteConflict,
+		*warningKeep, *zhWarningKeep, *zhContrastKeep, *enContrastKeep, *zhNoSpaceContrastKeep,
+		*sneakyConflict, *zhPromoteConflict, *zhNoSpaceConflict,
 		*goMainPattern, *tsMainPattern,
 	}
 	validator, err := newCurrentPatternValidator(ctx, root, all, sourcecode.NewResolver("embedded"))
@@ -146,6 +155,7 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	require.NotContains(t, byID, "ws-conflict", "workspace-scoped forbidden directory must be blocked")
 	require.NotContains(t, byID, "sneaky-conflict", "mixed disclaimer + promotion of forbidden file must be blocked")
 	require.NotContains(t, byID, "zh-promote-conflict", "Chinese direct promotion of forbidden directory must be blocked")
+	require.NotContains(t, byID, "zh-nospace-conflict", "no-space Chinese promotion of forbidden directory must be blocked")
 	require.NotContains(t, byID, "go-main-ev", "Go func main() must be excluded from pattern evidence symbols")
 
 	require.Contains(t, byID, "custom-enrich", "allowed directory pattern must survive")
@@ -153,6 +163,7 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	require.Contains(t, byID, "readonly-warning", "prohibition-framed read-only warning must be preserved")
 	require.Contains(t, byID, "zh-readonly-warning", "Chinese prohibition warning containing 手工修改 must not be false-killed")
 	require.Contains(t, byID, "zh-contrast-warning", "Chinese prohibition + contrast allowed dir must not be false-killed")
+	require.Contains(t, byID, "zh-nospace-contrast", "no-space Chinese prohibition + allowed dir must not be false-killed")
 	require.Contains(t, byID, "en-contrast-warning", "English prohibition + contrast allowed dir must not be false-killed")
 	require.Contains(t, byID, "ts-main-ev", "TS export function main() must remain allowed")
 }

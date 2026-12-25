@@ -824,12 +824,16 @@ func stripSourceComments(src, ext string) string {
 }
 
 // scanJSRegexLiteral 从 `src[start] == '/'` 起扫描 JS/TS 正则字面量（支持 `[...]` 字符类与 `\` 转义及尾部标志位），
-// 若同行无法合法闭合则返回 ok=false，避免把除法运算符误判为跨行正则。
+// 显式排除 JSX/HTML 结束标签 `</tag>` 与自闭合标签 `/>`；若同行无法合法闭合则返回 ok=false，避免误判除法运算符。
 func scanJSRegexLiteral(src string, start int) (int, bool) {
 	if start >= len(src) || src[start] != '/' {
 		return start, false
 	}
-	if start+1 >= len(src) || src[start+1] == '/' || src[start+1] == '*' {
+	// JSX/HTML 结束标签 `</tag>` 或自闭合标签 `/>` 绝不当作正则字面量起始。
+	if start > 0 && src[start-1] == '<' {
+		return start, false
+	}
+	if start+1 >= len(src) || src[start+1] == '/' || src[start+1] == '*' || src[start+1] == '>' {
 		return start, false
 	}
 	inCharClass := false
