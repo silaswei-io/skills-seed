@@ -159,11 +159,11 @@ func TestGraphReachabilityAndInDegreePrioritizesCoreFilesAndSkipsIsolatedDeadDir
 	// 含导出符号的独立插件目录绝不可被物理删除。
 	require.Contains(t, agg.FileToModule, "plugins/auth/plugin.go")
 
-	// 叶子级纯未导出孤立死目录与独立自调用脚本目录必须被确定性跳过。
+	// 叶子级纯未导出孤立死目录被图可达性跳过，独立自调用脚本前移到模块候选池过滤。
 	require.NotContains(t, agg.FileToModule, "legacy/dead_island/old.go")
 	require.Equal(t, "isolated 0-in-degree unreachable directory", agg.FilteredReason["legacy/dead_island/old.go"])
 	require.NotContains(t, agg.FileToModule, "scripts/adhoc/sync.js")
-	require.Equal(t, "isolated 0-in-degree unreachable directory", agg.FilteredReason["scripts/adhoc/sync.js"])
+	require.Equal(t, "standalone unexported self-invoked script", agg.FilteredReason["scripts/adhoc/sync.js"])
 
 	// 模块内排序：高入度且入口可达的 hot_engine.go 必须排在 0 入度不可达的 cold_helper.go 之前（即便字母序 cold < hot）。
 	pack, err := buildModuleStructuralPack(root, index, candidateModule{

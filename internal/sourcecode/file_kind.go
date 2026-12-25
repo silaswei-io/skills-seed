@@ -126,7 +126,9 @@ var testPathSegments = map[string]bool{
 	"tests":     true,
 	"__tests__": true,
 	"fixtures":  true,
+	"mock":      true,
 	"mocks":     true,
+	"__mocks__": true,
 	"e2e":       true,
 }
 
@@ -293,7 +295,7 @@ func DeterministicExcludeReason(path string) string {
 
 	for _, segment := range strings.Split(slash, "/") {
 		switch segment {
-		case "testdata", "fixtures", "fixture", "__tests__", "__mocks__", "mocks", "stubs":
+		case "testdata", "fixtures", "fixture", "__tests__", "__mocks__", "mock", "mocks", "stubs":
 			return "test or mock fixture directory"
 		}
 	}
@@ -314,13 +316,21 @@ func DeterministicExcludeReason(path string) string {
 	if isTestSourceFile(base) {
 		return "test or mock source file"
 	}
-	for _, suffix := range []string{"_mock.go", ".mock.ts", ".mock.js"} {
+	if strings.HasPrefix(base, "mock-server.") || strings.HasPrefix(base, "mock_server.") || base == "mock-server" || base == "mock_server" {
+		return "mock server source file"
+	}
+	for _, suffix := range []string{
+		"_mock.go", "_mock.ts", "_mock.tsx", "_mock.js", "_mock.jsx", "_mock.py",
+		".mock.ts", ".mock.tsx", ".mock.js", ".mock.jsx", ".mock.mjs", ".mock.cjs", ".mock.py",
+	} {
 		if strings.HasSuffix(base, suffix) {
 			return "test or mock source file"
 		}
 	}
-	if strings.HasPrefix(base, "mock_") && strings.HasSuffix(base, ".go") {
-		return "mock source file"
+	for _, ext := range []string{".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py"} {
+		if (strings.HasPrefix(base, "mock_") || strings.HasPrefix(base, "mock-")) && strings.HasSuffix(base, ext) {
+			return "mock source file"
+		}
 	}
 	return ""
 }

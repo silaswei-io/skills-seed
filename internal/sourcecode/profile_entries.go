@@ -53,7 +53,8 @@ func (v *Verifier) VerifyUtilities(values []domain.UtilityFunction) []domain.Uti
 	return verified
 }
 
-// VerifyEvidenceLocations 只保留能由结构化符号目录确认的位置。
+// VerifyEvidenceLocations 保留能由结构化符号目录确认的位置（剔除 Go func main/init 进程入口），
+// 并对无 AST 符号的声明式/模板文件承接经 line±3 词元窗口确认的零符号锚点，防止渲染阶段高流失裁剪。
 func (v *Verifier) VerifyEvidenceLocations(values []domain.PatternEvidenceLocation) []domain.PatternEvidenceLocation {
 	verified := make([]domain.PatternEvidenceLocation, 0, len(values))
 	for _, value := range values {
@@ -61,19 +62,63 @@ func (v *Verifier) VerifyEvidenceLocations(values []domain.PatternEvidenceLocati
 		if !ok {
 			continue
 		}
-		symbol, ok := FindSymbol(file.symbols, value.Symbol, value.Kind, line)
+		if HasStructuredSymbols(file.symbols) {
+			symbol, ok := FindSymbol(file.symbols, value.Symbol, value.Kind, line)
+			if !ok || IsGoProcessEntrypointSymbol(file.path, symbol) {
+				continue
+			}
+			verified = append(verified, domain.PatternEvidenceLocation{
+				Path:       file.path,
+				Line:       symbol.Line,
+				Symbol:     symbol.Name,
+				Kind:       symbol.Kind,
+				Confidence: 1,
+			})
+			continue
+		}
+		anchor, ok := findZeroSymbolAnchor(file.symbols, value.Symbol, value.Kind, line)
 		if !ok {
 			continue
 		}
 		verified = append(verified, domain.PatternEvidenceLocation{
 			Path:       file.path,
-			Line:       symbol.Line,
-			Symbol:     symbol.Name,
-			Kind:       symbol.Kind,
+			Line:       anchor.Line,
+			Symbol:     anchor.Name,
+			Kind:       anchor.Kind,
 			Confidence: 1,
 		})
 	}
 	return verified
+}
+
+func findZeroSymbolAnchor(symbols []Symbol, name, kind string, line int) (Symbol, bool) {
+	wanted := strings.TrimSpace(name)
+	if wanted == "" {
+		return Symbol{}, false
+	}
+	wantedKind := strings.ToLower(strings.TrimSpace(kind))
+	var match Symbol
+	found := false
+	for _, sym := range symbols {
+		if !sym.ZeroSymbolAnchor {
+			continue
+		}
+		if strings.TrimSpace(sym.Name) != wanted {
+			continue
+		}
+		symKind := strings.ToLower(strings.TrimSpace(sym.Kind))
+		if wantedKind != "" && symKind != "" && wantedKind != symKind && !compatibleKind(wantedKind, symKind) {
+			continue
+		}
+		if line > 0 && lineDistance(sym.Line, line) > zeroSymbolTokenWindowRadius {
+			continue
+		}
+		if !found || (line > 0 && lineDistance(sym.Line, line) < lineDistance(match.Line, line)) {
+			match = sym
+			found = true
+		}
+	}
+	return match, found
 }
 
 // VerifyBusinessMethods 校验能力入口的符号身份，并以源码事实替换 AI 字段。
@@ -117,7 +162,7 @@ func (v *Verifier) VerifyBusinessMethods(values []domain.BusinessMethod) []domai
 	return verified
 }
 
-// CatalogSymbols 返回指定项目相对路径下已解析的全部结构化符号。
+// CatalogSymbols 返回指定项目相对路径下已解析的全部真实结构化符号（不含零符号窗口锚点，保持声明式裸文件证据语义）。
 func (v *Verifier) CatalogSymbols(path string) []Symbol {
 	if v == nil {
 		return nil
@@ -126,7 +171,16 @@ func (v *Verifier) CatalogSymbols(path string) []Symbol {
 	if !ok {
 		return nil
 	}
-	return file.symbols
+	if !HasStructuredSymbols(file.symbols) {
+		return nil
+	}
+	out := make([]Symbol, 0, len(file.symbols))
+	for _, sym := range file.symbols {
+		if !sym.ZeroSymbolAnchor {
+			out = append(out, sym)
+		}
+	}
+	return out
 }
 
 func (v *Verifier) load(location string) (symbolFile, int, bool) {

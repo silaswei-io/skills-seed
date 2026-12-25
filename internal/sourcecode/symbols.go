@@ -18,6 +18,39 @@ type Symbol struct {
 	TopLevelSelfInvoked      bool
 	CrossFileInDegree        int
 	FileHasExternalImporters bool
+	// ZeroSymbolAnchor 表示由无 AST 符号声明式/模板文件经 line±3 词元窗口确认的证据锚点（绝不作为可复用代码入口）。
+	ZeroSymbolAnchor bool
+}
+
+// HasStructuredSymbols 报告符号切片中是否包含真实 AST/IDL 结构化符号（排除零符号窗口锚点）。
+func HasStructuredSymbols(symbols []Symbol) bool {
+	for _, s := range symbols {
+		if !s.ZeroSymbolAnchor {
+			return true
+		}
+	}
+	return false
+}
+
+// IsGoProcessEntrypointSymbol 判断符号是否为 Go 包级顶层进程入口（func main() / func init()）。
+// 仅命中 Go 源码中的无 receiver 顶层函数，绝不误杀 Go 结构体方法（func (s *Svc) main()）或 TS/JS export function main()。
+func IsGoProcessEntrypointSymbol(path string, symbol Symbol) bool {
+	if !strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
+		return false
+	}
+	kind := canonicalKind(symbol.Kind)
+	if kind != "function" {
+		return false
+	}
+	name := strings.TrimSpace(symbol.Name)
+	if name != "main" && name != "init" {
+		return false
+	}
+	sig := strings.TrimSpace(symbol.Signature)
+	if strings.HasPrefix(sig, "func (") || strings.HasPrefix(sig, "func(") {
+		return false
+	}
+	return true
 }
 
 // IsEligibleBusinessMethodSymbol 判断符号是否满足跨模块可复用能力入口（BusinessMethod）的可见性门控。
@@ -27,6 +60,9 @@ type Symbol struct {
 // 和 Python 无外部导入且 0 跨文件入度的顶层自调用独立脚本函数；
 // Go 语言同时要求符号必须导出（Exported==true），显式 route 与前端/SFC component 节点不受导出性限制。
 func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
+	if symbol.ZeroSymbolAnchor {
+		return false
+	}
 	kind := canonicalKind(symbol.Kind)
 	if kind == "route" || kind == "component" {
 		return true
@@ -233,7 +269,7 @@ func hasSignatureWord(text, word string) bool {
 	return false
 }
 
-// FindSymbol 按名称、统一类型和期望行号匹配最接近的真实符号。
+// FindSymbol 按名称、统一类型和期望行号匹配最接近的真实结构化符号（跳过零符号窗口锚点）。
 func FindSymbol(symbols []Symbol, name, kind string, line int) (Symbol, bool) {
 	wanted := simpleSymbolName(name)
 	if wanted == "" {
@@ -242,6 +278,9 @@ func FindSymbol(symbols []Symbol, name, kind string, line int) (Symbol, bool) {
 	var match Symbol
 	found := false
 	for _, symbol := range symbols {
+		if symbol.ZeroSymbolAnchor {
+			continue
+		}
 		if symbol.Name != wanted || !compatibleKind(kind, symbol.Kind) {
 			continue
 		}
@@ -280,6 +319,13 @@ func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
 	return symbols
 }
 
+// ExtractNodeDeclaration 从源码声明起始行完整提取不含函数体的跨行声明签名，回退到 CodeGraph 提取的签名。
+// 严格执行括号/方括号/泛型尖括号/内联解构与默认对象花括号配对，修复 TS/JS/Go/Python/Rust 等跨行签名截断
+// （如 `const fn = (a, b = { ... }): Promise<{ ... }> => {` 不再在首个 `{` 处截断为 `const fn = (a, b =`）。
+func ExtractNodeDeclaration(lines []string, node codegraph.Node) string {
+	return extractNodeDeclaration(lines, node)
+}
+
 // extractNodeDeclaration 从源码声明起始行提取不含函数体的真实声明头，回退到 CodeGraph 提取的签名。
 func extractNodeDeclaration(lines []string, node codegraph.Node) string {
 	kind := canonicalKind(node.Kind)
@@ -294,55 +340,8 @@ func extractNodeDeclaration(lines []string, node codegraph.Node) string {
 		return strings.TrimSpace(node.Signature)
 	}
 	if len(lines) > 0 && node.Line >= 1 && node.Line <= len(lines) {
-		endLimit := node.Line + 11
-		if node.EndLine >= node.Line && node.EndLine-1 < endLimit {
-			endLimit = node.EndLine - 1
-		}
-		if endLimit >= len(lines) {
-			endLimit = len(lines) - 1
-		}
-		var parts []string
-		parenDepth := 0
-		for idx := node.Line - 1; idx <= endLimit; idx++ {
-			line := strings.TrimSpace(lines[idx])
-			if line == "" {
-				break
-			}
-			if brace := strings.IndexByte(line, '{'); brace >= 0 {
-				head := strings.TrimSpace(line[:brace])
-				if head != "" {
-					parts = append(parts, head)
-				}
-				break
-			}
-			for i := 0; i < len(line); i++ {
-				switch line[i] {
-				case '(':
-					parenDepth++
-				case ')':
-					if parenDepth > 0 {
-						parenDepth--
-					}
-				}
-			}
-			if strings.HasSuffix(line, ";") {
-				head := strings.TrimSpace(strings.TrimSuffix(line, ";"))
-				if head != "" {
-					parts = append(parts, head)
-				}
-				break
-			}
-			if parenDepth == 0 && strings.HasSuffix(line, ":") {
-				head := strings.TrimSpace(strings.TrimSuffix(line, ":"))
-				if head != "" {
-					parts = append(parts, head)
-				}
-				break
-			}
-			parts = append(parts, line)
-		}
-		if joined := normalizeDeclarationSpacing(strings.Join(parts, " ")); joined != "" {
-			return joined
+		if extracted := extractBalancedDeclarationHeader(lines, node, kind); extracted != "" {
+			return extracted
 		}
 	}
 	if sig := strings.TrimSpace(node.Signature); sig != "" {
@@ -354,12 +353,442 @@ func extractNodeDeclaration(lines []string, node codegraph.Node) string {
 	return node.Name
 }
 
+const maxDeclarationHeaderScanLines = 24
+
+func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind string) string {
+	startIdx := node.Line - 1
+	endLimit := startIdx + maxDeclarationHeaderScanLines - 1
+	if node.EndLine >= node.Line && node.EndLine-1 < endLimit {
+		endLimit = node.EndLine - 1
+	}
+	if endLimit >= len(lines) {
+		endLimit = len(lines) - 1
+	}
+
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(node.Path))))
+	hashCommentLang := ext == ".py" || ext == ".pyi" || ext == ".rb" || ext == ".sh"
+	isCallable := kind == "function" || kind == "method" || kind == "constructor"
+
+	var parts []string
+	parenDepth := 0
+	bracketDepth := 0
+	angleDepth := 0
+	inlineBraceDepth := 0
+	seenOpenParen := false
+	closedParamParen := false
+	seenAssignEq := false
+	inBlockComment := false
+
+	for idx := startIdx; idx <= endLimit; idx++ {
+		rawLine := lines[idx]
+		codeLine, nextInBlock := stripDeclarationLineComments(rawLine, hashCommentLang, inBlockComment)
+		inBlockComment = nextInBlock
+		line := strings.TrimSpace(codeLine)
+		if line == "" {
+			if len(parts) > 0 && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+				break
+			}
+			continue
+		}
+
+		var seg strings.Builder
+		stopped := false
+		inStr := byte(0)
+		escaped := false
+
+	charLoop:
+		for i := 0; i < len(line); i++ {
+			ch := line[i]
+			if inStr != 0 {
+				seg.WriteByte(ch)
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' && inStr != '`' {
+					escaped = true
+					continue
+				}
+				if ch == inStr {
+					inStr = 0
+				}
+				continue
+			}
+
+			switch ch {
+			case '"', '\'', '`':
+				inStr = ch
+				seg.WriteByte(ch)
+				continue
+			case '(':
+				parenDepth++
+				seenOpenParen = true
+				seg.WriteByte(ch)
+				continue
+			case ')':
+				if parenDepth > 0 {
+					parenDepth--
+					if parenDepth == 0 && seenOpenParen {
+						closedParamParen = true
+					}
+				}
+				seg.WriteByte(ch)
+				continue
+			case '[':
+				bracketDepth++
+				seg.WriteByte(ch)
+				continue
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+				}
+				seg.WriteByte(ch)
+				continue
+			case '<':
+				if isLikelyGenericAngleOpen(line, i) {
+					angleDepth++
+				}
+				seg.WriteByte(ch)
+				continue
+			case '>':
+				// 跳过 `=>` 与 `->` 的 `>`。
+				if i > 0 && (line[i-1] == '=' || line[i-1] == '-') {
+					seg.WriteByte(ch)
+					continue
+				}
+				if angleDepth > 0 {
+					angleDepth--
+				}
+				seg.WriteByte(ch)
+				continue
+			case '=':
+				// 检查 TS/JS 箭头函数 `=>`：仅当已越过顶层赋值 `=`（如 `const fn = (...) => {`）或无 `function` 关键字的导出默认箭头时才作为函数体边界，
+				// 避免截断高阶函数声明的返回函数类型（如 `export function makeHandler(a: string): (req: Req) => Resp {`）。
+				if i+1 < len(line) && line[i+1] == '>' {
+					if isCallable && seenAssignEq && closedParamParen && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+						restAfterArrow := strings.TrimSpace(line[i+2:])
+						if !hasTopLevelAssignAfter(restAfterArrow) {
+							stopped = true
+							break charLoop
+						}
+					}
+					seg.WriteString("=>")
+					i++
+					continue
+				}
+				if parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+					prev := byte(0)
+					if i > 0 {
+						prev = line[i-1]
+					}
+					next := byte(0)
+					if i+1 < len(line) {
+						next = line[i+1]
+					}
+					if prev != '!' && prev != '=' && prev != '<' && prev != '>' && next != '=' {
+						seenAssignEq = true
+						// 越过变量类型标注与赋值 `=` 后重置参数闭合标记，正确匹配右侧实际参数列表（如 `const f: (x: number) => void = (x) => {`）。
+						closedParamParen = false
+						seenOpenParen = false
+					}
+				}
+				seg.WriteByte(ch)
+				continue
+			case '{':
+				if parenDepth > 0 || bracketDepth > 0 || angleDepth > 0 || inlineBraceDepth > 0 {
+					// 参数解构 `{ a, b }`、默认对象值 `b = { k: 1 }` 或泛型内联对象类型 `Promise<{ ok: boolean }>` 绝不截断。
+					inlineBraceDepth++
+					seg.WriteByte(ch)
+					continue
+				}
+				if isCallable && closedParamParen && isInlineReturnObjectTypeBrace(line, i, lines, idx, endLimit) {
+					inlineBraceDepth++
+					seg.WriteByte(ch)
+					continue
+				}
+				// 顶层函数体 / 类型体起始花括号：完整结束声明头提取。
+				stopped = true
+				break charLoop
+			case '}':
+				if inlineBraceDepth > 0 {
+					inlineBraceDepth--
+					seg.WriteByte(ch)
+					continue
+				}
+				stopped = true
+				break charLoop
+			case ';':
+				if parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+					stopped = true
+					break charLoop
+				}
+				seg.WriteByte(ch)
+				continue
+			}
+
+			seg.WriteByte(ch)
+		}
+
+		chunk := strings.TrimSpace(seg.String())
+		if !stopped && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+			// Python/Ruby 等冒号结尾声明头（如 `def foo(...) -> Ret:`）：在闭合括号后遇到行尾冒号停止。
+			if strings.HasSuffix(chunk, ":") && (!isCallable || closedParamParen || hashCommentLang) {
+				// TS 返回类型单独换行写法（如 `):` 紧跟下一行类型）不能在冒号处截断！
+				if hashCommentLang || !nextLineContinuesReturnType(lines, idx+1, endLimit) {
+					chunk = strings.TrimSpace(strings.TrimSuffix(chunk, ":"))
+					stopped = true
+				}
+			}
+		}
+		if chunk != "" {
+			parts = append(parts, chunk)
+		}
+		if stopped {
+			break
+		}
+
+		// 若尚未闭合括号/泛型/内联对象，继续扫描下一行。
+		if parenDepth > 0 || bracketDepth > 0 || angleDepth > 0 || inlineBraceDepth > 0 {
+			continue
+		}
+		if !isCallable {
+			if idx > startIdx || !nextLineStartsBodyOrClause(lines, idx+1, endLimit) {
+				break
+			}
+			continue
+		}
+		// 对可调用声明：尚未见到 `(`（如 `export const fn =\n  async (\n...`）时继续向下找参数列表。
+		if !seenOpenParen {
+			if seenAssignEq || strings.HasSuffix(chunk, "=") || strings.HasSuffix(chunk, "async") {
+				continue
+			}
+			break
+		}
+		// 已闭合参数 `)`：若处于 where 子句或下一行承接返回类型 / where / throws / `=>` / `{` 则继续扫描，否则结束（如接口方法声明）。
+		if closedParamParen {
+			lowerChunk := strings.ToLower(chunk)
+			inWhereContinuation := lowerChunk == "where" || strings.HasSuffix(lowerChunk, " where") ||
+				(strings.HasSuffix(chunk, ",") && hasWhereClausePrefix(parts))
+			if !inWhereContinuation && !nextLineContinuesCallableHeader(lines, idx+1, endLimit) {
+				break
+			}
+		}
+	}
+
+	return normalizeDeclarationSpacing(strings.Join(parts, " "))
+}
+
+func hasWhereClausePrefix(parts []string) bool {
+	for _, p := range parts {
+		lower := strings.ToLower(p)
+		if lower == "where" || strings.HasSuffix(lower, " where") || strings.Contains(lower, " where ") {
+			return true
+		}
+	}
+	return false
+}
+
+func stripDeclarationLineComments(line string, hashCommentLang bool, inBlock bool) (string, bool) {
+	var out strings.Builder
+	out.Grow(len(line))
+	inStr := byte(0)
+	escaped := false
+
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if inBlock {
+			if ch == '*' && i+1 < len(line) && line[i+1] == '/' {
+				inBlock = false
+				i++
+			}
+			continue
+		}
+		if inStr != 0 {
+			out.WriteByte(ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' && inStr != '`' {
+				escaped = true
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			out.WriteByte(ch)
+			continue
+		}
+		if hashCommentLang && ch == '#' {
+			break
+		}
+		if ch == '/' && i+1 < len(line) {
+			if line[i+1] == '/' {
+				break
+			}
+			if line[i+1] == '*' {
+				inBlock = true
+				i++
+				continue
+			}
+		}
+		out.WriteByte(ch)
+	}
+	return out.String(), inBlock
+}
+
+func isLikelyGenericAngleOpen(line string, idx int) bool {
+	if idx+1 < len(line) && (line[idx+1] == '=' || line[idx+1] == '<' || line[idx+1] == ' ') {
+		return false
+	}
+	if idx > 0 {
+		prev := line[idx-1]
+		if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == ')' || prev == ']' || prev == ':' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTopLevelAssignAfter(rest string) bool {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case '=':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				if i+1 < len(rest) && (rest[i+1] == '=' || rest[i+1] == '>') {
+					i++
+					continue
+				}
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isInlineReturnObjectTypeBrace 判断参数闭合后的 `{` 是否为 TS 内联返回对象类型（如 `): { ok: boolean } {` 或 `): { ok: boolean } => {`）。
+func isInlineReturnObjectTypeBrace(line string, braceIdx int, lines []string, lineIdx, endLimit int) bool {
+	prefix := strings.TrimSpace(line[:braceIdx])
+	if prefix == "" {
+		return false
+	}
+	last := prefix[len(prefix)-1]
+	if last != ':' && last != '&' && last != '|' {
+		return false
+	}
+	// 向前预读匹配花括号并检查闭合 `}` 之后是否紧跟 `{`、`=>`、`|`、`&` 或 `;`。
+	depth := 1
+	for cur := lineIdx; cur <= endLimit && cur <= lineIdx+10; cur++ {
+		text := strings.TrimSpace(lines[cur])
+		start := 0
+		if cur == lineIdx {
+			start = braceIdx + 1
+			text = line
+		}
+		for i := start; i < len(text); i++ {
+			switch text[i] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					after := strings.TrimSpace(text[i+1:])
+					if after == "" && cur+1 <= endLimit {
+						after = strings.TrimSpace(lines[cur+1])
+					}
+					return strings.HasPrefix(after, "{") ||
+						strings.HasPrefix(after, "=>") ||
+						strings.HasPrefix(after, "|") ||
+						strings.HasPrefix(after, "&") ||
+						strings.HasPrefix(after, ";") ||
+						strings.HasPrefix(after, "[]")
+				}
+			}
+		}
+	}
+	return false
+}
+
+func nextLineContinuesReturnType(lines []string, nextIdx, endLimit int) bool {
+	for idx := nextIdx; idx <= endLimit; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" {
+			continue
+		}
+		return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "Promise") || strings.HasPrefix(trimmed, "Array") || strings.HasPrefix(trimmed, "Record") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&")
+	}
+	return false
+}
+
+func nextLineStartsBodyOrClause(lines []string, nextIdx, endLimit int) bool {
+	for idx := nextIdx; idx <= endLimit; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		return strings.HasPrefix(trimmed, "{") ||
+			strings.HasPrefix(lower, "extends ") ||
+			strings.HasPrefix(lower, "implements ") ||
+			strings.HasPrefix(lower, "where ")
+	}
+	return false
+}
+
+func nextLineContinuesCallableHeader(lines []string, nextIdx, endLimit int) bool {
+	for idx := nextIdx; idx <= endLimit; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		return strings.HasPrefix(trimmed, ":") ||
+			strings.HasPrefix(trimmed, "->") ||
+			strings.HasPrefix(trimmed, "=>") ||
+			strings.HasPrefix(trimmed, "{") ||
+			strings.HasPrefix(trimmed, "(") ||
+			strings.HasPrefix(lower, "where ") ||
+			lower == "where" ||
+			strings.HasPrefix(lower, "throws ")
+	}
+	return false
+}
+
 func normalizeDeclarationSpacing(raw string) string {
 	joined := strings.Join(strings.Fields(raw), " ")
 	joined = strings.ReplaceAll(joined, "( ", "(")
 	joined = strings.ReplaceAll(joined, ", )", ")")
 	joined = strings.ReplaceAll(joined, " )", ")")
 	joined = strings.ReplaceAll(joined, ",)", ")")
+	joined = strings.ReplaceAll(joined, ", }", " }")
+	joined = strings.ReplaceAll(joined, "; }", " }")
+	joined = strings.ReplaceAll(joined, " ,", ",")
+	joined = strings.ReplaceAll(joined, " :", ":")
+	joined = strings.TrimRight(strings.TrimSpace(joined), ",")
+	joined = strings.TrimSuffix(strings.TrimSpace(joined), "=>")
 	return strings.TrimSpace(joined)
 }
 

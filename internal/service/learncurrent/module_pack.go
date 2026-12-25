@@ -307,13 +307,17 @@ func buildModuleStructuralPackWithGraph(
 		}
 	}
 
-	// 3. 按结构重要度对模块内文件排序（入口可达性与入度 > 路由/组件 > 跨模块调用 > 导出符号 > 既有模式/增量变更），
-	// 同时降权 0 入度且入口不可达的孤立文件。
+	// 3. 按「入口可达性与入度 + 文件行数与符号密度 + 路由/组件 + 跨模块调用 + 既有模式/增量变更」对模块内文件排序，
+	// 确保核心大文件与高密度入口必进前排，同时降权 0 入度且入口不可达的孤立文件。
 	rankedFiles := append([]string(nil), mod.Files...)
 	fileScores := make(map[string]int, len(rankedFiles))
 	for _, f := range rankedFiles {
-		score := crossCallsByFile[f] * 3
+		score := min(crossCallsByFile[f], 12) * 3
 		hasRouteOrComponent := false
+		exportedCallableScore := 0
+		exportedTypeScore := 0
+		unexportedCallableScore := 0
+		meaningfulCount := len(nodesByFile[f])
 		for _, node := range nodesByFile[f] {
 			switch {
 			case node.Kind == "route":
@@ -323,13 +327,19 @@ func buildModuleStructuralPackWithGraph(
 				score += 12
 				hasRouteOrComponent = true
 			case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
-				score += 3
+				exportedCallableScore += 4
 			case node.Exported && isTypeCodeGraphKind(node.Kind):
-				score += 2
+				exportedTypeScore += 3
 			case isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
-				score += 1
+				unexportedCallableScore += 1
 			}
 		}
+		score += min(exportedCallableScore, 40) + min(exportedTypeScore, 24) + min(unexportedCallableScore, 10)
+		// 符号密度与文件行数加权，保证同模块内核心大文件稳定排在细碎薄文件之前。
+		score += min(meaningfulCount, 20) * 2
+		lineCount := countModuleFileLines(canonicalRoot, f, nodesByFile[f])
+		score += min(lineCount/25, 24)
+
 		isDecl := sourcecode.IsDeclarativeContractOrTemplate(f)
 		if isDecl {
 			score += 8
@@ -342,9 +352,9 @@ func buildModuleStructuralPackWithGraph(
 		}
 		if graphIdx.reach != nil {
 			if graphIdx.reach.entryReachable[f] {
-				score += 24
+				score += 28
 				if graphIdx.reach.entryDistance[f] <= 2 {
-					score += 10
+					score += 12
 				}
 			}
 			score += min(graphIdx.reach.fileInDegree[f], 12) * 6
@@ -497,6 +507,11 @@ func buildModuleStructuralPackWithGraph(
 		}
 		fileNodes := selectKeyModuleNodesForFile(info.path, nodesByFile[info.path], modulePackMaxSymbolsPerFile)
 		if len(fileNodes) == 0 {
+			// 若 Go 文件原本存在 AST 节点但全部被导出性/进程入口门控过滤（如仅含 func main() 的 main.go），
+			// 不再通过文本兜底把 func main() 重新漏回 module_pack。
+			if strings.EqualFold(filepath.Ext(info.path), ".go") && len(nodesByFile[info.path]) > 0 {
+				continue
+			}
 			// 无 CodeGraph AST 节点时（如 .proto/.api/.graphql/.sql/.tpl/.tmpl 或显式 --focus 单文件），提取结构化声明或模板大纲。
 			decls := extractDeclarativeOrFallbackOutline(info.path, info.lines)
 			if len(decls) == 0 {
@@ -733,6 +748,61 @@ func trimIncompleteUTF8Tail(b []byte) []byte {
 	return b
 }
 
+// countModuleFileLines 快速统计模块内文件行数（用于排位核心大文件），安全校验项目边界并受 256KB 读取上限保护。
+func countModuleFileLines(canonicalRoot, relPath string, nodes []codegraph.Node) int {
+	maxEnd := 0
+	for _, n := range nodes {
+		if n.EndLine > maxEnd {
+			maxEnd = n.EndLine
+		} else if n.Line > maxEnd {
+			maxEnd = n.Line
+		}
+	}
+	if canonicalRoot == "" || !filepath.IsLocal(relPath) {
+		return maxEnd
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(canonicalRoot, filepath.FromSlash(relPath)))
+	if err != nil {
+		return maxEnd
+	}
+	rel, err := filepath.Rel(canonicalRoot, resolved)
+	if err != nil || !filepath.IsLocal(rel) {
+		return maxEnd
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return maxEnd
+	}
+	defer f.Close()
+
+	const maxLineCountScanBytes = 256 * 1024
+	buf := make([]byte, 32*1024)
+	lines := 1
+	scanned := 0
+	for scanned < maxLineCountScanBytes {
+		n, readErr := f.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if scanned+n > maxLineCountScanBytes {
+				chunk = chunk[:maxLineCountScanBytes-scanned]
+			}
+			for _, b := range chunk {
+				if b == '\n' {
+					lines++
+				}
+			}
+			scanned += len(chunk)
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	if maxEnd > lines {
+		return maxEnd
+	}
+	return lines
+}
+
 func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int) []codegraph.Node {
 	if len(nodes) == 0 {
 		return nil
@@ -748,7 +818,15 @@ func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int)
 			filePath = n.Path
 			isGo = strings.EqualFold(filepath.Ext(filePath), ".go")
 		}
-		if isGo && !n.Exported && n.Kind != "route" && n.Kind != "component" && !(n.Kind == "function" && strings.TrimSpace(n.Name) == "main") {
+		// 全链路剔除 Go 顶层进程入口 func main() / func init()（绝不误杀 TS export function main() 或 Go 结构体方法）。
+		if sourcecode.IsGoProcessEntrypointSymbol(filePath, sourcecode.Symbol{
+			Name:      n.Name,
+			Kind:      n.Kind,
+			Signature: n.Signature,
+		}) {
+			continue
+		}
+		if isGo && !n.Exported && n.Kind != "route" && n.Kind != "component" {
 			continue
 		}
 		if !n.Exported && n.Kind != "route" && n.Kind != "component" && isTrivialAccessorSymbol(n.Name) {
@@ -828,49 +906,12 @@ func moduleNodePriority(node codegraph.Node) int {
 	}
 }
 
-// extractNodeDeclarationSignature 提取符号的完整真实声明签名（单行归一化声明头）。
+// extractNodeDeclarationSignature 提取符号的完整真实声明签名（单行归一化声明头），
+// 复用 sourcecode.ExtractNodeDeclaration 的跨行括号/泛型/解构与返回类型配对解析，杜绝跨行截断。
 func extractNodeDeclarationSignature(lines []string, node codegraph.Node) string {
-	if node.Kind == "component" {
-		if sig := strings.TrimSpace(node.Signature); sig != "" {
-			return truncateSummaryLine(sig, 220)
-		}
-		return "component " + strings.TrimSpace(node.Name)
-	}
-	// IDL 契约节点（.proto/.graphql/OpenAPI）与显式 route 节点优先保留解析器生成的规范签名。
-	if (strings.HasPrefix(node.ID, "idl:") || node.Kind == "route") && strings.TrimSpace(node.Signature) != "" {
-		return truncateSummaryLine(strings.TrimSpace(node.Signature), 220)
-	}
-	if node.Line >= 1 && node.Line <= len(lines) {
-		var parts []string
-		// 最多读取 4 行以覆盖多行参数签名，遇到 '{' 或结构体/函数体立即停止。
-		for idx := node.Line - 1; idx < len(lines) && idx < node.Line+3; idx++ {
-			line := strings.TrimSpace(lines[idx])
-			if line == "" {
-				break
-			}
-			if brace := strings.IndexByte(line, '{'); brace >= 0 {
-				head := strings.TrimSpace(line[:brace])
-				if head != "" {
-					parts = append(parts, head)
-				}
-				break
-			}
-			parts = append(parts, line)
-			// 单行完整声明（如 Go/TS/Python/Rust）直接结束。
-			if strings.HasSuffix(line, ":") || strings.HasSuffix(line, ";") || strings.HasSuffix(line, ")") {
-				break
-			}
-		}
-		joined := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
-		if joined != "" {
-			return truncateSummaryLine(joined, 220)
-		}
-	}
-	if sig := strings.TrimSpace(node.Signature); sig != "" {
-		if strings.HasPrefix(sig, "(") {
-			return truncateSummaryLine(node.Name+sig, 220)
-		}
-		return truncateSummaryLine(sig, 220)
+	sig := strings.TrimSpace(sourcecode.ExtractNodeDeclaration(lines, node))
+	if sig != "" {
+		return truncateSummaryLine(sig, 260)
 	}
 	return node.Name
 }

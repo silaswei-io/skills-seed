@@ -172,7 +172,69 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 			}
 		}
 	}
+
+	// 对无 AST/IDL 结构化符号的文件（如 .tpl/.tmpl/.sql/.api 及普通声明式配置），
+	// 使用与入库校验一致的 line±3 词元窗口核验模式证据符号并记录为零符号锚点，
+	// 防止声明式/模板仓已核验的具名证据在生成渲染阶段被 VerifyEvidenceLocations 误裁剪流失。
+	resolveZeroSymbolAnchors(catalog, validPaths, sources, refs)
+
 	return catalog, nil
+}
+
+func resolveZeroSymbolAnchors(catalog Catalog, validPaths []string, sources map[string][]byte, refs []Reference) {
+	if len(validPaths) == 0 || len(refs) == 0 {
+		return
+	}
+	refsByPath := make(map[string][]Reference)
+	for _, ref := range refs {
+		path := normalizeReferencePath(ref.Path)
+		name := strings.TrimSpace(ref.Name)
+		if path == "" || name == "" || ref.Line < 1 {
+			continue
+		}
+		refsByPath[path] = append(refsByPath[path], ref)
+	}
+	for _, path := range validPaths {
+		if HasStructuredSymbols(catalog[path]) {
+			continue
+		}
+		pathRefs := refsByPath[path]
+		if len(pathRefs) == 0 {
+			continue
+		}
+		src := sources[path]
+		if len(src) == 0 {
+			continue
+		}
+		lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+		seen := make(map[string]bool, len(pathRefs))
+		var anchors []Symbol
+		for _, ref := range pathRefs {
+			name := strings.TrimSpace(ref.Name)
+			matchedLine, ok := MatchZeroSymbolLineWindow(lines, ref.Line, name)
+			if !ok {
+				continue
+			}
+			kind := strings.TrimSpace(ref.Kind)
+			if kind == "" {
+				kind = "file"
+			}
+			key := fmt.Sprintf("%s\x00%s\x00%d", name, strings.ToLower(kind), matchedLine)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			anchors = append(anchors, Symbol{
+				Name:             name,
+				Kind:             kind,
+				Line:             matchedLine,
+				ZeroSymbolAnchor: true,
+			})
+		}
+		if len(anchors) > 0 {
+			catalog[path] = anchors
+		}
+	}
 }
 
 func importedTargetPathSet(index *codegraph.Index) map[string]bool {
@@ -287,7 +349,7 @@ func referencePaths(refs []Reference) []string {
 		if path == "" {
 			continue
 		}
-		if simpleSymbolName(ref.Name) != "" || shouldResolveBareFileSymbols(path) {
+		if strings.TrimSpace(ref.Name) != "" || shouldResolveBareFileSymbols(path) {
 			seen[path] = true
 		}
 	}

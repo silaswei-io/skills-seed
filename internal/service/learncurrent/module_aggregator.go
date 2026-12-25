@@ -18,12 +18,12 @@ import (
 const (
 	// moduleAggregationMinTarget 控制大中型项目模块聚合的下限目标。
 	moduleAggregationMinTarget = 6
-	// moduleAggregationBaseMaxTarget 控制中大型多业务子域项目的基础模块聚合上限。
-	moduleAggregationBaseMaxTarget = 30
-	// moduleAggregationAdaptiveHardCap 控制超大型多子域项目自适应扩展后的模块硬上限，保持总批次数紧凑可控。
-	moduleAggregationAdaptiveHardCap = 48
-	// moduleDeclarativeMaxTarget 控制纯模板/声明式契约仓的紧凑模块上限，避免细碎子目录拆成 48 个微模块导致 12 批爆炸。
-	moduleDeclarativeMaxTarget = 32
+	// moduleAggregationBaseMaxTarget 控制中大型多业务子域项目的高信号基础模块聚合上限（16~22 模块 -> 每大仓 4~6 批）。
+	moduleAggregationBaseMaxTarget = 18
+	// moduleAggregationAdaptiveHardCap 控制超大型多子域项目自适应扩展后的模块硬上限，确保大仓稳定收敛在 4~6 批。
+	moduleAggregationAdaptiveHardCap = 22
+	// moduleDeclarativeMaxTarget 控制纯模板/声明式契约仓的紧凑模块上限，确保模板仓稳定在 3~4 批并优先覆盖根脚手架与顶层子树。
+	moduleDeclarativeMaxTarget = 22
 	// moduleDominancePercent 单子目录占比达到该阈值时直接下钻透传，不消耗模块配额。
 	moduleDominancePercent = 85
 	// moduleFlatSplitMinFiles 扁平仓库触发放宽阈值二次拆分的最小文件数。
@@ -129,6 +129,10 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 			res.FilteredReason[path] = "trivial accessor symbols without cross-file behavior"
 			continue
 		}
+		if isUpfrontStandaloneScript(path, stat, reach) {
+			res.FilteredReason[path] = "standalone unexported self-invoked script"
+			continue
+		}
 		candidates = append(candidates, path)
 	}
 	// 补齐仅在 Nodes 中出现但未出现在 Files 的路径（如单测构造的最小索引）。
@@ -159,6 +163,10 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 		}
 		if !stat.hasRoute && !stat.hasComponent && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
 			res.FilteredReason[path] = "trivial accessor symbols without cross-file behavior"
+			continue
+		}
+		if isUpfrontStandaloneScript(path, stat, reach) {
+			res.FilteredReason[path] = "standalone unexported self-invoked script"
 			continue
 		}
 		candidates = append(candidates, path)
@@ -197,13 +205,14 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 		candidates = append(candidates, path)
 	}
 
+	candidates = filterDeadSiblingDirectoriesByRegistryReachability(root, index, candidates, fileStats, existingPaths, reach, res.FilteredReason)
 	candidates = filterIsolatedDeadDirectories(candidates, fileStats, existingPaths, reach, res.FilteredReason)
 	sort.Strings(candidates)
 	if len(candidates) == 0 {
 		return res
 	}
 
-	rawBuckets := partitionDirectoryTreeWithStats(candidates, fileStats)
+	rawBuckets := partitionDirectoryTreeWithStatsAndReach(candidates, fileStats, reach)
 	usedIDs := make(map[string]int, len(rawBuckets))
 	modules := make([]candidateModule, 0, len(rawBuckets))
 	for _, bucket := range rawBuckets {
@@ -267,7 +276,7 @@ type dirPartitionBucket struct {
 //   - 同构细碎叶子目录群（如 >=15 个 <=3 文件且无路由/组件的实体表子目录）自动折叠保留在父模块内；
 //   - 含多个独立行为子域（2~14 个高符号/可调用子目录）的业务层自动按子域细分，避免多业务子域坍缩；
 //   - 配额竞争时按真实调用连接度与导出行为密度排序，自然抑制孤立示例/辅助工具挤占核心领域配额。
-func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]fileSymbolStats) []dirPartitionBucket {
+func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[string]fileSymbolStats, reach *repoGraphReachability) []dirPartitionBucket {
 	direct := make(map[string][]string)
 	children := make(map[string]map[string]struct{})
 
@@ -333,12 +342,43 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		declaratives      int
 		reachableFiles    int
 		inDegree          int
+		entrySeeds        int
+		extImporterDirs   int
 	}
 	hasConnectedGraph := false
 	for _, st := range fileStats {
 		if st.fileInDegree > 0 || st.entryReachable {
 			hasConnectedGraph = true
 			break
+		}
+	}
+	// 统计每个候选子树被多少个外部目录导入/调用，用于识别真正的公共底座目录。
+	extImporterDirSet := make(map[string]map[string]bool)
+	if reach != nil && len(reach.fileEdges) > 0 {
+		for _, e := range reach.fileEdges {
+			srcDir := filepath.ToSlash(filepath.Dir(e.src))
+			if srcDir == "" {
+				srcDir = "."
+			}
+			dstDir := filepath.ToSlash(filepath.Dir(e.dst))
+			if dstDir == "" || dstDir == "." || srcDir == dstDir {
+				continue
+			}
+			cur := dstDir
+			for cur != "" && cur != "." {
+				prefix := cur + "/"
+				if srcDir != cur && !strings.HasPrefix(srcDir, prefix) {
+					if extImporterDirSet[cur] == nil {
+						extImporterDirSet[cur] = make(map[string]bool)
+					}
+					extImporterDirSet[cur][srcDir] = true
+				}
+				parent := filepath.ToSlash(filepath.Dir(cur))
+				if parent == "" || parent == cur {
+					break
+				}
+				cur = parent
+			}
 		}
 	}
 	metricsByDir := make(map[string]subtreeMetrics, len(subtreeFiles))
@@ -359,14 +399,39 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 			if st.entryReachable {
 				m.reachableFiles++
 			}
+			if st.hasProcessEntrypoint || st.hasRoute {
+				m.entrySeeds++
+			}
 			m.inDegree += st.fileInDegree
 		}
+		m.extImporterDirs = len(extImporterDirSet[dir])
 		metricsByDir[dir] = m
 	}
 
 	isDeclarativeDominantSubtree := func(dir string) bool {
 		m := metricsByDir[dir]
 		return m.files > 0 && m.declaratives*100 >= m.files*moduleDeclarativeDominantPercent
+	}
+	repoIsDeclarative := isDeclarativeDominantSubtree(".")
+
+	// isCoreArchitecturalDir 通用识别应用启动、路由、中间件与高入度公共底座目录（零特定业务或框架路径硬编码），
+	// 在配额竞争时强制为其预留前排模块槽位，避免核心架构层被大量业务叶子挤出。
+	isCoreArchitecturalDir := func(dir string) bool {
+		m := metricsByDir[dir]
+		if m.files == 0 {
+			return false
+		}
+		if m.routes > 0 || m.entrySeeds > 0 {
+			return true
+		}
+		if m.extImporterDirs >= 2 {
+			return true
+		}
+		base := strings.ToLower(filepath.Base(dir))
+		if isArchitecturalRoleDirName(base) && (m.exportedCallables > 0 || m.declaratives > 0 || m.components > 0 || m.inDegree > 0 || len(fileStats) == 0) {
+			return true
+		}
+		return false
 	}
 
 	// isUniformMicroLeafFanout 检测大量同构微型代码叶子目录（如 20~30 个每表 3 文件模型目录），防止碎片化爆炸；
@@ -388,6 +453,10 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 	// childQualifiesAsSubdomain 判断子目录是否构成值得独立成模块的业务/模板/契约子域。
 	childQualifiesAsSubdomain := func(parentDir, ch string, siblingCount, minChildThreshold int, isRootSplit bool) bool {
 		m := metricsByDir[ch]
+		// 应用启动、路由、中间件与公共底座目录不受兄弟数阈值挤压，始终具备进入前排槽位竞争的资格。
+		if isCoreArchitecturalDir(ch) {
+			return m.files >= 1
+		}
 		if m.files >= minChildThreshold {
 			return true
 		}
@@ -414,14 +483,17 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		return false
 	}
 
-	// subtreeDomainScore 评估子树的领域重要度：优先保留入口可达、高入度、有路由/组件/跨包调用连接的核心业务域，
+	// subtreeDomainScore 评估子树的领域重要度：优先保留应用启动/路由/中间件/公共底座、入口可达与高入度核心业务域，
 	// 对 0 入度且入口不可达的孤立叶子强降权，防止死代码挤占核心领域配额。
 	subtreeDomainScore := func(ch string) int {
 		m := metricsByDir[ch]
-		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3 + m.reachableFiles*10 + min(m.inDegree, 24)*4
-		if hasConnectedGraph && m.inDegree == 0 && m.reachableFiles == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 {
+		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3 + m.reachableFiles*10 + min(m.inDegree, 24)*4 + m.entrySeeds*16 + min(m.extImporterDirs, 8)*10
+		if isCoreArchitecturalDir(ch) {
+			score += 40
+		}
+		if hasConnectedGraph && m.inDegree == 0 && m.reachableFiles == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.entrySeeds == 0 {
 			score /= 4
-		} else if len(fileStats) > 0 && m.crossCalls == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.files <= 3 {
+		} else if len(fileStats) > 0 && m.crossCalls == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.entrySeeds == 0 && m.files <= 3 && !isCoreArchitecturalDir(ch) {
 			score /= 3
 		}
 		return score
@@ -476,12 +548,21 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 				}
 
 				major := make([]string, 0, len(chList))
+				coreCount := 0
 				for _, ch := range chList {
 					if childQualifiesAsSubdomain(sd, ch, len(chList), minChildThreshold, b.splitDepth == 0) {
 						major = append(major, ch)
+						if isCoreArchitecturalDir(ch) {
+							coreCount++
+						}
 					}
 				}
-				splitPriority := len(major)*12 + len(b.files)
+				splitPriority := len(major)*12 + len(b.files) + coreCount*20
+				// 模板/声明式仓严格按广度优先（浅层优先）拆分，确保根脚手架与顶层子树必先占满前排配额，防止单一深子树吃光配额。
+				if repoIsDeclarative {
+					depthBonus := max(0, (4-b.splitDepth)*1000)
+					splitPriority += depthBonus
+				}
 				if len(major) >= 2 {
 					if splitPriority > bestScore {
 						bestIdx = i
@@ -566,25 +647,60 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 				needRemainder = 1
 			}
 			if len(major)+needRemainder > slots {
-				sort.Slice(major, func(i, j int) bool {
-					si, sj := subtreeDomainScore(major[i]), subtreeDomainScore(major[j])
-					if si != sj {
-						return si > sj
-					}
-					li, lj := len(subtreeFiles[major[i]]), len(subtreeFiles[major[j]])
-					if li != lj {
-						return li > lj
-					}
-					return major[i] < major[j]
-				})
 				keepN := max(1, slots-1)
 				if keepN > len(major) {
 					keepN = len(major)
 				}
-				for _, ch := range major[keepN:] {
+				sortMajor := func(items []string) {
+					sort.Slice(items, func(i, j int) bool {
+						si, sj := subtreeDomainScore(items[i]), subtreeDomainScore(items[j])
+						if si != sj {
+							return si > sj
+						}
+						li, lj := len(subtreeFiles[items[i]]), len(subtreeFiles[items[j]])
+						if li != lj {
+							return li > lj
+						}
+						return items[i] < items[j]
+					})
+				}
+				// 强制为应用启动/路由/中间件/公共底座目录预留前排槽位，余下槽位分配给高分业务域。
+				var coreMajor, regularMajor []string
+				for _, ch := range major {
+					if isCoreArchitecturalDir(ch) {
+						coreMajor = append(coreMajor, ch)
+					} else {
+						regularMajor = append(regularMajor, ch)
+					}
+				}
+				sortMajor(coreMajor)
+				sortMajor(regularMajor)
+
+				coreReserveCap := max(1, (keepN+1)/2)
+				if len(regularMajor) < keepN-coreReserveCap {
+					coreReserveCap = keepN - len(regularMajor)
+				}
+				takeCore := min(len(coreMajor), coreReserveCap)
+				selected := make([]string, 0, keepN)
+				selected = append(selected, coreMajor[:takeCore]...)
+
+				remain := keepN - len(selected)
+				takeRegular := min(len(regularMajor), remain)
+				selected = append(selected, regularMajor[:takeRegular]...)
+
+				if len(selected) < keepN && takeCore < len(coreMajor) {
+					extraCore := min(len(coreMajor)-takeCore, keepN-len(selected))
+					selected = append(selected, coreMajor[takeCore:takeCore+extraCore]...)
+					takeCore += extraCore
+				}
+
+				for _, ch := range coreMajor[takeCore:] {
 					minorFiles = append(minorFiles, subtreeFiles[ch]...)
 				}
-				major = major[:keepN]
+				for _, ch := range regularMajor[takeRegular:] {
+					minorFiles = append(minorFiles, subtreeFiles[ch]...)
+				}
+				major = selected
 				sort.Strings(major)
 			}
 
@@ -625,9 +741,10 @@ func isContractIndexLanguage(lang string) bool {
 }
 
 // modulePartitionTargets 按仓库文件规模、目录多样性与声明式/模板占比自适应计算候选模块覆盖预算与最小子目录阈值。
+// 收紧大型代码仓至 16~22 个高信号核心模块（4~6 批）、模板/声明式仓至 <=22 模块（3~4 批），兼顾全覆盖与极低 Agent 批次数。
 func modulePartitionTargets(totalFiles, distinctDirs int, isDeclarativeDominant bool) (maxModules, minChild int) {
 	if isDeclarativeDominant {
-		// 纯模板/声明式契约仓按目录树自然分域，同时控制在紧凑上限内，避免过度拆分造成过多 LLM 批次。
+		// 纯模板/声明式契约仓按目录树自然分域，同时控制在紧凑上限内，确保 3~4 批覆盖根脚手架与顶层子树。
 		maxModules = max(1, min(moduleDeclarativeMaxTarget, max(distinctDirs, moduleSmallRepoMaxBuckets)))
 		return maxModules, 1
 	}
@@ -635,25 +752,74 @@ func modulePartitionTargets(totalFiles, distinctDirs int, isDeclarativeDominant 
 		maxModules = max(1, min(moduleSmallRepoMaxBuckets, distinctDirs))
 		return maxModules, 1
 	}
-	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.2))
+	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.0))
 	if distinctDirs > computed {
-		dirDriven := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.6))
+		dirDriven := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.5))
 		computed = min(distinctDirs, max(computed, dirDriven))
 	}
 	adaptiveCap := moduleAggregationBaseMaxTarget
-	if totalFiles > 300 {
-		extra := (totalFiles - 300 + 39) / 40
+	if totalFiles > 400 {
+		extra := (totalFiles - 400 + 199) / 200
 		adaptiveCap = min(moduleAggregationAdaptiveHardCap, moduleAggregationBaseMaxTarget+extra)
 	}
-	if distinctDirs > adaptiveCap && totalFiles >= 120 {
-		dirBoost := min(moduleAggregationAdaptiveHardCap, moduleAggregationBaseMaxTarget+(distinctDirs-moduleAggregationBaseMaxTarget)/2)
+	if distinctDirs > adaptiveCap && totalFiles >= 150 {
+		dirBoost := min(moduleAggregationAdaptiveHardCap, moduleAggregationBaseMaxTarget+(distinctDirs-moduleAggregationBaseMaxTarget)/6)
 		if dirBoost > adaptiveCap {
 			adaptiveCap = dirBoost
 		}
 	}
 	maxModules = max(moduleAggregationMinTarget, min(adaptiveCap, computed))
-	minChild = max(3, min(6, totalFiles/(maxModules*3)))
+	minChild = max(3, min(8, totalFiles/(maxModules*3)))
 	return maxModules, minChild
+}
+
+// isArchitecturalRoleDirName 通用识别跨语言标准应用启动、路由、中间件与公共底座目录名（零特定业务或框架硬编码）。
+func isArchitecturalRoleDirName(lowerBase string) bool {
+	switch lowerBase {
+	case "cmd", "boot", "bootstrap", "startup", "entry", "entrypoint", "entrypoints",
+		"app", "server", "router", "routers", "routes", "route", "routing",
+		"middleware", "middlewares", "interceptor", "interceptors", "filter", "filters", "guard", "guards",
+		"pkg", "core", "common", "shared", "base", "foundation", "infra", "infrastructure",
+		"framework", "runtime", "platform", "kernel", "svc", "svcctx", "config", "configs",
+		"store", "stores", "composables":
+		return true
+	default:
+		return false
+	}
+}
+
+// isUpfrontStandaloneScript 判断文件是否为跨语言未导出、0 入度、顶层自调用的独立一次性脚本，
+// 将其前移至模块候选池过滤（同时保护真正向应用内部模块接线的 Node/TS 应用启动入口如 src/server/index.ts）。
+func isUpfrontStandaloneScript(path string, stat fileSymbolStats, reach *repoGraphReachability) bool {
+	if !stat.standaloneScriptOnly || stat.fileInDegree > 0 || stat.isDeclarative || stat.hasRoute || stat.hasComponent {
+		return false
+	}
+	if isScriptOrToolPath(path) {
+		return true
+	}
+	outDeg := 0
+	if reach != nil {
+		outDeg = reach.fileOutDegree[path]
+	}
+	if !stat.hasCrossFileCall && outDeg == 0 {
+		return true
+	}
+	// 无跨文件符号调用（仅零散导入或未向应用核心模块接线）也视为独立脚本。
+	return !stat.hasCrossFileCall
+}
+
+func isScriptOrToolPath(path string) bool {
+	dir := strings.ToLower(filepath.ToSlash(filepath.Dir(path)))
+	if dir == "" || dir == "." {
+		return false
+	}
+	for _, seg := range strings.Split(dir, "/") {
+		switch seg {
+		case "scripts", "script", "tools", "hack", "tasks", "cron", "jobs", "adhoc", "bin":
+			return true
+		}
+	}
+	return false
 }
 
 type fileSymbolStats struct {

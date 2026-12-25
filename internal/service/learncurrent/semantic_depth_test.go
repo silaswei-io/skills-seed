@@ -558,7 +558,7 @@ func TestAdaptiveBudgetSplitsPureTemplateRepoAndLargeMultiSubdomainRepoCleanly(t
 	}
 
 	agg := aggregateCodeModules(largeIdx, nil)
-	require.Greater(t, len(agg.Modules), 30, "large multi-subdomain repo should adaptively exceed legacy 30-module ceiling")
+	require.GreaterOrEqual(t, len(agg.Modules), 16, "large multi-subdomain repo should converge into high-signal 16-22 core modules")
 	require.LessOrEqual(t, len(agg.Modules), moduleAggregationAdaptiveHardCap)
 
 	entitySubMods := 0
@@ -569,7 +569,7 @@ func TestAdaptiveBudgetSplitsPureTemplateRepoAndLargeMultiSubdomainRepoCleanly(t
 	}
 	require.Zero(t, entitySubMods, "20 uniform 2-file entity leaves must still stay folded")
 
-	// 验证即使模块数达到 37+，packModuleBatches 仍严格控制每批 <= 4 模块且总字节 <= defaultModuleBatchByteLimit。
+	// 验证大型仓在紧凑上限下收敛至 4~6 批，且每批 <= 4 模块、总字节 <= defaultModuleBatchByteLimit。
 	packs := make([]*moduleStructuralPack, 0, len(agg.Modules))
 	for _, m := range agg.Modules {
 		packs = append(packs, &moduleStructuralPack{
@@ -584,6 +584,7 @@ func TestAdaptiveBudgetSplitsPureTemplateRepoAndLargeMultiSubdomainRepoCleanly(t
 	}
 	jobs, err := packModuleBatches(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize)
 	require.NoError(t, err)
+	require.LessOrEqual(t, len(jobs), 6, "large repo should stay within 4-6 batches")
 	for _, job := range jobs {
 		require.LessOrEqual(t, len(job.packs), maxModuleBatchSize)
 		totalBytes := 0
