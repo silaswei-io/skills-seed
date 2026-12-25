@@ -421,6 +421,9 @@ func TestGFMHeadingAnchorStrictRules(t *testing.T) {
 		{heading: "Foo_Bar", want: "foo_bar"},
 		{heading: "pkg.Interface", want: "pkginterface"},
 		{heading: "(*Client).Call_V2", want: "clientcall_v2"},
+		{heading: "Result<T>", want: "resultt"},
+		{heading: "Option<Box<T>>", want: "optionboxt"},
+		{heading: "Map<K, V>", want: "mapk-v"},
 		{heading: "中文_标题.v1", want: "中文_标题v1"},
 		{heading: "Foo - Bar", want: "foo---bar"},
 		{heading: "Validate (sub/path)", want: "validate-subpath"},
@@ -430,10 +433,94 @@ func TestGFMHeadingAnchorStrictRules(t *testing.T) {
 		require.Equal(t, tc.want, GFMHeadingAnchor(tc.heading), "heading=%q", tc.heading)
 	}
 
-	used := make(map[string]int)
+	// 普通重名序列：foo / foo-1 / foo-2
+	used := make(map[string]bool)
 	require.Equal(t, "foo_bar", AllocateGFMHeadingAnchor("Foo_Bar", used))
 	require.Equal(t, "foo_bar-1", AllocateGFMHeadingAnchor("Foo_Bar", used))
 	require.Equal(t, "foo_bar-2", AllocateGFMHeadingAnchor("foo_bar", used))
+
+	// 交叉碰撞序列 A：Foo / Foo / Foo-1 -> foo / foo-1 / foo-1-1（严禁复用已被占用的 foo-1）
+	usedSeqA := make(map[string]bool)
+	require.Equal(t, "foo", AllocateGFMHeadingAnchor("Foo", usedSeqA))
+	require.Equal(t, "foo-1", AllocateGFMHeadingAnchor("Foo", usedSeqA))
+	require.Equal(t, "foo-1-1", AllocateGFMHeadingAnchor("Foo-1", usedSeqA))
+
+	// 交叉碰撞序列 B：Foo / Foo-1 / Foo -> foo / foo-1 / foo-2（跳过已占用的 foo-1）
+	usedSeqB := make(map[string]bool)
+	require.Equal(t, "foo", AllocateGFMHeadingAnchor("Foo", usedSeqB))
+	require.Equal(t, "foo-1", AllocateGFMHeadingAnchor("Foo-1", usedSeqB))
+	require.Equal(t, "foo-2", AllocateGFMHeadingAnchor("Foo", usedSeqB))
+}
+
+func TestAuditReadinessGenericAngleBracketHeadingsAndCrossCollisionSequences(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
+
+	// 1. 跨语言泛型标题（含 RawHTML 形式的 <T>、嵌套泛型、带逗号泛型与反引号包裹）与 GFMHeadingAnchor 100% 一致。
+	genericsDoc := strings.Join([]string{
+		"# Generics",
+		"",
+		"## Result<T>",
+		"",
+		"## Option<Box<T>>",
+		"",
+		"## Map<K, V>",
+		"",
+		"## std::vector<int>",
+		"",
+		"## List<Foo_Bar>",
+		"",
+		"## `Task<TResult>`",
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "references", "generics.md"), []byte(genericsDoc), 0o644))
+
+	// 2. Foo / Foo / Foo-1 与 Bar / Bar-1 / Bar 两种交叉碰撞序列在 AST 校验中全部无碰撞对齐。
+	collisionsDoc := strings.Join([]string{
+		"# Collisions",
+		"",
+		"## Foo",
+		"",
+		"## Foo",
+		"",
+		"## Foo-1",
+		"",
+		"## Bar",
+		"",
+		"## Bar-1",
+		"",
+		"## Bar",
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "references", "collisions.md"), []byte(collisionsDoc), 0o644))
+
+	skill := strings.Join([]string{
+		"---",
+		"name: demo-dev",
+		"description: Demo skill",
+		"---",
+		"",
+		"- [Result](./references/generics.md#" + GFMHeadingAnchor("Result<T>") + ")",
+		"- [Option](./references/generics.md#" + GFMHeadingAnchor("Option<Box<T>>") + ")",
+		"- [Map](./references/generics.md#" + GFMHeadingAnchor("Map<K, V>") + ")",
+		"- [Vec](./references/generics.md#" + GFMHeadingAnchor("std::vector<int>") + ")",
+		"- [List](./references/generics.md#" + GFMHeadingAnchor("List<Foo_Bar>") + ")",
+		"- [Task](./references/generics.md#" + GFMHeadingAnchor("Task<TResult>") + ")",
+		"- [Foo0](./references/collisions.md#foo)",
+		"- [Foo1](./references/collisions.md#foo-1)",
+		"- [Foo2](./references/collisions.md#foo-1-1)",
+		"- [Bar0](./references/collisions.md#bar)",
+		"- [Bar1](./references/collisions.md#bar-1)",
+		"- [Bar2](./references/collisions.md#bar-2)",
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(skill), 0o644))
+	require.NoError(t, AuditReadiness(root, ReadinessRequirements{
+		ExpectedFiles: []string{"SKILL.md", "references/generics.md", "references/collisions.md"},
+	}))
+
+	// 确认旧的丢弃 <T> 产生的 #result 锚点会被拦截。
+	badSkill := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n[Bad](./references/generics.md#result)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(badSkill), 0o644))
+	err := AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md", "references/generics.md"}})
+	require.ErrorContains(t, err, "broken anchor")
 }
 
 func TestAuditReadinessEnforcesStrictGFMAnchorsAndRejectsLegacyHyphenSubstitutions(t *testing.T) {

@@ -1003,3 +1003,73 @@ func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t 
 		"ts-web":   "typescript",
 	}, persisted)
 }
+
+func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(opts container.AgentFactoryOptions) agent.Agent {
+		return &mocks.MockAgent{NameVal: "mock", AvailableVal: true}
+	})
+	t.Cleanup(restoreFactory)
+
+	wsRoot := t.TempDir()
+	wsSeed := filepath.Join(wsRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(wsSeed, 0o755))
+
+	childRoot := filepath.Join(wsRoot, "py-svc")
+	require.NoError(t, os.MkdirAll(filepath.Join(childRoot, ".git"), 0o755))
+	childSeed := filepath.Join(childRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(childSeed, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(childRoot, "pyproject.toml"), []byte("[project]\nname = \"py-svc\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(childRoot, "main.py"), []byte("print('hi')\n"), 0o644))
+
+	childRepo, err := config.NewRepository(childSeed, "zh-CN")
+	require.NoError(t, err)
+	childCfg := childRepo.Get()
+	childCfg.Project = config.ProjectConfig{
+		Name:     "py-svc",
+		Mode:     domain.ModeProject,
+		RootPath: childRoot,
+		Language: "python",
+		Locale:   "zh-CN",
+	}
+	childCfg.Agent.Engine = "mock"
+	childCfg.Skills.Target = "codex"
+	require.NoError(t, childRepo.Update(childCfg))
+
+	wsRepo, err := config.NewRepository(wsSeed, "zh-CN")
+	require.NoError(t, err)
+	wsCfg := wsRepo.Get()
+	wsCfg.Project = config.ProjectConfig{
+		Name:     "dryrun-ws",
+		Mode:     domain.ModeWorkspace,
+		RootPath: wsRoot,
+		Locale:   "zh-CN",
+	}
+	wsCfg.Agent.Engine = "mock"
+	wsCfg.Skills.Target = "codex"
+	wsCfg.Workspace = config.WorkspaceConfig{
+		Projects: []config.WorkspaceProjectConfig{
+			{ID: "py-svc", Path: "py-svc", Type: "backend", Language: "unknown"},
+		},
+	}
+	require.NoError(t, wsRepo.Update(wsCfg))
+
+	configPath := filepath.Join(wsSeed, "config.yaml")
+	beforeBytes, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, string(beforeBytes), `language: "unknown"`)
+
+	cont := &container.Container{
+		SeedPath:   wsSeed,
+		ConfigRepo: wsRepo,
+	}
+	var out strings.Builder
+	cmd := Cmd(cont)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--dry-run"})
+	require.NoError(t, cmd.Execute())
+
+	afterBytes, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(beforeBytes), string(afterBytes), "sync --dry-run must never write or mutate root config.yaml")
+}

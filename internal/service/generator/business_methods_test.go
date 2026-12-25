@@ -372,19 +372,31 @@ func TestBuildBusinessMethodIndexReducesSingletonMicroFileRatioBelow15Percent(t 
 	require.Len(t, byID["project"].Methods, 3)
 }
 
-func TestBuildTOCEntriesMatchesStrictGFMAnchorAndDuplicateRules(t *testing.T) {
-	entries := buildTOCEntries([]string{
-		"Foo_Bar",
-		"Foo_Bar",
-		"pkg.Interface",
-		"(*Client).Call_V2",
-		"中文_模块.v1",
+func TestGroupBusinessPatternsByModuleUsesCollisionFreeStrictGFMAnchors(t *testing.T) {
+	makePattern := func(id, name string) domain.Pattern {
+		p := domain.NewPattern(id, name, domain.CategoryBusiness)
+		p.ScopePath = "internal/service/billing"
+		return *p
+	}
+
+	groups := groupBusinessPatternsByModule([]domain.Pattern{
+		makePattern("p1", "Foo"),
+		makePattern("p2", "Foo"),
+		makePattern("p3", "Foo-1"),
+		makePattern("p4", "Result<T>"),
+		makePattern("p5", "pkg.Interface"),
 	})
-	require.Equal(t, []tocEntry{
-		{Title: "Foo_Bar", Anchor: "foo_bar"},
-		{Title: "Foo_Bar", Anchor: "foo_bar-1"},
-		{Title: "pkg.Interface", Anchor: "pkginterface"},
-		{Title: "(*Client).Call_V2", Anchor: "clientcall_v2"},
-		{Title: "中文_模块.v1", Anchor: "中文_模块v1"},
-	}, entries)
+	require.Len(t, groups, 1)
+	refs := make([]string, 0, len(groups[0].Items))
+	for _, item := range groups[0].Items {
+		refs = append(refs, item.ReferencePath)
+	}
+	// 按 Name 排序顺序为：Foo, Foo, Foo-1, Result<T>, pkg.Interface
+	require.Equal(t, []string{
+		"../modules/internal-service-billing.md#foo",
+		"../modules/internal-service-billing.md#foo-1",
+		"../modules/internal-service-billing.md#foo-1-1",
+		"../modules/internal-service-billing.md#resultt",
+		"../modules/internal-service-billing.md#pkginterface",
+	}, refs)
 }

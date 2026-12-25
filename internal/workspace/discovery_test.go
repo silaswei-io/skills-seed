@@ -7,6 +7,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -232,7 +233,7 @@ func TestDetectProjectKindAndLanguageSupportsAllMainstreamLanguagesAndHybridRepo
 	require.Equal(t, "frontend", projectType)
 	require.Equal(t, "vue", lang)
 
-	// 4. InferLanguageFromNavigation 按索引文件数主导判定，支持多语言混合与纯模板仓。
+	// 4. InferLanguageFromNavigation 按索引文件数主导判定（>=60% 明确多数），支持多语言混合与纯模板仓。
 	require.Equal(t, "rust", InferLanguageFromNavigation(&codegraph.Index{
 		Files: []codegraph.File{
 			{Path: "src/lib.rs", Language: "rust"},
@@ -243,6 +244,66 @@ func TestDetectProjectKindAndLanguageSupportsAllMainstreamLanguagesAndHybridRepo
 	require.Equal(t, "template", InferLanguageFromNavigation(&codegraph.Index{
 		Unindexed: []string{"templates/api.tpl", "templates/model.tmpl"},
 	}))
+
+	// 5. 跨子目录分布汇总：严禁按 app/ -> src/ 固定顺序短路误判（app 仅 1 个 Go，src 有 5 个 Python -> python）。
+	crossSubdirRepo := t.TempDir()
+	writeFile(t, filepath.Join(crossSubdirRepo, "app", "helper.go"), "package app\n")
+	writeFile(t, filepath.Join(crossSubdirRepo, "src", "a.py"), "x = 1\n")
+	writeFile(t, filepath.Join(crossSubdirRepo, "src", "b.py"), "x = 2\n")
+	writeFile(t, filepath.Join(crossSubdirRepo, "src", "c.py"), "x = 3\n")
+	writeFile(t, filepath.Join(crossSubdirRepo, "src", "d.py"), "x = 4\n")
+	writeFile(t, filepath.Join(crossSubdirRepo, "src", "e.py"), "x = 5\n")
+	_, lang, ok = DetectProjectKindAndLanguage(crossSubdirRepo)
+	require.True(t, ok)
+	require.Equal(t, "python", lang)
+
+	// 6. 均衡多语言混合仓（50/50 或最高占比 <60%）严禁按字母序强判单一语言覆盖 unknown。
+	balancedRepo := t.TempDir()
+	for i := 0; i < 5; i++ {
+		writeFile(t, filepath.Join(balancedRepo, "app", "g"+string(rune('0'+i))+".go"), "package app\n")
+		writeFile(t, filepath.Join(balancedRepo, "src", "p"+string(rune('0'+i))+".py"), "x = 1\n")
+	}
+	_, lang, ok = DetectProjectKindAndLanguage(balancedRepo)
+	require.False(t, ok, "50/50 balanced repo must not force an arbitrary single language")
+	require.Empty(t, lang)
+
+	// 55/45 混合索引（5 rust vs 4 typescript，占比 55.6% < 60%）也不应强判单一语言。
+	require.Empty(t, InferLanguageFromNavigation(&codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "a.rs", Language: "rust"},
+			{Path: "b.rs", Language: "rust"},
+			{Path: "c.rs", Language: "rust"},
+			{Path: "d.rs", Language: "rust"},
+			{Path: "e.rs", Language: "rust"},
+			{Path: "a.ts", Language: "typescript"},
+			{Path: "b.ts", Language: "typescript"},
+			{Path: "c.ts", Language: "typescript"},
+			{Path: "d.ts", Language: "typescript"},
+		},
+	}))
+
+	// 60/40 混合索引（3 typescript vs 2 go，占比 60%）应明确识别为 typescript。
+	require.Equal(t, "typescript", InferLanguageFromNavigation(&codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "a.ts", Language: "typescript"},
+			{Path: "b.ts", Language: "typescript"},
+			{Path: "c.ts", Language: "typescript"},
+			{Path: "a.go", Language: "go"},
+			{Path: "b.go", Language: "go"},
+		},
+	}))
+
+	// HealWorkspaceProjectsLanguage 对 50/50 均衡混合仓必须跳过覆盖，保留 unknown。
+	wsRoot := t.TempDir()
+	for i := 0; i < 4; i++ {
+		writeFile(t, filepath.Join(wsRoot, "balanced", "a"+string(rune('0'+i))+".go"), "package p\n")
+		writeFile(t, filepath.Join(wsRoot, "balanced", "b"+string(rune('0'+i))+".py"), "x = 1\n")
+	}
+	healed, changed := HealWorkspaceProjectsLanguage(wsRoot, []config.WorkspaceProjectConfig{
+		{ID: "balanced", Path: "balanced", Type: "project", Language: "unknown"},
+	}, nil, nil)
+	require.False(t, changed)
+	require.Equal(t, "unknown", healed[0].Language)
 }
 
 func writeFile(t *testing.T, path, content string) {

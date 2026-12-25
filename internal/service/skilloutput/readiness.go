@@ -310,11 +310,10 @@ func hasMarkdownHeadingAnchor(anchors map[string]bool, rawFragment string) bool 
 	return false
 }
 
-// extractMarkdownHeadingAnchors 从 Markdown AST 提取标题锚点集合，严格遵循单一 GFM slug 规则与重复标题 `-1`/`-2` 递增规范。
+// extractMarkdownHeadingAnchors 从 Markdown AST 提取标题锚点集合，严格遵循单一 GFM slug 规则与无碰撞 `-1`/`-2` 递增规范。
 func extractMarkdownHeadingAnchors(source []byte) map[string]bool {
 	document := goldmark.DefaultParser().Parse(text.NewReader(source))
 	anchors := make(map[string]bool)
-	counts := make(map[string]int)
 
 	_ = markdownast.Walk(document, func(n markdownast.Node, entering bool) (markdownast.WalkStatus, error) {
 		if !entering {
@@ -325,9 +324,7 @@ func extractMarkdownHeadingAnchors(source []byte) map[string]bool {
 			return markdownast.WalkContinue, nil
 		}
 		plain := extractHeadingPlainText(heading, source)
-		if anchor := AllocateGFMHeadingAnchor(plain, counts); anchor != "" {
-			anchors[anchor] = true
-		}
+		AllocateGFMHeadingAnchor(plain, anchors)
 		return markdownast.WalkSkipChildren, nil
 	})
 	return anchors
@@ -342,11 +339,20 @@ func extractHeadingPlainText(heading *markdownast.Heading, source []byte) string
 		switch t := n.(type) {
 		case *markdownast.Text:
 			b.Write(t.Segment.Value(source))
-			if t.SoftLineBreak() {
+			if t.SoftLineBreak() || t.HardLineBreak() {
 				b.WriteByte(' ')
 			}
 		case *markdownast.String:
 			b.Write(t.Value)
+		case *markdownast.RawHTML:
+			// 保留跨语言泛型标题（如 Result<T>、Option<Box<T>>）中被 CommonMark 识别为 RawHTML 的尖括号内容，
+			// 确保 AST 校验与 GFMHeadingAnchor 生成的锚点 100% 一致。
+			for i := 0; i < t.Segments.Len(); i++ {
+				seg := t.Segments.At(i)
+				b.Write(seg.Value(source))
+			}
+		case *markdownast.AutoLink:
+			b.Write(t.Label(source))
 		}
 		return markdownast.WalkContinue, nil
 	})
@@ -370,21 +376,28 @@ func GFMHeadingAnchor(value string) string {
 	return b.String()
 }
 
-// AllocateGFMHeadingAnchor 按 GFM 重复标题 `-1`/`-2` 规范分配唯一锚点，并更新计数器。
-func AllocateGFMHeadingAnchor(value string, used map[string]int) string {
-	slug := GFMHeadingAnchor(value)
-	if slug == "" {
+// AllocateGFMHeadingAnchor 按 GFM 重复标题 `-1`/`-2` 规范分配全局唯一的最终锚点：
+// used 记录已占用的完整最终锚点集合；当 base 或 base-N 已被占用时继续递增直到未占用，
+// 并将最终分配的锚点登记进 used，彻底消除 Foo / Foo / Foo-1 与 Foo / Foo-1 / Foo 等交叉碰撞。
+func AllocateGFMHeadingAnchor(value string, used map[string]bool) string {
+	base := GFMHeadingAnchor(value)
+	if base == "" {
 		return ""
 	}
 	if used == nil {
-		return slug
+		return base
 	}
-	count := used[slug]
-	used[slug] = count + 1
-	if count == 0 {
-		return slug
+	if !used[base] {
+		used[base] = true
+		return base
 	}
-	return slug + "-" + strconv.Itoa(count)
+	for n := 1; ; n++ {
+		candidate := base + "-" + strconv.Itoa(n)
+		if !used[candidate] {
+			used[candidate] = true
+			return candidate
+		}
+	}
 }
 
 func requireRegularFile(root, path string) error {

@@ -330,36 +330,24 @@ func dominantLanguageFromExtensionCounts(counts map[string]int) (string, string,
 }
 
 func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
-	for _, sub := range fallbackSourceSubdirs {
-		subAbs := filepath.Join(root, sub)
-		entries, err := os.ReadDir(subAbs)
-		if err != nil {
-			continue
-		}
-		counts := make(map[string]int)
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(entry.Name()))
-			if ext != "" {
-				counts[ext]++
-			}
-		}
-		if projectType, language, ok := dominantLanguageFromExtensionCounts(counts); ok {
-			return refineSubdirProjectType(sub, projectType), language, true
-		}
+	// 汇总整个浅层目录树（含 app/src/backend/frontend 及其他子目录）的实际文件分布，
+	// 严禁按固定子目录顺序短路误判。
+	treeCounts, subHintsByExt := collectShallowExtensionCountsWithSubHints(root, 3)
+	projectType, language, ok := dominantLanguageFromExtensionCounts(treeCounts)
+	if !ok {
+		return "", "", false
 	}
-
-	// 顶层与常见一级子目录均未命中工程清单时，浅层扫描前 3 层目录后缀以识别多语言源码、纯模板仓（.tpl/.tmpl）或契约仓（.proto）。
-	treeCounts := collectShallowExtensionCounts(root, 3)
-	return dominantLanguageFromExtensionCounts(treeCounts)
+	if dominantSub := dominantSubdirHintForLanguage(language, treeCounts, subHintsByExt); dominantSub != "" {
+		projectType = refineSubdirProjectType(dominantSub, projectType)
+	}
+	return projectType, language, true
 }
 
-func collectShallowExtensionCounts(root string, maxDepth int) map[string]int {
+func collectShallowExtensionCountsWithSubHints(root string, maxDepth int) (map[string]int, map[string]map[string]int) {
 	counts := make(map[string]int)
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
+	subHintsByExt := make(map[string]map[string]int)
+	var walk func(dir string, depth int, topSub string)
+	walk = func(dir string, depth int, topSub string) {
 		if depth > maxDepth {
 			return
 		}
@@ -373,16 +361,58 @@ func collectShallowExtensionCounts(root string, maxDepth int) map[string]int {
 				if ignoredDirs[name] || strings.HasPrefix(name, ".") {
 					continue
 				}
-				walk(filepath.Join(dir, name), depth+1)
+				nextSub := topSub
+				if depth == 0 {
+					nextSub = name
+				}
+				walk(filepath.Join(dir, name), depth+1, nextSub)
 				continue
 			}
 			if ext := strings.ToLower(filepath.Ext(name)); ext != "" {
 				counts[ext]++
+				if topSub != "" {
+					if subHintsByExt[ext] == nil {
+						subHintsByExt[ext] = make(map[string]int)
+					}
+					subHintsByExt[ext][topSub]++
+				}
 			}
 		}
 	}
-	walk(root, 0)
-	return counts
+	walk(root, 0, "")
+	return counts, subHintsByExt
+}
+
+func dominantSubdirHintForLanguage(language string, counts map[string]int, subHintsByExt map[string]map[string]int) string {
+	hasCPP := counts[".cpp"]+counts[".cc"]+counts[".cxx"]+counts[".hpp"]+counts[".hh"] > 0
+	subTotals := make(map[string]int)
+	total := 0
+	for ext, subMap := range subHintsByExt {
+		ruleLang := ""
+		if rule, ok := sourceExtensionRuleByExt[ext]; ok {
+			ruleLang = rule.language
+		} else if ext == ".h" {
+			if hasCPP {
+				ruleLang = "cpp"
+			} else {
+				ruleLang = "c"
+			}
+		}
+		if ruleLang != language {
+			continue
+		}
+		for sub, cnt := range subMap {
+			subTotals[sub] += cnt
+			total += cnt
+		}
+	}
+	if total == 0 {
+		return ""
+	}
+	if subTotals["frontend"]*5 >= total*3 {
+		return "frontend"
+	}
+	return ""
 }
 
 func isGitRepository(root string) bool {

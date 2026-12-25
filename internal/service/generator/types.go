@@ -131,17 +131,11 @@ type skillTemplateData struct {
 	CommandRules          []domain.EngineeringRule
 }
 
-type tocEntry struct {
-	Title  string
-	Anchor string
-}
-
 type categoryPatternTemplateData struct {
 	Category          string
 	Summary           string
 	PatternObjects    []patternRenderModel
 	ClaimGroups       []knowledge.ClaimGroup
-	TOCItems          []tocEntry
 	PatternCount      int
 	LastUpdated       string
 	CodeFenceLanguage string
@@ -159,7 +153,6 @@ type businessDetailTemplateData struct {
 	Category          string
 	GroupTitle        string
 	PatternObjects    []patternRenderModel
-	TOCItems          []tocEntry
 	LastUpdated       string
 	RelatedReferences []PatternReferenceLink
 }
@@ -181,7 +174,6 @@ type profileReferenceTemplateData struct {
 type moduleReferenceTemplateData struct {
 	domain.ProjectProfile
 	KeyModules []domain.ModuleInfo
-	TOCItems   []tocEntry
 }
 
 type projectSpecTemplateData struct {

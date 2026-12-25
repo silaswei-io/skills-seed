@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -355,4 +356,57 @@ dependencies {
 	require.Equal(t, []string{"py-service", "py-cli"}, sharedByPath["py-sdk"].Consumers)
 	require.Contains(t, sharedByPath, "dotnet-core")
 	require.Equal(t, []string{"dotnet-api", "dotnet-worker"}, sharedByPath["dotnet-core"].Consumers)
+}
+
+func TestScanStaticDependenciesHandlesSymlinkLoopsAndMutualCycles(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 互依循环：svc-a <-> svc-b（跨生态嵌套清单 + Go 互引）
+	write("svc-a/go.mod", "module example.com/cycle/svc-a\n\ngo 1.26\n")
+	write("svc-a/plugins/bridge/go.mod", "module example.com/cycle/svc-a/bridge\n\nrequire example.com/cycle/svc-b v1.0.0\n")
+	write("svc-a/services/py/pyproject.toml", "[project]\nname = \"svc-a-py\"\ndependencies = [\"svc-b-py>=1.0\"]\n")
+
+	write("svc-b/go.mod", "module example.com/cycle/svc-b\n\ngo 1.26\n\nrequire example.com/cycle/svc-a v1.0.0\n")
+	write("svc-b/packages/sdk/pyproject.toml", "[project]\nname = \"svc-b-py\"\ndependencies = [\"svc-a-py>=1.0\"]\n")
+
+	// 在子项目内部构造目录符号链接循环（指向父目录与工作区根目录），验证递归扫描不会陷入死循环。
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(filepath.Join(root, "svc-a"), filepath.Join(root, "svc-a", "plugins", "loop-self")))
+		require.NoError(t, os.Symlink(root, filepath.Join(root, "svc-b", "loop-root")))
+	}
+
+	projects := []domain.WorkspaceProject{
+		{ID: "svc-a", Path: "svc-a", Type: "backend", Language: "go"},
+		{ID: "svc-b", Path: "svc-b", Type: "backend", Language: "go"},
+	}
+
+	deps, shared := ScanStaticDependencies(root, projects, "en-US")
+	require.Empty(t, shared, "single consumer each should not mark Shared")
+	require.Len(t, deps, 2)
+	depByEdge := make(map[string]string, len(deps))
+	for _, d := range deps {
+		require.NotEqual(t, d.FromProjectID, d.To.Value, "must never produce self-dependency")
+		depByEdge[d.FromProjectID+"->"+d.To.Value] = d.Reason
+	}
+	require.Contains(t, depByEdge["svc-a->svc-b"], "go.mod require example.com/cycle/svc-b")
+	require.Contains(t, depByEdge["svc-a->svc-b"], "pyproject.toml svc-b-py")
+	require.Contains(t, depByEdge["svc-b->svc-a"], "go.mod require example.com/cycle/svc-a")
+	require.Contains(t, depByEdge["svc-b->svc-a"], "pyproject.toml svc-a-py")
+
+	// 验证互依结果可安全通过画像丰富与校验。
+	profile := &domain.WorkspaceProfile{
+		Name:     "cycle-ws",
+		RootPath: root,
+		Projects: projects,
+	}
+	EnrichProfileWithStaticDependencies(profile, "en-US")
+	reconciled, err := ReconcileProfile(profile, profile)
+	require.NoError(t, err)
+	require.Len(t, reconciled.Dependencies, 2)
 }

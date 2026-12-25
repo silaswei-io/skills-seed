@@ -12,6 +12,7 @@ import (
 	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 )
 
 // Loader Skills 模板加载器
@@ -368,6 +369,12 @@ func funcMap() template.FuncMap {
 			return int(toFloat(a) + toFloat(b))
 		},
 		"anchor": markdownAnchor,
+		"newAnchorTracker": func() map[string]bool {
+			return make(map[string]bool)
+		},
+		"nextAnchor": func(used map[string]bool, value interface{}) string {
+			return skilloutput.AllocateGFMHeadingAnchor(fmt.Sprint(value), used)
+		},
 		"yamlQuote": func(v interface{}) string {
 			return strconv.Quote(strings.TrimSpace(fmt.Sprint(v)))
 		},
@@ -378,25 +385,7 @@ func funcMap() template.FuncMap {
 }
 
 func markdownAnchor(value interface{}) string {
-	text := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
-	var b strings.Builder
-	previousHyphen := false
-	for _, r := range text {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-			previousHyphen = false
-		case r == ' ' || r == '-' || r == '_' || r == '.':
-			if !previousHyphen && b.Len() > 0 {
-				b.WriteRune('-')
-				previousHyphen = true
-			}
-		case r >= 0x4e00 && r <= 0x9fff:
-			b.WriteRune(r)
-			previousHyphen = false
-		}
-	}
-	return strings.Trim(b.String(), "-")
+	return skilloutput.GFMHeadingAnchor(fmt.Sprint(value))
 }
 
 func normalizeMarkdown(content string) string {

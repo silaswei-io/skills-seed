@@ -23,9 +23,8 @@
 {{if gt (len .PatternObjects) 5}}
 ## 目录
 
-{{if ne (printf "%T" .) "map[string]interface {}"}}{{range .TOCItems}}- [{{.Title}}](#{{.Anchor}})
-{{end}}{{else if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{anchor .Title}})
-{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
+{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{nextAnchor $usedAnchors .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
 {{end}}{{end}}
 {{end}}
 

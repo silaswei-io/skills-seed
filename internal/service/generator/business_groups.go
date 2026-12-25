@@ -60,7 +60,7 @@ func groupBusinessPatternsByModule(patterns []domain.Pattern) []businessModuleGr
 			}
 			return group.Items[i].ID < group.Items[j].ID
 		})
-		usedAnchors := make(map[string]int, len(group.Items))
+		usedAnchors := make(map[string]bool, len(group.Items))
 		for i := range group.Items {
 			if anchor := skilloutput.AllocateGFMHeadingAnchor(group.Items[i].Name, usedAnchors); anchor != "" {
 				group.Items[i].ReferencePath = group.ReferencePath + "#" + anchor
@@ -211,19 +211,4 @@ func allocateStableSlug(base string, used map[string]int) string {
 
 func stableHeadingAnchor(value string) string {
 	return skilloutput.GFMHeadingAnchor(value)
-}
-
-func buildTOCEntries(titles []string) []tocEntry {
-	if len(titles) == 0 {
-		return nil
-	}
-	used := make(map[string]int, len(titles))
-	entries := make([]tocEntry, 0, len(titles))
-	for _, title := range titles {
-		entries = append(entries, tocEntry{
-			Title:  title,
-			Anchor: skilloutput.AllocateGFMHeadingAnchor(title, used),
-		})
-	}
-	return entries
 }

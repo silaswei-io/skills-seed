@@ -12,6 +12,7 @@ import (
 	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -858,4 +859,53 @@ func fullReferenceAvailability() map[string]bool {
 		"KeyModules":       true,
 		"BusinessPatterns": true,
 	}
+}
+
+func TestLoader_AnchorFunctionsFollowStrictGFMAndDeduplicateCollisions(t *testing.T) {
+	require.Equal(t, "foo_bar", markdownAnchor("Foo_Bar"))
+	require.Equal(t, "pkginterface", markdownAnchor("pkg.Interface"))
+	require.Equal(t, "clientcall_v2", markdownAnchor("(*Client).Call_V2"))
+	require.Equal(t, "resultt", markdownAnchor("Result<T>"))
+	require.Equal(t, "中文_标题v1", markdownAnchor("中文_标题.v1"))
+
+	loader := NewLoader("zh-CN")
+	titles := []string{
+		"Foo_Bar",
+		"Foo_Bar",
+		"Foo_Bar-1",
+		"pkg.Interface",
+		"Result<T>",
+		"中文_模块.v1",
+	}
+	patterns := make([]domain.Pattern, 0, len(titles))
+	for i, title := range titles {
+		patterns = append(patterns, *domain.NewPattern(fmt.Sprintf("p%d", i), title, domain.Category("custom")))
+	}
+
+	rendered, err := loader.RenderPattern("custom", map[string]interface{}{
+		"Category":          "custom",
+		"Summary":           "strict gfm anchor test",
+		"PatternObjects":    patterns,
+		"PatternCount":      len(patterns),
+		"LastUpdated":       "2026-12-25 00:00:00",
+		"CodeFenceLanguage": "go",
+		"RelatedReferences": []interface{}{},
+		"ClaimGroups":       []interface{}{},
+	})
+	require.NoError(t, err)
+	require.Contains(t, rendered, "- [Foo_Bar](#foo_bar)\n")
+	require.Contains(t, rendered, "- [Foo_Bar](#foo_bar-1)\n")
+	require.Contains(t, rendered, "- [Foo_Bar-1](#foo_bar-1-1)\n")
+	require.Contains(t, rendered, "- [pkg.Interface](#pkginterface)\n")
+	require.Contains(t, rendered, "- [Result<T>](#resultt)\n")
+	require.Contains(t, rendered, "- [中文_模块.v1](#中文_模块v1)\n")
+
+	// 端到端通过 skilloutput.AuditReadiness 校验：生成 TOC 与 AST 解析 100% 一致。
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte("---\nname: demo-dev\ndescription: demo\n---\n\n[Custom](./references/custom.md)\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "references", "custom.md"), []byte(rendered), 0o644))
+	require.NoError(t, skilloutput.AuditReadiness(root, skilloutput.ReadinessRequirements{
+		ExpectedFiles: []string{"SKILL.md", "references/custom.md"},
+	}))
 }

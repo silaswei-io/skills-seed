@@ -299,7 +299,6 @@ func moduleReferenceData(profile *domain.ProjectProfile) moduleReferenceTemplate
 		}
 		nameCounts[strings.ToLower(name)]++
 	}
-	titles := make([]string, 0, len(profile.KeyModules))
 	for _, module := range profile.KeyModules {
 		displayName := strings.TrimSpace(module.Name)
 		if displayName == "" {
@@ -310,9 +309,7 @@ func moduleReferenceData(profile *domain.ProjectProfile) moduleReferenceTemplate
 		}
 		module.DisplayName = displayName
 		data.KeyModules = append(data.KeyModules, module)
-		titles = append(titles, displayName)
 	}
-	data.TOCItems = buildTOCEntries(titles)
 	return data
 }
 
@@ -363,25 +360,11 @@ func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName strin
 		})
 	}
 
-	patternObjects := patternsForTemplate(categoryPatterns)
-	claimGroups := knowledge.ClaimGroups(claimPatterns, locale)
-	tocTitles := make([]string, 0)
-	if templateCategoryName(categoryName) != "utils" && len(claimGroups) > 0 {
-		for _, cg := range claimGroups {
-			tocTitles = append(tocTitles, cg.Title)
-		}
-	} else {
-		for _, item := range patternObjects {
-			tocTitles = append(tocTitles, item.Name)
-		}
-	}
-
 	data := categoryPatternTemplateData{
 		Category:          summary.Category,
 		Summary:           summary.Summary,
-		PatternObjects:    patternObjects,
-		ClaimGroups:       claimGroups,
-		TOCItems:          buildTOCEntries(tocTitles),
+		PatternObjects:    patternsForTemplate(categoryPatterns),
+		ClaimGroups:       knowledge.ClaimGroups(claimPatterns, locale),
 		PatternCount:      len(categoryPatterns),
 		LastUpdated:       knowledgeUpdatedAt(nil, categoryPatterns),
 		CodeFenceLanguage: codeFenceLanguage(language),
@@ -443,15 +426,10 @@ func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatt
 	)
 
 	for _, module := range modules {
-		tocTitles := make([]string, 0, len(module.Items))
-		for _, item := range module.Items {
-			tocTitles = append(tocTitles, item.Name)
-		}
 		data := businessDetailTemplateData{
 			Category:          string(domain.CategoryBusiness),
 			GroupTitle:        module.Title,
 			PatternObjects:    module.Items,
-			TOCItems:          buildTOCEntries(tocTitles),
 			LastUpdated:       renderedKnowledgeUpdatedAt(module.Items),
 			RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "../patterns/"),
 		}

@@ -19,9 +19,8 @@
 {{if gt (len .PatternObjects) 5}}
 ## 目录
 
-{{if ne (printf "%T" .) "map[string]interface {}"}}{{range .TOCItems}}- [{{.Title}}](#{{.Anchor}})
-{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
-{{end}}{{end}}
+{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{end}}
 {{end}}
 
 ## 可复用解决方案与证据

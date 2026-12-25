@@ -6,9 +6,8 @@
 {{if gt (len .KeyModules) 5}}
 ## 目录
 
-{{if ne (printf "%T" .) "map[string]interface {}"}}{{range .TOCItems}}- [{{.Title}}](#{{.Anchor}})
-{{end}}{{else}}{{range .KeyModules}}- [{{.DisplayName}}](#{{anchor .DisplayName}})
-{{end}}{{end}}
+{{$usedAnchors := newAnchorTracker}}{{range .KeyModules}}- [{{.DisplayName}}](#{{nextAnchor $usedAnchors .DisplayName}})
+{{end}}
 {{end}}
 
 {{range .KeyModules}}

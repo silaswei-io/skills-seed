@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -107,24 +106,39 @@ func HealWorkspaceProjectsLanguage(workspaceRoot string, projects []config.Works
 	return updated, changed
 }
 
+// dominantLanguageFromCounts 按严格主导占比（单一语言或 >=60% 明确多数且无并列）选择主导语言；
+// 对 50/50 或无明确主导语言的均衡多语言混合仓返回空串，严禁按字母序强判单一语言覆盖 unknown。
 func dominantLanguageFromCounts(counts map[string]int) string {
 	if len(counts) == 0 {
 		return ""
 	}
-	langs := make([]string, 0, len(counts))
-	for lang, cnt := range counts {
-		if cnt > 0 && NormalizeConcreteLanguage(lang) != "" {
-			langs = append(langs, lang)
+	total := 0
+	uniqueLangs := 0
+	topLang := ""
+	topCount := 0
+	topTies := 0
+	for rawLang, cnt := range counts {
+		lang := NormalizeConcreteLanguage(rawLang)
+		if cnt <= 0 || lang == "" {
+			continue
+		}
+		total += cnt
+		uniqueLangs++
+		switch {
+		case cnt > topCount:
+			topCount = cnt
+			topLang = lang
+			topTies = 1
+		case cnt == topCount:
+			topTies++
 		}
 	}
-	if len(langs) == 0 {
+	if total == 0 || topCount == 0 || topTies > 1 {
 		return ""
 	}
-	sort.Slice(langs, func(i, j int) bool {
-		if counts[langs[i]] != counts[langs[j]] {
-			return counts[langs[i]] > counts[langs[j]]
-		}
-		return langs[i] < langs[j]
-	})
-	return langs[0]
+	// 多语言混合仓要求主导语言占比 >= 60%（整数比较 topCount*5 >= total*3），避免均衡混合仓被误覆盖。
+	if uniqueLangs >= 2 && topCount*5 < total*3 {
+		return ""
+	}
+	return topLang
 }
