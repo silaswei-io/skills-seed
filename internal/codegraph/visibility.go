@@ -51,11 +51,15 @@ func normalizeIndex(root string, index *Index) {
 		return inferLanguageFromPath(path)
 	}
 
-	// Pass 0: Go 方法导出性归一化，以及剥离所有语言函数/方法体内部局部嵌套函数的伪导出标记。
+	// Pass 0: Go 方法导出性归一化、SFC 组件节点默认导出，以及剥离所有语言函数/方法体内部局部嵌套函数的伪导出标记。
 	normalizeGoExports(index)
 	for i := range index.Nodes {
 		node := &index.Nodes[i]
 		if node.Kind == "route" {
+			continue
+		}
+		if node.Kind == "component" {
+			node.Exported = true
 			continue
 		}
 		if node.ParentKind == "function" || node.ParentKind == "method" {
@@ -115,7 +119,7 @@ func normalizeIndex(root string, index *Index) {
 			if lang == "go" {
 				continue
 			}
-			if !isPropagatedMemberKind(node.Kind) {
+			if !isPropagatedMemberKind(node.Kind, node.ParentKind) {
 				continue
 			}
 
@@ -156,14 +160,17 @@ func isTopLevelNode(node Node) bool {
 
 func isExportContainerKind(kind string) bool {
 	switch kind {
-	case "class", "interface", "trait", "protocol", "enum", "struct", "type_alias", "module", "namespace":
+	case "class", "interface", "trait", "protocol", "enum", "struct", "type_alias", "module", "namespace", "component":
 		return true
 	default:
 		return false
 	}
 }
 
-func isPropagatedMemberKind(kind string) bool {
+func isPropagatedMemberKind(kind, parentKind string) bool {
+	if parentKind == "component" && kind == "function" {
+		return true
+	}
 	switch kind {
 	case "method", "class", "interface", "trait", "protocol", "enum", "struct", "type_alias":
 		return true
@@ -175,7 +182,7 @@ func isPropagatedMemberKind(kind string) bool {
 // hasNativeTopLevelExportExtractor 标识 CodeGraph 1.6.7 已原生提供顶层 isExported 语义的语言。
 func hasNativeTopLevelExportExtractor(lang string) bool {
 	switch lang {
-	case "go", "typescript", "tsx", "javascript", "jsx", "erlang", "luau", "nix", "pascal", "terraform", "svelte", "razor":
+	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "astro", "erlang", "luau", "nix", "pascal", "terraform", "razor":
 		return true
 	default:
 		return false
@@ -254,8 +261,12 @@ func inferLanguageFromPath(path string) string {
 		return "pascal"
 	case ".tf":
 		return "terraform"
+	case ".vue":
+		return "vue"
 	case ".svelte":
 		return "svelte"
+	case ".astro":
+		return "astro"
 	case ".razor", ".cshtml":
 		return "razor"
 	default:
@@ -311,6 +322,8 @@ func inferMemberExported(lang string, node Node, header string) bool {
 	}
 
 	switch lang {
+	case "vue", "svelte", "astro":
+		return !strings.HasPrefix(name, "_")
 	case "python":
 		if node.Kind == "method" && isPythonDunderMethod(name) {
 			return true
@@ -371,6 +384,8 @@ func isExplicitlyPrivateSymbol(lang string, node Node, header string) bool {
 		return true
 	}
 	switch lang {
+	case "vue", "svelte", "astro":
+		return strings.HasPrefix(name, "_")
 	case "python":
 		if node.Kind == "method" && !isTopLevelNode(node) && isPythonDunderMethod(name) {
 			return false

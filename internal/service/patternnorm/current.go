@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Service) normalizeCurrent(ctx context.Context, req NormalizeRequest, candidates []domain.Pattern, retrieved retrievalResult, hooks ProgressHooks) (*proposal, error) {
-	guidance, err := s.guidance.Load()
+	guidance, err := s.guidance.LoadWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load user-maintained learning guidance: %w", err)
 	}

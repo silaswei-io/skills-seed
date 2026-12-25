@@ -252,6 +252,9 @@ func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
 		{ext: ".exs", projectType: "backend", language: "elixir"},
 		{ext: ".cpp", projectType: "library", language: "cpp"},
 		{ext: ".cc", projectType: "library", language: "cpp"},
+		{ext: ".tpl", projectType: "library", language: "template"},
+		{ext: ".tmpl", projectType: "library", language: "template"},
+		{ext: ".proto", projectType: "contracts", language: "protobuf"},
 		{ext: ".sh", projectType: "infra", language: "shell"},
 	}
 
@@ -277,7 +280,44 @@ func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
 			}
 		}
 	}
+
+	// 顶层与常见一级子目录均未命中工程清单时，浅层扫描前 3 层目录后缀以识别纯模板仓（.tpl/.tmpl）或契约仓（.proto）。
+	treeCounts := collectShallowExtensionCounts(root, 3)
+	for _, rule := range rules {
+		if treeCounts[rule.ext] > 0 {
+			return rule.projectType, rule.language, true
+		}
+	}
 	return "", "", false
+}
+
+func collectShallowExtensionCounts(root string, maxDepth int) map[string]int {
+	counts := make(map[string]int)
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > maxDepth {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() {
+				if ignoredDirs[name] || strings.HasPrefix(name, ".") {
+					continue
+				}
+				walk(filepath.Join(dir, name), depth+1)
+				continue
+			}
+			if ext := strings.ToLower(filepath.Ext(name)); ext != "" {
+				counts[ext]++
+			}
+		}
+	}
+	walk(root, 0)
+	return counts
 }
 
 func isGitRepository(root string) bool {

@@ -20,12 +20,13 @@ import (
 )
 
 type generateOptions struct {
-	ctx         context.Context
-	quiet       bool
-	progress    generator.GenerateProgressHooks
-	navIndex    *codegraph.Index
-	navHash     string
-	fileChanges *fileanalysis.FileChanges
+	ctx            context.Context
+	quiet          bool
+	progress       generator.GenerateProgressHooks
+	navIndex       *codegraph.Index
+	navHash        string
+	fileChanges    *fileanalysis.FileChanges
+	projectedRules []domain.Rule
 }
 
 // RunGenerate 生成当前项目或工作区的 skills。
@@ -49,9 +50,10 @@ func RunGenerateChild(cont *container.Container, opts GenerateChildOptions) erro
 				OnStepUpdate:   opts.OnStepUpdate,
 				OnStepComplete: opts.OnStepComplete,
 			},
-			navIndex:    opts.NavigationIndex,
-			navHash:     opts.NavigationHash,
-			fileChanges: opts.FileChanges,
+			navIndex:       opts.NavigationIndex,
+			navHash:        opts.NavigationHash,
+			fileChanges:    opts.FileChanges,
+			projectedRules: opts.ProjectedRules,
 		})
 	}
 	if !loggingConfig.Enabled {
@@ -125,6 +127,7 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 			NavigationIndex: opts.navIndex,
 			NavigationHash:  opts.navHash,
 			FileChanges:     opts.fileChanges,
+			ProjectedRules:  opts.projectedRules,
 		}); err != nil {
 			if tracker != nil {
 				tracker.FailStep(lastStage)

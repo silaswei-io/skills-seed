@@ -40,7 +40,7 @@ func (v *Verifier) VerifyUtilities(values []domain.UtilityFunction) []domain.Uti
 			continue
 		}
 		symbol, ok := findCallable(file.symbols, line, value.Name)
-		if !ok {
+		if !ok || !IsEligibleBusinessMethodSymbol(file.path, symbol) {
 			continue
 		}
 		value.Name = symbol.Name
@@ -86,7 +86,7 @@ func (v *Verifier) VerifyBusinessMethods(values []domain.BusinessMethod) []domai
 			continue
 		}
 		symbol, ok := findCallable(file.symbols, line, value.Name)
-		if !ok {
+		if !ok || !IsEligibleBusinessMethodSymbol(file.path, symbol) {
 			continue
 		}
 		location := displayLocation(file.path, symbol.Line)
@@ -115,6 +115,18 @@ func (v *Verifier) VerifyBusinessMethods(values []domain.BusinessMethod) []domai
 		verified = append(verified, value)
 	}
 	return verified
+}
+
+// CatalogSymbols 返回指定项目相对路径下已解析的全部结构化符号。
+func (v *Verifier) CatalogSymbols(path string) []Symbol {
+	if v == nil {
+		return nil
+	}
+	file, ok := v.files[normalizeReferencePath(path)]
+	if !ok {
+		return nil
+	}
+	return file.symbols
 }
 
 func (v *Verifier) load(location string) (symbolFile, int, bool) {

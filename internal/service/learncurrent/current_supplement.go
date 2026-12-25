@@ -347,7 +347,7 @@ func supplementLocalProjectWithDetails(
 
 		isInitialSemantic := effectiveMode != config.SemanticModeOff && persistedBaseline == nil && previousIndex == nil
 
-		aggregation = aggregateCodeModules(index, patterns)
+		aggregation = aggregateCodeModulesWithRoot(root, index, patterns)
 		selection := selectModulesForSynthesis(moduleSelectionRequest{
 			Index:            index,
 			Aggregation:      aggregation,
@@ -653,8 +653,8 @@ func commitModuleBatchPatterns(
 	if language == "" {
 		language = projectCfg.Language
 	}
-	if language == "" {
-		language = "unknown"
+	if language == "" || language == "unknown" {
+		language = inferLanguageFromIndex(sourcecode.IndexFromContext(ctx), language)
 	}
 
 	storeCtx := agent.WithLearningSupplement(ctx, outcome.job.input)

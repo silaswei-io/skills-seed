@@ -9,15 +9,17 @@ import (
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
 
 const (
-	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，典型 12~24 KB）。
-	defaultModuleBatchByteLimit = 28 * 1024
+	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，适配 12 KB 模块结构包上限）。
+	defaultModuleBatchByteLimit = 44 * 1024
 	// defaultModuleBatchTargetSize 控制冷启动每批打包的默认目标模块数（每批 2~4 个模块，16 模块收敛为 5~6 批）。
 	defaultModuleBatchTargetSize = 3
 	// maxModuleBatchSize 单批最多包含的模块数上限。
@@ -231,7 +233,7 @@ func buildModuleBatchSupplement(packs []*moduleStructuralPack) (*agent.LearningS
 		Modules:  questions,
 		Sources:  sources,
 		Calls:    calls,
-		Boundary: "Module-level structural packs extracted locally from CodeGraph, file/symbol doc comments, and exported signatures (function bodies are intentionally omitted). Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and call relationships.",
+		Boundary: "Module-level structural packs extracted locally from CodeGraph, file/symbol doc comments, exported signatures, struct/interface declarations, bounded top-entrypoint body digests, and declarative contract/template outlines. Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and dependency-verified call relationships.",
 	})
 	if err != nil {
 		return nil, err
@@ -317,8 +319,8 @@ func executeModuleBatch(
 	if language == "" {
 		language = projectCfg.Language
 	}
-	if language == "" {
-		language = "unknown"
+	if language == "" || language == "unknown" {
+		language = inferLanguageFromIndex(sourcecode.IndexFromContext(ctx), language)
 	}
 
 	batchCtx := agent.WithLearningSupplement(ctx, job.input)
@@ -470,4 +472,46 @@ func alignPatternModuleScope(pattern domain.Pattern, modPath string) domain.Patt
 		pattern.ScopePath = modPath
 	}
 	return pattern
+}
+
+// inferLanguageFromIndex 在项目配置语言为 unknown/空时，从索引文件或模板后缀推导通用项目语言（如 template）。
+func inferLanguageFromIndex(index *codegraph.Index, fallback string) string {
+	if index != nil {
+		langCounts := make(map[string]int)
+		bestLang := ""
+		bestCount := 0
+		for _, f := range index.Files {
+			lang := strings.ToLower(strings.TrimSpace(f.Language))
+			if lang == "" || lang == "yaml" || lang == "json" || lang == "toml" || lang == "xml" {
+				continue
+			}
+			langCounts[lang]++
+			if langCounts[lang] > bestCount || (langCounts[lang] == bestCount && lang < bestLang) {
+				bestLang = lang
+				bestCount = langCounts[lang]
+			}
+		}
+		if bestLang != "" {
+			return bestLang
+		}
+		tplCount := 0
+		protoCount := 0
+		for _, p := range index.Unindexed {
+			if sourcecode.IsTemplateSource(p) {
+				tplCount++
+			} else if strings.EqualFold(filepath.Ext(p), ".proto") {
+				protoCount++
+			}
+		}
+		if tplCount > 0 && tplCount >= protoCount {
+			return "template"
+		}
+		if protoCount > 0 {
+			return "protobuf"
+		}
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	return "unknown"
 }

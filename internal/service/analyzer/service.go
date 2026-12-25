@@ -60,8 +60,8 @@ func NewAnalyzerService(ag agent.Agent, configRepo config.Reader, guidance ...ma
 	return svc
 }
 
-func (s *AnalyzerService) loadMaintainedGuidance() (maintained.Snapshot, error) {
-	return s.maintainedGuidance.Load()
+func (s *AnalyzerService) loadMaintainedGuidance(ctx context.Context) (maintained.Snapshot, error) {
+	return s.maintainedGuidance.LoadWithContext(ctx)
 }
 
 type AnalyzeCurrentEvidenceFocus struct {
@@ -136,7 +136,7 @@ func (s *AnalyzerService) AnalyzeCurrentCodebaseBatch(ctx context.Context, proje
 		focusByID[focus.EvidenceFocus.ID] = focus.EvidenceFocus
 		focusByName[focus.EvidenceFocus.Name] = focus.EvidenceFocus
 	}
-	guidance, err := s.loadMaintainedGuidance()
+	guidance, err := s.loadMaintainedGuidance(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load user-maintained learning guidance: %w", err)
 	}

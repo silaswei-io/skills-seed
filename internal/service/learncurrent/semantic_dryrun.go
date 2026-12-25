@@ -248,7 +248,7 @@ func PreviewSemanticDryRun(
 	}
 
 	isInitialSemantic := persistedBaseline == nil
-	aggregation := aggregateCodeModules(index, patterns)
+	aggregation := aggregateCodeModulesWithRoot(root, index, patterns)
 	selection := selectModulesForSynthesis(moduleSelectionRequest{
 		Index:            index,
 		Aggregation:      aggregation,
@@ -335,7 +335,7 @@ func buildReadOnlyDryRunIndex(cfg config.Reader, root string, dirtySet, deletedS
 			}
 			navFile, existed := indexedSet[dirtyPath]
 			if !existed {
-				if deterministicExcludedCandidateReason(dirtyPath) == "" && !sourcecode.IsProcedureSource(dirtyPath) {
+				if candidateExcludeReason(root, dirtyPath) == "" && !sourcecode.IsProcedureSource(dirtyPath) {
 					loaded.Files = append(loaded.Files, codegraph.File{Path: dirtyPath})
 					loaded.Nodes = append(loaded.Nodes, syntheticDryRunNode(dirtyPath))
 				}
@@ -367,7 +367,7 @@ func buildReadOnlyDryRunIndex(cfg config.Reader, root string, dirtySet, deletedS
 			continue
 		}
 		fallback.Files = append(fallback.Files, codegraph.File{Path: norm})
-		if deterministicExcludedCandidateReason(norm) == "" && !sourcecode.IsProcedureSource(norm) {
+		if candidateExcludeReason(root, norm) == "" && !sourcecode.IsProcedureSource(norm) {
 			fallback.Nodes = append(fallback.Nodes, syntheticDryRunNode(norm))
 		}
 	}

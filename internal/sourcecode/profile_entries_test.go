@@ -114,6 +114,72 @@ func Publish() {}
 	}, locations[0])
 }
 
+func TestVerifierEnforcesGoExportedGateWithMainRouteAndComponentExceptions(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "repo.go"), []byte(`package repo
+
+type privateStore struct{}
+
+func (s *privateStore) UpdateCAS(id int64) (bool, error) { return true, nil }
+
+func internalHelper(raw string) string { return raw }
+
+type PublicStore struct{}
+
+func (s *PublicStore) SaveOrder(id string) error { return nil }
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte(`package main
+
+func main() {}
+func bootHelper() {}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "OrderCard.vue"), []byte(`<template><div>{{ title }}</div></template>
+<script setup lang="ts">
+const title = 'Order'
+</script>
+`), 0o644))
+	verifier := newTestVerifier(t, root)
+
+	methods := verifier.VerifyBusinessMethods([]domain.BusinessMethod{
+		{
+			Name:         "UpdateCAS",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "repo.go:5"},
+			Function:     "placeholder",
+		},
+		{
+			Name:         "internalHelper",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "repo.go:7"},
+			Function:     "placeholder",
+		},
+		{
+			Name:         "bootHelper",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "main.go:4"},
+			Function:     "placeholder",
+		},
+		{
+			Name:         "SaveOrder",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "repo.go:11"},
+			Function:     "placeholder",
+		},
+		{
+			Name:         "main",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "main.go:3"},
+			Function:     "placeholder",
+		},
+		{
+			Name:         "OrderCard",
+			CodeLocation: domain.CodeLocation{CurrentLocation: "OrderCard.vue:1"},
+			Function:     "placeholder",
+		},
+	})
+
+	require.Len(t, methods, 3)
+	require.Equal(t, "SaveOrder", methods[0].Name)
+	require.Equal(t, "main", methods[1].Name)
+	require.Equal(t, "OrderCard", methods[2].Name)
+	require.Equal(t, "component OrderCard", methods[2].Function)
+}
+
 func newTestVerifier(t *testing.T, root string) *Verifier {
 	t.Helper()
 	entries, err := os.ReadDir(root)

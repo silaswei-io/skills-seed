@@ -2,6 +2,7 @@
 package sourcecode
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -13,6 +14,23 @@ type Symbol struct {
 	Kind      string
 	Line      int
 	Signature string
+	Exported  bool
+}
+
+// IsEligibleBusinessMethodSymbol 判断符号是否满足跨模块可复用能力入口（BusinessMethod）的可见性门控。
+// Go 语言要求符号必须导出（Exported==true），仅 main 入口函数、显式 route 节点与前端/SFC component 节点例外。
+func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
+	kind := canonicalKind(symbol.Kind)
+	if kind == "route" || kind == "component" {
+		return true
+	}
+	if strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
+		if kind == "function" && strings.TrimSpace(symbol.Name) == "main" {
+			return true
+		}
+		return symbol.Exported
+	}
+	return true
 }
 
 // FindSymbol 按名称、统一类型和期望行号匹配最接近的真实符号。
@@ -48,11 +66,13 @@ func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
 		if node.Kind == "import" || node.Kind == "file" || strings.TrimSpace(node.Name) == "" {
 			continue
 		}
+		kind := canonicalKind(node.Kind)
 		symbols = append(symbols, Symbol{
 			Name:      strings.TrimSpace(node.Name),
-			Kind:      canonicalKind(node.Kind),
+			Kind:      kind,
 			Line:      node.Line,
 			Signature: extractNodeDeclaration(lines, node),
+			Exported:  node.Exported || kind == "route" || kind == "component",
 		})
 	}
 	return symbols
@@ -60,6 +80,12 @@ func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
 
 // extractNodeDeclaration 从源码声明起始行提取不含函数体的真实声明头，回退到 CodeGraph 提取的签名。
 func extractNodeDeclaration(lines []string, node codegraph.Node) string {
+	if canonicalKind(node.Kind) == "component" {
+		if sig := strings.TrimSpace(node.Signature); sig != "" {
+			return sig
+		}
+		return "component " + strings.TrimSpace(node.Name)
+	}
 	if len(lines) > 0 && node.Line >= 1 && node.Line <= len(lines) {
 		endLimit := node.Line + 11
 		if node.EndLine >= node.Line && node.EndLine-1 < endLimit {

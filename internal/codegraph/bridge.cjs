@@ -93,11 +93,11 @@ async function main() {
       if (failed.length) throw new Error(`CodeGraph extraction errors: ${failed.map(file => file.path).join(', ')}`);
       const indexed = new Set(files.map(file => file.path));
       const nodes = graph.getNodesInFiles(files.map(file => file.path));
-      const callable = nodes.filter(node => node.kind === 'function' || node.kind === 'method' || node.kind === 'route');
+      const callable = nodes.filter(node => node.kind === 'function' || node.kind === 'method' || node.kind === 'route' || node.kind === 'component');
       const parents = graph.getIncomingEdgesTo(callable.map(node => node.id), ['contains']);
       const parentNodes = graph.getNodesByIds(parents.map(edge => edge.source));
       const declarations = new Set(parents.filter(edge => ['interface', 'trait', 'protocol'].includes(parentNodes.get(edge.source)?.kind)).map(edge => edge.target));
-      const ownerKinds = new Set(['struct', 'interface', 'type_alias', 'class', 'enum', 'trait', 'protocol']);
+      const ownerKinds = new Set(['struct', 'interface', 'type_alias', 'class', 'enum', 'trait', 'protocol', 'component']);
       const parentByTarget = new Map();
       for (const edge of parents) {
         const parent = parentNodes.get(edge.source);

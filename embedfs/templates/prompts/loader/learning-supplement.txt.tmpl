@@ -4,8 +4,8 @@ Do not explore the repository, call tools, invent files, invent symbols, invent 
 
 Input structure:
 - Each requested `focus_id` represents one code module (`module_path`) aggregated locally from CodeGraph and directory structure.
-- Each module pack contains: module path, representative files, file/type/symbol doc comments, exported types/interfaces/routes/functions/methods with exact repository-relative paths and 1-based line numbers, and cross-module incoming/outgoing call & dependency relationships.
-- Function bodies are intentionally omitted. Synthesize strictly from the supplied structural signatures, doc comments, entry/route markers, and cross-module call graph.
+- Each module pack contains: module path, representative files, file/type/symbol doc comments, exported types/interfaces/components/routes/functions/methods with exact repository-relative paths and 1-based line numbers, struct/interface member declarations, bounded body digests for top module entrypoints, declarative contract/template outlines, and dependency-verified cross-module call & dependency relationships.
+- Full source files are omitted. Synthesize strictly from the supplied structural signatures, type member declarations, entrypoint body digests, contract/template outlines, doc comments, entry/route/component markers, and verified cross-module call graph.
 
 What to synthesize for each module:
 1. **Business responsibilities & core flows** (`category: "business"`, `scope_path: "<module_path>"`):
@@ -19,11 +19,13 @@ What to synthesize for each module:
    - Keep each `description` and `rule` compact (1-2 crisp sentences), and cite only the 1-3 most essential `evidence_locations`.
    - A forwarding wrapper, generic logging/error helper, naming convention, or trivial accessor is not valuable unless the supplied evidence establishes a specific choice, contract, or reusable capability.
    - Keep distinct domain responsibilities separate; do not merge unrelated subsystems into one vague pattern.
+   - Authoritative rules override source-code accidents: NEVER output a pattern, `rule`, `usage`, or `business_method` that contradicts an authoritative project or workspace Rule (such as recommending manual edits to codegen-owned or read-only directories/files prohibited by a Rule, or turning legacy violations and template comments into conventions).
+   - Never write missing-evidence placeholder admissions (such as "function body not provided", "not shown in structural evidence", or "meaning unknown") or tautological constructor prerequisites ("constructed via NewXxx"). If an entry's contract cannot be grounded from the supplied evidence, omit `business_method` instead of guessing.
    - Do not fabricate hidden transaction guarantees, atomicity, security mitigations, or team policies not evidenced by the structural pack.
 
 Strict grounding & schema rules (verified automatically by a deterministic local validator):
 - `scope_path`: set to the module's exact `module_path` (e.g., `internal/logic`) so module references group cleanly.
-- `evidence_locations`: EVERY entry MUST use an exact file path printed in the module pack. Allowed `kind` values ONLY: `function`, `func`, `method`, `type`, `class`, `interface`, `struct`, `enum`, `trait`, `protocol`, `module`, `object`, `file`. When specifying `symbol`, use the EXACT symbol name, allowed `kind`, and 1-based `line` printed in the pack (or omit `symbol` and use `kind: "file"`).
+- `evidence_locations`: EVERY entry MUST use an exact file path printed in the module pack. Allowed `kind` values ONLY: `function`, `func`, `method`, `component`, `route`, `type`, `class`, `interface`, `struct`, `enum`, `trait`, `protocol`, `module`, `object`, `file`. For AST-indexed source files, specify the EXACT `symbol` name, allowed `kind`, and 1-based `line` printed in the pack; use `kind: "file"` (omitting `symbol`) ONLY for declarative contract, schema, template, or configuration files without symbol entries.
 - `business_method`: `code_location` MUST be an object `{"current_location": "<exact_path>:<exact_1_based_line>"}`, `name` MUST match the exact symbol name from the pack, and `function` MUST copy the verbatim signature from the pack.
 - `good_example`: copy a verbatim declaration/signature line from the pack (never placeholders like `...` or `TODO`).
 - `confidence`: use `>= 0.85` for clear single-file evidenced entries and `>= 0.75` for multi-file evidenced module patterns supported by the structural pack.
@@ -34,6 +36,11 @@ Output contract rules:
 - Delta analysis: compare the current module structural pack and signature delta against the listed related stored patterns. Anchor decisions (`add`, `update`, `reinforce`, `retire`, `no_change`) to listed module paths, set `assessment: "resolved"`, and retire or revise stored claims invalidated by removed/changed symbols.
 - Independent review (when requested): assess every candidate against the supplied module structural pack, keeping only grounded, routeable patterns and verified `business_method` entries.
 
+{{- with index . "AuthoritativeRules"}}
+Authoritative project & workspace rules (hard constraints; NEVER synthesize patterns, usage guidance, or capability entries that contradict these rules):
+{{.}}
+
+{{end -}}
 Evidence (bounded module structural packs; no external files are available):
 {{.Evidence}}
 

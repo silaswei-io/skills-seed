@@ -13,25 +13,34 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
 
 const (
-	// modulePackMaxBytes 控制单个模块结构包的硬上限（典型 2~6 KB，硬上限 7 KB），严禁塞入函数体全文。
-	modulePackMaxBytes = 7 * 1024
+	// modulePackMaxBytes 控制单个模块结构包的硬上限（适度放宽至 12 KB 以容纳类型字段声明、Top-5 核心入口轻量体摘要及契约大纲）。
+	modulePackMaxBytes = 12 * 1024
 	// modulePackReservedGraphBytes 为跨模块调用与依赖关系预留字节预算。
-	modulePackReservedGraphBytes = 1400
-	// modulePackReadPrefixLimit 流式读取超大源码文件提取头注释与声明行时的最大内存读取量。
+	modulePackReservedGraphBytes = 1800
+	// modulePackReadPrefixLimit 流式读取超大源码文件提取头注释、声明与入口摘要时的最大内存读取量。
 	modulePackReadPrefixLimit = 512 * 1024
 	// modulePackMaxRepresentativeFiles 每个模块展示的代表性文件上限。
 	modulePackMaxRepresentativeFiles = 24
 	// modulePackMaxDetailedFiles 每个模块提取详细符号签名与注释的文件上限。
 	modulePackMaxDetailedFiles = 18
 	// modulePackMaxSymbolsPerFile 单个文件最多提取的关键导出符号数。
-	modulePackMaxSymbolsPerFile = 10
+	modulePackMaxSymbolsPerFile = 16
 	// modulePackMaxDocCommentLines 单个符号最多提取的文档注释行数。
 	modulePackMaxDocCommentLines = 3
 	// modulePackMaxCrossModuleEdges 每个方向（出/入）最多展示的跨模块调用目标数。
 	modulePackMaxCrossModuleEdges = 10
+	// modulePackMaxTypeMemberLines 单个 struct/interface 类型最多保留的成员字段或方法签名行数。
+	modulePackMaxTypeMemberLines = 12
+	// modulePackTopEntryBodyCount 每个模块附带轻量函数体关键语句摘要的核心入口上限。
+	modulePackTopEntryBodyCount = 5
+	// modulePackMaxEntryBodyScanLines 单个核心入口函数体向下扫描的最大行数。
+	modulePackMaxEntryBodyScanLines = 25
+	// modulePackMaxEntryBodyDigestLines 单个核心入口最多提取的关键分支/调用/返回摘要行数。
+	modulePackMaxEntryBodyDigestLines = 8
 )
 
 // moduleStructuralPack 是纯本地从 CodeGraph 与源码头提取的精炼模块结构包（无函数体全文）。
@@ -49,18 +58,22 @@ type moduleStructuralPack struct {
 // moduleGraphIndex 预构建一次全仓 CodeGraph 的节点、文件调用与文件依赖索引，
 // 供模块循环只读复用，消除 O(M × (N + C + D)) 的全仓图重复遍历。
 type moduleGraphIndex struct {
-	fileToModule map[string]string
-	nodesByFile  map[string][]codegraph.Node
-	callsByFile  map[string][]resolvedModuleCall
-	depsByFile   map[string][]resolvedModuleDep
+	fileToModule   map[string]string
+	nodesByFile    map[string][]codegraph.Node
+	callsByFile    map[string][]resolvedModuleCall
+	depsByFile     map[string][]resolvedModuleDep
+	inCallsByNode  map[string]int
+	outCallsByNode map[string]int
 }
 
 type resolvedModuleCall struct {
-	seq     int
-	srcPath string
-	dstPath string
-	srcName string
-	dstName string
+	seq      int
+	srcPath  string
+	dstPath  string
+	srcName  string
+	dstName  string
+	srcLabel string
+	dstLabel string
 }
 
 type resolvedModuleDep struct {
@@ -71,10 +84,12 @@ type resolvedModuleDep struct {
 
 func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string) *moduleGraphIndex {
 	g := &moduleGraphIndex{
-		fileToModule: fileToModule,
-		nodesByFile:  make(map[string][]codegraph.Node),
-		callsByFile:  make(map[string][]resolvedModuleCall),
-		depsByFile:   make(map[string][]resolvedModuleDep),
+		fileToModule:   fileToModule,
+		nodesByFile:    make(map[string][]codegraph.Node),
+		callsByFile:    make(map[string][]resolvedModuleCall),
+		depsByFile:     make(map[string][]resolvedModuleDep),
+		inCallsByNode:  make(map[string]int),
+		outCallsByNode: make(map[string]int),
 	}
 	if index == nil {
 		return g
@@ -87,27 +102,9 @@ func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string)
 			g.nodesByFile[p] = append(g.nodesByFile[p], node)
 		}
 	}
-	for seq, call := range index.Calls {
-		src, srcOK := nodeByID[call.Source]
-		dst, dstOK := nodeByID[call.Target]
-		if !srcOK || !dstOK {
-			continue
-		}
-		srcPath := normalizeModuleRelPath(src.Path)
-		dstPath := normalizeModuleRelPath(dst.Path)
-		if srcPath == "" || dstPath == "" || srcPath == dstPath {
-			continue
-		}
-		item := resolvedModuleCall{
-			seq:     seq,
-			srcPath: srcPath,
-			dstPath: dstPath,
-			srcName: src.Name,
-			dstName: dst.Name,
-		}
-		g.callsByFile[srcPath] = append(g.callsByFile[srcPath], item)
-		g.callsByFile[dstPath] = append(g.callsByFile[dstPath], item)
-	}
+
+	enforceDepFilter := index.Dependencies != nil
+	fileDeps, dirDeps := buildVerifiedDependencySets(index.Dependencies)
 	for seq, dep := range index.Dependencies {
 		srcPath := normalizeModuleRelPath(dep.Source)
 		dstPath := normalizeModuleRelPath(dep.Target)
@@ -122,7 +119,63 @@ func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string)
 		g.depsByFile[srcPath] = append(g.depsByFile[srcPath], item)
 		g.depsByFile[dstPath] = append(g.depsByFile[dstPath], item)
 	}
+
+	for seq, call := range index.Calls {
+		src, srcOK := nodeByID[call.Source]
+		dst, dstOK := nodeByID[call.Target]
+		if !srcOK || !dstOK {
+			continue
+		}
+		srcPath := normalizeModuleRelPath(src.Path)
+		dstPath := normalizeModuleRelPath(dst.Path)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		// 强制用真实 import 依赖图过滤跨目录符号调用，剔除 tree-sitter 同名方法撞名误连假边。
+		if enforceDepFilter && !isDependencyBackedCall(srcPath, dstPath, fileDeps, dirDeps) {
+			continue
+		}
+		g.outCallsByNode[src.ID]++
+		g.inCallsByNode[dst.ID]++
+		item := resolvedModuleCall{
+			seq:      seq,
+			srcPath:  srcPath,
+			dstPath:  dstPath,
+			srcName:  src.Name,
+			dstName:  dst.Name,
+			srcLabel: formatQualifiedCallEndpoint(src, srcPath),
+			dstLabel: formatQualifiedCallEndpoint(dst, dstPath),
+		}
+		g.callsByFile[srcPath] = append(g.callsByFile[srcPath], item)
+		g.callsByFile[dstPath] = append(g.callsByFile[dstPath], item)
+	}
 	return g
+}
+
+func formatQualifiedCallEndpoint(node codegraph.Node, relPath string) string {
+	name := strings.TrimSpace(node.Name)
+	if name == "" {
+		return relPath
+	}
+	parent := strings.TrimSpace(node.Parent)
+	if node.ParentKind == "file" || parent == name {
+		parent = ""
+	}
+	pkg := ""
+	dir := filepath.ToSlash(filepath.Dir(relPath))
+	if dir != "" && dir != "." && dir != "/" {
+		pkg = filepath.Base(dir)
+	}
+	switch {
+	case parent != "" && pkg != "" && !strings.EqualFold(pkg, parent):
+		return pkg + "." + parent + "." + name
+	case parent != "":
+		return parent + "." + name
+	case pkg != "" && !strings.EqualFold(pkg, name):
+		return pkg + "." + name
+	default:
+		return name
+	}
 }
 
 // buildModuleStructuralPack 为单个模块提取 2~6 KB 级精炼结构摘要包：
@@ -202,7 +255,7 @@ func buildModuleStructuralPackWithGraph(
 				targetMod = filepath.ToSlash(filepath.Dir(dstPath))
 			}
 			outgoingCounts[targetMod]++
-			edge := call.srcName + " -> " + call.dstName
+			edge := call.srcLabel + " -> " + call.dstLabel
 			if len(outgoingEdges[targetMod]) < 4 && !containsString(outgoingEdges[targetMod], edge) {
 				outgoingEdges[targetMod] = append(outgoingEdges[targetMod], edge)
 			}
@@ -214,7 +267,7 @@ func buildModuleStructuralPackWithGraph(
 				sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
 			}
 			incomingCounts[sourceMod]++
-			edge := call.srcName + " -> " + call.dstName
+			edge := call.srcLabel + " -> " + call.dstLabel
 			if len(incomingEdges[sourceMod]) < 4 && !containsString(incomingEdges[sourceMod], edge) {
 				incomingEdges[sourceMod] = append(incomingEdges[sourceMod], edge)
 			}
@@ -252,6 +305,8 @@ func buildModuleStructuralPackWithGraph(
 			switch {
 			case node.Kind == "route":
 				score += 20
+			case node.Kind == "component":
+				score += 12
 			case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
 				score += 3
 			case node.Exported && isTypeCodeGraphKind(node.Kind):
@@ -259,6 +314,9 @@ func buildModuleStructuralPackWithGraph(
 			case isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
 				score += 1
 			}
+		}
+		if sourcecode.IsDeclarativeContractOrTemplate(f) {
+			score += 8
 		}
 		if existingFileSet[f] {
 			score += 15
@@ -281,13 +339,7 @@ func buildModuleStructuralPackWithGraph(
 	verifiedSymbols := make(map[string][]agent.SupplementSymbol)
 	entryPaths := make([]string, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
 
-	type inspectedFile struct {
-		path       string
-		headerDoc  string
-		pkgLine    string
-		lines      []string
-		totalLines int
-	}
+	type inspectedFile = inspectedModuleFile
 	inspected := make([]inspectedFile, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
 
 	repLimit := min(len(rankedFiles), modulePackMaxRepresentativeFiles)
@@ -392,18 +444,19 @@ func buildModuleStructuralPackWithGraph(
 		}
 	}
 
-	// 导出类型/接口/路由/函数签名与文档注释（不含函数体）。
+	// 导出类型/接口/路由/组件/函数签名、类型字段声明、Top-5 核心入口轻量体摘要与契约大纲。
 	bodyBudget := modulePackMaxBytes - modulePackReservedGraphBytes
+	topEntryIDs := selectTopModuleEntryNodeIDs(inspected, nodesByFile, graphIdx, modulePackTopEntryBodyCount)
 	out.WriteString("\n### Key Exported Types, Entries & Signatures\n")
 	detailedCount := 0
 	for _, info := range inspected {
 		if detailedCount >= modulePackMaxDetailedFiles || out.Len() >= bodyBudget {
 			break
 		}
-		fileNodes := selectKeyModuleNodes(nodesByFile[info.path], modulePackMaxSymbolsPerFile)
+		fileNodes := selectKeyModuleNodesForFile(info.path, nodesByFile[info.path], modulePackMaxSymbolsPerFile)
 		if len(fileNodes) == 0 {
-			// 无 CodeGraph 节点时（例如显式 --focus 的单文件），提取前几条顶层声明行。
-			decls := extractFallbackDeclarations(info.lines, 6)
+			// 无 CodeGraph AST 节点时（如 .proto/.api/.graphql/.sql/.tpl/.tmpl 或显式 --focus 单文件），提取结构化声明或模板大纲。
+			decls := extractDeclarativeOrFallbackOutline(info.path, info.lines)
 			if len(decls) == 0 {
 				continue
 			}
@@ -436,6 +489,8 @@ func buildModuleStructuralPackWithGraph(
 			routeTag := ""
 			if node.Kind == "route" {
 				routeTag = " (route)"
+			} else if node.Kind == "component" {
+				routeTag = " (component)"
 			}
 			if node.Line > 0 {
 				if doc != "" {
@@ -446,7 +501,23 @@ func buildModuleStructuralPackWithGraph(
 			} else {
 				fmt.Fprintf(&out, "- [%s]%s `%s`: `%s`\n", kindLabel, routeTag, node.Name, fullSig)
 			}
-			if !node.DeclarationOnly && node.Line >= 1 && isCallableCodeGraphKind(node.Kind) {
+			if shouldExtractTypeMemberOutline(node.Kind) && out.Len() < bodyBudget {
+				for _, memberLine := range extractTypeMemberOutline(info.lines, node, modulePackMaxTypeMemberLines) {
+					if out.Len()+len(memberLine)+12 >= bodyBudget {
+						break
+					}
+					fmt.Fprintf(&out, "  - `%s`\n", memberLine)
+				}
+			}
+			if topEntryIDs[node.ID] && out.Len() < bodyBudget {
+				for _, stmt := range extractEntryBodyDigest(info.lines, node, modulePackMaxEntryBodyScanLines, modulePackMaxEntryBodyDigestLines) {
+					if out.Len()+len(stmt)+12 >= bodyBudget {
+						break
+					}
+					fmt.Fprintf(&out, "  - %s\n", stmt)
+				}
+			}
+			if isEligibleBusinessMethodNode(info.path, node) {
 				verifiedSymbols[info.path] = append(verifiedSymbols[info.path], agent.SupplementSymbol{
 					Name:      node.Name,
 					Line:      node.Line,
@@ -590,16 +661,25 @@ func readModuleFileHead(canonicalRoot, relPath string) (hash string, totalLines 
 	return fmt.Sprintf("%x", hasher.Sum(nil)), lines, prefix, nil
 }
 
-func selectKeyModuleNodes(nodes []codegraph.Node, limit int) []codegraph.Node {
+func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int) []codegraph.Node {
 	if len(nodes) == 0 {
 		return nil
 	}
+	isGo := strings.EqualFold(filepath.Ext(path), ".go")
 	ranked := make([]codegraph.Node, 0, len(nodes))
 	for _, n := range nodes {
 		if !isMeaningfulCodeGraphKind(n.Kind) {
 			continue
 		}
-		if !n.Exported && n.Kind != "route" && isTrivialAccessorSymbol(n.Name) {
+		filePath := path
+		if filePath == "" {
+			filePath = n.Path
+			isGo = strings.EqualFold(filepath.Ext(filePath), ".go")
+		}
+		if isGo && !n.Exported && n.Kind != "route" && n.Kind != "component" && !(n.Kind == "function" && strings.TrimSpace(n.Name) == "main") {
+			continue
+		}
+		if !n.Exported && n.Kind != "route" && n.Kind != "component" && isTrivialAccessorSymbol(n.Name) {
 			continue
 		}
 		ranked = append(ranked, n)
@@ -627,9 +707,23 @@ func selectKeyModuleNodes(nodes []codegraph.Node, limit int) []codegraph.Node {
 	return ranked
 }
 
+func isEligibleBusinessMethodNode(path string, node codegraph.Node) bool {
+	if node.DeclarationOnly || node.Line < 1 || !isCallableCodeGraphKind(node.Kind) {
+		return false
+	}
+	return sourcecode.IsEligibleBusinessMethodSymbol(path, sourcecode.Symbol{
+		Name:     node.Name,
+		Kind:     node.Kind,
+		Line:     node.Line,
+		Exported: node.Exported,
+	})
+}
+
 func moduleNodePriority(node codegraph.Node) int {
 	switch {
 	case node.Kind == "route":
+		return 7
+	case node.Kind == "component":
 		return 6
 	case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
 		return 5
@@ -646,8 +740,14 @@ func moduleNodePriority(node codegraph.Node) int {
 	}
 }
 
-// extractNodeDeclarationSignature 提取符号的完整真实声明签名（严禁包含函数体）。
+// extractNodeDeclarationSignature 提取符号的完整真实声明签名（单行归一化声明头）。
 func extractNodeDeclarationSignature(lines []string, node codegraph.Node) string {
+	if node.Kind == "component" {
+		if sig := strings.TrimSpace(node.Signature); sig != "" {
+			return truncateSummaryLine(sig, 220)
+		}
+		return "component " + strings.TrimSpace(node.Name)
+	}
 	if node.Line >= 1 && node.Line <= len(lines) {
 		var parts []string
 		// 最多读取 4 行以覆盖多行参数签名，遇到 '{' 或结构体/函数体立即停止。
@@ -760,6 +860,301 @@ func extractFallbackDeclarations(lines []string, limit int) []string {
 	return out
 }
 
+type inspectedModuleFile = struct {
+	path       string
+	headerDoc  string
+	pkgLine    string
+	lines      []string
+	totalLines int
+}
+
+func selectTopModuleEntryNodeIDs(
+	inspected []inspectedModuleFile,
+	nodesByFile map[string][]codegraph.Node,
+	graphIdx *moduleGraphIndex,
+	limit int,
+) map[string]bool {
+	selected := make(map[string]bool)
+	if limit <= 0 || len(inspected) == 0 {
+		return selected
+	}
+	type candidate struct {
+		id    string
+		score int
+		line  int
+	}
+	var pool []candidate
+	detailed := min(len(inspected), modulePackMaxDetailedFiles)
+	for i := 0; i < detailed; i++ {
+		info := inspected[i]
+		nodes := selectKeyModuleNodesForFile(info.path, nodesByFile[info.path], modulePackMaxSymbolsPerFile)
+		for _, n := range nodes {
+			if n.ID == "" || n.DeclarationOnly || n.Kind == "component" || !isCallableCodeGraphKind(n.Kind) {
+				continue
+			}
+			if n.EndLine <= n.Line || isTrivialAccessorSymbol(n.Name) {
+				continue
+			}
+			score := 0
+			if n.Kind == "route" {
+				score += 30
+			}
+			if graphIdx != nil {
+				score += graphIdx.inCallsByNode[n.ID]*8 + graphIdx.outCallsByNode[n.ID]*4
+			}
+			if !strings.HasPrefix(n.Name, "New") {
+				score += 10
+			}
+			if n.EndLine-n.Line >= 3 {
+				score += 3
+			}
+			pool = append(pool, candidate{id: n.ID, score: score, line: n.Line})
+		}
+	}
+	sort.Slice(pool, func(i, j int) bool {
+		if pool[i].score != pool[j].score {
+			return pool[i].score > pool[j].score
+		}
+		if pool[i].line != pool[j].line {
+			return pool[i].line < pool[j].line
+		}
+		return pool[i].id < pool[j].id
+	})
+	if len(pool) > limit {
+		pool = pool[:limit]
+	}
+	for _, c := range pool {
+		selected[c.id] = true
+	}
+	return selected
+}
+
+func shouldExtractTypeMemberOutline(kind string) bool {
+	switch kind {
+	case "struct", "interface", "trait", "protocol", "enum":
+		return true
+	default:
+		return false
+	}
+}
+
+// extractTypeMemberOutline 提取 struct/interface/enum 内部前 maxLines 条字段或方法契约声明行（不在 '{' 处截断为空壳）。
+func extractTypeMemberOutline(lines []string, node codegraph.Node, maxLines int) []string {
+	if maxLines <= 0 || len(lines) == 0 || node.Line < 1 || node.Line > len(lines) {
+		return nil
+	}
+	endLine := node.EndLine
+	if endLine <= node.Line {
+		return nil
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+
+	openIdx := -1
+	for idx := node.Line - 1; idx < endLine && idx < node.Line+3; idx++ {
+		if strings.Contains(lines[idx], "{") {
+			openIdx = idx
+			break
+		}
+	}
+	if openIdx < 0 {
+		return nil
+	}
+
+	var members []string
+	braceDepth := 0
+	for idx := openIdx; idx < endLine && len(members) < maxLines; idx++ {
+		raw := lines[idx]
+		for i := 0; i < len(raw); i++ {
+			switch raw[i] {
+			case '{':
+				braceDepth++
+			case '}':
+				if braceDepth > 0 {
+					braceDepth--
+				}
+			}
+		}
+		if idx == openIdx {
+			continue
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "}" || trimmed == "};" || isSummaryCommentLine(trimmed) {
+			if braceDepth == 0 {
+				break
+			}
+			continue
+		}
+		members = append(members, truncateSummaryLine(trimmed, 160))
+		if braceDepth == 0 {
+			break
+		}
+	}
+	return members
+}
+
+// extractEntryBodyDigest 为模块核心入口提取函数体前 scanLines 行内的关键门控分支、外部调用与返回值语句摘要。
+func extractEntryBodyDigest(lines []string, node codegraph.Node, scanLines, maxOut int) []string {
+	if scanLines <= 0 || maxOut <= 0 || len(lines) == 0 || node.Line < 1 || node.Line > len(lines) || node.EndLine <= node.Line {
+		return nil
+	}
+	endLine := node.EndLine
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	bodyStart := node.Line
+	for idx := node.Line - 1; idx < endLine && idx < node.Line+4; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if strings.Contains(trimmed, "{") || strings.HasSuffix(trimmed, ":") {
+			bodyStart = idx + 1
+			break
+		}
+	}
+	if bodyStart >= endLine {
+		return nil
+	}
+	scanEnd := min(endLine, bodyStart+scanLines)
+	var digest []string
+	for idx := bodyStart; idx < scanEnd && len(digest) < maxOut; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if !isKeyEntryBodyStatement(trimmed, len(digest) > 0) {
+			continue
+		}
+		digest = append(digest, fmt.Sprintf("body L%d: `%s`", idx+1, truncateSummaryLine(trimmed, 140)))
+	}
+	return digest
+}
+
+func isKeyEntryBodyStatement(trimmed string, hasPrior bool) bool {
+	if trimmed == "" || trimmed == "{" || trimmed == "}" || trimmed == "});" || trimmed == "else {" || isSummaryCommentLine(trimmed) {
+		return false
+	}
+	if trimmed == "return" || trimmed == "return nil" {
+		return false
+	}
+	for _, kw := range []string{
+		"if ", "if(", "else if ", "switch ", "case ", "select {", "for ",
+		"defer ", "go ", "return ", "throw ", "raise ", "await ",
+	} {
+		if strings.HasPrefix(trimmed, kw) {
+			return true
+		}
+	}
+	_ = hasPrior
+	return hasCallInvocation(trimmed) || strings.Contains(trimmed, "<-")
+}
+
+func hasCallInvocation(line string) bool {
+	for i := 1; i < len(line); i++ {
+		if line[i] != '(' {
+			continue
+		}
+		prev := line[i-1]
+		if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == ']' {
+			return true
+		}
+	}
+	return false
+}
+
+// extractDeclarativeOrFallbackOutline 对 .proto/.api/.graphql/.sql/.tpl/.tmpl 提取通用声明式契约或模板结构大纲。
+func extractDeclarativeOrFallbackOutline(path string, lines []string) []string {
+	if sourcecode.IsTemplateSource(path) {
+		return extractTemplateOutline(path, lines, 10)
+	}
+	if sourcecode.IsDeclarativeContractOrTemplate(path) {
+		return extractDeclarativeContractOutline(lines, 14)
+	}
+	return extractFallbackDeclarations(lines, 6)
+}
+
+func extractTemplateOutline(path string, lines []string, limit int) []string {
+	var out []string
+	base := filepath.Base(filepath.ToSlash(path))
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if targetExt := filepath.Ext(stem); targetExt != "" {
+		out = append(out, fmt.Sprintf("- template target extension: `%s` (from `%s`)", targetExt, base))
+	}
+	var fallbackLines []string
+	for idx, raw := range lines {
+		if len(out) >= limit {
+			break
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if len(fallbackLines) < 3 {
+			fallbackLines = append(fallbackLines, fmt.Sprintf("- L%d: `%s`", idx+1, truncateSummaryLine(trimmed, 180)))
+		}
+		if strings.Contains(trimmed, "{{") || strings.Contains(trimmed, "<%") || strings.Contains(trimmed, "${") || isLikelyTopLevelDeclaration(trimmed) {
+			out = append(out, fmt.Sprintf("- L%d: `%s`", idx+1, truncateSummaryLine(trimmed, 180)))
+		}
+	}
+	if len(out) <= 1 && len(fallbackLines) > 0 {
+		out = append(out, fallbackLines...)
+	}
+	return out
+}
+
+func extractDeclarativeContractOutline(lines []string, limit int) []string {
+	var out []string
+	inBlockComment := false
+	for idx, raw := range lines {
+		if len(out) >= limit {
+			break
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "/*") {
+			if !strings.Contains(trimmed, "*/") {
+				inBlockComment = true
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		if !isDeclarativeContractHeader(trimmed) {
+			continue
+		}
+		display := trimmed
+		if brace := strings.IndexByte(display, '{'); brace > 0 {
+			display = strings.TrimSpace(display[:brace])
+		}
+		if display != "" {
+			out = append(out, fmt.Sprintf("- L%d: `%s`", idx+1, truncateSummaryLine(display, 180)))
+		}
+	}
+	return out
+}
+
+func isDeclarativeContractHeader(trimmed string) bool {
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{
+		"syntax ", "syntax=", "package ", "service ", "rpc ", "message ", "enum ",
+		"type ", "input ", "interface ", "union ", "scalar ", "extend ",
+		"query ", "mutation ", "subscription ",
+		"@server", "@handler", "@doc", "info(", "info (",
+		"get ", "post ", "put ", "delete ", "patch ", "head ", "options ",
+		"create table", "create unique index", "create index", "alter table", "create view",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func formatCrossModuleCalls(
 	modPath string,
 	outCounts map[string]int,
@@ -855,8 +1250,6 @@ func canonicalPromptSymbolKind(kind string) string {
 	switch kind {
 	case "type_alias":
 		return "type"
-	case "route":
-		return "function"
 	default:
 		return kind
 	}

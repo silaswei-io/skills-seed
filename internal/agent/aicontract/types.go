@@ -9,8 +9,8 @@ type CodeLocationOutput struct {
 type EvidenceLocationOutput struct {
 	Path        string  `json:"path,omitempty" jsonschema_description:"relative/file/path"`
 	Line        int     `json:"line,omitempty" jsonschema:"minimum=1" jsonschema_description:"single 1-based line number"`
-	Symbol      string  `json:"symbol,omitempty" jsonschema_description:"real function, method, type, class, interface, struct, enum, trait, protocol, module, object, or file name"`
-	Kind        string  `json:"kind,omitempty" jsonschema:"enum=function,enum=func,enum=method,enum=type,enum=class,enum=interface,enum=struct,enum=enum,enum=trait,enum=protocol,enum=module,enum=object,enum=file" jsonschema_description:"canonical source symbol kind; omit when unknown"`
+	Symbol      string  `json:"symbol,omitempty" jsonschema_description:"real function, method, component, route, type, class, interface, struct, enum, trait, protocol, module, object, or file name"`
+	Kind        string  `json:"kind,omitempty" jsonschema:"enum=function,enum=func,enum=method,enum=component,enum=route,enum=type,enum=class,enum=interface,enum=struct,enum=enum,enum=trait,enum=protocol,enum=module,enum=object,enum=file" jsonschema_description:"canonical source symbol kind; omit when unknown"`
 	Description string  `json:"description,omitempty" jsonschema_description:"how this location supports the pattern"`
 	Confidence  float64 `json:"confidence,omitempty" jsonschema:"minimum=0,maximum=1" jsonschema_description:"0.0-1.0"`
 }

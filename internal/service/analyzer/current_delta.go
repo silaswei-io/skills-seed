@@ -44,7 +44,7 @@ func (s *AnalyzerService) AnalyzeCurrentDeltaBatch(ctx context.Context, projectR
 	}
 
 	focusPaths := batchDeltaFocusPaths(focuses)
-	guidance, err := s.loadMaintainedGuidance()
+	guidance, err := s.loadMaintainedGuidance(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load user-maintained learning guidance: %w", err)
 	}

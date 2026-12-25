@@ -181,6 +181,18 @@ func TestInferProjectKindAndLanguageProbesOneLevelSubdirectoriesWhenTopLevelHasN
 	require.Equal(t, "go", projects[2].Language)
 }
 
+func TestInferProjectKindAndLanguageDetectsTemplateRepositoriesAsTemplate(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "scaffold-templates", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "scaffold-templates", "service", "handler.go.tpl"), "package {{.Package}}\n")
+	writeFile(t, filepath.Join(root, "scaffold-templates", "layout", "base.tmpl"), "{{define \"base\"}}{{end}}\n")
+
+	projects := DiscoverProjects(root)
+	require.Len(t, projects, 1)
+	require.Equal(t, "scaffold-templates", projects[0].ID)
+	require.Equal(t, "template", projects[0].Language)
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))

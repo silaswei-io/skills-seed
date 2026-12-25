@@ -16,13 +16,24 @@ import (
 )
 
 const (
+	// moduleAggregationMinTarget 控制大中型项目模块聚合的下限目标。
 	moduleAggregationMinTarget = 6
-	moduleAggregationMaxTarget = 18
-	moduleDominancePercent     = 85
-	moduleFlatSplitMinFiles    = 16
-	moduleSmallRepoThreshold   = 20
-	moduleSmallRepoMaxBuckets  = 6
-	moduleMaxSlugLen           = 56
+	// moduleAggregationMaxTarget 控制多业务子域项目的模块聚合上限（放宽至 30 以避免多子域折叠坍缩）。
+	moduleAggregationMaxTarget = 30
+	// moduleDominancePercent 单子目录占比达到该阈值时直接下钻透传，不消耗模块配额。
+	moduleDominancePercent = 85
+	// moduleFlatSplitMinFiles 扁平仓库触发放宽阈值二次拆分的最小文件数。
+	moduleFlatSplitMinFiles = 16
+	// moduleSmallRepoThreshold 小型仓库的文件数判定阈值。
+	moduleSmallRepoThreshold = 20
+	// moduleSmallRepoMaxBuckets 小型仓库的最大模块桶数。
+	moduleSmallRepoMaxBuckets = 6
+	// moduleMaxSlugLen 模块稳定 ID 的最大 slug 字节长度。
+	moduleMaxSlugLen = 56
+	// moduleUniformMicroLeafMinSiblings 识别同构细碎叶子目录群（如每表独立小目录）的最小兄弟目录数。
+	moduleUniformMicroLeafMinSiblings = 15
+	// moduleUniformMicroLeafMaxFiles 同构细碎叶子目录的单目录最大文件数阈值。
+	moduleUniformMicroLeafMaxFiles = 3
 )
 
 // candidateModule 表示由本地 CodeGraph 与目录结构聚合出的稳定模块单元。
@@ -45,9 +56,13 @@ type moduleAggregationResult struct {
 }
 
 // aggregateCodeModules 基于 CodeGraph 与目录结构将候选代码文件聚合为稳定、适中粒度的模块单元。
-// 算法 100% 通用（零业务硬编码），自动合并过细叶子目录并剔除纯样板/生成/测试文件：
-// 对于 1000~2000 文件规模的项目，模块数自然收敛在 8~20 个核心模块。
 func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Pattern) moduleAggregationResult {
+	return aggregateCodeModulesWithRoot("", index, existingPatterns)
+}
+
+// aggregateCodeModulesWithRoot 基于 CodeGraph、声明式契约/模板文件与文件头生成代码检测，
+// 将候选源码聚合为稳定模块单元。算法 100% 通用（零业务或框架路径硬编码）。
+func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingPatterns []domain.Pattern) moduleAggregationResult {
 	res := moduleAggregationResult{
 		FileToModule:   make(map[string]string),
 		FilteredReason: make(map[string]string),
@@ -59,8 +74,8 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 	existingPaths := existingSemanticPatternPaths(existingPatterns)
 	fileStats := collectFileSymbolStats(index)
 
-	seenFiles := make(map[string]struct{}, len(index.Files))
-	candidates := make([]string, 0, len(index.Files))
+	seenFiles := make(map[string]struct{}, len(index.Files)+len(index.Unindexed))
+	candidates := make([]string, 0, len(index.Files)+len(index.Unindexed))
 	for _, file := range index.Files {
 		path := normalizeModuleRelPath(file.Path)
 		if path == "" {
@@ -75,7 +90,7 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 			candidates = append(candidates, path)
 			continue
 		}
-		if reason := deterministicExcludedCandidateReason(path); reason != "" {
+		if reason := candidateExcludeReason(root, path); reason != "" {
 			res.FilteredReason[path] = reason
 			continue
 		}
@@ -85,10 +100,18 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 		}
 		stat := fileStats[path]
 		if stat.meaningfulSymbols == 0 {
+			if sourcecode.IsDeclarativeContractOrTemplate(path) {
+				st := stat
+				st.isDeclarative = true
+				st.exportedSymbols = 1
+				fileStats[path] = st
+				candidates = append(candidates, path)
+				continue
+			}
 			res.FilteredReason[path] = "no meaningful code symbols in CodeGraph"
 			continue
 		}
-		if !stat.hasRoute && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
+		if !stat.hasRoute && !stat.hasComponent && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
 			res.FilteredReason[path] = "trivial accessor symbols without cross-file behavior"
 			continue
 		}
@@ -108,7 +131,7 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 			candidates = append(candidates, path)
 			continue
 		}
-		if reason := deterministicExcludedCandidateReason(path); reason != "" {
+		if reason := candidateExcludeReason(root, path); reason != "" {
 			res.FilteredReason[path] = reason
 			continue
 		}
@@ -120,10 +143,43 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 		if stat.meaningfulSymbols == 0 {
 			continue
 		}
-		if !stat.hasRoute && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
+		if !stat.hasRoute && !stat.hasComponent && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
 			res.FilteredReason[path] = "trivial accessor symbols without cross-file behavior"
 			continue
 		}
+		candidates = append(candidates, path)
+	}
+	// 纳入未进入 AST 索引但承载接口契约、数据模式或模板结构的声明式源码（如 .proto/.api/.graphql/.sql/.tpl/.tmpl）。
+	for _, rawPath := range index.Unindexed {
+		path := normalizeModuleRelPath(rawPath)
+		if path == "" {
+			continue
+		}
+		if _, dup := seenFiles[path]; dup {
+			continue
+		}
+		seenFiles[path] = struct{}{}
+		if existingPaths[path] {
+			candidates = append(candidates, path)
+			continue
+		}
+		if reason := candidateExcludeReason(root, path); reason != "" {
+			res.FilteredReason[path] = reason
+			continue
+		}
+		if sourcecode.IsProcedureSource(path) {
+			res.FilteredReason[path] = "procedure or documentation source"
+			continue
+		}
+		if !sourcecode.IsDeclarativeContractOrTemplate(path) {
+			continue
+		}
+		st := fileStats[path]
+		st.isDeclarative = true
+		if st.exportedSymbols == 0 {
+			st.exportedSymbols = 1
+		}
+		fileStats[path] = st
 		candidates = append(candidates, path)
 	}
 
@@ -132,7 +188,7 @@ func aggregateCodeModules(index *codegraph.Index, existingPatterns []domain.Patt
 		return res
 	}
 
-	rawBuckets := partitionDirectoryTree(candidates)
+	rawBuckets := partitionDirectoryTreeWithStats(candidates, fileStats)
 	usedIDs := make(map[string]int, len(rawBuckets))
 	modules := make([]candidateModule, 0, len(rawBuckets))
 	for _, bucket := range rawBuckets {
@@ -190,11 +246,12 @@ type dirPartitionBucket struct {
 	splittableAt string
 }
 
-// partitionDirectoryTree 对候选文件路径执行自适应自顶向下目录划分：
+// partitionDirectoryTreeWithStats 结合目录树扇出度、符号/路由/组件密度与跨文件调用内聚度执行通用自适应模块划分：
 //   - 单 Dominant 子目录（占比 >= 85%）自动下钻透传，不浪费模块预算；
-//   - 均匀分散的细碎叶子目录（如每表一个 3 文件子目录）自动折叠保留在父模块内；
-//   - 1000~2000 文件项目自然收敛在 8~18 个核心模块，小仓库自然保持 1~6 个模块。
-func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
+//   - 同构细碎叶子目录群（如 >=15 个 <=3 文件且无路由/组件的实体表子目录）自动折叠保留在父模块内；
+//   - 含多个独立行为子域（2~14 个高符号/可调用子目录）的业务层自动按子域细分，避免多业务子域坍缩；
+//   - 配额竞争时按真实调用连接度与导出行为密度排序，自然抑制孤立示例/辅助工具挤占核心领域配额。
+func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]fileSymbolStats) []dirPartitionBucket {
 	direct := make(map[string][]string)
 	children := make(map[string]map[string]struct{})
 
@@ -251,6 +308,79 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 	}
 	collectSubtree(".")
 
+	type subtreeMetrics struct {
+		files             int
+		exportedCallables int
+		routes            int
+		components        int
+		crossCalls        int
+		declaratives      int
+	}
+	metricsByDir := make(map[string]subtreeMetrics, len(subtreeFiles))
+	for dir, files := range subtreeFiles {
+		var m subtreeMetrics
+		m.files = len(files)
+		for _, f := range files {
+			st := fileStats[f]
+			m.exportedCallables += st.exportedCallables
+			m.routes += st.routeCount
+			m.components += st.componentCount
+			if st.hasCrossFileCall {
+				m.crossCalls++
+			}
+			if st.isDeclarative {
+				m.declaratives++
+			}
+		}
+		metricsByDir[dir] = m
+	}
+
+	// isUniformMicroLeafFanout 检测大量同构微型叶子目录（如 20~30 个每表 3 文件模型目录），防止碎片化爆炸。
+	isUniformMicroLeafFanout := func(chList []string) bool {
+		if len(chList) < moduleUniformMicroLeafMinSiblings {
+			return false
+		}
+		microLeaves := 0
+		for _, ch := range chList {
+			m := metricsByDir[ch]
+			if len(children[ch]) == 0 && m.files <= moduleUniformMicroLeafMaxFiles && m.routes == 0 && m.components == 0 {
+				microLeaves++
+			}
+		}
+		return microLeaves*100 >= len(chList)*80
+	}
+
+	// childQualifiesAsSubdomain 判断子目录是否构成值得独立成模块的业务/功能子域。
+	childQualifiesAsSubdomain := func(ch string, siblingCount, minChildThreshold int) bool {
+		m := metricsByDir[ch]
+		if m.files >= minChildThreshold {
+			return true
+		}
+		if m.routes > 0 || m.components > 0 {
+			return m.files >= 1 && siblingCount <= 24
+		}
+		// 适度扇出（2~14 个兄弟子目录）且具备真实可调用行为或契约的子域，允许以 2 文件粒度独立拆分。
+		if siblingCount >= 2 && siblingCount <= 14 {
+			if m.files >= 2 && (m.exportedCallables > 0 || m.declaratives > 0 || len(fileStats) == 0) {
+				return true
+			}
+			if m.files == 1 && m.exportedCallables >= 2 && m.crossCalls > 0 {
+				return true
+			}
+		}
+		return false
+	}
+
+	// subtreeDomainScore 评估子树的领域重要度：优先保留有路由/组件/跨包调用连接的核心业务域，孤立零调用叶子自然排后。
+	subtreeDomainScore := func(ch string) int {
+		m := metricsByDir[ch]
+		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3
+		if len(fileStats) > 0 && m.crossCalls == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.files <= 3 {
+			score /= 3
+		}
+		return score
+	}
+
 	total := len(candidates)
 	maxModules, minChild := modulePartitionTargets(total, len(direct))
 
@@ -263,7 +393,7 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 	splitLoop := func(minChildThreshold int) {
 		for {
 			bestIdx := -1
-			bestSize := -1
+			bestScore := -1
 			bestAction := ""
 
 			for i, b := range buckets {
@@ -284,9 +414,9 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 				}
 				// 真正的单子目录透传（占比 >= 85%）：下钻不增加模块数量，优先执行。
 				if len(subtreeFiles[largestCh])*100 >= len(b.files)*moduleDominancePercent {
-					if bestAction != "descend" || len(b.files) > bestSize {
+					if bestAction != "descend" || len(b.files) > bestScore {
 						bestIdx = i
-						bestSize = len(b.files)
+						bestScore = len(b.files)
 						bestAction = "descend"
 					}
 					continue
@@ -294,24 +424,28 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 				if bestAction == "descend" || len(buckets) >= maxModules {
 					continue
 				}
+				if isUniformMicroLeafFanout(chList) {
+					continue
+				}
 
 				major := make([]string, 0, len(chList))
 				for _, ch := range chList {
-					if len(subtreeFiles[ch]) >= minChildThreshold {
+					if childQualifiesAsSubdomain(ch, len(chList), minChildThreshold) {
 						major = append(major, ch)
 					}
 				}
+				splitPriority := len(major)*12 + len(b.files)
 				if len(major) >= 2 {
-					if len(b.files) > bestSize {
+					if splitPriority > bestScore {
 						bestIdx = i
-						bestSize = len(b.files)
+						bestScore = splitPriority
 						bestAction = "split"
 					}
 				} else if len(major) == 1 {
 					restCount := len(b.files) - len(subtreeFiles[major[0]])
-					if restCount >= minChildThreshold && len(b.files) > bestSize {
+					if restCount >= minChildThreshold && splitPriority > bestScore {
 						bestIdx = i
-						bestSize = len(b.files)
+						bestScore = splitPriority
 						bestAction = "split"
 					}
 				}
@@ -365,7 +499,7 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 			major := make([]string, 0, len(chList))
 			majorSet := make(map[string]struct{}, len(chList))
 			for _, ch := range chList {
-				if len(subtreeFiles[ch]) >= minChildThreshold {
+				if childQualifiesAsSubdomain(ch, len(chList), minChildThreshold) {
 					major = append(major, ch)
 					majorSet[ch] = struct{}{}
 				}
@@ -385,6 +519,10 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 			}
 			if len(major)+needRemainder > slots {
 				sort.Slice(major, func(i, j int) bool {
+					si, sj := subtreeDomainScore(major[i]), subtreeDomainScore(major[j])
+					if si != sj {
+						return si > sj
+					}
 					li, lj := len(subtreeFiles[major[i]]), len(subtreeFiles[major[j]])
 					if li != lj {
 						return li > lj
@@ -394,10 +532,6 @@ func partitionDirectoryTree(candidates []string) []dirPartitionBucket {
 				keepN := max(1, slots-1)
 				if keepN > len(major) {
 					keepN = len(major)
-				}
-				kept := make(map[string]struct{}, keepN)
-				for _, ch := range major[:keepN] {
-					kept[ch] = struct{}{}
 				}
 				for _, ch := range major[keepN:] {
 					minorFiles = append(minorFiles, subtreeFiles[ch]...)
@@ -436,20 +570,28 @@ func modulePartitionTargets(totalFiles, distinctDirs int) (maxModules, minChild 
 		maxModules = max(1, min(moduleSmallRepoMaxBuckets, distinctDirs))
 		return maxModules, 1
 	}
-	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 0.55))
+	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.15))
+	if distinctDirs > computed {
+		dirDriven := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.4))
+		computed = min(distinctDirs, max(computed, dirDriven))
+	}
 	maxModules = max(moduleAggregationMinTarget, min(moduleAggregationMaxTarget, computed))
-	minChild = max(4, totalFiles/(maxModules*3))
+	minChild = max(3, min(6, totalFiles/(maxModules*3)))
 	return maxModules, minChild
 }
 
 type fileSymbolStats struct {
 	meaningfulSymbols     int
 	exportedSymbols       int
+	exportedCallables     int
 	routeCount            int
+	componentCount        int
 	hasRoute              bool
+	hasComponent          bool
 	hasType               bool
 	hasCrossFileCall      bool
 	hasNonTrivialCallable bool
+	isDeclarative         bool
 }
 
 func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
@@ -461,14 +603,25 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 	for _, node := range index.Nodes {
 		nodeByID[node.ID] = node
 	}
+	enforceDepFilter := index.Dependencies != nil
+	fileDeps, dirDeps := buildVerifiedDependencySets(index.Dependencies)
 	crossFileFiles := make(map[string]bool)
 	for _, call := range index.Calls {
 		src, srcOK := nodeByID[call.Source]
 		dst, dstOK := nodeByID[call.Target]
-		if srcOK && dstOK && src.Path != dst.Path {
-			crossFileFiles[normalizeModuleRelPath(src.Path)] = true
-			crossFileFiles[normalizeModuleRelPath(dst.Path)] = true
+		if !srcOK || !dstOK {
+			continue
 		}
+		srcPath := normalizeModuleRelPath(src.Path)
+		dstPath := normalizeModuleRelPath(dst.Path)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		if enforceDepFilter && !isDependencyBackedCall(srcPath, dstPath, fileDeps, dirDeps) {
+			continue
+		}
+		crossFileFiles[srcPath] = true
+		crossFileFiles[dstPath] = true
 	}
 	for _, node := range index.Nodes {
 		path := normalizeModuleRelPath(node.Path)
@@ -480,18 +633,25 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 		}
 		st := stats[path]
 		st.meaningfulSymbols++
-		if node.Exported || node.Kind == "route" {
+		if node.Exported || node.Kind == "route" || node.Kind == "component" {
 			st.exportedSymbols++
 		}
 		if node.Kind == "route" {
 			st.routeCount++
 			st.hasRoute = true
 		}
+		if node.Kind == "component" {
+			st.componentCount++
+			st.hasComponent = true
+		}
 		if isTypeCodeGraphKind(node.Kind) {
 			st.hasType = true
 		}
 		if isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name) {
 			st.hasNonTrivialCallable = true
+			if node.Exported || node.Kind == "route" || node.Kind == "component" {
+				st.exportedCallables++
+			}
 		}
 		if crossFileFiles[path] {
 			st.hasCrossFileCall = true
@@ -501,9 +661,46 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 	return stats
 }
 
+func buildVerifiedDependencySets(deps []codegraph.Dependency) (fileDeps map[string]map[string]bool, dirDeps map[string]map[string]bool) {
+	fileDeps = make(map[string]map[string]bool, len(deps))
+	dirDeps = make(map[string]map[string]bool, len(deps))
+	for _, dep := range deps {
+		srcPath := normalizeModuleRelPath(dep.Source)
+		dstPath := normalizeModuleRelPath(dep.Target)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		if fileDeps[srcPath] == nil {
+			fileDeps[srcPath] = make(map[string]bool)
+		}
+		fileDeps[srcPath][dstPath] = true
+
+		srcDir := filepath.ToSlash(filepath.Dir(srcPath))
+		dstDir := filepath.ToSlash(filepath.Dir(dstPath))
+		if dirDeps[srcDir] == nil {
+			dirDeps[srcDir] = make(map[string]bool)
+		}
+		dirDeps[srcDir][dstDir] = true
+	}
+	return fileDeps, dirDeps
+}
+
+// isDependencyBackedCall 校验跨文件符号调用是否位于同目录（同包）或具有真实 import 依赖图支撑。
+func isDependencyBackedCall(srcPath, dstPath string, fileDeps, dirDeps map[string]map[string]bool) bool {
+	srcDir := filepath.ToSlash(filepath.Dir(srcPath))
+	dstDir := filepath.ToSlash(filepath.Dir(dstPath))
+	if srcDir == dstDir {
+		return true
+	}
+	if fileDeps[srcPath][dstPath] {
+		return true
+	}
+	return dirDeps[srcDir][dstDir]
+}
+
 func isMeaningfulCodeGraphKind(kind string) bool {
 	switch kind {
-	case "function", "method", "route", "struct", "interface", "class", "type_alias", "enum", "trait", "protocol":
+	case "function", "method", "route", "component", "struct", "interface", "class", "type_alias", "enum", "trait", "protocol":
 		return true
 	default:
 		return false
@@ -512,7 +709,7 @@ func isMeaningfulCodeGraphKind(kind string) bool {
 
 func isTypeCodeGraphKind(kind string) bool {
 	switch kind {
-	case "struct", "interface", "class", "type_alias", "enum", "trait", "protocol":
+	case "struct", "interface", "class", "type_alias", "enum", "trait", "protocol", "component":
 		return true
 	default:
 		return false
@@ -521,7 +718,7 @@ func isTypeCodeGraphKind(kind string) bool {
 
 func isCallableCodeGraphKind(kind string) bool {
 	switch kind {
-	case "function", "method", "route":
+	case "function", "method", "route", "component":
 		return true
 	default:
 		return false
@@ -861,8 +1058,10 @@ func fileBelongsToModulePath(filePath, modPath string) bool {
 	return filePath == modPath || strings.HasPrefix(filePath, modPath+"/")
 }
 
-// deterministicExcludedCandidateReason 对通用生成代码、测试夹具和 mock/stub 文件执行确定性排除。
-func deterministicExcludedCandidateReason(path string) string {
+func candidateExcludeReason(root, path string) string {
+	if strings.TrimSpace(root) != "" {
+		return sourcecode.GeneratedFileExcludeReason(root, path)
+	}
 	return sourcecode.DeterministicExcludeReason(path)
 }
 

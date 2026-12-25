@@ -76,6 +76,130 @@ func TestSDKIncrementalIndexAndQueries(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestScanExtractsVueSvelteAstroComponentsSetupBindingsAndRouterRoutes(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	write := func(rel, content string) {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	write("src/api/orders.ts", `export async function fetchOrders(): Promise<string[]> {
+  return ['ord-1'];
+}
+`)
+	write("src/views/OrderDashboard.vue", `<template>
+  <section @click="reloadOrders">{{ title }}</section>
+</template>
+<script setup lang="ts">
+import { fetchOrders } from '../api/orders';
+
+const title = 'Orders';
+
+async function reloadOrders() {
+  return await fetchOrders();
+}
+
+function _privateDraftHelper() {
+  return '';
+}
+</script>
+`)
+	write("src/views/LegacyOrderModal.vue", `<template>
+  <button @click="confirmSubmit">OK</button>
+</template>
+<script>
+export default {
+  name: 'LegacyOrderModal',
+  methods: {
+    confirmSubmit() {
+      return true;
+    }
+  }
+}
+</script>
+`)
+	write("src/router/index.ts", `import { createRouter, createWebHistory } from 'vue-router';
+import OrderDashboard from '../views/OrderDashboard.vue';
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/orders', name: 'OrderList', component: OrderDashboard }
+  ]
+});
+`)
+	write("src/widgets/StatusBadge.svelte", `<script lang="ts">
+  export function formatBadge(code: string): string {
+    return code.toUpperCase();
+  }
+</script>
+<span>badge</span>
+`)
+	write("src/pages/Overview.astro", `---
+const heading = 'Overview';
+---
+<h1>{heading}</h1>
+`)
+
+	paths := []string{
+		"src/api/orders.ts",
+		"src/views/OrderDashboard.vue",
+		"src/views/LegacyOrderModal.vue",
+		"src/router/index.ts",
+		"src/widgets/StatusBadge.svelte",
+		"src/pages/Overview.astro",
+	}
+	index, err := Scan(context.Background(), root, paths, "embedded")
+	require.NoError(t, err)
+	require.Empty(t, index.Unindexed, "Vue, Svelte, and Astro SFCs must be natively indexed by CodeGraph")
+	require.Len(t, index.Files, len(paths))
+
+	nodesByFileAndName := make(map[string]Node)
+	var reloadID, fetchID string
+	for _, n := range index.Nodes {
+		nodesByFileAndName[n.Path+"::"+n.Kind+"::"+n.Name] = n
+		if n.Path == "src/views/OrderDashboard.vue" && n.Name == "reloadOrders" {
+			reloadID = n.ID
+		}
+		if n.Path == "src/api/orders.ts" && n.Name == "fetchOrders" {
+			fetchID = n.ID
+		}
+	}
+
+	dashboardComp, ok := nodesByFileAndName["src/views/OrderDashboard.vue::component::OrderDashboard"]
+	require.True(t, ok, "Vue SFC component node must be extracted")
+	require.True(t, dashboardComp.Exported)
+
+	reloadFn, ok := nodesByFileAndName["src/views/OrderDashboard.vue::function::reloadOrders"]
+	require.True(t, ok, "<script setup> handler function must be extracted")
+	require.True(t, reloadFn.Exported, "<script setup> top-level function should normalize to exported")
+	require.Equal(t, "OrderDashboard", reloadFn.Parent)
+	require.Equal(t, "component", reloadFn.ParentKind)
+
+	privateFn, ok := nodesByFileAndName["src/views/OrderDashboard.vue::function::_privateDraftHelper"]
+	require.True(t, ok)
+	require.False(t, privateFn.Exported, "underscore-prefixed helper inside <script setup> must remain unexported")
+
+	optionsMethod, ok := nodesByFileAndName["src/views/LegacyOrderModal.vue::method::confirmSubmit"]
+	require.True(t, ok, "Vue Options API method must be extracted")
+	require.True(t, optionsMethod.Exported, "Vue Options API method should normalize to exported")
+
+	_, hasSvelteComp := nodesByFileAndName["src/widgets/StatusBadge.svelte::component::StatusBadge"]
+	require.True(t, hasSvelteComp, "Svelte component node must be extracted")
+
+	_, hasAstroComp := nodesByFileAndName["src/pages/Overview.astro::component::Overview"]
+	require.True(t, hasAstroComp, "Astro component node must be extracted")
+
+	require.NotEmpty(t, reloadID)
+	require.NotEmpty(t, fetchID)
+	require.Contains(t, index.Calls, Call{Source: reloadID, Target: fetchID}, "Vue <script setup> call into TS API module must be preserved")
+	require.Contains(t, index.Dependencies, Dependency{Source: "src/views/OrderDashboard.vue", Target: "src/api/orders.ts"})
+}
+
 func TestRuntimeRejectsTraversal(t *testing.T) {
 	var payload bytes.Buffer
 	writer := zip.NewWriter(&payload)

@@ -24,6 +24,22 @@ func newPlanBuilder(loader *skills.Loader) *planBuilder {
 	return &planBuilder{skillsLoader: loader}
 }
 
+func inferTemplateLanguageFromNavigation(index *codegraph.Index, fallback string) string {
+	if index != nil {
+		tplCount := 0
+		for _, p := range index.Unindexed {
+			ext := strings.ToLower(filepath.Ext(p))
+			if ext == ".tpl" || ext == ".tmpl" {
+				tplCount++
+			}
+		}
+		if len(index.Files) == 0 && tplCount > 0 {
+			return "template"
+		}
+	}
+	return fallback
+}
+
 // Build 生成主 SKILL.md、agent 元数据和 references 的渲染计划。
 func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapshot, summaryResult generationSummary, opts PlanOptions) (*skillgen.Plan, error) {
 	startedAt := time.Now()
@@ -53,6 +69,9 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	}
 	if profile.Language != "" {
 		templateLanguage = profile.Language
+	}
+	if (templateLanguage == "" || templateLanguage == "unknown") && opts.Navigation != nil {
+		templateLanguage = inferTemplateLanguageFromNavigation(opts.Navigation, templateLanguage)
 	}
 	locale := b.skillsLoader.GetLocale()
 	hasKnowledge := !opts.ResourceOnly

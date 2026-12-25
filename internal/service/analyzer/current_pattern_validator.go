@@ -105,7 +105,7 @@ func (v *currentPatternValidator) hasLiveEvidence(locations []domain.PatternEvid
 }
 
 func (v *currentPatternValidator) validateLocation(location domain.PatternEvidenceLocation) (domain.PatternEvidenceLocation, bool) {
-	if sourcecode.IsProcedureSource(location.Path) {
+	if sourcecode.IsProcedureSource(location.Path) || sourcecode.GeneratedFileExcludeReason(v.projectRoot, location.Path) != "" {
 		return domain.PatternEvidenceLocation{}, false
 	}
 	path, source, ok := v.source(location.Path)

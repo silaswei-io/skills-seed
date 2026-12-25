@@ -14,7 +14,9 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
+	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
@@ -53,6 +55,7 @@ type learnWorkspaceCurrentRun struct {
 
 	startedAt        time.Time
 	workspaceConfig  config.WorkspaceConfig
+	workspaceRules   []domain.Rule
 	projectRoot      string
 	workspaceName    string
 	parallelism      int
@@ -178,6 +181,13 @@ func (r *learnWorkspaceCurrentRun) prepareWorkspaceContext() error {
 	if err := commandutil.LockConfiguredMode(r.ctx, r.cont); err != nil {
 		return err
 	}
+	if r.cont.RuleRepo != nil {
+		wsRules, err := r.cont.RuleRepo.List()
+		if err != nil {
+			return err
+		}
+		r.workspaceRules = wsRules
+	}
 	return nil
 }
 
@@ -212,7 +222,8 @@ func (r *learnWorkspaceCurrentRun) runProject(ctx context.Context, project confi
 		tracker: r.tracker,
 		name:    commandutil.WorkspaceProjectProgressName(project),
 	}
-	result, logPath, err := r.runChild(ctx, childCont, scope, projectProgress)
+	childCtx := maintained.WithScopedRules(ctx, ruleoutput.ApplicableToProject(r.workspaceRules, project.ID, project.Path))
+	result, logPath, err := r.runChild(childCtx, childCont, scope, projectProgress)
 	if err != nil {
 		projectProgress.fail()
 		return err

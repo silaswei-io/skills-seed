@@ -235,11 +235,25 @@ func referencePaths(refs []Reference) []string {
 	seen := map[string]bool{}
 	for _, ref := range refs {
 		path := normalizeReferencePath(ref.Path)
-		if path != "" && simpleSymbolName(ref.Name) != "" {
+		if path == "" {
+			continue
+		}
+		if simpleSymbolName(ref.Name) != "" || shouldResolveBareFileSymbols(path) {
 			seen[path] = true
 		}
 	}
 	return sortedKeys(seen)
+}
+
+func shouldResolveBareFileSymbols(path string) bool {
+	if !IsAnalyzable(path) || IsDeclarativeContractOrTemplate(path) || IsDocument(path) {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(filepath.ToSlash(path)))
+	if buildAndDependencyFiles[base] || isDeclarativeConfig(base) {
+		return false
+	}
+	return true
 }
 
 func normalizeReferencePath(path string) string {

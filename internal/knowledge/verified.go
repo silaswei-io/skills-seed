@@ -107,7 +107,6 @@ func (v knowledgeVerifier) pattern(pattern domain.Pattern) domain.Pattern {
 	if strings.TrimSpace(pattern.GoodExample) != "" && !v.snippetExists(pattern.GoodExample, patternPaths(pattern)) {
 		pattern.GoodExample = ""
 	}
-	pattern.EvidenceLocations = v.evidenceLocations(pattern.EvidenceLocations)
 	if pattern.BusinessMethod != nil {
 		methods := v.symbols.VerifyBusinessMethods([]domain.BusinessMethod{*pattern.BusinessMethod})
 		if len(methods) == 0 || !v.validKnowledgePath(methods[0].DisplayLocation()) {
@@ -116,6 +115,7 @@ func (v knowledgeVerifier) pattern(pattern domain.Pattern) domain.Pattern {
 			pattern.BusinessMethod = &methods[0]
 		}
 	}
+	pattern.EvidenceLocations = v.evidenceLocations(pattern)
 	if pattern.ScopePath != "" && !v.exists(pattern.ScopePath) {
 		pattern.ScopePath = ""
 	}
@@ -130,28 +130,77 @@ func (v knowledgeVerifier) pattern(pattern domain.Pattern) domain.Pattern {
 	return pattern
 }
 
-func (v knowledgeVerifier) evidenceLocations(locations []domain.PatternEvidenceLocation) []domain.PatternEvidenceLocation {
+func (v knowledgeVerifier) evidenceLocations(pattern domain.Pattern) []domain.PatternEvidenceLocation {
+	locations := pattern.EvidenceLocations
 	resolved := v.symbols.VerifyEvidenceLocations(locations)
 	verified := make([]domain.PatternEvidenceLocation, 0, len(resolved))
 	files := make(map[string]bool, len(resolved))
 	for _, location := range resolved {
 		path := pathOnly(location.Path)
-		if !v.scope.AllowsKnowledge(path) || sourcecode.IsProcedureSource(path) {
+		if !v.validKnowledgePath(path) {
 			continue
 		}
 		location.Path = path
 		files[path] = true
 		verified = append(verified, location)
 	}
+	hasGroundedAnchor := len(verified) > 0 || pattern.BusinessMethod != nil || len(locations) > 1
 	for _, location := range locations {
 		path := pathOnly(location.Path)
-		if path == "" || !v.scope.AllowsKnowledge(path) || sourcecode.IsProcedureSource(path) || strings.TrimSpace(location.Symbol) != "" || files[path] || !v.exists(path) {
+		if path == "" || !v.validKnowledgePath(path) || strings.TrimSpace(location.Symbol) != "" || files[path] || !v.exists(path) {
+			continue
+		}
+		if !pattern.AllowsHardConstraint() && !v.allowsBareFileEvidence(path, location.Line, pattern, hasGroundedAnchor) {
 			continue
 		}
 		files[path] = true
 		verified = append(verified, domain.PatternEvidenceLocation{Path: path, Kind: "file"})
 	}
 	return verified
+}
+
+// allowsBareFileEvidence 收紧 AST 可解析源码文件的无符号裸文件证据（kind="file"），
+// 保留声明式契约/配置/模板文件，拒绝跨模块或无任何文件内符号/代码片段支撑的拼贴引用。
+func (v knowledgeVerifier) allowsBareFileEvidence(path string, line int, pattern domain.Pattern, hasGroundedAnchor bool) bool {
+	if v.symbols == nil {
+		return true
+	}
+	fileSymbols := v.symbols.CatalogSymbols(path)
+	if len(fileSymbols) == 0 {
+		return true
+	}
+	scope := strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern.ScopePath)), "/")
+	outsideScope := scope != "" && scope != "." && path != scope && !strings.HasPrefix(path, scope+"/")
+	if outsideScope {
+		return patternMentionsAnySymbol(pattern, fileSymbols) || (strings.TrimSpace(pattern.GoodExample) != "" && v.snippetExists(pattern.GoodExample, []string{path}))
+	}
+	if !hasGroundedAnchor || line > 0 {
+		return true
+	}
+	if patternMentionsAnySymbol(pattern, fileSymbols) {
+		return true
+	}
+	if strings.TrimSpace(pattern.GoodExample) != "" && v.snippetExists(pattern.GoodExample, []string{path}) {
+		return true
+	}
+	return false
+}
+
+func patternMentionsAnySymbol(pattern domain.Pattern, symbols []sourcecode.Symbol) bool {
+	if len(symbols) == 0 {
+		return false
+	}
+	corpus := pattern.Name + "\n" + pattern.Description + "\n" + pattern.Rule + "\n" + pattern.GoodExample
+	if pattern.BusinessMethod != nil {
+		corpus += "\n" + pattern.BusinessMethod.Name + "\n" + pattern.BusinessMethod.Description
+	}
+	for _, sym := range symbols {
+		name := strings.TrimSpace(sym.Name)
+		if len(name) >= 2 && strings.Contains(corpus, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v knowledgeVerifier) paths(paths []string) []string {
@@ -186,7 +235,10 @@ func (v knowledgeVerifier) path(location string) (string, string, bool) {
 
 func (v knowledgeVerifier) validKnowledgePath(location string) bool {
 	path := pathOnly(location)
-	return path != "" && v.scope.AllowsKnowledge(path) && !sourcecode.IsProcedureSource(path)
+	return path != "" &&
+		v.scope.AllowsKnowledge(path) &&
+		!sourcecode.IsProcedureSource(path) &&
+		sourcecode.GeneratedFileExcludeReason(v.root, path) == ""
 }
 
 func (v knowledgeVerifier) snippetExists(snippet string, paths []string) bool {

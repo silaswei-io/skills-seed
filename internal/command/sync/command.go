@@ -17,9 +17,11 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
+	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
@@ -62,6 +64,7 @@ type GenerateChildOptions struct {
 	NavigationIndex *codegraph.Index
 	NavigationHash  string
 	FileChanges     *fileanalysis.FileChanges
+	ProjectedRules  []domain.Rule
 }
 
 const syncWorkspaceChildStepTotal = 11 // 子项目 learn current 6 步 + 子项目 skill 生成 5 步。
@@ -347,6 +350,13 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 	}
 
+	var workspaceRules []domain.Rule
+	if cont.RuleRepo != nil {
+		if listed, listErr := cont.RuleRepo.List(); listErr == nil {
+			workspaceRules = listed
+		}
+	}
+
 	focusTargets, err := resolveWorkspaceFocusPlan(projectRoot, workspaceConfig.Projects, focusPaths)
 	if err != nil {
 		return domain.LearnCurrentResult{}, err
@@ -387,7 +397,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		defer childCont.Close()
 
 		progressName := commandutil.WorkspaceProjectProgressName(project)
-		childLearnCtx, collector := generator.WithScanCollector(ctx)
+		applicableRules := ruleoutput.ApplicableToProject(workspaceRules, project.ID, project.Path)
+		childLearnCtx, collector := generator.WithScanCollector(maintained.WithScopedRules(ctx, applicableRules))
 		learnReq := baseLearnReq
 		learnReq.FocusPaths = childFocusByScope[workspaceProjectScope(project)]
 		result, err := dependencies.LearnCurrent(childLearnCtx, childCont, learnReq, LearnCurrentOptions{
@@ -420,6 +431,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 				OnStepComplete: func(label string) {
 					childProgress.CompleteStep(progressName, workspacePhaseStepLabel("ProgressSyncWorkspacePhaseGenerate", label))
 				},
+				ProjectedRules: applicableRules,
 			}
 			if precomputed := collector.Latest(); precomputed != nil {
 				childGenOpts.NavigationIndex = precomputed.NavigationIndex
