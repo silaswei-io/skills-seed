@@ -407,6 +407,32 @@ func TestRunResetRuntimeDryRunDoesNotCreateLogWhenLoggingEnabled(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
 }
 
+func TestRunSyncDryRunDoesNotCreateLogWhenLoggingEnabled(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	projectRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(projectRoot, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644))
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	configRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := configRepo.Get()
+	cfg.Project.Name = "demo"
+	cfg.Project.Mode = "project"
+	cfg.Project.RootPath = projectRoot
+	cfg.Logging.Enabled = true
+	require.NoError(t, configRepo.Update(cfg))
+
+	t.Chdir(projectRoot)
+	origArgs := os.Args
+	os.Args = []string{"skills-seed", "sync", "--dry-run"}
+	defer func() { os.Args = origArgs }()
+
+	require.NoError(t, Run())
+	require.Empty(t, logger.CurrentLogPath())
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime", "logs"))
+}
+
 func TestRunResetWorksWithCorruptedConfig(t *testing.T) {
 	require.NoError(t, i18n.Init("zh-CN"))
 

@@ -98,3 +98,13 @@ func (l Layout) Workflows() string {
 func (l Layout) CommandStates() string {
 	return l.Cache("commands")
 }
+
+// NavigationCache 返回 .skills-seed/cache/navigation.json 导航缓存路径。
+func (l Layout) NavigationCache() string {
+	return l.Cache("navigation.json")
+}
+
+// LocalSupplement 返回 .skills-seed/runtime/local-supplement.json 增量模块学习断点状态路径。
+func (l Layout) LocalSupplement() string {
+	return l.Runtime("local-supplement.json")
+}

@@ -2,6 +2,9 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -190,7 +193,10 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 	if err != nil {
 		return err
 	}
-	return skilloutput.ReplaceWithinRoot(projectConfig.RootPath, outputPath, func(staging string) error {
+	targetAgent := g.effectiveWorkspaceTargetAgent()
+	manifestOutputPath := workspaceManifestOutputPath(projectConfig.RootPath, outputPath)
+	manifestPath := workspaceRootManifestPath(projectConfig.RootPath, targetAgent, manifestOutputPath, opts)
+	return skilloutput.SyncWithinRoot(projectConfig.RootPath, outputPath, manifestPath, func(staging string) error {
 		rules, err := g.loadRules()
 		if err != nil {
 			return err
@@ -213,8 +219,63 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		for _, file := range p.Files {
 			requirements.ExpectedFiles = append(requirements.ExpectedFiles, file.Path)
 		}
-		return skilloutput.AuditReadiness(staging, requirements)
+		if err := skilloutput.AuditReadiness(staging, requirements); err != nil {
+			return err
+		}
+		if manifestPath == "" {
+			return nil
+		}
+		return skilloutput.WriteManifest(staging, manifestPath, skilloutput.Manifest{
+			KnowledgeSnapshotHash: workspaceKnowledgeSnapshotHash(data),
+			ProgramVersion:        data.ProgramVersion,
+			TargetAgent:           targetAgent,
+			OutputPath:            manifestOutputPath,
+			TemplatesHash:         data.SkillsTemplatesHash,
+		})
 	})
+}
+
+func (g *WorkspaceGenerator) effectiveWorkspaceTargetAgent() string {
+	if g.configRepo != nil {
+		if target := strings.TrimSpace(g.configRepo.GetEffectiveSkillsTarget()); target != "" {
+			return target
+		}
+		if engine := strings.TrimSpace(g.configRepo.GetAgentConfig().Engine); engine != "" {
+			return engine
+		}
+	}
+	return "agent"
+}
+
+func workspaceRootManifestPath(projectRoot, targetAgent, manifestOutputPath string, opts WorkspaceGenerateOptions) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return ""
+	}
+	manifestTarget := targetAgent
+	if strings.TrimSpace(opts.RootOutputPath) != "" && manifestOutputPath != "" {
+		manifestTarget = targetAgent + "-" + manifestOutputPath
+	}
+	return skilloutput.ManifestPath(filepath.Join(projectRoot, ".skills-seed"), manifestTarget)
+}
+
+func workspaceManifestOutputPath(projectRoot, outputPath string) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return ""
+	}
+	relative, err := filepath.Rel(projectRoot, outputPath)
+	if err != nil || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || relative == ".." {
+		return ""
+	}
+	return filepath.ToSlash(relative)
+}
+
+func workspaceKnowledgeSnapshotHash(data workspaceSkillTemplateData) string {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
 }
 
 func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) (workspaceSkillTemplateData, error) {
@@ -228,12 +289,25 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 		profileProject := workspaceProjectByID(profile, project.ID)
 		childSkillDir := relativeWorkspacePath(projectConfig.RootPath, target.OutputPath)
 		skillPath := filepath.ToSlash(filepath.Join(childSkillDir, "SKILL.md"))
+		hasProjectSpec := childReferenceFileExists(target.OutputPath, "project-spec.md")
+		hasProjectOverview := childReferenceFileExists(target.OutputPath, "project-overview.md")
+		projectSpecPath := ""
+		if hasProjectSpec {
+			projectSpecPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "project-spec.md"))
+		}
+		projectOverviewPath := ""
+		if hasProjectOverview {
+			projectOverviewPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "project-overview.md"))
+		}
 		selfManagedConfigPath := filepath.ToSlash(filepath.Join(project.Path, ".skills-seed", "config.yaml"))
 		projects = append(projects, workspaceProjectTemplateData{
 			WorkspaceProjectConfig: project,
 			SkillName:              target.SkillName,
 			SkillPath:              skillPath,
-			ProjectSpecPath:        filepath.ToSlash(filepath.Join(childSkillDir, "references", "project-spec.md")),
+			ProjectSpecPath:        projectSpecPath,
+			ProjectOverviewPath:    projectOverviewPath,
+			HasProjectSpec:         hasProjectSpec,
+			HasProjectOverview:     hasProjectOverview,
 			SkillSummary:           childSkillSummary(filepath.Join(target.OutputPath, "SKILL.md")),
 			Responsibility:         profileProject.Responsibility,
 			Frameworks:             profileProject.Frameworks,
@@ -343,6 +417,14 @@ func workspaceProjectByID(profile *domain.WorkspaceProfile, id string) domain.Wo
 		}
 	}
 	return domain.WorkspaceProject{}
+}
+
+func childReferenceFileExists(childOutputPath, fileName string) bool {
+	if strings.TrimSpace(childOutputPath) == "" || strings.TrimSpace(fileName) == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(childOutputPath, "references", fileName))
+	return err == nil && !info.IsDir()
 }
 
 func childSkillSummary(skillPath string) string {

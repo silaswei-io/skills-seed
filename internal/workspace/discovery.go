@@ -180,18 +180,104 @@ func detectProject(root, rel string) (config.WorkspaceProjectConfig, bool) {
 	}, true
 }
 
+// fallbackSourceSubdirs 是顶层未命中项目标记时向下探测一层的常见源码子目录列表。
+var fallbackSourceSubdirs = []string{"app", "src", "backend", "frontend"}
+
 func DetectProjectKindAndLanguage(root string) (string, string, bool) {
-	markers := collectProjectMarkers(root)
-	if len(markers) == 0 {
-		return "", "", false
+	markerRoot, subHint, markers := resolveProjectMarkers(root)
+	if len(markers) > 0 {
+		projectType, language := inferTypeAndLanguage(markerRoot, markers)
+		projectType = refineSubdirProjectType(subHint, projectType)
+		return projectType, language, true
 	}
-	projectType, language := inferTypeAndLanguage(root, markers)
-	return projectType, language, true
+	if projectType, language, ok := detectSubdirSourceExtensionLanguage(root); ok {
+		return projectType, language, true
+	}
+	return "", "", false
 }
 
 func InferProjectKindAndLanguage(root string) (string, string) {
+	if projectType, language, ok := DetectProjectKindAndLanguage(root); ok {
+		return projectType, language
+	}
+	return "project", "unknown"
+}
+
+func resolveProjectMarkers(root string) (string, string, map[string]bool) {
 	markers := collectProjectMarkers(root)
-	return inferTypeAndLanguage(root, markers)
+	if len(markers) > 0 {
+		return root, "", markers
+	}
+	for _, sub := range fallbackSourceSubdirs {
+		subAbs := filepath.Join(root, sub)
+		info, err := os.Stat(subAbs)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		subMarkers := collectProjectMarkers(subAbs)
+		if len(subMarkers) > 0 {
+			return subAbs, sub, subMarkers
+		}
+	}
+	return root, "", markers
+}
+
+func refineSubdirProjectType(subHint, projectType string) string {
+	if subHint == "frontend" && (projectType == "backend" || projectType == "project") {
+		return "frontend"
+	}
+	return projectType
+}
+
+func detectSubdirSourceExtensionLanguage(root string) (string, string, bool) {
+	type extRule struct {
+		ext         string
+		projectType string
+		language    string
+	}
+	rules := []extRule{
+		{ext: ".go", projectType: "backend", language: "go"},
+		{ext: ".ts", projectType: "backend", language: "typescript"},
+		{ext: ".tsx", projectType: "frontend", language: "typescript"},
+		{ext: ".vue", projectType: "frontend", language: "typescript"},
+		{ext: ".js", projectType: "backend", language: "javascript"},
+		{ext: ".jsx", projectType: "frontend", language: "javascript"},
+		{ext: ".py", projectType: "backend", language: "python"},
+		{ext: ".rs", projectType: "service", language: "rust"},
+		{ext: ".java", projectType: "backend", language: "java"},
+		{ext: ".cs", projectType: "backend", language: "csharp"},
+		{ext: ".php", projectType: "backend", language: "php"},
+		{ext: ".rb", projectType: "backend", language: "ruby"},
+		{ext: ".ex", projectType: "backend", language: "elixir"},
+		{ext: ".exs", projectType: "backend", language: "elixir"},
+		{ext: ".cpp", projectType: "library", language: "cpp"},
+		{ext: ".cc", projectType: "library", language: "cpp"},
+		{ext: ".sh", projectType: "infra", language: "shell"},
+	}
+
+	for _, sub := range fallbackSourceSubdirs {
+		subAbs := filepath.Join(root, sub)
+		entries, err := os.ReadDir(subAbs)
+		if err != nil {
+			continue
+		}
+		counts := make(map[string]int)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			if ext != "" {
+				counts[ext]++
+			}
+		}
+		for _, rule := range rules {
+			if counts[rule.ext] > 0 {
+				return refineSubdirProjectType(sub, rule.projectType), rule.language, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 func isGitRepository(root string) bool {
@@ -222,9 +308,6 @@ func collectProjectMarkers(abs string) map[string]bool {
 }
 
 func inferTypeAndLanguage(abs string, markers map[string]bool) (string, string) {
-	if hasAnyMarker(markers, markerGroups["shell"]) {
-		return "infra", "shell"
-	}
 	if hasAnyMarker(markers, markerGroups["node"]) {
 		if isFrontendPackage(filepath.Join(abs, "package.json")) {
 			return "frontend", inferNodeLanguage(abs, markers)
@@ -263,6 +346,9 @@ func inferTypeAndLanguage(abs string, markers map[string]bool) (string, string) 
 	}
 	if hasAnyMarker(markers, markerGroups["dotnet"]) {
 		return "backend", "csharp"
+	}
+	if hasAnyMarker(markers, markerGroups["shell"]) {
+		return "infra", "shell"
 	}
 	if hasAnyMarker(markers, markerGroups["contracts"]) {
 		return "contracts", "unknown"

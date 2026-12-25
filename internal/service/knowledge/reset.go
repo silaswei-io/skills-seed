@@ -113,12 +113,13 @@ func Reset(seedPath string, scope Scope) (Result, error) {
 }
 
 func selectedResources(seedLayout layout.Layout, scope Scope) []resource {
-	resources := make([]resource, 0, 9)
+	resources := make([]resource, 0, 12)
 	add := func(id, relative string, path string) {
 		resources = append(resources, resource{id: id, relative: relative, path: path})
 	}
 	if scope.Patterns {
 		add("patterns", filepath.Join("store", "project.db"), seedLayout.ProjectDB())
+		add("semantic-baseline", filepath.Join("store", "documents", "semantic-baseline.json"), seedLayout.SemanticBaseline())
 	}
 	if scope.Rules {
 		add("rules", "rules", seedLayout.Rules())
@@ -134,6 +135,8 @@ func selectedResources(seedLayout layout.Layout, scope Scope) []resource {
 	}
 	if scope.Cache {
 		add("command-checkpoints", filepath.Join("cache", "commands"), seedLayout.CommandStates())
+		add("navigation-cache", filepath.Join("cache", "navigation.json"), seedLayout.NavigationCache())
+		add("local-supplement", filepath.Join("runtime", "local-supplement.json"), seedLayout.LocalSupplement())
 	}
 	return resources
 }

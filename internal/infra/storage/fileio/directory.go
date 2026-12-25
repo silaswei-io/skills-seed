@@ -363,6 +363,21 @@ func SyncDirWithOptions(target string, opts SyncDirOptions, build func(staging s
 		return err
 	}
 
+	combinedOpts := opts
+	if persisted := loadManagedFilesState(managedStateFile); len(persisted) > 0 {
+		combinedOpts.ManagedFiles = append(append([]string(nil), opts.ManagedFiles...), persisted...)
+	}
+
+	if targetExists {
+		info, statErr := os.Lstat(target)
+		if statErr != nil {
+			return statErr
+		}
+		if !info.IsDir() && !isTopLevelTargetManaged(combinedOpts) {
+			return fmt.Errorf("cannot replace unmanaged non-directory target %q with directory", target)
+		}
+	}
+
 	staging, err := os.MkdirTemp(parent, "."+filepath.Base(target)+"-staging-*")
 	if err != nil {
 		return err
@@ -385,12 +400,17 @@ func SyncDirWithOptions(target string, opts SyncDirOptions, build func(staging s
 	}
 
 	if !targetExists {
-		stagedPaths, _ := listRegularRelativeFiles(staging)
+		stagedPaths, listErr := listRegularRelativeFiles(staging)
+		if listErr != nil {
+			return listErr
+		}
 		if err := os.Rename(staging, target); err != nil {
 			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
 		}
 		cleanupStaging = false
-		_ = saveManagedFilesState(managedStateFile, stagedPaths)
+		if err := saveManagedFilesState(managedStateFile, stagedPaths); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -399,7 +419,13 @@ func SyncDirWithOptions(target string, opts SyncDirOptions, build func(staging s
 		return err
 	}
 	if !info.IsDir() {
-		stagedPaths, _ := listRegularRelativeFiles(staging)
+		if !isTopLevelTargetManaged(combinedOpts) {
+			return fmt.Errorf("cannot replace unmanaged non-directory target %q with directory", target)
+		}
+		stagedPaths, listErr := listRegularRelativeFiles(staging)
+		if listErr != nil {
+			return listErr
+		}
 		if err := os.Remove(target); err != nil {
 			return err
 		}
@@ -407,20 +433,30 @@ func SyncDirWithOptions(target string, opts SyncDirOptions, build func(staging s
 			return fmt.Errorf("%s: %w", i18n.Get("DirectoryPublishFailed"), err)
 		}
 		cleanupStaging = false
-		_ = saveManagedFilesState(managedStateFile, stagedPaths)
+		if err := saveManagedFilesState(managedStateFile, stagedPaths); err != nil {
+			return err
+		}
 		return nil
 	}
 
-	combinedOpts := opts
-	if persisted := loadManagedFilesState(managedStateFile); len(persisted) > 0 {
-		combinedOpts.ManagedFiles = append(append([]string(nil), opts.ManagedFiles...), persisted...)
-	}
 	writtenPaths, err := syncDirectoryContents(staging, target, combinedOpts)
 	if err != nil {
 		return err
 	}
-	_ = saveManagedFilesState(managedStateFile, writtenPaths)
+	if err := saveManagedFilesState(managedStateFile, writtenPaths); err != nil {
+		return err
+	}
 	return nil
+}
+
+func isTopLevelTargetManaged(opts SyncDirOptions) bool {
+	for _, raw := range opts.ManagedFiles {
+		cleaned := strings.TrimSpace(raw)
+		if cleaned == "." {
+			return true
+		}
+	}
+	return opts.IsLegacyManaged != nil && opts.IsLegacyManaged(".")
 }
 
 type stagedFile struct {

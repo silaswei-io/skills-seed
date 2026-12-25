@@ -114,6 +114,73 @@ func TestDetectProjectKindAndLanguageDistinguishesNodeLanguage(t *testing.T) {
 	require.Equal(t, "typescript", language)
 }
 
+func TestDiscoverProjectsPrioritizesAppLanguagesOverShellInstallScripts(t *testing.T) {
+	root := t.TempDir()
+
+	// 带 install.sh / update.sh 的 Go 微服务与 Vue/TS 前端不得被误判为 infra/shell。
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "go-svc", ".git"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "go-svc", "internal"), 0o755))
+	writeFile(t, filepath.Join(root, "go-svc", "go.mod"), "module example.com/gosvc\n")
+	writeFile(t, filepath.Join(root, "go-svc", "install.sh"), "#!/bin/sh\n")
+	writeFile(t, filepath.Join(root, "go-svc", "update.sh"), "#!/bin/sh\n")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "web-ui", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "web-ui", "package.json"), `{"dependencies":{"vue":"^3.0.0"}}`)
+	writeFile(t, filepath.Join(root, "web-ui", "tsconfig.json"), `{}`)
+	writeFile(t, filepath.Join(root, "web-ui", "install.sh"), "#!/bin/sh\n")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "java-svc", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "java-svc", "pom.xml"), "<project/>\n")
+	writeFile(t, filepath.Join(root, "java-svc", "postinst.sh"), "#!/bin/sh\n")
+
+	projects := DiscoverProjects(root)
+	require.Len(t, projects, 3)
+
+	require.Equal(t, "go-svc", projects[0].ID)
+	require.Equal(t, "backend", projects[0].Type)
+	require.Equal(t, "go", projects[0].Language)
+
+	require.Equal(t, "java-svc", projects[1].ID)
+	require.Equal(t, "backend", projects[1].Type)
+	require.Equal(t, "java", projects[1].Language)
+
+	require.Equal(t, "web-ui", projects[2].ID)
+	require.Equal(t, "frontend", projects[2].Type)
+	require.Equal(t, "typescript", projects[2].Language)
+}
+
+func TestInferProjectKindAndLanguageProbesOneLevelSubdirectoriesWhenTopLevelHasNoMarkers(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. app/ 子目录下含工程标记文件（如 pyproject.toml）。
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "py-template", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "py-template", "version.info"), "1.0.0\n")
+	writeFile(t, filepath.Join(root, "py-template", "app", "pyproject.toml"), "[project]\nname = 'tpl'\n")
+
+	// 2. frontend/ 子目录下含 package.json。
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "portal", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "portal", "frontend", "package.json"), `{"devDependencies":{"typescript":"^5.0.0"}}`)
+
+	// 3. app/ 或 src/ 下无清单文件但含明确源码文件。
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "raw-templates", ".git"), 0o755))
+	writeFile(t, filepath.Join(root, "raw-templates", "app", "render.go"), "package app\n")
+
+	projects := DiscoverProjects(root)
+	require.Len(t, projects, 3)
+
+	require.Equal(t, "portal", projects[0].ID)
+	require.Equal(t, "frontend", projects[0].Type)
+	require.Equal(t, "typescript", projects[0].Language)
+
+	require.Equal(t, "py-template", projects[1].ID)
+	require.Equal(t, "backend", projects[1].Type)
+	require.Equal(t, "python", projects[1].Language)
+
+	require.Equal(t, "raw-templates", projects[2].ID)
+	require.Equal(t, "backend", projects[2].Type)
+	require.Equal(t, "go", projects[2].Language)
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))

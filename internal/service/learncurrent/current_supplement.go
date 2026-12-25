@@ -294,32 +294,34 @@ func supplementLocalProjectWithDetails(
 			}
 		}
 
-		// 解析显式 --focus 路径集合。
-		if len(opts.focusPaths) > 0 && effectiveMode != config.SemanticModeOff {
+		// 无论是否为 off 模式均前置校验显式 --focus 路径合法性；非 off 模式进一步构造模块聚焦集合。
+		if len(opts.focusPaths) > 0 {
 			focuses, err := resolveFocusPaths(root, opts.focusPaths)
 			if err != nil {
 				return err
 			}
-			focusScopePaths = make(map[string]bool)
-			var allFiles []string
-			if index != nil {
-				for _, f := range index.Files {
-					if f.Path != "" {
-						allFiles = append(allFiles, f.Path)
+			if effectiveMode != config.SemanticModeOff {
+				focusScopePaths = make(map[string]bool)
+				var allFiles []string
+				if index != nil {
+					for _, f := range index.Files {
+						if f.Path != "" {
+							allFiles = append(allFiles, f.Path)
+						}
+					}
+					for _, p := range index.Unindexed {
+						if p != "" {
+							allFiles = append(allFiles, p)
+						}
 					}
 				}
-				for _, p := range index.Unindexed {
-					if p != "" {
-						allFiles = append(allFiles, p)
-					}
-				}
-			}
-			for _, filePath := range allFiles {
-				for _, focus := range focuses {
-					rel, err := filepath.Rel(focus, filepath.Join(root, filepath.FromSlash(filePath)))
-					if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-						focusScopePaths[normalizeModuleRelPath(filePath)] = true
-						break
+				for _, filePath := range allFiles {
+					for _, focus := range focuses {
+						rel, err := filepath.Rel(focus, filepath.Join(root, filepath.FromSlash(filePath)))
+						if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+							focusScopePaths[normalizeModuleRelPath(filePath)] = true
+							break
+						}
 					}
 				}
 			}
@@ -657,7 +659,7 @@ func commitCompletedModuleFiles(
 	changes *fileanalysis.FileChanges,
 	moduleFiles []string,
 ) error {
-	if cont == nil || cont.FileTracker == nil || len(moduleFiles) == 0 {
+	if cont == nil || cont.FileTracker == nil || changes == nil || len(moduleFiles) == 0 {
 		return nil
 	}
 	targetSet := make(map[string]bool, len(moduleFiles))
@@ -666,14 +668,12 @@ func commitCompletedModuleFiles(
 	}
 	completed := &fileanalysis.FileChanges{Scope: changes.Scope}
 	found := make(map[string]bool, len(moduleFiles))
-	if changes != nil {
-		for _, rec := range changes.Records {
-			if targetSet[rec.Path] {
-				rec.AnalysisStatus = domain.FileAnalysisStatusAnalyzed
-				rec.SelectionReason = ""
-				completed.Records = append(completed.Records, rec)
-				found[rec.Path] = true
-			}
+	for _, rec := range changes.Records {
+		if targetSet[rec.Path] {
+			rec.AnalysisStatus = domain.FileAnalysisStatusAnalyzed
+			rec.SelectionReason = ""
+			completed.Records = append(completed.Records, rec)
+			found[rec.Path] = true
 		}
 	}
 	if len(found) < len(targetSet) {

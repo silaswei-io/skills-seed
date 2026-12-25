@@ -217,3 +217,37 @@ func TestSyncDirPreservesUnmanagedFilesAndRollsBackOnWriteFailure(t *testing.T) 
 	require.NoError(t, readErr)
 	require.Equal(t, "keep-me", string(gotUser))
 }
+
+func TestSyncDirRejectsUnmanagedNonDirectoryTarget(t *testing.T) {
+	parent := t.TempDir()
+	fileTarget := filepath.Join(parent, "user-file.md")
+	require.NoError(t, os.WriteFile(fileTarget, []byte("important user doc"), 0o644))
+
+	err := SyncDirWithOptions(fileTarget, SyncDirOptions{Mode: 0o755}, func(staging string) error {
+		return os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("skill"), 0o644)
+	})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "unmanaged non-directory target")
+
+	content, readErr := os.ReadFile(fileTarget)
+	require.NoError(t, readErr)
+	require.Equal(t, "important user doc", string(content))
+
+	// 符号链接目标同样受保护，不得被直接 os.Remove。
+	linkTarget := filepath.Join(parent, "user-symlink")
+	require.NoError(t, os.Symlink(fileTarget, linkTarget))
+	err = SyncDirWithOptions(linkTarget, SyncDirOptions{Mode: 0o755}, func(staging string) error {
+		return os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("skill"), 0o644)
+	})
+	require.Error(t, err)
+	info, statErr := os.Lstat(linkTarget)
+	require.NoError(t, statErr)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+}
+
+func TestSaveManagedFilesStatePropagatesWriteError(t *testing.T) {
+	blockerFile := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(blockerFile, []byte("file"), 0o644))
+	err := saveManagedFilesState(filepath.Join(blockerFile, "managed.json"), []string{"SKILL.md"})
+	require.Error(t, err)
+}

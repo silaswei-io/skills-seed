@@ -687,6 +687,113 @@ skills:
 	assert.Contains(t, overview, "backend/.agents/skills/custom-child-skill/SKILL.md")
 }
 
+func TestGenerateWorkspaceSkillsWritesManifestAndCleansExpiredWorkflowAcrossMovedRoot(t *testing.T) {
+	ctx := context.Background()
+	originRoot := filepath.Join(t.TempDir(), "ws-origin")
+	require.NoError(t, os.MkdirAll(filepath.Join(originRoot, "backend"), 0o755))
+
+	wfSeed := filepath.Join(originRoot, ".skills-seed")
+	wfRepo := workflowstore.NewRepository(wfSeed)
+	wfSvc := workflowsvc.NewService(wfRepo, &mocks.MockAgent{}, agent.ProjectContext{})
+	_, err := wfSvc.UpsertWorkflow(ctx, workflowsvc.UpsertRequest{
+		Name:    "deploy-all",
+		Content: "# Deploy All\n\n1. Run deploy across backend.\n",
+	})
+	require.NoError(t, err)
+
+	makeSvc := func(root string, repo domain.WorkflowRepository) *WorkspaceGenerator {
+		cfg := &mocks.MockConfigReader{
+			ProjectCfg: config.ProjectConfig{Name: "demo", Mode: domain.ModeWorkspace, RootPath: root, Language: "go"},
+			WorkspaceCfg: config.WorkspaceConfig{
+				Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
+			},
+			SkillsCfg: config.SkillsConfig{Target: "codex"},
+			AgentCfg:  config.AgentConfig{Engine: "codex"},
+		}
+		return NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil, repo, nil)
+	}
+
+	require.NoError(t, makeSvc(originRoot, wfRepo).GenerateWorkspaceSkills(ctx))
+	originManifest := filepath.Join(originRoot, ".skills-seed", "cache", "generated-skills", "codex", "manifest.json")
+	require.FileExists(t, originManifest)
+	originOut := filepath.Join(originRoot, ".agents", "skills", "demo-workspace-dev")
+	require.FileExists(t, filepath.Join(originOut, "workflows", "deploy-all.md"))
+	require.NoError(t, os.WriteFile(filepath.Join(originOut, "workflows", "user-note.md"), []byte("keep\n"), 0o644))
+
+	// 移动整个工作区目录并删除已沉淀工作流，重新生成后应依托 cache/generated-skills 清单删除过期工作流文件且保留用户文件。
+	movedRoot := filepath.Join(t.TempDir(), "ws-moved")
+	require.NoError(t, os.Rename(originRoot, movedRoot))
+	require.NoError(t, os.RemoveAll(filepath.Join(movedRoot, ".skills-seed", "workflows")))
+	movedWfRepo := workflowstore.NewRepository(filepath.Join(movedRoot, ".skills-seed"))
+
+	require.NoError(t, makeSvc(movedRoot, movedWfRepo).GenerateWorkspaceSkills(ctx))
+	movedOut := filepath.Join(movedRoot, ".agents", "skills", "demo-workspace-dev")
+	require.NoFileExists(t, filepath.Join(movedOut, "workflows", "deploy-all.md"))
+	require.FileExists(t, filepath.Join(movedOut, "workflows", "user-note.md"))
+}
+
+func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			root := t.TempDir()
+			// 1. api: 常规子项目，存在 SKILL.md 与 references/project-spec.md，但不存在 references/project-overview.md。
+			apiSkillDir := filepath.Join(root, "api", ".agents", "skills", "api-dev")
+			require.NoError(t, os.MkdirAll(filepath.Join(apiSkillDir, "references"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "SKILL.md"), []byte("# API Skill\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
+
+			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在 references/project-spec.md 与 project-overview.md。
+			tplSkillDir := filepath.Join(root, "templates", ".agents", "skills", "templates-dev")
+			require.NoError(t, os.MkdirAll(tplSkillDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(tplSkillDir, "SKILL.md"), []byte("# Templates Skill\n"), 0o644))
+
+			// 3. full: 同时存在 project-spec.md 与 project-overview.md。
+			fullSkillDir := filepath.Join(root, "full", ".agents", "skills", "full-dev")
+			require.NoError(t, os.MkdirAll(filepath.Join(fullSkillDir, "references"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "SKILL.md"), []byte("# Full Skill\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-overview.md"), []byte("# Overview\n"), 0o644))
+
+			cfg := &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "ca-ws", Mode: domain.ModeWorkspace, RootPath: root, Language: "go"},
+				WorkspaceCfg: config.WorkspaceConfig{
+					Projects: []config.WorkspaceProjectConfig{
+						{ID: "api", Path: "api", Type: "backend", Language: "go"},
+						{ID: "templates", Path: "templates", Type: "project", Language: "unknown"},
+						{ID: "full", Path: "full", Type: "backend", Language: "go"},
+					},
+				},
+				SkillsCfg: config.SkillsConfig{Target: "codex"},
+				AgentCfg:  config.AgentConfig{Engine: "codex"},
+			}
+			svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", locale), cfg, nil, nil, nil, nil)
+			require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+			rootSkill := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "SKILL.md")
+			overview := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "references", "workspace-overview.md")
+
+			// 导语不得硬编码要求读取不存在的 references/project-overview.md。
+			require.NotContains(t, rootSkill, "references/project-overview.md")
+			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/project-overview.md")
+			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/project-spec.md")
+			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/project-overview.md")
+
+			// 真实存在的链接必须准确渲染。
+			require.Contains(t, overview, "api/.agents/skills/api-dev/SKILL.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/project-spec.md")
+			require.Contains(t, overview, "templates/.agents/skills/templates-dev/SKILL.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-spec.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-overview.md")
+
+			heading := "## 路由表"
+			if locale == "en-US" {
+				heading = "## Routing Table"
+			}
+			assertMarkdownTableHasNoBlankLines(t, overview, heading)
+		})
+	}
+}
+
 // --- test helpers ---
 
 func readGeneratedFile(t *testing.T, root string, parts ...string) string {

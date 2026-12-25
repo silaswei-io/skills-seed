@@ -54,6 +54,9 @@ type workspaceProjectTemplateData struct {
 	SkillName             string
 	SkillPath             string
 	ProjectSpecPath       string
+	ProjectOverviewPath   string
+	HasProjectSpec        bool
+	HasProjectOverview    bool
 	SkillSummary          string
 	Responsibility        string
 	Frameworks            []string

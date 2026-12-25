@@ -58,7 +58,7 @@ func Run() error {
 
 	var cont *container.Container
 	if hasSeedDir {
-		cont, err = initContainerAndLogger(seedPath)
+		cont, err = initContainerWithArgs(seedPath, args)
 		if err != nil {
 			return err
 		}
@@ -93,9 +93,19 @@ func getLocale(seedPath string, hasSeedDir bool) string {
 }
 
 func initContainerAndLogger(seedPath string) (*container.Container, error) {
+	return initContainerWithArgs(seedPath, os.Args[1:])
+}
+
+func initContainerWithArgs(seedPath string, args []string) (*container.Container, error) {
 	cont, err := container.NewContainer(context.Background(), seedPath)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("InitCreateContainerFailed"), err)
+	}
+
+	// --dry-run 只读预览命令跳过文件日志初始化，避免在 runtime/logs/ 下产生任何文件副作用。
+	if containsDryRunFlag(args) {
+		_ = logger.Close()
+		return cont, nil
 	}
 
 	if err := initLogger(seedPath, cont); err != nil {
@@ -274,6 +284,24 @@ func containsHelpOrVersionFlag(args []string) bool {
 		switch arg {
 		case "-h", "--help", "-v", "--version":
 			return true
+		}
+	}
+	return false
+}
+
+func containsDryRunFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--dry-run" {
+			return true
+		}
+		if strings.HasPrefix(arg, "--dry-run=") {
+			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(arg, "--dry-run=")))
+			if val != "false" && val != "0" {
+				return true
+			}
 		}
 	}
 	return false

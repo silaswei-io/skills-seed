@@ -161,15 +161,27 @@ func runRuntimeReset(cmd *cobra.Command, dryRun bool) error {
 	if err != nil || seedPath == "" {
 		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeNotInitialized"))
 	}
-	target := runtimeclean.Path(seedPath)
+	seedPaths := append([]string{seedPath}, collectWorkspaceChildSeedPaths(seedPath, true)...)
 	if dryRun {
-		return printRuntimeResetResult(cmd, "ResetRuntimeDryRun", target)
+		for _, sp := range seedPaths {
+			if err := printRuntimeResetResult(cmd, "ResetRuntimeDryRun", runtimeclean.Path(sp)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	_ = logger.Close()
-	if err := runtimeclean.Clear(seedPath); err != nil {
-		return err
+	for _, sp := range seedPaths {
+		if err := runtimeclean.Clear(sp); err != nil {
+			return err
+		}
 	}
-	return printRuntimeResetResult(cmd, "ResetRuntimeCompleted", target)
+	for _, sp := range seedPaths {
+		if err := printRuntimeResetResult(cmd, "ResetRuntimeCompleted", runtimeclean.Path(sp)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printRuntimeResetResult(cmd *cobra.Command, key string, path string) error {
@@ -210,6 +222,8 @@ func parseKnowledgeResetScope(args []string) (resetknowledge.Scope, error) {
 			scope.Patterns = true
 			scope.Profiles = true
 			scope.Cache = true
+		case "cache":
+			scope.Cache = true
 		case "rules":
 			scope.Rules = true
 		case "workflows":
@@ -225,31 +239,97 @@ func runKnowledgeReset(cmd *cobra.Command, scope resetknowledge.Scope) error {
 	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
 		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeMixedOptions"))
 	}
-	projectRoot, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
+	seedPath, err := projectpath.FindSeedPath()
+	if err != nil || seedPath == "" {
+		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeNotInitialized"))
 	}
-	result, err := resetknowledge.Reset(filepath.Join(projectRoot, ".skills-seed"), scope)
+	result, err := resetknowledge.Reset(seedPath, scope)
 	if err != nil {
 		if errors.Is(err, resetknowledge.ErrSeedNotFound) {
 			return fmt.Errorf("%s", i18n.Get("ResetKnowledgeNotInitialized"))
 		}
 		return fmt.Errorf("%s: %w", i18n.Get("ResetKnowledgeFailed"), err)
 	}
-	if len(result.Resources) == 0 {
+
+	var mergedResources []string
+	seenResources := make(map[string]bool)
+	var backups []string
+	appendResult := func(res resetknowledge.Result) {
+		if res.BackupPath != "" {
+			backups = append(backups, res.BackupPath)
+		}
+		for _, r := range res.Resources {
+			if !seenResources[r] {
+				seenResources[r] = true
+				mergedResources = append(mergedResources, r)
+			}
+		}
+	}
+	appendResult(result)
+
+	// Workspace 模式下对 patterns / cache / all 级联重置全部已初始化子项目知识库。
+	if scope.Patterns || scope.Cache {
+		for _, childSeedPath := range collectWorkspaceChildSeedPaths(seedPath, false) {
+			childResult, childErr := resetknowledge.Reset(childSeedPath, scope)
+			if childErr != nil {
+				if errors.Is(childErr, resetknowledge.ErrSeedNotFound) {
+					continue
+				}
+				return fmt.Errorf("%s: %w", i18n.Get("ResetKnowledgeFailed"), childErr)
+			}
+			appendResult(childResult)
+		}
+	}
+
+	if len(mergedResources) == 0 {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), i18n.Get("ResetKnowledgeNothingToReset"))
 		return err
 	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), i18n.GetWithParams("ResetKnowledgeCompleted", map[string]interface{}{
-		"Backup":    result.BackupPath,
-		"Resources": strings.Join(localizedKnowledgeResources(result.Resources), ", "),
+		"Backup":    strings.Join(backups, ", "),
+		"Resources": strings.Join(localizedKnowledgeResources(mergedResources), ", "),
 	}))
 	return err
+}
+
+// collectWorkspaceChildSeedPaths 在工作区模式下收集所有子项目的 .skills-seed 目录路径。
+// 配置损坏或非工作区模式时安全回退为空切片，不阻断单项目重置。
+func collectWorkspaceChildSeedPaths(rootSeedPath string, onlyExistingSeed bool) []string {
+	cfg, err := projectpath.LoadConfig(rootSeedPath)
+	if err != nil || cfg == nil || len(cfg.Workspace.Projects) == 0 {
+		return nil
+	}
+	if cfg.Project.Mode != "" && cfg.Project.Mode != domain.ModeWorkspace {
+		return nil
+	}
+	workspaceRoot := filepath.Dir(rootSeedPath)
+	seen := map[string]bool{filepath.Clean(rootSeedPath): true}
+	var childSeeds []string
+	for _, proj := range cfg.Workspace.Projects {
+		childRoot, resolveErr := workspacediscovery.ResolveProjectRoot(workspaceRoot, proj)
+		if resolveErr != nil {
+			continue
+		}
+		childSeed := filepath.Clean(filepath.Join(childRoot, ".skills-seed"))
+		if seen[childSeed] {
+			continue
+		}
+		if onlyExistingSeed {
+			info, statErr := os.Stat(childSeed)
+			if statErr != nil || !info.IsDir() {
+				continue
+			}
+		}
+		seen[childSeed] = true
+		childSeeds = append(childSeeds, childSeed)
+	}
+	return childSeeds
 }
 
 func localizedKnowledgeResources(resources []string) []string {
 	keys := map[string]string{
 		"patterns":               "ResetKnowledgeResourcePatterns",
+		"semantic-baseline":      "ResetKnowledgeResourceSemanticBaseline",
 		"rules":                  "ResetKnowledgeResourceRules",
 		"workflows":              "ResetKnowledgeResourceWorkflows",
 		"project-profile":        "ResetKnowledgeResourceProjectProfile",
@@ -257,6 +337,8 @@ func localizedKnowledgeResources(resources []string) []string {
 		"workspace-spec":         "ResetKnowledgeResourceWorkspaceSpec",
 		"child-project-profiles": "ResetKnowledgeResourceChildProjectProfiles",
 		"command-checkpoints":    "ResetKnowledgeResourceCommandCheckpoints",
+		"navigation-cache":       "ResetKnowledgeResourceNavigationCache",
+		"local-supplement":       "ResetKnowledgeResourceLocalSupplement",
 	}
 	localized := make([]string, 0, len(resources))
 	for _, resource := range resources {
@@ -831,9 +913,15 @@ func resetSkillWithOptions(locale, mode string, opts initializeSkillOptions) err
 	if err := config.ValidateSkillsName(opts.skillsName); err != nil {
 		return err
 	}
-	projectRoot, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
+	var projectRoot string
+	if foundSeedPath, err := projectpath.FindSeedPath(); err == nil && foundSeedPath != "" {
+		projectRoot = filepath.Dir(foundSeedPath)
+	} else {
+		var wdErr error
+		projectRoot, wdErr = os.Getwd()
+		if wdErr != nil {
+			return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), wdErr)
+		}
 	}
 
 	seedPath := filepath.Join(projectRoot, ".skills-seed")

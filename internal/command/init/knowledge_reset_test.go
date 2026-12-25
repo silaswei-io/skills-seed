@@ -102,3 +102,74 @@ func TestResetCmdRuntimeClosesActiveLoggerBeforeClearing(t *testing.T) {
 	require.Empty(t, logger.CurrentLogPath())
 	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
 }
+
+func TestResetCmdFindsSeedFromSubdirectoryAndCascadesAcrossWorkspaceChildren(t *testing.T) {
+	wsRoot := t.TempDir()
+	rootSeed := filepath.Join(wsRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(filepath.Join(rootSeed, "runtime", "logs"), 0o755))
+	wsConfig := `profile:
+  name: demo-ws
+  mode: workspace
+workspace:
+  projects:
+    - id: api
+      path: api
+      type: backend
+      language: go
+    - id: web
+      path: web
+      type: frontend
+      language: typescript
+`
+	require.NoError(t, os.WriteFile(filepath.Join(rootSeed, "config.yaml"), []byte(wsConfig), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(rootSeed, "runtime", "logs", "root.log"), []byte("root"), 0o644))
+
+	for _, child := range []string{"api", "web"} {
+		childSeed := filepath.Join(wsRoot, child, ".skills-seed")
+		for rel, content := range map[string]string{
+			"config.yaml":                                "project:\n  mode: project\n",
+			"store/project.db":                           "db",
+			"store/documents/semantic-baseline.json":     `{"version":1}`,
+			"cache/navigation.json":                      `{}`,
+			"runtime/local-supplement.json":              `{}`,
+			"runtime/logs/child.log":                     "log",
+			"cache/generated-skills/codex/manifest.json": `{"schema_version":2}`,
+		} {
+			target := filepath.Join(childSeed, filepath.FromSlash(rel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+			require.NoError(t, os.WriteFile(target, []byte(content), 0o644))
+		}
+	}
+
+	// 从工作区下的非子仓子目录向上查找根 .skills-seed，验证 FindSeedPath 与级联知识重置。
+	subDir := filepath.Join(wsRoot, "docs", "nested")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+	t.Chdir(subDir)
+
+	resetPatternsCmd := ResetCmd()
+	out := &bytes.Buffer{}
+	resetPatternsCmd.SetOut(out)
+	resetPatternsCmd.SetArgs([]string{"patterns"})
+	require.NoError(t, resetPatternsCmd.Execute())
+	require.NotEmpty(t, out.String())
+
+	for _, child := range []string{"api", "web"} {
+		childSeed := filepath.Join(wsRoot, child, ".skills-seed")
+		require.NoFileExists(t, filepath.Join(childSeed, "store", "project.db"))
+		require.NoFileExists(t, filepath.Join(childSeed, "store", "documents", "semantic-baseline.json"))
+		require.NoFileExists(t, filepath.Join(childSeed, "cache", "navigation.json"))
+		require.NoFileExists(t, filepath.Join(childSeed, "runtime", "local-supplement.json"))
+		require.FileExists(t, filepath.Join(childSeed, "cache", "generated-skills", "codex", "manifest.json"))
+	}
+
+	// 验证工作区模式下 reset --runtime 级联清理根与全部子仓 runtime 目录。
+	resetRuntimeCmd := ResetCmd()
+	out.Reset()
+	resetRuntimeCmd.SetOut(out)
+	resetRuntimeCmd.SetArgs([]string{"--runtime"})
+	require.NoError(t, resetRuntimeCmd.Execute())
+	require.NoDirExists(t, filepath.Join(rootSeed, "runtime"))
+	for _, child := range []string{"api", "web"} {
+		require.NoDirExists(t, filepath.Join(wsRoot, child, ".skills-seed", "runtime"))
+	}
+}

@@ -1083,7 +1083,7 @@ other = "重置知识失败"
 other = "知识范围不能与 --mode、--workspace、--locale 或 --skills-locale 同时使用"
 
 [ResetKnowledgeUnknownScope]
-other = "未知知识范围：{{.Scope}}。可用范围：all、patterns、rules、workflows"
+other = "未知知识范围：{{.Scope}}。可用范围：all、patterns、rules、workflows、cache"
 
 [ResetKnowledgeDuplicateScope]
 other = "知识范围 {{.Scope}} 只能指定一次"
@@ -1123,6 +1123,15 @@ other = "子项目画像"
 
 [ResetKnowledgeResourceCommandCheckpoints]
 other = "命令恢复状态"
+
+[ResetKnowledgeResourceSemanticBaseline]
+other = "语义基线"
+
+[ResetKnowledgeResourceNavigationCache]
+other = "导航缓存"
+
+[ResetKnowledgeResourceLocalSupplement]
+other = "增量学习状态"
 
 [KnowledgePolicyGroupRuleTitle]
 other = "用户规则"
@@ -1636,6 +1645,9 @@ other = "  • {{.Project}}: 变更 {{.Changed}}，删除 {{.Deleted}}，跳过 
 
 [SyncDryRunMoreFiles]
 other = "  ... 其余 {{.Count}} 个文件已省略"
+
+[SyncDryRunSemanticModules]
+other = "待语义合成模块: {{.Modules}}"
 
 [SyncWorkspaceFocusNoMatch]
 other = "指定的 --focus 路径未命中任何已配置的 workspace 子项目"

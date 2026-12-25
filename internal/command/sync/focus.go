@@ -6,11 +6,34 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/silaswei-io/skills-seed/internal/container"
+	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 )
+
+// validateSyncFocusInputs 在 sync 命令及用例入口统一前置校验 project / workspace 的 --focus 路径合法性。
+func validateSyncFocusInputs(cont *container.Container, focusPaths []string) error {
+	if len(focusPaths) == 0 || cont == nil || cont.ConfigRepo == nil {
+		return nil
+	}
+	projectRoot, err := resolveProjectRoot(cont)
+	if err != nil {
+		return err
+	}
+	if cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
+		workspaceConfig := cont.ConfigRepo.GetWorkspaceConfig()
+		if len(workspaceConfig.Projects) == 0 {
+			return fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
+		}
+		_, err := resolveWorkspaceFocusPlan(projectRoot, workspaceConfig.Projects, focusPaths)
+		return err
+	}
+	_, err = resolveProjectFocusPaths(projectRoot, focusPaths)
+	return err
+}
 
 type workspaceFocusTarget struct {
 	Project    config.WorkspaceProjectConfig

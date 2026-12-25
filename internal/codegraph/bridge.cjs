@@ -42,13 +42,37 @@ async function main() {
       const parents = graph.getIncomingEdgesTo(callable.map(node => node.id), ['contains']);
       const parentNodes = graph.getNodesByIds(parents.map(edge => edge.source));
       const declarations = new Set(parents.filter(edge => ['interface', 'trait', 'protocol'].includes(parentNodes.get(edge.source)?.kind)).map(edge => edge.target));
+      const ownerKinds = new Set(['struct', 'interface', 'type_alias', 'class', 'enum', 'trait', 'protocol']);
+      const parentByTarget = new Map();
+      for (const edge of parents) {
+        const parent = parentNodes.get(edge.source);
+        if (!parent || parent.kind === 'file') continue;
+        const prev = parentByTarget.get(edge.target);
+        if (!prev || (!ownerKinds.has(prev.kind) && ownerKinds.has(parent.kind))) {
+          parentByTarget.set(edge.target, parent);
+        }
+      }
       const calls = new Map();
       for (const edge of graph.getOutgoingEdgesFrom(callable.map(node => node.id), ['calls'])) {
         if (nodeIds.has(edge.target)) calls.set(`${edge.source}\0${edge.target}`, {source:edge.source, target:edge.target});
       }
       return {
         files: files.map(({path, language, contentHash}) => ({path, language, contentHash})).sort((a,b) => a.path.localeCompare(b.path)),
-        nodes: nodes.map(({id, name, kind, filePath, startLine, endLine, signature, isExported, isAbstract}) => ({id, name, kind, filePath, startLine, endLine, signature, isExported, declarationOnly: isAbstract || declarations.has(id)})).sort((a,b) => a.filePath.localeCompare(b.filePath) || a.startLine-b.startLine || a.id.localeCompare(b.id)),
+        nodes: nodes.map(({id, name, kind, filePath, startLine, endLine, signature, isExported, isAbstract}) => {
+          const parent = parentByTarget.get(id);
+          return {
+            id,
+            name,
+            kind,
+            ...(parent ? {parentName: parent.name, parentKind: parent.kind} : {}),
+            filePath,
+            startLine,
+            endLine,
+            signature,
+            isExported,
+            declarationOnly: isAbstract || declarations.has(id)
+          };
+        }).sort((a,b) => a.filePath.localeCompare(b.filePath) || a.startLine-b.startLine || a.id.localeCompare(b.id)),
         calls: [...calls.values()].sort((a,b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
         dependencies: graph.getFileDependencyPairs().filter(pair => indexed.has(pair.source) && indexed.has(pair.target)).sort((a,b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
         unindexed: paths.filter(file => !indexed.has(file)).sort()

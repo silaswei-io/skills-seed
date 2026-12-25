@@ -1,6 +1,6 @@
 # Workspace Overview
 
-This file is the workspace map and AI handoff guide. It describes entry points, paths, and coordination scope. For child project architecture, capability entries, utilities, and executable rules, read that child skill's `references/project-spec.md` and `references/project-overview.md`.
+This file is the workspace map and AI handoff guide. It describes entry points, paths, and coordination scope. For child project architecture, capability entries, utilities, and executable rules, read that child skill's `SKILL.md` first, then follow its index to read existing reference files (such as `references/project-spec.md`) as needed.
 
 {{if .HasWorkspaceFacts}}
 ## Workspace Facts
@@ -23,15 +23,17 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 - Language: `{{.Language}}`
 {{if .Responsibility}}- Responsibility: {{.Responsibility}}{{end}}
 {{if .HasFrameworks}}- Framework/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
-{{if .SelfManaged}}
+{{- if .SelfManaged}}
 - Management: child project has its own skills-seed
 - Child config: `{{.SelfManagedConfigPath}}`
+{{- end}}
 - Skill: `{{.SkillPath}}`
+{{- if .HasProjectSpec}}
 - Project spec: `{{.ProjectSpecPath}}`
-{{else}}
-- Skill: `{{.SkillPath}}`
-- Project spec: `{{.ProjectSpecPath}}`
-{{end}}
+{{- end}}
+{{- if .HasProjectOverview}}
+- Project overview: `{{.ProjectOverviewPath}}`
+{{- end}}
 {{if .SkillSummary}}- Skill summary: {{.SkillSummary}}{{end}}
 - Default write boundary: `{{.Path}}/**`
 {{else}}
@@ -52,9 +54,25 @@ No child projects are configured. Check `.skills-seed/config.yaml` `workspace.pr
 | --- | --- | --- | --- |
 {{range .Projects -}}
 {{if .SelfManaged -}}
+{{if and .HasProjectSpec .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectSpec -}}
 | `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, and `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
 {{else -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}` and `{{.SkillPath}}` | `{{.Path}}/**` |
+{{end -}}
+{{else -}}
+{{if and .HasProjectSpec .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectSpec -}}
 | `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` and `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` | `{{.Path}}/**` |
+{{end -}}
 {{end -}}
 {{end}}
 

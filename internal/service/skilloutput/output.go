@@ -1,7 +1,6 @@
 package skilloutput
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,17 +50,10 @@ func SyncWithinRoot(projectRoot, outputPath, manifestPath string, build func(sta
 	return fileio.SyncDirWithOptions(canonicalTarget, syncOpts, build)
 }
 
-// ReadManagedFiles 从上次生成的运行时清单读取受管相对路径列表；清单不存在时返回 nil。
+// ReadManagedFiles 从上次生成的受管清单读取受管相对路径列表（兼容旧版 runtime 清单迁移）；清单不存在时返回 nil。
 func ReadManagedFiles(manifestPath string) []string {
-	if strings.TrimSpace(manifestPath) == "" {
-		return nil
-	}
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return nil
-	}
-	var manifest Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	manifest, err := ReadManifest(manifestPath)
+	if err != nil || manifest == nil {
 		return nil
 	}
 	paths := make([]string, 0, len(manifest.OutputFiles))

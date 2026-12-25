@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/runtimeclean"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,7 +50,7 @@ func TestWriteManifestRecordsStableOutputHashes(t *testing.T) {
 func TestRuntimeManifestPathUsesSafeTargetDirectory(t *testing.T) {
 	path := RuntimeManifestPath("/project/.skills-seed", "Custom Target/Agent")
 
-	require.Equal(t, "/project/.skills-seed/runtime/generated-skills/custom-target-agent/manifest.json", filepath.ToSlash(path))
+	require.Equal(t, "/project/.skills-seed/cache/generated-skills/custom-target-agent/manifest.json", filepath.ToSlash(path))
 }
 
 func TestWriteManifestRejectsMissingOutput(t *testing.T) {
@@ -336,6 +337,78 @@ func TestSyncWithinRootCleansExpiredManifestFilesAndHandlesFileDirSwaps(t *testi
 	skillBytes, err := os.ReadFile(filepath.Join(outputPath, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "v2\n", string(skillBytes))
+}
+
+func TestSyncWithinRootPreservesCleanupAfterRuntimeResetAndWorktreeMove(t *testing.T) {
+	originParent := t.TempDir()
+	originRoot := filepath.Join(originParent, "worktree-a")
+	originSeed := filepath.Join(originRoot, ".skills-seed")
+	originOutput := filepath.Join(originRoot, ".agents", "skills", "demo-dev")
+	originManifest := ManifestPath(originSeed, "codex")
+
+	// 1. 在原路径生成含 old-rule.md 的产物，并附带 runtime 临时文件与用户自定义文件。
+	require.NoError(t, os.MkdirAll(filepath.Join(originSeed, "runtime", "logs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(originSeed, "runtime", "logs", "sync.log"), []byte("log"), 0o644))
+	require.NoError(t, SyncWithinRoot(originRoot, originOutput, originManifest, func(staging string) error {
+		require.NoError(t, os.MkdirAll(filepath.Join(staging, "rules"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v1\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "rules", "old-rule.md"), []byte("deprecated\n"), 0o644))
+		return WriteManifest(staging, originManifest, Manifest{TargetAgent: "codex"})
+	}))
+	require.NoError(t, os.WriteFile(filepath.Join(originOutput, "rules", "user-manual-rule.md"), []byte("keep\n"), 0o644))
+
+	// 2. 执行 reset --runtime（清空 runtime/），随后将整个仓库迁移到全新目录（模拟 Git Worktree 切换或移动目录）。
+	require.NoError(t, runtimeclean.Clear(originSeed))
+	require.NoDirExists(t, filepath.Join(originSeed, "runtime"))
+	require.FileExists(t, originManifest)
+
+	movedRoot := filepath.Join(t.TempDir(), "worktree-b")
+	require.NoError(t, os.Rename(originRoot, movedRoot))
+	movedOutput := filepath.Join(movedRoot, ".agents", "skills", "demo-dev")
+	movedManifest := ManifestPath(filepath.Join(movedRoot, ".skills-seed"), "codex")
+
+	// 3. 在新路径重新同步（移除 old-rule.md），必须基于 cache 下的 manifest 清理旧受管文件且保留用户文件。
+	require.NoError(t, SyncWithinRoot(movedRoot, movedOutput, movedManifest, func(staging string) error {
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
+		return WriteManifest(staging, movedManifest, Manifest{TargetAgent: "codex"})
+	}))
+
+	require.NoFileExists(t, filepath.Join(movedOutput, "rules", "old-rule.md"))
+	require.FileExists(t, filepath.Join(movedOutput, "rules", "user-manual-rule.md"))
+}
+
+func TestReadManifestMigratesLegacyRuntimeManifest(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	legacyPath := LegacyRuntimeManifestPath(seedPath, "codex")
+	newPath := ManifestPath(seedPath, "codex")
+
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "SKILL.md"), []byte("v1\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "references", "legacy-ref.md"), []byte("legacy\n"), 0o644))
+
+	// 模拟升级前遗留在 runtime/generated-skills/codex/manifest.json 的旧版清单。
+	require.NoError(t, WriteManifest(outputPath, legacyPath, Manifest{TargetAgent: "codex", NavigationHash: "nav-1"}))
+	require.FileExists(t, legacyPath)
+	require.NoFileExists(t, newPath)
+
+	// 迁移到新工作目录后直接按新路径 SyncWithinRoot，应自动读取并迁移旧版清单，精准清理 legacy-ref.md。
+	movedRoot := filepath.Join(t.TempDir(), "moved-repo")
+	require.NoError(t, os.Rename(projectRoot, movedRoot))
+	movedSeed := filepath.Join(movedRoot, ".skills-seed")
+	movedOutput := filepath.Join(movedRoot, ".agents", "skills", "demo-dev")
+	movedNewManifest := ManifestPath(movedSeed, "codex")
+	movedLegacyManifest := LegacyRuntimeManifestPath(movedSeed, "codex")
+
+	require.NoError(t, SyncWithinRoot(movedRoot, movedOutput, movedNewManifest, func(staging string) error {
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
+		return WriteManifest(staging, movedNewManifest, Manifest{TargetAgent: "codex", NavigationHash: "nav-2"})
+	}))
+
+	require.NoFileExists(t, filepath.Join(movedOutput, "references", "legacy-ref.md"))
+	require.FileExists(t, movedNewManifest)
+	require.NoFileExists(t, movedLegacyManifest)
 }
 
 type controlledOutputFS struct {

@@ -11,21 +11,25 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
+	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 )
 
 type dryRunProjectSummary struct {
 	Name             string
 	Changed          []string
 	Deleted          []string
+	SemanticEnabled  bool
+	SemanticModules  []learncurrent.SemanticModulePreview
 	SkippedDocuments int
 	SkippedOther     int
 	OutputMissing    bool
 }
 
 // runSyncDryRun 只读预览 sync 将要处理的变更文件与生成范围，不写入任何持久化状态或输出文件。
-func runSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container, focusPaths []string, force bool) error {
+func runSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container, focusPaths []string, force bool, semanticMode config.SemanticMode, explicitSemantic bool) error {
 	projectConfig := cont.ConfigRepo.GetProjectConfig()
 	projectRoot, err := resolveProjectRoot(cont)
 	if err != nil {
@@ -37,16 +41,16 @@ func runSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container
 	}
 
 	if projectConfig.Mode == domain.ModeWorkspace {
-		return runWorkspaceSyncDryRun(ctx, out, cont, projectRoot, focusPaths, force, mode)
+		return runWorkspaceSyncDryRun(ctx, out, cont, projectRoot, focusPaths, force, mode, semanticMode, explicitSemantic)
 	}
-	summary, err := collectDryRunProjectSummary(ctx, cont, projectRoot, focusPaths, force)
+	summary, err := collectDryRunProjectSummary(ctx, cont, projectRoot, focusPaths, force, semanticMode, explicitSemantic)
 	if err != nil {
 		return err
 	}
 	return printDryRunProjectSummary(out, mode, summary)
 }
 
-func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container, workspaceRoot string, focusPaths []string, force bool, mode string) error {
+func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container, workspaceRoot string, focusPaths []string, force bool, mode string, semanticMode config.SemanticMode, explicitSemantic bool) error {
 	workspaceConfig := cont.ConfigRepo.GetWorkspaceConfig()
 	if len(workspaceConfig.Projects) == 0 {
 		return fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
@@ -70,7 +74,7 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 			_ = childCont.Close()
 			return rootErr
 		}
-		summary, collectErr := collectDryRunProjectSummary(ctx, childCont, childRoot, target.FocusPaths, force)
+		summary, collectErr := collectDryRunProjectSummary(ctx, childCont, childRoot, target.FocusPaths, force, semanticMode, explicitSemantic)
 		_ = childCont.Close()
 		if collectErr != nil {
 			return collectErr
@@ -105,6 +109,13 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 		})); err != nil {
 			return err
 		}
+		if item.SemanticEnabled {
+			if _, err := fmt.Fprintf(out, "    %s\n", i18n.GetWithParams("SyncDryRunSemanticModules", map[string]interface{}{
+				"Modules": len(item.SemanticModules),
+			})); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -124,13 +135,14 @@ func (emptyFileTracker) DeleteAnalyzedFiles(context.Context, domain.FileAnalysis
 	return nil
 }
 
-func collectDryRunProjectSummary(ctx context.Context, cont *container.Container, projectRoot string, focusPaths []string, force bool) (dryRunProjectSummary, error) {
+func collectDryRunProjectSummary(ctx context.Context, cont *container.Container, projectRoot string, focusPaths []string, force bool, semanticMode config.SemanticMode, explicitSemantic bool) (dryRunProjectSummary, error) {
 	focusAbsPaths, err := resolveProjectFocusPaths(projectRoot, focusPaths)
 	if err != nil {
 		return dryRunProjectSummary{}, err
 	}
+	hasDB := hasExistingPatternDB(cont.SeedPath)
 	tracker := cont.FileTracker
-	if tracker == nil || !hasExistingPatternDB(cont.SeedPath) {
+	if tracker == nil || !hasDB {
 		tracker = emptyFileTracker{}
 	}
 	changes, err := fileanalysis.PrepareCurrentChangesWithOptions(
@@ -146,7 +158,39 @@ func collectDryRunProjectSummary(ctx context.Context, cont *container.Container,
 	if err != nil {
 		return dryRunProjectSummary{}, err
 	}
-	changed := append([]string(nil), changes.AddedOrModified...)
+
+	semanticPreview, err := learncurrent.PreviewSemanticDryRun(
+		ctx,
+		cont,
+		projectRoot,
+		focusPaths,
+		force,
+		semanticMode,
+		explicitSemantic,
+		changes,
+		hasDB,
+	)
+	if err != nil {
+		return dryRunProjectSummary{}, err
+	}
+
+	changedSet := make(map[string]bool, len(changes.AddedOrModified)+len(semanticPreview.ChangedFiles))
+	for _, p := range changes.AddedOrModified {
+		if p != "" {
+			changedSet[p] = true
+		}
+	}
+	if semanticPreview.Enabled {
+		for _, p := range semanticPreview.ChangedFiles {
+			if p != "" {
+				changedSet[p] = true
+			}
+		}
+	}
+	changed := make([]string, 0, len(changedSet))
+	for p := range changedSet {
+		changed = append(changed, p)
+	}
 	deleted := append([]string(nil), changes.Deleted...)
 	sort.Strings(changed)
 	sort.Strings(deleted)
@@ -155,6 +199,8 @@ func collectDryRunProjectSummary(ctx context.Context, cont *container.Container,
 		Name:             cont.ConfigRepo.GetProjectConfig().Name,
 		Changed:          changed,
 		Deleted:          deleted,
+		SemanticEnabled:  semanticPreview.Enabled,
+		SemanticModules:  semanticPreview.SelectedModules,
 		SkippedDocuments: skippedDocs,
 		SkippedOther:     len(changes.Skipped) - skippedDocs,
 		OutputMissing:    syncGeneratedSkillMissing(cont),
@@ -183,6 +229,18 @@ func printDryRunProjectSummary(out io.Writer, mode string, summary dryRunProject
 		"OutputMissing":    summary.OutputMissing,
 	})); err != nil {
 		return err
+	}
+	if summary.SemanticEnabled {
+		if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunSemanticModules", map[string]interface{}{
+			"Modules": len(summary.SemanticModules),
+		})); err != nil {
+			return err
+		}
+		for _, mod := range summary.SemanticModules {
+			if _, err := fmt.Fprintf(out, "  * %s (%d files)\n", mod.Path, mod.FileCount); err != nil {
+				return err
+			}
+		}
 	}
 	const maxList = 30
 	for i, path := range summary.Changed {

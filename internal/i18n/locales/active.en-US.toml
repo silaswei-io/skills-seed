@@ -1083,7 +1083,7 @@ other = "Failed to reset knowledge"
 other = "A knowledge scope cannot be combined with --mode, --workspace, --locale, or --skills-locale"
 
 [ResetKnowledgeUnknownScope]
-other = "Unknown knowledge scope: {{.Scope}}. Use all, patterns, rules, or workflows"
+other = "Unknown knowledge scope: {{.Scope}}. Use all, patterns, rules, workflows, or cache"
 
 [ResetKnowledgeDuplicateScope]
 other = "Knowledge scope {{.Scope}} may be specified only once"
@@ -1123,6 +1123,15 @@ other = "child project profiles"
 
 [ResetKnowledgeResourceCommandCheckpoints]
 other = "command checkpoints"
+
+[ResetKnowledgeResourceSemanticBaseline]
+other = "semantic baseline"
+
+[ResetKnowledgeResourceNavigationCache]
+other = "navigation cache"
+
+[ResetKnowledgeResourceLocalSupplement]
+other = "local supplement state"
 
 [KnowledgePolicyGroupRuleTitle]
 other = "User Rules"
@@ -1636,6 +1645,9 @@ other = "  • {{.Project}}: changed {{.Changed}}, deleted {{.Deleted}}, skipped
 
 [SyncDryRunMoreFiles]
 other = "  ... {{.Count}} more files omitted"
+
+[SyncDryRunSemanticModules]
+other = "Pending semantic modules: {{.Modules}}"
 
 [SyncWorkspaceFocusNoMatch]
 other = "None of the specified --focus paths matched a configured workspace child project"

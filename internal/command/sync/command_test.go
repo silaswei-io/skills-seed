@@ -2,6 +2,9 @@ package sync
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,7 +17,9 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
@@ -646,4 +651,180 @@ func TestResolveWorkspaceFocusPlanRoutesToMatchedChildren(t *testing.T) {
 	// 指向未命中任何子仓的根目录路径时明确报错。
 	_, err = resolveWorkspaceFocusPlan(wsRoot, projects, []string{"docs"})
 	require.Error(t, err)
+}
+
+func TestSyncValidatesFocusContextPathAndResumeBeforeDryRunAndOffMode(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644))
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{SeedPath: seedPath, Config: cfgRepo.Get(), ConfigRepo: cfgRepo}
+
+	// 1. 单项目默认 off 模式（非 --dry-run）下传入越界或不存在的 --focus 必须立即报错，不得触发学习或生成。
+	learnCalled := false
+	deps := Dependencies{
+		LearnCurrent: func(context.Context, *container.Container, syncflow.LearnCurrentRequest, LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			learnCalled = true
+			return domain.LearnCurrentResult{}, nil
+		},
+		GenerateWithContext: func(context.Context, *container.Container) error { return nil },
+	}
+	for _, badFocus := range []string{"../outside", "missing/pkg"} {
+		cmd := Cmd(cont, deps)
+		cmd.SetArgs([]string{"--focus", badFocus})
+		require.Error(t, cmd.Execute())
+		require.False(t, learnCalled)
+	}
+
+	// 2. --dry-run 也必须前置校验 --context-path 与 --resume。
+	cmd := Cmd(cont, deps)
+	cmd.SetArgs([]string{"--dry-run", "--context-path", filepath.Join(root, "no-such-context.md")})
+	require.Error(t, cmd.Execute())
+
+	cmd = Cmd(cont, deps)
+	cmd.SetArgs([]string{"--dry-run", "--resume"})
+	require.Error(t, cmd.Execute())
+}
+
+func TestSyncSemanticDryRunPreviewsPendingModulesAgainstSemanticBaseline(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	ordersSrc := "package orders\ntype OrderDTO struct {\n\tID string\n}\nfunc CreateOrder(req OrderDTO) error { return nil }\n"
+	billingSrc := "package billing\nfunc ChargeOrder(id string) error { return nil }\n"
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "orders"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "billing"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "orders", "service.go"), []byte(ordersSrc), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "billing", "charge.go"), []byte(billingSrc), 0o644))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "shop"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	repo, err := boltdb.NewPatternRepository(layout.New(seedPath).ProjectDB())
+	require.NoError(t, err)
+	defer repo.Close()
+
+	cont := &container.Container{
+		SeedPath:      seedPath,
+		Config:        cfgRepo.Get(),
+		ConfigRepo:    cfgRepo,
+		PatternReader: repo,
+		FileTracker:   repo,
+	}
+
+	// 模拟刚完成一次默认 off 模式 sync：FileTracker 已记录全部最新文件哈希，且 .codegraph/navigation.json 已落盘。
+	changes, err := fileanalysis.PrepareCurrentChangesWithOptions(
+		context.Background(), repo, cfgRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{},
+	)
+	require.NoError(t, err)
+	require.NoError(t, fileanalysis.CommitCurrentChanges(context.Background(), repo, changes))
+
+	shaHex := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+	navIndex := codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "billing/charge.go", Language: "go", Hash: shaHex(billingSrc)},
+			{Path: "orders/service.go", Language: "go", Hash: shaHex(ordersSrc)},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "charge", Path: "billing/charge.go", Name: "ChargeOrder", Kind: "function", Signature: "(id string) error", Exported: true, Line: 2, EndLine: 2},
+			{ID: "dto", Path: "orders/service.go", Name: "OrderDTO", Kind: "struct", Exported: true, Line: 2, EndLine: 4},
+			{ID: "create", Path: "orders/service.go", Name: "CreateOrder", Kind: "function", Signature: "(req OrderDTO) error", Exported: true, Line: 5, EndLine: 5},
+		},
+	}
+	codegraph.PopulateStructuralSignatures(root, &navIndex)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, codegraph.IndexDir), 0o700))
+	navBytes, err := json.Marshal(navIndex)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(navigation.SnapshotPath(root), navBytes, 0o600))
+
+	// 1. 默认 off 模式下 --dry-run 看到 Changed: 0。
+	var out strings.Builder
+	cmd := Cmd(cont)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--dry-run"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "Changed: 0")
+
+	// 2. 无 semantic-baseline.json 时，--semantic --dry-run 必须真实预览 2 个待合成模块及文件（而非失真报 Changed: 0）。
+	out.Reset()
+	cmd = Cmd(cont)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--semantic", "--dry-run"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "Changed: 2")
+	require.Contains(t, out.String(), "Pending semantic modules: 2")
+	require.Contains(t, out.String(), "orders/service.go")
+	require.Contains(t, out.String(), "billing/charge.go")
+
+	// 3. 叠加 --focus orders 时，仅预览 orders 模块。
+	out.Reset()
+	cmd = Cmd(cont)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--semantic", "--dry-run", "--focus", "orders"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "Pending semantic modules: 1")
+	require.Contains(t, out.String(), "orders/service.go")
+	require.NotContains(t, out.String(), "billing/charge.go")
+
+	// 4. 写入已完成基线后，再修改 OrderDTO struct 字段并模拟一次 off 模式 sync，
+	// --semantic --dry-run 应精准检出 orders 模块结构变更，而跳过未变的 billing 模块。
+	hashByPath := map[string]string{}
+	tracked, err := repo.ListAnalyzedFiles(context.Background(), domain.FileAnalysisScope{})
+	require.NoError(t, err)
+	for _, rec := range tracked {
+		hashByPath[rec.Path] = rec.Hash
+	}
+	baselinePayload := map[string]any{
+		"version":     1,
+		"files":       navIndex.Files,
+		"nodes":       navIndex.Nodes,
+		"file_hashes": hashByPath,
+	}
+	baselineBytes, err := json.Marshal(baselinePayload)
+	require.NoError(t, err)
+	baselinePath := layout.New(seedPath).SemanticBaseline()
+	require.NoError(t, os.MkdirAll(filepath.Dir(baselinePath), 0o700))
+	require.NoError(t, os.WriteFile(baselinePath, baselineBytes, 0o600))
+
+	ordersSrcV2 := "package orders\ntype OrderDTO struct {\n\tID     string\n\tAmount int64\n}\nfunc CreateOrder(req OrderDTO) error { return nil }\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "orders", "service.go"), []byte(ordersSrcV2), 0o644))
+	changesV2, err := fileanalysis.PrepareCurrentChangesWithOptions(
+		context.Background(), repo, cfgRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{},
+	)
+	require.NoError(t, err)
+	require.NoError(t, fileanalysis.CommitCurrentChanges(context.Background(), repo, changesV2))
+	navIndex.Files[1].Hash = shaHex(ordersSrcV2)
+	navIndex.Nodes[1].EndLine = 5
+	navIndex.Nodes[2].Line = 6
+	navIndex.Nodes[2].EndLine = 6
+	codegraph.RefreshStructuralSignatures(root, &navIndex)
+	navBytesV2, err := json.Marshal(navIndex)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(navigation.SnapshotPath(root), navBytesV2, 0o600))
+
+	out.Reset()
+	cmd = Cmd(cont)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--semantic", "--dry-run"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "Changed: 1")
+	require.Contains(t, out.String(), "Pending semantic modules: 1")
+	require.Contains(t, out.String(), "orders/service.go")
+	require.NotContains(t, out.String(), "billing/charge.go")
 }

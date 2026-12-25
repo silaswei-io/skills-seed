@@ -101,9 +101,6 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if dryRun {
-				return runSyncDryRun(ctx, cmd.OutOrStdout(), cont, focusPaths, resolvedMode == syncRunRestart)
-			}
 			stateScope := commandutil.CommandStateScopeForCobra(cmd)
 			resolvedContext, err := commandutil.ResolveRuntimeContext(userContext, contextPath...)
 			if err != nil {
@@ -115,10 +112,8 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if resolvedMode == syncRunRestart {
-				if err := clearSyncCommandStates(cont, stateScope); err != nil {
-					return err
-				}
+			if err := validateSyncFocusInputs(cont, focusPaths); err != nil {
+				return err
 			}
 			if resolvedMode == syncRunResume {
 				resumable, err := hasResumableSyncCommandStateForTarget(ctx, cont, stateScope)
@@ -127,6 +122,14 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 				}
 				if !resumable {
 					return fmt.Errorf("%s", i18n.Get("SyncResumeStateMissing"))
+				}
+			}
+			if dryRun {
+				return runSyncDryRun(ctx, cmd.OutOrStdout(), cont, focusPaths, resolvedMode == syncRunRestart, semanticMode, semantic)
+			}
+			if resolvedMode == syncRunRestart {
+				if err := clearSyncCommandStates(cont, stateScope); err != nil {
+					return err
 				}
 			}
 			_, err = syncLearnWithOptions(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, semantic, dependencies)
@@ -278,6 +281,9 @@ func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateS
 	dependencies := Dependencies{}
 	if len(deps) > 0 {
 		dependencies = deps[0]
+	}
+	if err := validateSyncFocusInputs(cont, focusPaths); err != nil {
+		return domain.LearnCurrentResult{}, err
 	}
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
 		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, dependencies)
@@ -544,12 +550,8 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 		if err != nil {
 			return true
 		}
-		data, err := os.ReadFile(skilloutput.RuntimeManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
-		if err != nil {
-			return true
-		}
-		var manifest skilloutput.Manifest
-		if json.Unmarshal(data, &manifest) != nil || manifest.NavigationHash != hash {
+		manifest, err := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
+		if err != nil || manifest == nil || manifest.NavigationHash != hash {
 			return true
 		}
 	}

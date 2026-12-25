@@ -83,6 +83,39 @@ func TestResetAllowsAnAlreadyEmptyScope(t *testing.T) {
 	require.Empty(t, result.BackupPath)
 }
 
+func TestResetPatternsAndCacheMoveSemanticBaselineAndSupplementAndPreserveGeneratedManifest(t *testing.T) {
+	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
+	seedLayout := layout.New(seedPath)
+	writeResetFixture(t, seedPath, seedLayout)
+
+	for path, content := range map[string]string{
+		seedLayout.SemanticBaseline():                                  `{"version":1}` + "\n",
+		seedLayout.NavigationCache():                                   `{"files":[]}` + "\n",
+		seedLayout.LocalSupplement():                                   `{"pending_modules":[]}` + "\n",
+		seedLayout.Cache("generated-skills", "codex", "manifest.json"): `{"schema_version":2}` + "\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	result, err := Reset(seedPath, Scope{Patterns: true, Cache: true})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"patterns",
+		"semantic-baseline",
+		"command-checkpoints",
+		"navigation-cache",
+		"local-supplement",
+	}, result.Resources)
+
+	require.NoFileExists(t, seedLayout.ProjectDB())
+	require.NoFileExists(t, seedLayout.SemanticBaseline())
+	require.NoFileExists(t, seedLayout.NavigationCache())
+	require.NoFileExists(t, seedLayout.LocalSupplement())
+	// 受管生成产物清单必须保留，避免下次 sync 遗留过期 skill 文件。
+	require.FileExists(t, seedLayout.Cache("generated-skills", "codex", "manifest.json"))
+}
+
 func writeResetFixture(t *testing.T, seedPath string, seedLayout layout.Layout) {
 	t.Helper()
 	for path, content := range map[string]string{

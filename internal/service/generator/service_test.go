@@ -174,7 +174,7 @@ func TestGenerateSkillsWritesReproducibleOutputManifest(t *testing.T) {
 	})
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
-	manifestPath := filepath.Join(projectRoot, ".skills-seed", "runtime", "generated-skills", "codex", "manifest.json")
+	manifestPath := filepath.Join(projectRoot, ".skills-seed", "cache", "generated-skills", "codex", "manifest.json")
 	first, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.NoFileExists(t, filepath.Join(outputPath, ".skills-seed-manifest.json"))

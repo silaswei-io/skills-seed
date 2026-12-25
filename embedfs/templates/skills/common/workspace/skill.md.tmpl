@@ -13,7 +13,7 @@ description: 处理 {{.WorkspaceName}} 工作区中的需求、问题排查、�
 ## 使用方式
 
 1. 先读取 [工作区概览](./references/workspace-overview.md)，用路由表确认路径归属、子项目 skill 位置和默认写入边界。
-2. 单子项目任务只进入该子项目的 `SKILL.md` 和 `references/project-spec.md`，不要顺手读取或修改其他子项目。
+2. 单子项目任务只进入该子项目的 `SKILL.md`，并按其索引按需读取已生成的参考文档（如存在 `references/project-spec.md`），不要顺手读取或修改其他子项目。
 3. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先读取 [跨项目规则](./references/cross-project-rules.md)，再决定执行顺序。
 {{if .WorkflowReferences}}4. 命中已沉淀的工作区工作流时，先读取对应工作流，再结合概览和跨项目规则执行。
 5. 如果概览、子项目 skill、工作流或配置无法确认产品边界、项目职责或跨项目依赖，先询问用户，不要编造。

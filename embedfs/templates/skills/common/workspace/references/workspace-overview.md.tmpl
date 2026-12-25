@@ -1,6 +1,6 @@
 # 工作区概览
 
-本文件是工作区地图和 AI 接手说明。它描述入口、路径和协作范围。子项目内部架构、能力入口、工具方法和项目规范必须读取对应子项目 skill 的 `references/project-spec.md` 与 `references/project-overview.md`。
+本文件是工作区地图和 AI 接手说明。它描述入口、路径和协作范围。子项目内部架构、能力入口、工具方法和项目规范必须先读取对应子项目 skill 的 `SKILL.md`，再按其索引按需读取实际存在的参考文档（如 `references/project-spec.md`）。
 
 {{if .HasWorkspaceFacts}}
 ## 工作区事实
@@ -23,15 +23,17 @@
 - 语言：`{{.Language}}`
 {{if .Responsibility}}- 职责：{{.Responsibility}}{{end}}
 {{if .HasFrameworks}}- 框架/运行时：{{range $i, $framework := .Frameworks}}{{if $i}}、{{end}}`{{$framework}}`{{end}}{{end}}
-{{if .SelfManaged}}
+{{- if .SelfManaged}}
 - 管理方式：子项目自带 skills-seed
 - 子项目配置：`{{.SelfManagedConfigPath}}`
+{{- end}}
 - Skill：`{{.SkillPath}}`
+{{- if .HasProjectSpec}}
 - Project spec：`{{.ProjectSpecPath}}`
-{{else}}
-- Skill：`{{.SkillPath}}`
-- Project spec：`{{.ProjectSpecPath}}`
-{{end}}
+{{- end}}
+{{- if .HasProjectOverview}}
+- Project overview：`{{.ProjectOverviewPath}}`
+{{- end}}
 {{if .SkillSummary}}- Skill 摘要：{{.SkillSummary}}{{end}}
 - 默认写入边界：`{{.Path}}/**`
 {{else}}
@@ -52,9 +54,25 @@
 | --- | --- | --- | --- |
 {{range .Projects -}}
 {{if .SelfManaged -}}
+{{if and .HasProjectSpec .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`、`{{.SkillPath}}`、`{{.ProjectSpecPath}}` 和 `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectSpec -}}
 | `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`、`{{.SkillPath}}` 和 `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`、`{{.SkillPath}}` 和 `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
 {{else -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}` 和 `{{.SkillPath}}` | `{{.Path}}/**` |
+{{end -}}
+{{else -}}
+{{if and .HasProjectSpec .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}`、`{{.ProjectSpecPath}}` 和 `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectSpec -}}
 | `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` 和 `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
+{{else if .HasProjectOverview -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` 和 `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
+{{else -}}
+| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` | `{{.Path}}/**` |
+{{end -}}
 {{end -}}
 {{end}}
 

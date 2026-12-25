@@ -28,10 +28,13 @@ type Node struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
 	Kind            string `json:"kind"`
+	Parent          string `json:"parentName,omitempty"`
+	ParentKind      string `json:"parentKind,omitempty"`
 	Path            string `json:"filePath"`
 	Line            int    `json:"startLine"`
 	EndLine         int    `json:"endLine"`
 	Signature       string `json:"signature"`
+	DeclarationHash string `json:"declarationHash,omitempty"`
 	Exported        bool   `json:"isExported,omitempty"`
 	DeclarationOnly bool   `json:"declarationOnly,omitempty"`
 }
@@ -69,6 +72,7 @@ func Scan(ctx context.Context, root string, paths []string, runtime string) (*In
 		return nil, fmt.Errorf("decode CodeGraph index: %w", err)
 	}
 	normalizeGoExports(&index)
+	PopulateStructuralSignatures(root, &index)
 	return &index, nil
 }
 
@@ -80,14 +84,69 @@ func NormalizeIndex(index *Index) {
 	normalizeGoExports(index)
 }
 
-// normalizeGoExports 补齐 SDK 未标注的 Go 导出方法，保持能力目录与语言可见性一致。
+// normalizeGoExports 补齐 SDK 未标注的 Go 导出方法，并校验所属父类型（receiver）的导出性。
 func normalizeGoExports(index *Index) {
+	if index == nil {
+		return
+	}
 	for i := range index.Nodes {
 		node := &index.Nodes[i]
 		if node.Kind == "method" && strings.HasSuffix(node.Path, ".go") {
-			node.Exported = token.IsExported(node.Name)
+			parentType := strings.TrimSpace(node.Parent)
+			if parentType == "" || node.ParentKind == "file" {
+				parentType = parseGoReceiverTypeName(node.Signature)
+			}
+			exported := token.IsExported(node.Name)
+			if exported && parentType != "" {
+				exported = isExportedGoTypeName(parentType)
+			}
+			node.Exported = exported
 		}
 	}
+}
+
+func isExportedGoTypeName(raw string) bool {
+	base := goBaseTypeName(raw)
+	if base == "" {
+		return false
+	}
+	return token.IsExported(base)
+}
+
+func goBaseTypeName(raw string) string {
+	s := strings.TrimSpace(raw)
+	for strings.HasPrefix(s, "*") || strings.HasPrefix(s, "(") {
+		s = strings.TrimSpace(s[1:])
+	}
+	s = strings.TrimRight(s, ")")
+	if bracket := strings.IndexByte(s, '['); bracket >= 0 {
+		s = s[:bracket]
+	}
+	if dot := strings.LastIndexByte(s, '.'); dot >= 0 {
+		s = s[dot+1:]
+	}
+	return strings.TrimSpace(s)
+}
+
+func parseGoReceiverTypeName(signature string) string {
+	sig := strings.TrimSpace(signature)
+	if !strings.HasPrefix(sig, "func") {
+		return ""
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(sig, "func"))
+	if !strings.HasPrefix(rest, "(") {
+		return ""
+	}
+	closeIdx := strings.IndexByte(rest, ')')
+	if closeIdx <= 1 {
+		return ""
+	}
+	recvSpec := strings.TrimSpace(rest[1:closeIdx])
+	fields := strings.Fields(recvSpec)
+	if len(fields) == 0 {
+		return ""
+	}
+	return goBaseTypeName(fields[len(fields)-1])
 }
 
 // Query 只读查询已扫描结构；调用方负责在查询前更新本地索引。
@@ -156,5 +215,6 @@ func Load(root string) (*Index, error) {
 		return nil, err
 	}
 	normalizeGoExports(&index)
+	PopulateStructuralSignatures(root, &index)
 	return &index, nil
 }

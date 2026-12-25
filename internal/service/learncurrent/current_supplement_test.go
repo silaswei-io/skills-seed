@@ -16,10 +16,12 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
+	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
+	resetknowledge "github.com/silaswei-io/skills-seed/internal/service/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/require"
@@ -915,4 +917,96 @@ func TestRunWithStateScopeOptionsPreservesExplicitSemanticForFocusedUnchangedMod
 		focusPaths:   opts.focusPaths,
 	}, root, index, &res))
 	require.Equal(t, []string{"orders"}, focusedModules)
+}
+
+func TestCommitCompletedModuleFilesHandlesNilChangesWithoutPanic(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	require.NoError(t, commitCompletedModuleFiles(context.Background(), cont, nil, []string{"orders/create.go"}))
+}
+
+func TestResetPatternsAllowsSemanticRelearnFromCleanBaseline(t *testing.T) {
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	cont.PatternReader = cont.PatternRepo
+	mock := cont.Agent.(*mocks.MockAgent)
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mock, cont.ConfigRepo)
+	cont.PatternNormSvc = patternnorm.NewServiceWithNormalizer(cont.PatternRepo, mock)
+	root := cont.ConfigRepo.GetProjectConfig().RootPath
+
+	writeLearnFile(t, root, "orders/service.go", "package orders\ntype OrderDTO struct {\n\tID string\n}\nfunc CreateOrder(req OrderDTO) error { return nil }\n")
+	gitAddAll(t, root)
+
+	index := &codegraph.Index{
+		Files: []codegraph.File{{Path: "orders/service.go", Language: "go", Hash: "hash-v1"}},
+		Nodes: []codegraph.Node{
+			{ID: "dto", Path: "orders/service.go", Name: "OrderDTO", Kind: "struct", Exported: true, Line: 2, EndLine: 4},
+			{ID: "fn", Path: "orders/service.go", Name: "CreateOrder", Kind: "function", Signature: "(req OrderDTO) error", Exported: true, Line: 5, EndLine: 5},
+		},
+	}
+	codegraph.PopulateStructuralSignatures(root, index)
+
+	calls := 0
+	mock.AnalyzeCurrentBatchFn = func(_ context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		calls++
+		p := admittedLearnCurrentPatternForTest("order-create", "Create order entry", domain.CategoryBusiness, "orders/service.go")
+		p.EvidenceLocations[0].Line = 5
+		return &agent.AnalyzeCurrentCodebaseBatchResult{
+			Assessment: "resolved",
+			Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+				FocusID:  req.Focuses[0].EvidenceFocus.ID,
+				Patterns: []domain.Pattern{*p},
+			}},
+		}, nil
+	}
+
+	// 1. 首次 --semantic 学习写入模式与 semantic-baseline.json。
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{
+		semantic:     true,
+		semanticMode: config.SemanticModeSignature,
+	}, root, index, &learnCurrentProjectResult{}))
+	require.Equal(t, 1, calls)
+	patterns, err := cont.PatternRepo.GetAll(context.Background())
+	require.NoError(t, err)
+	require.Len(t, patterns, 1)
+
+	// 2. 源码未变再次执行 --semantic 应命中语义基线跳过 Agent 调用。
+	require.NoError(t, supplementLocalProject(context.Background(), cont, learnCurrentProjectOptions{
+		semantic:     true,
+		semanticMode: config.SemanticModeSignature,
+	}, root, index, &learnCurrentProjectResult{}))
+	require.Equal(t, 1, calls)
+
+	// 3. 执行知识重置（patterns + profiles + cache），验证 semantic-baseline.json 一并移走，
+	// 随后在不改一行源码的情况下再次执行 --semantic 能够完整重学模式（消除 0 patterns 死锁）。
+	require.NoError(t, cont.Close())
+	_, err = resetknowledgeForSupplementTest(cont.SeedPath)
+	require.NoError(t, err)
+
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(container.AgentFactoryOptions) agent.Agent {
+		return mock
+	})
+	t.Cleanup(restoreFactory)
+
+	reopened, err := container.NewContainer(context.Background(), cont.SeedPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	reopened.Agent = mock
+	reopened.AnalyzerSvc = analyzer.NewAnalyzerService(mock, reopened.ConfigRepo)
+	reopened.PatternNormSvc = patternnorm.NewServiceWithNormalizer(reopened.PatternRepo, mock)
+
+	require.NoError(t, supplementLocalProject(context.Background(), reopened, learnCurrentProjectOptions{
+		semantic:     true,
+		semanticMode: config.SemanticModeSignature,
+	}, root, index, &learnCurrentProjectResult{}))
+	require.Equal(t, 2, calls, "reset patterns 后 --semantic 必须重新触发模块合成")
+	relearned, err := reopened.PatternRepo.GetAll(context.Background())
+	require.NoError(t, err)
+	require.Len(t, relearned, 1)
+}
+
+func resetknowledgeForSupplementTest(seedPath string) (resetknowledge.Result, error) {
+	return resetknowledge.Reset(seedPath, resetknowledge.Scope{
+		Patterns: true,
+		Profiles: true,
+		Cache:    true,
+	})
 }

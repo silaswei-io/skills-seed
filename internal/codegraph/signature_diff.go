@@ -61,6 +61,7 @@ func (d *SignatureDiff) FileDiff(path string) (FileSignatureDiff, bool) {
 type structuralSymbolSignature struct {
 	Key       string
 	Kind      string
+	Parent    string
 	Name      string
 	Signature string
 	DeclOnly  bool
@@ -164,15 +165,24 @@ func indexStructuralSignatures(index *Index) map[string]map[string]structuralSym
 		if !node.Exported && node.Kind != "route" {
 			continue
 		}
-		key := node.Kind + "\x00" + node.Name
+		parent := canonicalParentName(node)
+		key := node.Kind + "\x00" + parent + "\x00" + node.Name
+		displayName := node.Name
+		if parent != "" {
+			displayName = parent + "." + node.Name
+		}
 		sig := canonicalSignature(node.Signature)
 		if sig == "" {
-			sig = node.Name
+			if declHash := strings.TrimSpace(node.DeclarationHash); declHash != "" {
+				sig = "decl:" + declHash
+			} else {
+				sig = displayName
+			}
 		}
 		if byFile[node.Path] == nil {
 			byFile[node.Path] = make(map[string]structuralSymbolSignature)
 		}
-		// 同文件同名重载/多签名符号拼接保留，避免覆盖。
+		// 同文件同父级同名重载/多签名符号拼接保留，避免覆盖。
 		if existing, exists := byFile[node.Path][key]; exists {
 			parts := strings.Split(existing.Signature, "\n")
 			parts = append(parts, sig)
@@ -185,12 +195,24 @@ func indexStructuralSignatures(index *Index) map[string]map[string]structuralSym
 		byFile[node.Path][key] = structuralSymbolSignature{
 			Key:       key,
 			Kind:      node.Kind,
-			Name:      node.Name,
+			Parent:    parent,
+			Name:      displayName,
 			Signature: sig,
 			DeclOnly:  node.DeclarationOnly,
 		}
 	}
 	return byFile
+}
+
+func canonicalParentName(node Node) string {
+	if node.ParentKind == "file" {
+		return ""
+	}
+	parent := strings.TrimSpace(node.Parent)
+	if parent != "" && strings.HasSuffix(node.Path, ".go") && node.Kind == "method" {
+		return goBaseTypeName(parent)
+	}
+	return parent
 }
 
 func canonicalSignature(signature string) string {

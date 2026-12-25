@@ -35,19 +35,89 @@ type ManifestFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// RuntimeManifestPath 返回指定 Skills 目标的当前审计清单路径。
-func RuntimeManifestPath(seedPath, targetAgent string) string {
+// ManifestPath 返回指定 Skills 目标的持久化受管清单路径（位于 .skills-seed/cache 下，不受 reset --runtime 影响）。
+func ManifestPath(seedPath, targetAgent string) string {
+	target := runtimefiles.SafePart(targetAgent, "agent")
+	return layout.New(seedPath).Cache("generated-skills", target, manifestFileName)
+}
+
+// LegacyRuntimeManifestPath 返回旧版位于 .skills-seed/runtime 下的受管清单路径，仅用于兼容读取与迁移清理。
+func LegacyRuntimeManifestPath(seedPath, targetAgent string) string {
 	target := runtimefiles.SafePart(targetAgent, "agent")
 	return layout.New(seedPath).Runtime("generated-skills", target, manifestFileName)
 }
 
-// WriteManifest 根据 Skills 输出写入运行时审计清单。
+// RuntimeManifestPath 返回指定 Skills 目标的当前受管清单路径。
+func RuntimeManifestPath(seedPath, targetAgent string) string {
+	return ManifestPath(seedPath, targetAgent)
+}
+
+// ReadManifest 读取指定路径的受管清单；若新路径不存在但存在旧 runtime 清单，则自动兼容读取并迁移至新路径。
+func ReadManifest(manifestPath string) (*Manifest, error) {
+	if strings.TrimSpace(manifestPath) == "" {
+		return nil, os.ErrNotExist
+	}
+	data, err := os.ReadFile(manifestPath)
+	fromLegacy := false
+	legacyPath := ""
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		legacyPath = legacyManifestPathFor(manifestPath)
+		if legacyPath == "" {
+			return nil, err
+		}
+		data, err = os.ReadFile(legacyPath)
+		if err != nil {
+			return nil, err
+		}
+		fromLegacy = true
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, err
+	}
+	if fromLegacy {
+		if writeErr := fileio.WriteFileAtomic(manifestPath, data, 0o644); writeErr == nil {
+			_ = os.Remove(legacyPath)
+		}
+	}
+	return &manifest, nil
+}
+
+func legacyManifestPathFor(manifestPath string) string {
+	cleaned := filepath.Clean(manifestPath)
+	if filepath.Base(cleaned) != manifestFileName {
+		return ""
+	}
+	targetDir := filepath.Dir(cleaned)
+	genDir := filepath.Dir(targetDir)
+	cacheDir := filepath.Dir(genDir)
+	if filepath.Base(genDir) != "generated-skills" || filepath.Base(cacheDir) != "cache" {
+		return ""
+	}
+	seedPath := filepath.Dir(cacheDir)
+	target := filepath.Base(targetDir)
+	if seedPath == "" || target == "" || target == "." {
+		return ""
+	}
+	return filepath.Join(seedPath, "runtime", "generated-skills", target, manifestFileName)
+}
+
+// WriteManifest 根据 Skills 输出写入受管审计清单，并清理遗留的旧版 runtime 清单。
 func WriteManifest(outputPath, manifestPath string, manifest Manifest) error {
 	files, err := outputFiles(outputPath)
 	if err != nil {
 		return err
 	}
-	return writeManifest(manifestPath, manifest, files, encodeManifest)
+	if err := writeManifest(manifestPath, manifest, files, encodeManifest); err != nil {
+		return err
+	}
+	if legacyPath := legacyManifestPathFor(manifestPath); legacyPath != "" {
+		_ = os.Remove(legacyPath)
+	}
+	return nil
 }
 
 type manifestEncoder func(Manifest) ([]byte, error)
