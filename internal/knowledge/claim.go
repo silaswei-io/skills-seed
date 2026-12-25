@@ -125,6 +125,8 @@ func scope(pattern domain.Pattern) string {
 type claimLocationEntry struct {
 	location    string
 	normLoc     string
+	normFile    string
+	hasLine     bool
 	symbol      string
 	normSym     string
 	description string
@@ -136,7 +138,7 @@ func locations(pattern domain.Pattern, patternText string) []string {
 	trimmedPatternText := strings.TrimSpace(patternText)
 
 	add := func(rawLocation, rawSymbol, rawDescription string) {
-		loc, normLoc := normalizeClaimLocation(rawLocation)
+		loc, normLoc, normFile, hasLine := normalizeClaimLocation(rawLocation)
 		if normLoc == "" {
 			return
 		}
@@ -151,10 +153,36 @@ func locations(pattern domain.Pattern, patternText string) []string {
 			}
 			return
 		}
-		// 若新条目无符号且无描述，而相同位置已有具名符号条目，避免再输出一条裸位置重复项。
+		// 同文件同非空符号在一条带行号、一条无行号（Line == 0）时，合并升级为带行号条目并保留有效描述。
+		if normSym != "" && normFile != "" {
+			for i := range entries {
+				if entries[i].normFile != normFile || entries[i].normSym != normSym {
+					continue
+				}
+				if entries[i].hasLine && !hasLine {
+					if entries[i].description == "" && desc != "" {
+						entries[i].description = desc
+					}
+					return
+				}
+				if !entries[i].hasLine && hasLine {
+					delete(indexByKey, entries[i].normLoc+"\x00"+entries[i].normSym)
+					entries[i].location = loc
+					entries[i].normLoc = normLoc
+					entries[i].hasLine = true
+					entries[i].symbol = sym
+					if entries[i].description == "" && desc != "" {
+						entries[i].description = desc
+					}
+					indexByKey[key] = i
+					return
+				}
+			}
+		}
+		// 若新条目无符号且无描述，而相同位置（或同文件）已有具名符号条目，避免再输出一条裸位置重复项。
 		if normSym == "" && desc == "" {
 			for i := range entries {
-				if entries[i].normLoc == normLoc && entries[i].normSym != "" {
+				if (entries[i].normLoc == normLoc || (!hasLine && entries[i].normFile == normFile && normFile != "")) && entries[i].normSym != "" {
 					return
 				}
 			}
@@ -164,6 +192,9 @@ func locations(pattern domain.Pattern, patternText string) []string {
 			if bareIdx, hasBare := indexByKey[normLoc+"\x00"]; hasBare && entries[bareIdx].description == "" {
 				delete(indexByKey, normLoc+"\x00")
 				entries[bareIdx].location = loc
+				entries[bareIdx].normLoc = normLoc
+				entries[bareIdx].normFile = normFile
+				entries[bareIdx].hasLine = hasLine
 				entries[bareIdx].symbol = sym
 				entries[bareIdx].normSym = normSym
 				if desc != "" {
@@ -180,6 +211,8 @@ func locations(pattern domain.Pattern, patternText string) []string {
 		entries = append(entries, claimLocationEntry{
 			location:    loc,
 			normLoc:     normLoc,
+			normFile:    normFile,
+			hasLine:     hasLine,
 			symbol:      sym,
 			normSym:     normSym,
 			description: desc,
@@ -200,15 +233,23 @@ func locations(pattern domain.Pattern, patternText string) []string {
 	return result
 }
 
-func normalizeClaimLocation(raw string) (display string, key string) {
+func normalizeClaimLocation(raw string) (display string, key string, fileKey string, hasLine bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", ""
+		return "", "", "", false
 	}
+	display = trimmed
 	if cleaned := pathx.CleanEvidenceLocation(trimmed); cleaned != "" {
-		return cleaned, strings.ToLower(cleaned)
+		display = cleaned
 	}
-	return trimmed, strings.ToLower(trimmed)
+	key = strings.ToLower(display)
+	if cleanedFile := pathx.CleanEvidenceLocationPath(trimmed); cleanedFile != "" {
+		fileKey = strings.ToLower(cleanedFile)
+	} else {
+		fileKey = key
+	}
+	hasLine = key != fileKey && strings.HasPrefix(key, fileKey+":")
+	return display, key, fileKey, hasLine
 }
 
 func effectiveClaimLocationDescription(rawDescription, patternText string) string {

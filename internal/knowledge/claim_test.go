@@ -94,3 +94,42 @@ func TestClaimFromPatternUpgradesBareLocationWhenSymbolMatchesSameLine(t *testin
 		"pkg/retry/backoff.go:18 - NextDelay: computes next retry delay",
 	}, claim.Locations)
 }
+
+func TestClaimAndPatternMergeLinelessAndLineNumberedSameFileSymbol(t *testing.T) {
+	// 顺序 1：无行号在前（含 Windows 反斜杠与 ./），带行号在后 -> 原地升级为带行号并保留描述。
+	patUpgrade := domain.NewPattern("repo-builder", "Repository Builder", domain.CategoryDatabase)
+	patUpgrade.Source = domain.SourceLearnedCurrent
+	patUpgrade.SetDescription("Constructs order repository handle.")
+	patUpgrade.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: `.\\internal\store\repo.go`, Line: 0, Symbol: "NewRepo", Description: "creates repository with pooled connection"},
+		{Path: "internal/store/repo.go", Line: 5, Symbol: "NewRepo"},
+	}
+	claim1 := ClaimFromPattern(*patUpgrade, "en-US")
+	require.Equal(t, []string{
+		"internal/store/repo.go:5 - NewRepo: creates repository with pooled connection",
+	}, claim1.Locations)
+	require.Len(t, patUpgrade.RenderableEvidenceLocations(), 1)
+	require.Equal(t, "internal/store/repo.go:5", patUpgrade.RenderableEvidenceLocations()[0].DisplayLocation())
+
+	// 顺序 2：BusinessMethod 带行号在前，EvidenceLocations 无行号同文件同符号在后 -> 合并为单条且模块页不重复打印已验证源码。
+	patWithBM := domain.NewPattern("repo-entry", "Repository Entry", domain.CategoryBusiness)
+	patWithBM.Source = domain.SourceLearnedCurrent
+	patWithBM.SetDescription("Exposes repository constructor.")
+	patWithBM.BusinessMethod = &domain.BusinessMethod{
+		Name:          "NewRepo",
+		CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/store/repo.go:5"},
+		Description:   "constructs repository instance",
+		Usage:         "store wiring",
+		Function:      "func NewRepo() *Repo",
+		Prerequisites: "active DB handle",
+		Returns:       "initialized Repo",
+	}
+	patWithBM.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: `./internal\store\repo.go`, Line: 0, Symbol: "NewRepo"},
+	}
+	claim2 := ClaimFromPattern(*patWithBM, "en-US")
+	require.Equal(t, []string{
+		"internal/store/repo.go:5 - NewRepo: constructs repository instance",
+	}, claim2.Locations)
+	require.Empty(t, patWithBM.RenderableEvidenceLocations())
+}

@@ -220,3 +220,42 @@ func TestBuildBusinessMethodIndexCompactsTinyScatteredSingletons(t *testing.T) {
 	require.Equal(t, "project", index.Groups[0].ID)
 	require.Len(t, index.Groups[0].Methods, 3)
 }
+
+func TestBuildBusinessMethodIndexDisambiguatesCollidingMethodNamesInMergedGroup(t *testing.T) {
+	makeValidate := func(loc, desc string) domain.BusinessMethod {
+		return domain.BusinessMethod{
+			Name:          "Validate",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: loc},
+			Description:   desc,
+			Usage:         desc,
+			Type:          "domain",
+			Function:      "func Validate() error",
+			Prerequisites: "loaded invoice request",
+			Returns:       "error when validation fails",
+		}
+	}
+
+	methods := []domain.BusinessMethod{
+		makeValidate("internal/logic/invoice/create/create.go:4", "invoice create precheck"),
+		makeValidate("internal/logic/invoice/refund/refund.go:4", "invoice refund precheck"),
+		makeValidate("internal/logic/invoice/void/void.go:4", "invoice void precheck"),
+	}
+
+	index := buildBusinessMethodIndex(methods, "en-US")
+	require.Len(t, index.Groups, 1)
+	grp := index.Groups[0]
+	require.Equal(t, "internal/logic/invoice", grp.ID)
+	require.Len(t, grp.Methods, 3)
+
+	displayNames := []string{grp.Methods[0].DisplayName, grp.Methods[1].DisplayName, grp.Methods[2].DisplayName}
+	require.Equal(t, []string{
+		"Validate (create)",
+		"Validate (refund)",
+		"Validate (void)",
+	}, displayNames)
+	require.Equal(t, []string{
+		"./business-methods/internal-logic-invoice.md#validate-create",
+		"./business-methods/internal-logic-invoice.md#validate-refund",
+		"./business-methods/internal-logic-invoice.md#validate-void",
+	}, []string{grp.Methods[0].ReferencePath, grp.Methods[1].ReferencePath, grp.Methods[2].ReferencePath})
+}

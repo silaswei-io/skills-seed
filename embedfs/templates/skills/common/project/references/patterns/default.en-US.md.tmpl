@@ -23,8 +23,8 @@ This page only covers {{.Category}} category conventions. If the task crosses on
 {{if gt (len .PatternObjects) 5}}
 ## Table Of Contents
 
-{{if .ClaimGroups}}{{range .ClaimGroups}}{{range .Claims}}- [{{.Title}}](#{{anchor .Title}})
-{{end}}{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
+{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{anchor .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
 {{end}}{{end}}
 {{end}}
 

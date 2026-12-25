@@ -59,9 +59,15 @@ func groupBusinessPatternsByModule(patterns []domain.Pattern) []businessModuleGr
 			}
 			return group.Items[i].ID < group.Items[j].ID
 		})
+		usedAnchors := make(map[string]int, len(group.Items))
 		for i := range group.Items {
 			anchor := stableHeadingAnchor(group.Items[i].Name)
 			if anchor != "" {
+				count := usedAnchors[anchor]
+				usedAnchors[anchor] = count + 1
+				if count > 0 {
+					anchor = anchor + "-" + strconv.Itoa(count)
+				}
 				group.Items[i].ReferencePath = group.ReferencePath + "#" + anchor
 			} else {
 				group.Items[i].ReferencePath = group.ReferencePath

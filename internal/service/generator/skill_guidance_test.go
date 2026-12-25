@@ -2,8 +2,10 @@ package generator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -206,4 +208,90 @@ func TestBuildSkillTriggerDescriptionHandlesTemplateAndResourceOnlyProjectsAccur
 	require.Contains(t, skillDoc, "**语言**: template")
 	require.Contains(t, skillDoc, "模板维护")
 	require.NotContains(t, skillDoc, "业务流程、接口与数据契约")
+}
+
+func TestSkillFrontmatterAndPatternTOCAnchorsSurviveSpecialCharsAndMergedCollisions(t *testing.T) {
+	// 覆盖 [P1-1] 端到端同名入口消歧锚点、[P1-2] 连续 ## / 引号 / 冒号 YAML 不截断、[P1-4] >5 条非业务模式 TOC 有效锚点。
+	patterns := make([]domain.Pattern, 0, 7)
+	for i := 1; i <= 7; i++ {
+		pat := domain.NewPattern(fmt.Sprintf("db-tx-%d", i), fmt.Sprintf("账单仓储事务约定 %d", i), domain.CategoryDatabase)
+		pat.Confidence = 0.91
+		pat.SetDescription(fmt.Sprintf("仓储写入事务保护规则 %d", i))
+		pat.EvidenceLocations = []domain.PatternEvidenceLocation{
+			{Path: fmt.Sprintf("internal/store/repo_%d.go", i), Line: 10 + i, Symbol: fmt.Sprintf("SaveRecord%d", i), Kind: "function"},
+		}
+		patterns = append(patterns, *pat)
+	}
+
+	profile := &domain.ProjectProfile{
+		ProjectName: "billing",
+		Language:    "go",
+		Frameworks:  []string{"gRPC", "PostgreSQL"},
+		Summary:     `billing 服务负责: 账期结算 "冲红" [对账] '幂等' ## 批处理流水。`,
+		KeyModules:  []domain.ModuleInfo{{Name: "invoice", Path: "internal/logic/invoice"}},
+		BusinessMethods: []domain.BusinessMethod{
+			{
+				Name:          "Validate",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/logic/invoice/create/create.go:4"},
+				Description:   "invoice create precheck",
+				Usage:         "before creating invoice",
+				Type:          "domain",
+				Function:      "func Validate() error",
+				Prerequisites: "loaded create payload",
+				Returns:       "error on invalid create request",
+			},
+			{
+				Name:          "Validate",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/logic/invoice/refund/refund.go:4"},
+				Description:   "invoice refund precheck",
+				Usage:         "before refunding invoice",
+				Type:          "domain",
+				Function:      "func Validate() error",
+				Prerequisites: "loaded refund payload",
+				Returns:       "error on invalid refund request",
+			},
+			{
+				Name:          "Validate",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/logic/invoice/void/void.go:4"},
+				Description:   "invoice void precheck",
+				Usage:         "before voiding invoice",
+				Type:          "domain",
+				Function:      "func Validate() error",
+				Prerequisites: "loaded void payload",
+				Returns:       "error on invalid void request",
+			},
+		},
+	}
+
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			svc := newGeneratorService(&mocks.MockPatternRepository{
+				GetAllFn: func(context.Context) ([]domain.Pattern, error) { return patterns, nil },
+			}, &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) { return profile, nil },
+			}, skills.NewLoaderForAgent("codex", locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "billing", Language: "go"},
+				AgentCfg:   config.AgentConfig{Engine: "codex"},
+			})
+			outDir := t.TempDir()
+			// GenerateSkills 内部执行 AuditReadiness（含 frontmatter YAML 解析 + 页内/跨页 #anchor 校验）。
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			skillText := readGeneratedFile(t, outDir, "SKILL.md")
+			end := strings.Index(skillText[4:], "\n---\n")
+			require.Greater(t, end, 0)
+			var meta map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(skillText[4:4+end]), &meta))
+			desc, _ := meta["description"].(string)
+			require.Contains(t, desc, "批处理流水")
+			require.Contains(t, desc, "go/gRPC/PostgreSQL")
+			require.Contains(t, desc, "invoice")
+			require.NotContains(t, desc, " # ")
+
+			bmIndex := readGeneratedFile(t, outDir, "references", "business-methods.md")
+			require.Contains(t, bmIndex, "#validate-create)")
+			require.Contains(t, bmIndex, "#validate-refund)")
+			require.Contains(t, bmIndex, "#validate-void)")
+		})
+	}
 }

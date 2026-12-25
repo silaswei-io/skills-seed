@@ -1,6 +1,6 @@
 ---
-name: {{.SkillName}}
-description: 处理 {{.WorkspaceName}} 工作区中的需求、问题排查、修改、测试或审查时使用，也适用于跨项目接口、共享资源、配置、规则、工作流和影响分析；用于选择子项目 skill 并规划变更顺序与并行边界
+name: {{yamlQuote .SkillName}}
+description: {{yamlQuote (printf "处理 %s 工作区中的需求、问题排查、修改、测试或审查时使用，也适用于跨项目接口、共享资源、配置、规则、工作流和影响分析；用于选择子项目 skill 并规划变更顺序与并行边界" .WorkspaceName)}}
 ---
 
 <!-- generated-by: skills-seed {{.ProgramVersion}} -->

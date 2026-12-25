@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -45,27 +46,59 @@ type businessMethodView struct {
 
 // businessMethodIdentityKey 返回能力入口的规范化唯一键（位置 + 符号名）。
 func businessMethodIdentityKey(method domain.BusinessMethod) string {
-	loc := strings.TrimSpace(method.DisplayLocation())
-	if cleaned := pathx.CleanEvidenceLocation(loc); cleaned != "" {
-		loc = cleaned
-	}
+	loc, _, _ := normalizeBusinessMethodLocation(method.DisplayLocation())
 	return strings.ToLower(loc) + "\x00" + strings.ToLower(strings.TrimSpace(method.Name))
 }
 
-// reviewedBusinessMethods 将有效模式中的能力入口并入索引，优先采用当前证据审查结果。
+func normalizeBusinessMethodLocation(raw string) (cleanLoc string, cleanFile string, hasLine bool) {
+	loc := strings.TrimSpace(raw)
+	if cleaned := pathx.CleanEvidenceLocation(loc); cleaned != "" {
+		loc = cleaned
+	}
+	file := pathx.CleanEvidenceLocationPath(loc)
+	if file == "" {
+		file = loc
+	}
+	return loc, file, !strings.EqualFold(loc, file) && strings.HasPrefix(strings.ToLower(loc), strings.ToLower(file)+":")
+}
+
+// reviewedBusinessMethods 将有效模式中的能力入口并入索引，优先采用当前证据审查结果；
+// 同文件同非空符号在一条带行号、一条无行号时合并保留带行号条目。
 func reviewedBusinessMethods(profileMethods []domain.BusinessMethod, patterns []domain.Pattern) []domain.BusinessMethod {
 	methods := make([]domain.BusinessMethod, 0, len(profileMethods)+len(patterns))
-	seen := make(map[string]bool)
+	seenExact := make(map[string]bool)
+	indexByFileSym := make(map[string]int)
+	hasLineAt := make([]bool, 0, len(profileMethods)+len(patterns))
+
 	add := func(method domain.BusinessMethod) {
 		if !domain.IsRouteableBusinessMethod(method) || !domain.IsUsableBusinessMethod(&method) {
 			return
 		}
-		key := businessMethodIdentityKey(method)
-		if seen[key] {
+		cleanLoc, cleanFile, hasLine := normalizeBusinessMethodLocation(method.DisplayLocation())
+		lowerSym := strings.ToLower(strings.TrimSpace(method.Name))
+		exactKey := strings.ToLower(cleanLoc) + "\x00" + lowerSym
+		if seenExact[exactKey] {
 			return
 		}
-		seen[key] = true
+		if cleanFile != "" && lowerSym != "" {
+			fileSymKey := strings.ToLower(cleanFile) + "\x00" + lowerSym
+			if existingIdx, exists := indexByFileSym[fileSymKey]; exists {
+				if hasLineAt[existingIdx] && !hasLine {
+					return
+				}
+				if !hasLineAt[existingIdx] && hasLine {
+					methods[existingIdx] = method
+					hasLineAt[existingIdx] = true
+					seenExact[exactKey] = true
+					return
+				}
+			} else {
+				indexByFileSym[fileSymKey] = len(methods)
+			}
+		}
+		seenExact[exactKey] = true
 		methods = append(methods, method)
+		hasLineAt = append(hasLineAt, hasLine)
 	}
 	for _, pattern := range patterns {
 		if pattern.BusinessMethod != nil {
@@ -168,6 +201,13 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string, ke
 			}
 			return group.Methods[i].DisplayLocation() < group.Methods[j].DisplayLocation()
 		})
+		disambiguateGroupMethodDisplayNames(group.ID, group.Methods)
+		sort.SliceStable(group.Methods, func(i, j int) bool {
+			if group.Methods[i].DisplayName != group.Methods[j].DisplayName {
+				return group.Methods[i].DisplayName < group.Methods[j].DisplayName
+			}
+			return group.Methods[i].DisplayLocation() < group.Methods[j].DisplayLocation()
+		})
 		for i := range group.Methods {
 			if anchor := stableHeadingAnchor(group.Methods[i].DisplayName); anchor != "" {
 				group.Methods[i].ReferencePath = group.ReferencePath + "#" + anchor
@@ -180,6 +220,142 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string, ke
 		index.Groups = append(index.Groups, *group)
 	}
 	return index
+}
+
+// disambiguateGroupMethodDisplayNames 在同一归并分组内检测同名（或同标题锚点）入口，
+// 自动附加相对分组子路径、文件名或位置序号消歧，保证标题、索引文本与 #anchor 三者一一对应且唯一。
+func disambiguateGroupMethodDisplayNames(groupID string, methods []businessMethodView) {
+	if len(methods) <= 1 {
+		return
+	}
+	keyOf := func(name string) string {
+		if anchor := stableHeadingAnchor(name); anchor != "" {
+			return anchor
+		}
+		return strings.ToLower(strings.TrimSpace(name))
+	}
+
+	collisions := make(map[string][]int, len(methods))
+	for i := range methods {
+		k := keyOf(methods[i].DisplayName)
+		collisions[k] = append(collisions[k], i)
+	}
+
+	for _, idxs := range collisions {
+		if len(idxs) <= 1 {
+			continue
+		}
+		// 第一优先：相对分组目录的子路径（如 create / refund / void）。
+		subdirByIdx := make(map[int]string, len(idxs))
+		subdirCounts := make(map[string]int, len(idxs))
+		for _, idx := range idxs {
+			sub := relativeMethodSubpath(groupID, methods[idx].Module)
+			subdirByIdx[idx] = sub
+			if sub != "" {
+				subdirCounts[strings.ToLower(sub)]++
+			}
+		}
+
+		unresolved := make([]int, 0)
+		for _, idx := range idxs {
+			sub := subdirByIdx[idx]
+			if sub != "" && subdirCounts[strings.ToLower(sub)] == 1 {
+				methods[idx].DisplayName = fmt.Sprintf("%s (%s)", methods[idx].DisplayName, sub)
+			} else {
+				unresolved = append(unresolved, idx)
+			}
+		}
+
+		// 第二优先：相对分组目录的去扩展名文件路径（如 create/validator 或 check_amount）。
+		if len(unresolved) > 0 {
+			stemByIdx := make(map[int]string, len(unresolved))
+			stemCounts := make(map[string]int, len(unresolved))
+			for _, idx := range unresolved {
+				stem := relativeMethodFileStem(groupID, methods[idx].DisplayLocation())
+				stemByIdx[idx] = stem
+				if stem != "" {
+					stemCounts[strings.ToLower(stem)]++
+				}
+			}
+			for _, idx := range unresolved {
+				stem := stemByIdx[idx]
+				if stem != "" && stemCounts[strings.ToLower(stem)] == 1 {
+					methods[idx].DisplayName = fmt.Sprintf("%s (%s)", methods[idx].DisplayName, stem)
+				} else if stem != "" {
+					if line := extractMethodLocationLine(methods[idx].DisplayLocation()); line != "" {
+						methods[idx].DisplayName = fmt.Sprintf("%s (%s:%s)", methods[idx].DisplayName, stem, line)
+					} else {
+						methods[idx].DisplayName = fmt.Sprintf("%s (%s)", methods[idx].DisplayName, stem)
+					}
+				}
+			}
+		}
+	}
+
+	// 最终兜底：确保整组内所有 DisplayName 的渲染锚点严格不碰撞。
+	usedAnchors := make(map[string]int, len(methods))
+	for i := range methods {
+		baseKey := keyOf(methods[i].DisplayName)
+		if usedAnchors[baseKey] == 0 {
+			usedAnchors[baseKey] = 1
+			continue
+		}
+		for seq := usedAnchors[baseKey] + 1; ; seq++ {
+			candidate := fmt.Sprintf("%s (%d)", methods[i].DisplayName, seq)
+			candKey := keyOf(candidate)
+			if usedAnchors[candKey] == 0 {
+				usedAnchors[baseKey] = seq
+				usedAnchors[candKey] = 1
+				methods[i].DisplayName = candidate
+				break
+			}
+		}
+	}
+}
+
+func relativeMethodSubpath(groupID, methodModule string) string {
+	mod := strings.Trim(filepath.ToSlash(strings.TrimSpace(methodModule)), "/")
+	if mod == "" || mod == "." || mod == "project" {
+		return ""
+	}
+	grp := strings.Trim(filepath.ToSlash(strings.TrimSpace(groupID)), "/")
+	if grp == "" || grp == "." || grp == "project" {
+		return mod
+	}
+	if mod == grp {
+		return ""
+	}
+	if strings.HasPrefix(mod, grp+"/") {
+		return strings.Trim(strings.TrimPrefix(mod, grp+"/"), "/")
+	}
+	return mod
+}
+
+func relativeMethodFileStem(groupID, rawLocation string) string {
+	filePath := pathx.CleanEvidenceLocationPath(rawLocation)
+	if filePath == "" {
+		return ""
+	}
+	if ext := filepath.Ext(filePath); ext != "" {
+		filePath = strings.TrimSuffix(filePath, ext)
+	}
+	filePath = strings.Trim(filepath.ToSlash(filePath), "/")
+	grp := strings.Trim(filepath.ToSlash(strings.TrimSpace(groupID)), "/")
+	if grp != "" && grp != "." && grp != "project" && strings.HasPrefix(filePath, grp+"/") {
+		rel := strings.Trim(strings.TrimPrefix(filePath, grp+"/"), "/")
+		if rel != "" {
+			return rel
+		}
+	}
+	return filePath
+}
+
+func extractMethodLocationLine(rawLocation string) string {
+	cleaned := pathx.CleanEvidenceLocation(rawLocation)
+	if idx := strings.LastIndex(cleaned, ":"); idx > 0 && idx < len(cleaned)-1 {
+		return cleaned[idx+1:]
+	}
+	return ""
 }
 
 func businessMethodModuleFileName(method domain.BusinessMethod) string {

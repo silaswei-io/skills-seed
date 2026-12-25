@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -49,7 +50,14 @@ func (s *GeneratorService) localKnowledgeWithChanges(ctx context.Context, root s
 		profileCurrent = changes.PreviousAnalyzedCount > 0 && !changes.HasChanges() && profile != nil && profile.AuthorityRevision == revision
 	}
 	if !profileCurrent {
+		preservedGeneratedAt := ""
+		if s.fileTracker == nil && profile != nil {
+			preservedGeneratedAt = strings.TrimSpace(profile.GeneratedAt)
+		}
 		profile = s.fallbackProjectProfile()
+		if preservedGeneratedAt != "" {
+			profile.GeneratedAt = preservedGeneratedAt
+		}
 	}
 	retained := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {

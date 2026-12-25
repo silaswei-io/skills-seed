@@ -364,11 +364,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 	}
 	workspaceSkillOutputPath := resolveWorkspaceRootSkillOutputPath(cont, projectRoot)
-	if len(workspaceRules) > 0 && workspaceSkillOutputPath != "" {
-		// 预先落盘工作区根技能规则原文，确保首次同步时子项目生成的相对规则回链能通过就绪断链校验。
-		if err := ruleoutput.Write(workspaceRules, workspaceSkillOutputPath); err != nil {
-			return domain.LearnCurrentResult{}, err
-		}
+	rootRulesChanged, err := preSyncWorkspaceRootRules(workspaceSkillOutputPath, workspaceRules)
+	if err != nil {
+		return domain.LearnCurrentResult{}, err
 	}
 
 	focusTargets, err := resolveWorkspaceFocusPlan(projectRoot, workspaceConfig.Projects, focusPaths)
@@ -432,7 +430,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 			return fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 		}
 		learnChanged := syncflow.ShouldGenerateAfterLearn(result)
-		outputMissing := syncGeneratedSkillMissing(childCont) || childSkillMissingWorkspaceRuleBacklinks(childCont, workspaceSkillOutputPath, project.Path, applicableRules)
+		outputMissing := syncGeneratedSkillMissing(childCont) || childSkillWorkspaceRuleBacklinksOutOfSync(childCont, workspaceSkillOutputPath, project.Path, applicableRules)
 		shouldGenerate := learnChanged || outputMissing
 		if shouldGenerate {
 			childGenOpts := GenerateChildOptions{
@@ -494,7 +492,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		"Retired":         childTotals.PatternsRetired,
 	}))
 
-	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath())
+	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) || rootRulesChanged
 	if err := syncflow.RunAfterLearn(result, childGenerated || rootMissing, func() error {
 		return dependencies.GenerateWorkspaceRoot(cont)
 	}); err != nil {
@@ -604,8 +602,95 @@ func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoo
 	return filepath.Join(filepath.Dir(resolvedOut), wsSkillName)
 }
 
-func childSkillMissingWorkspaceRuleBacklinks(childCont *container.Container, workspaceSkillOutputPath, childProjectPath string, applicableRules []domain.Rule) bool {
-	if len(applicableRules) == 0 || childCont == nil || childCont.ConfigRepo == nil || strings.TrimSpace(workspaceSkillOutputPath) == "" {
+// preSyncWorkspaceRootRules 在子项目生成前同步工作区根技能 rules/ 目录：
+// 规则非空时落盘最新规则原文；规则已被清空但残留旧 rules/ 目录时立即清理，并返回根技能规则集是否发生变化。
+func preSyncWorkspaceRootRules(workspaceSkillOutputPath string, workspaceRules []domain.Rule) (bool, error) {
+	if strings.TrimSpace(workspaceSkillOutputPath) == "" {
+		return false, nil
+	}
+	rulesDir := filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(ruleoutput.RuleOutputDir()))
+	changed := workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir, workspaceRules)
+
+	if len(workspaceRules) > 0 {
+		if err := ruleoutput.Write(workspaceRules, workspaceSkillOutputPath); err != nil {
+			return false, err
+		}
+		return changed, nil
+	}
+	if _, err := os.Stat(rulesDir); err == nil {
+		if writeErr := ruleoutput.Write(nil, workspaceSkillOutputPath); writeErr != nil {
+			return false, writeErr
+		}
+		return true, nil
+	}
+	return changed, nil
+}
+
+func workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir string, workspaceRules []domain.Rule) bool {
+	expectedByID := make(map[string]string, len(workspaceRules))
+	for _, r := range workspaceRules {
+		id := strings.TrimSpace(r.ID)
+		if id == "" {
+			continue
+		}
+		expectedByID[id] = strings.TrimSpace(r.Content) + "\n"
+	}
+
+	entries, err := os.ReadDir(rulesDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return len(expectedByID) > 0
+		}
+		return true
+	}
+	actualFiles := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
+			continue
+		}
+		actualFiles++
+		id := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		wantContent, ok := expectedByID[id]
+		if !ok {
+			return true
+		}
+		gotBytes, readErr := os.ReadFile(filepath.Join(rulesDir, entry.Name()))
+		if readErr != nil || string(gotBytes) != wantContent {
+			return true
+		}
+	}
+	if actualFiles != len(expectedByID) {
+		return true
+	}
+
+	rootSkillData, skillErr := os.ReadFile(filepath.Join(workspaceSkillOutputPath, "SKILL.md"))
+	if skillErr != nil {
+		return false
+	}
+	linkedRootRules := make(map[string]bool)
+	absRulesDir := canonicalizeSyncDir(rulesDir)
+	for _, linkTarget := range skilloutput.LocalMarkdownLinkTargets(string(rootSkillData)) {
+		resolved := canonicalizeSyncFilePath(filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(linkTarget)))
+		if filepath.Dir(resolved) == absRulesDir && strings.EqualFold(filepath.Ext(resolved), ".md") {
+			id := strings.TrimSuffix(filepath.Base(resolved), filepath.Ext(resolved))
+			linkedRootRules[id] = true
+		}
+	}
+	if len(linkedRootRules) != len(expectedByID) {
+		return true
+	}
+	for id := range expectedByID {
+		if !linkedRootRules[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// childSkillWorkspaceRuleBacklinksOutOfSync 对子项目已生成文档中的工作区规则回链执行双向集合相等校验：
+// 无论缺少新增适用回链，还是残留已缩减作用域或已从 Git 删除的旧回链，均返回 true 触发重生成。
+func childSkillWorkspaceRuleBacklinksOutOfSync(childCont *container.Container, workspaceSkillOutputPath, childProjectPath string, applicableRules []domain.Rule) bool {
+	if childCont == nil || childCont.ConfigRepo == nil || strings.TrimSpace(workspaceSkillOutputPath) == "" {
 		return false
 	}
 	childRoot := strings.TrimSpace(childCont.ConfigRepo.GetProjectConfig().RootPath)
@@ -625,15 +710,54 @@ func childSkillMissingWorkspaceRuleBacklinks(childCont *container.Container, wor
 	}
 	refs, err := ruleoutput.WorkspaceBacklinkReferences(applicableRules, outPath, workspaceSkillOutputPath, childProjectPath)
 	if err != nil {
-		return false
+		return true
 	}
-	skillText := string(content)
+
+	expectedPaths := make(map[string]bool, len(refs))
 	for _, ref := range refs {
-		if !strings.Contains(skillText, ref.Path) {
+		expectedPaths[filepath.ToSlash(filepath.Clean(ref.Path))] = true
+	}
+
+	absWsRulesDir := canonicalizeSyncDir(filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(ruleoutput.RuleOutputDir())))
+	actualPaths := make(map[string]bool)
+	for _, linkTarget := range skilloutput.LocalMarkdownLinkTargets(string(content)) {
+		resolved := canonicalizeSyncFilePath(filepath.Join(outPath, filepath.FromSlash(linkTarget)))
+		if filepath.Dir(resolved) == absWsRulesDir && strings.EqualFold(filepath.Ext(resolved), ".md") {
+			actualPaths[filepath.ToSlash(filepath.Clean(linkTarget))] = true
+		}
+	}
+
+	if len(actualPaths) != len(expectedPaths) {
+		return true
+	}
+	for want := range expectedPaths {
+		if !actualPaths[want] {
 			return true
 		}
 	}
 	return false
+}
+
+func canonicalizeSyncDir(dir string) string {
+	abs, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		abs = filepath.Clean(dir)
+	}
+	if eval, evalErr := filepath.EvalSymlinks(abs); evalErr == nil {
+		return filepath.Clean(eval)
+	}
+	if evalParent, evalErr := filepath.EvalSymlinks(filepath.Dir(abs)); evalErr == nil {
+		return filepath.Join(filepath.Clean(evalParent), filepath.Base(abs))
+	}
+	return abs
+}
+
+func canonicalizeSyncFilePath(filePath string) string {
+	abs, err := filepath.Abs(filepath.Clean(filePath))
+	if err != nil {
+		abs = filepath.Clean(filePath)
+	}
+	return filepath.Join(canonicalizeSyncDir(filepath.Dir(abs)), filepath.Base(abs))
 }
 
 func syncWorkspaceGeneratedSkillMissing(cont *container.Container) bool {

@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/require"
 )
@@ -131,4 +133,64 @@ func TestRuleCommandSupportsFileFlagRejectsConflictAndRemovesWithSkillCleanup(t 
 	rmMissing := Cmd(cont)
 	rmMissing.SetArgs([]string{"remove", "foundation"})
 	require.Error(t, rmMissing.Execute())
+}
+
+func TestRuleCommandOverwriteScopeShrinkAndRemoveLeavesZeroDeadLinksInChildSkills(t *testing.T) {
+	cont := newWorkspaceContainer(t)
+	defer cont.Close()
+
+	wsRoot := cont.ConfigRepo.GetProjectConfig().RootPath
+	ctx := context.Background()
+
+	// 1. 新增同时作用于 backend 与 frontend 的工作区规则，并生成根与两子项目 Skills。
+	addCmd := Cmd(cont)
+	addCmd.SetArgs([]string{"--name", "shared-contract", "--content", "共享接口契约变更须先更新协议定义。", "--project", "backend,frontend"})
+	require.NoError(t, addCmd.Execute())
+
+	require.NoError(t, cont.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(ctx))
+	rootOut, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(struct{ RootOutputPath string }{})
+	require.NoError(t, err)
+	wsRules, err := cont.RuleRepo.List()
+	require.NoError(t, err)
+	require.Len(t, wsRules, 1)
+
+	childSkillPaths := make(map[string]string, 2)
+	for _, childID := range []string{"backend", "frontend"} {
+		childRoot := filepath.Join(wsRoot, childID)
+		childCont, openErr := container.NewContainer(ctx, filepath.Join(childRoot, ".skills-seed"))
+		require.NoError(t, openErr)
+		childOut := filepath.Join(childRoot, filepath.FromSlash(childCont.ConfigRepo.GetEffectiveSkillsPath()))
+		require.NoError(t, childCont.GeneratorSvc.GenerateSkillsWithOptions(ctx, childOut, generator.GenerateOptions{
+			WorkspaceRules:           wsRules,
+			WorkspaceSkillOutputPath: rootOut,
+			WorkspaceProjectPath:     childID,
+			NavigationIndex:          &codegraph.Index{},
+			NavigationHash:           "empty-nav",
+		}))
+		skillPath := filepath.Join(childOut, "SKILL.md")
+		childSkillPaths[childID] = skillPath
+		skillBytes, readErr := os.ReadFile(skillPath)
+		require.NoError(t, readErr)
+		require.Contains(t, string(skillBytes), "rules/shared-contract.md")
+		require.NoError(t, childCont.Close())
+	}
+
+	// 2. 执行 --overwrite 将 frontend 移出作用域（仅保留 backend），验证 frontend SKILL.md 立即移除旧回链。
+	shrinkCmd := Cmd(cont)
+	shrinkCmd.SetArgs([]string{"--name", "shared-contract", "--content", "共享接口契约变更仅约束后端。", "--project", "backend", "--overwrite"})
+	require.NoError(t, shrinkCmd.Execute())
+
+	frontendSkill, err := os.ReadFile(childSkillPaths["frontend"])
+	require.NoError(t, err)
+	require.NotContains(t, string(frontendSkill), "rules/shared-contract.md")
+
+	// 3. 执行 rule remove shared-contract，确认根规则删除且 backend 与 frontend 均无任何残留死链。
+	rmCmd := Cmd(cont)
+	rmCmd.SetArgs([]string{"remove", "shared-contract"})
+	require.NoError(t, rmCmd.Execute())
+	require.NoFileExists(t, filepath.Join(rootOut, "rules", "shared-contract.md"))
+
+	backendSkill, err := os.ReadFile(childSkillPaths["backend"])
+	require.NoError(t, err)
+	require.NotContains(t, string(backendSkill), "rules/shared-contract.md")
 }

@@ -172,9 +172,12 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 			return err
 		}
 	}
-	projectedMethods := make(map[string]bool, len(profile.BusinessMethods))
+	projectedMethods := make(map[string]bool, len(profile.BusinessMethods)*2)
 	for _, method := range profile.BusinessMethods {
 		projectedMethods[businessMethodIdentityKey(method)] = true
+		if _, cleanFile, _ := normalizeBusinessMethodLocation(method.DisplayLocation()); cleanFile != "" {
+			projectedMethods[strings.ToLower(cleanFile)+"\x00"+strings.ToLower(strings.TrimSpace(method.Name))] = true
+		}
 	}
 	for _, categoryName := range categoriesWithPatterns {
 		summary := summaries[categoryName]
@@ -393,10 +396,17 @@ func trimProjectedMethodDescriptionsForClaims(patterns []domain.Pattern, project
 	if len(patterns) == 0 || len(projectedMethods) == 0 {
 		return patterns, false
 	}
+	isProjected := func(method domain.BusinessMethod) bool {
+		if projectedMethods[businessMethodIdentityKey(method)] {
+			return true
+		}
+		_, cleanFile, _ := normalizeBusinessMethodLocation(method.DisplayLocation())
+		return cleanFile != "" && projectedMethods[strings.ToLower(cleanFile)+"\x00"+strings.ToLower(strings.TrimSpace(method.Name))]
+	}
 	out := make([]domain.Pattern, len(patterns))
 	hasProjected := false
 	for i, pattern := range patterns {
-		if pattern.BusinessMethod != nil && projectedMethods[businessMethodIdentityKey(*pattern.BusinessMethod)] {
+		if pattern.BusinessMethod != nil && isProjected(*pattern.BusinessMethod) {
 			methodCopy := *pattern.BusinessMethod
 			methodCopy.Description = ""
 			pattern.BusinessMethod = &methodCopy

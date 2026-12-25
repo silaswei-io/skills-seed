@@ -23,8 +23,8 @@
 {{if gt (len .PatternObjects) 5}}
 ## 目录
 
-{{if .ClaimGroups}}{{range .ClaimGroups}}{{range .Claims}}- [{{.Title}}](#{{anchor .Title}})
-{{end}}{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
+{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{anchor .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{anchor .Name}})
 {{end}}{{end}}
 {{end}}
 

@@ -21,6 +21,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGenerateWorkspaceSkills_RendersOnlyWorkspaceRoot(t *testing.T) {
@@ -64,7 +65,7 @@ func TestGenerateWorkspaceSkillsUsesRootAndChildNames(t *testing.T) {
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
 	content, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "team-guide", "SKILL.md"))
 	require.NoError(t, err)
-	require.Contains(t, string(content), "\nname: team-guide\n")
+	require.Contains(t, string(content), "\nname: \"team-guide\"\n")
 	require.Contains(t, string(content), "actual-workspace")
 	overview, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "team-guide", "references", "workspace-overview.md"))
 	require.NoError(t, err)
@@ -886,4 +887,39 @@ func TestGenerateWorkspaceSkillsExtractsStaticDependenciesAndDeduplicatesOvervie
 	require.Contains(t, crossRules, "`core-engine/**`：读取 `core-engine`、`ca_admin`、`ra_admin`")
 	require.NotContains(t, crossRules, "`ca_admin/**`")
 	require.NotContains(t, crossRules, "`admin-web/**`")
+}
+
+func TestGenerateWorkspaceSkillsQuotesWorkspaceNameInFrontmatterWithoutYAMLTruncation(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
+
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			cfg := &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: `suite: core "alpha" ## v2`, Mode: domain.ModeWorkspace, RootPath: root},
+				WorkspaceCfg: config.WorkspaceConfig{
+					Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
+				},
+				SkillsCfg: config.SkillsConfig{Name: "suite-workspace-dev", Target: "codex"},
+			}
+			svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", locale), cfg, nil, nil, nil, nil)
+			outDir := filepath.Join(root, "out-"+locale)
+			require.NoError(t, svc.GenerateWorkspaceSkillsWithOptions(context.Background(), WorkspaceGenerateOptions{
+				RootOutputPath: outDir,
+			}))
+
+			skillText := readGeneratedFile(t, outDir, "SKILL.md")
+			end := strings.Index(skillText[4:], "\n---\n")
+			require.Greater(t, end, 0)
+			var meta map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(skillText[4:4+end]), &meta))
+			desc, _ := meta["description"].(string)
+			require.Contains(t, desc, `suite: core "alpha" ## v2`)
+			if locale == "zh-CN" {
+				require.Contains(t, desc, "并行边界")
+			} else {
+				require.Contains(t, desc, "parallel boundaries")
+			}
+		})
+	}
 }

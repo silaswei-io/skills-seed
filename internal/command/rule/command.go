@@ -73,6 +73,14 @@ func Cmd(cont *container.Container) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			beforeByID := make(map[string]domain.Rule)
+			if target.RuleRepo != nil {
+				if existingRules, listErr := target.RuleRepo.List(); listErr == nil {
+					for _, r := range existingRules {
+						beforeByID[r.ID] = r
+					}
+				}
+			}
 			tracker := progress.New(1)
 			retryProgress := agent.NewRetryProgressBinder(tracker.UpdateStep)
 			ctx := retryProgress.WithContext(runtimecontext.WithSeedPath(cmd.Context(), target.SeedPath))
@@ -94,7 +102,11 @@ func Cmd(cont *container.Container) *cobra.Command {
 				return err
 			}
 			if saved != nil {
-				if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, *saved); err != nil {
+				affectedRules := []domain.Rule{*saved}
+				if prev, hadPrev := beforeByID[saved.ID]; hadPrev {
+					affectedRules = append(affectedRules, prev)
+				}
+				if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, affectedRules...); err != nil {
 					return err
 				}
 			}
@@ -177,7 +189,7 @@ func removeCmd(cont *container.Container) *cobra.Command {
 	return cmd
 }
 
-func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Container, rule domain.Rule) error {
+func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Container, rules ...domain.Rule) error {
 	if target == nil || target.ConfigRepo == nil {
 		return nil
 	}
@@ -196,14 +208,17 @@ func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Conta
 				}
 			}
 		}
-		for _, childID := range affectedWorkspaceChildIDs(target.ConfigRepo.GetWorkspaceConfig().Projects, rule) {
+		for _, childID := range affectedWorkspaceChildIDs(target.ConfigRepo.GetWorkspaceConfig().Projects, rules...) {
 			childTarget, closeChild, _, err := resolveTarget(ctx, target, childID)
 			if err != nil {
-				continue
+				return err
 			}
-			_ = refreshSingleProjectSkillIfGenerated(ctx, childTarget, target, wsOutPath)
+			refreshErr := refreshSingleProjectSkillIfGenerated(ctx, childTarget, target, wsOutPath)
 			if closeChild != nil {
 				closeChild()
+			}
+			if refreshErr != nil {
+				return refreshErr
 			}
 		}
 		return nil
@@ -211,11 +226,14 @@ func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Conta
 	return refreshSingleProjectSkillIfGenerated(ctx, target, nil, "")
 }
 
-func affectedWorkspaceChildIDs(projects []config.WorkspaceProjectConfig, rule domain.Rule) []string {
+func affectedWorkspaceChildIDs(projects []config.WorkspaceProjectConfig, rules ...domain.Rule) []string {
+	if len(rules) == 0 {
+		return nil
+	}
 	ids := make([]string, 0, len(projects))
 	seen := make(map[string]bool, len(projects))
 	for _, p := range projects {
-		if len(ruleservice.ApplicableToProject([]domain.Rule{rule}, p.ID, p.Path)) == 0 {
+		if len(ruleservice.ApplicableToProject(rules, p.ID, p.Path)) == 0 {
 			continue
 		}
 		if !seen[p.ID] {

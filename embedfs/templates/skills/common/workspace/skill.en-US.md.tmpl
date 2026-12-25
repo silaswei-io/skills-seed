@@ -1,6 +1,6 @@
 ---
-name: {{.SkillName}}
-description: Use for requirements, debugging, changes, testing, or review in the {{.WorkspaceName}} workspace, including cross-project interfaces, shared resources, configuration, rules, workflows, or impact analysis; selects child skills and plans change order and parallel boundaries
+name: {{yamlQuote .SkillName}}
+description: {{yamlQuote (printf "Use for requirements, debugging, changes, testing, or review in the %s workspace, including cross-project interfaces, shared resources, configuration, rules, workflows, or impact analysis; selects child skills and plans change order and parallel boundaries" .WorkspaceName)}}
 ---
 
 <!-- generated-by: skills-seed {{.ProgramVersion}} -->

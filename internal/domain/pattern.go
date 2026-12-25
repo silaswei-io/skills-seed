@@ -52,7 +52,8 @@ func PatternEvidenceFileCount(locations []PatternEvidenceLocation) int {
 }
 
 // RenderableEvidenceLocations 返回去重后的可渲染源码证据位置；
-// 当单条源码证据与当前已验证能力入口完全指向同一 (location, symbol) 时省略源码列表，避免模块详情页双行重复打印。
+// 同文件同非空符号在一条带行号、一条无行号时自动合并为带行号条目；
+// 当单条源码证据与当前已验证能力入口指向同一符号位置时省略源码列表，避免模块详情页双行重复打印。
 func (p Pattern) RenderableEvidenceLocations() []PatternEvidenceLocation {
 	if len(p.EvidenceLocations) == 0 {
 		return nil
@@ -60,7 +61,7 @@ func (p Pattern) RenderableEvidenceLocations() []PatternEvidenceLocation {
 	deduped := make([]PatternEvidenceLocation, 0, len(p.EvidenceLocations))
 	indexByKey := make(map[string]int, len(p.EvidenceLocations))
 	for _, loc := range p.EvidenceLocations {
-		normLoc := canonicalEvidenceLocation(loc.DisplayLocation())
+		normLoc, normFile, hasLine := canonicalEvidenceLocationParts(loc.DisplayLocation())
 		if normLoc == "" {
 			continue
 		}
@@ -69,10 +70,41 @@ func (p Pattern) RenderableEvidenceLocations() []PatternEvidenceLocation {
 		if _, exists := indexByKey[key]; exists {
 			continue
 		}
+		if normSym != "" && normFile != "" {
+			merged := false
+			for i := range deduped {
+				existingLoc, existingFile, existingHasLine := canonicalEvidenceLocationParts(deduped[i].DisplayLocation())
+				existingSym := strings.ToLower(strings.TrimSpace(deduped[i].Symbol))
+				if existingFile != normFile || existingSym != normSym {
+					continue
+				}
+				if existingHasLine && !hasLine {
+					if strings.TrimSpace(deduped[i].Description) == "" && strings.TrimSpace(loc.Description) != "" {
+						deduped[i].Description = loc.Description
+					}
+					merged = true
+					break
+				}
+				if !existingHasLine && hasLine {
+					delete(indexByKey, existingLoc+"\x00"+existingSym)
+					if strings.TrimSpace(loc.Description) == "" && strings.TrimSpace(deduped[i].Description) != "" {
+						loc.Description = deduped[i].Description
+					}
+					deduped[i] = loc
+					indexByKey[key] = i
+					merged = true
+					break
+				}
+			}
+			if merged {
+				continue
+			}
+		}
 		if normSym == "" {
 			alreadyCovered := false
 			for i := range deduped {
-				if canonicalEvidenceLocation(deduped[i].DisplayLocation()) == normLoc && strings.TrimSpace(deduped[i].Symbol) != "" {
+				existingLoc, existingFile, _ := canonicalEvidenceLocationParts(deduped[i].DisplayLocation())
+				if (existingLoc == normLoc || (!hasLine && existingFile == normFile && normFile != "")) && strings.TrimSpace(deduped[i].Symbol) != "" {
 					alreadyCovered = true
 					break
 				}
@@ -99,25 +131,40 @@ func (p Pattern) RenderableEvidenceLocations() []PatternEvidenceLocation {
 }
 
 func isSameMethodAndEvidence(loc PatternEvidenceLocation, method BusinessMethod) bool {
-	evLoc := canonicalEvidenceLocation(loc.DisplayLocation())
-	bmLoc := canonicalEvidenceLocation(method.DisplayLocation())
-	if evLoc == "" || bmLoc == "" || evLoc != bmLoc {
+	evLoc, evFile, evHasLine := canonicalEvidenceLocationParts(loc.DisplayLocation())
+	bmLoc, bmFile, bmHasLine := canonicalEvidenceLocationParts(method.DisplayLocation())
+	if evLoc == "" || bmLoc == "" {
 		return false
 	}
 	evSym := strings.TrimSpace(loc.Symbol)
 	bmSym := strings.TrimSpace(method.Name)
-	return evSym == "" || bmSym == "" || strings.EqualFold(evSym, bmSym)
+	if evLoc == bmLoc {
+		return evSym == "" || bmSym == "" || strings.EqualFold(evSym, bmSym)
+	}
+	// 同文件同非空符号且其中一方无行号（Line == 0）时，视为同一符号证据，避免双行重复打印。
+	if evFile != "" && evFile == bmFile && (!evHasLine || !bmHasLine) && evSym != "" && bmSym != "" {
+		return strings.EqualFold(evSym, bmSym)
+	}
+	return false
 }
 
-func canonicalEvidenceLocation(raw string) string {
+func canonicalEvidenceLocationParts(raw string) (normLoc string, normFile string, hasLine bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return ""
+		return "", "", false
 	}
 	if cleaned := pathx.CleanEvidenceLocation(trimmed); cleaned != "" {
-		return strings.ToLower(cleaned)
+		normLoc = strings.ToLower(cleaned)
+	} else {
+		normLoc = strings.ToLower(trimmed)
 	}
-	return strings.ToLower(trimmed)
+	if cleanedFile := pathx.CleanEvidenceLocationPath(trimmed); cleanedFile != "" {
+		normFile = strings.ToLower(cleanedFile)
+	} else {
+		normFile = normLoc
+	}
+	hasLine = normLoc != normFile && strings.HasPrefix(normLoc, normFile+":")
+	return normLoc, normFile, hasLine
 }
 
 // StrongestPatterns 按 confidence 和 frequency 排序后取 top N

@@ -255,11 +255,36 @@ func TestAuditReadinessRejectsLinkEscapingSkillRoot(t *testing.T) {
 
 func TestAuditReadinessIgnoresNonLocalLinksAndNonMarkdownFiles(t *testing.T) {
 	root := t.TempDir()
-	content := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n[Anchor](#section) [Mail](mailto:dev@example.com) [Web](https://example.com)\n"
+	content := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n# Section\n\n[Anchor](#section) [Mail](mailto:dev@example.com) [Web](https://example.com)\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(content), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.txt"), []byte("[Missing](./missing.md)\n"), 0o644))
 
 	require.NoError(t, AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md"}}))
+}
+
+func TestAuditReadinessValidatesInPageAndCrossPageAnchorsWithGFMDuplicateRules(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
+
+	detail := "# Methods\n\n## Validate\n\nfirst\n\n## Validate\n\nsecond\n\n## Validate\n\nthird\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "references", "detail.md"), []byte(detail), 0o644))
+
+	// GFM 重复标题锚点 #validate、#validate-1、#validate-2 全部有效。
+	validSkill := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n# Overview\n\n- [Self](#overview)\n- [V0](./references/detail.md#validate)\n- [V1](./references/detail.md#validate-1)\n- [V2](./references/detail.md#validate-2)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(validSkill), 0o644))
+	require.NoError(t, AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md", "references/detail.md"}}))
+
+	// 页内死锚点必须被拦截。
+	deadInPage := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n# Overview\n\n[Dead](#nonexistent-heading)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(deadInPage), 0o644))
+	err := AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md"}})
+	require.ErrorContains(t, err, "broken anchor")
+
+	// 跨文件死锚点（如超出重复次数的 #validate-3）必须被拦截。
+	deadCrossPage := "---\nname: demo-dev\ndescription: Demo skill\n---\n\n# Overview\n\n[Dead](./references/detail.md#validate-3)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(deadCrossPage), 0o644))
+	err = AuditReadiness(root, ReadinessRequirements{ExpectedFiles: []string{"SKILL.md", "references/detail.md"}})
+	require.ErrorContains(t, err, "broken anchor")
 }
 
 func TestAuditReadinessAcceptsLocalLinkFragment(t *testing.T) {

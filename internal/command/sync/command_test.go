@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
@@ -19,9 +20,11 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/metadata"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
+	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
@@ -789,4 +792,71 @@ func TestSyncSemanticDryRunPreviewsPendingModulesAgainstSemanticBaseline(t *test
 	require.Contains(t, out.String(), "Pending semantic modules: 1")
 	require.Contains(t, out.String(), "orders/service.go")
 	require.NotContains(t, out.String(), "billing/charge.go")
+}
+
+func TestSyncWorkspaceLearnCleansStaleChildRuleBacklinksAfterExternalRuleDeletion(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(opts container.AgentFactoryOptions) agent.Agent {
+		return &mocks.MockAgent{NameVal: "mock", AvailableVal: true}
+	})
+	t.Cleanup(restoreFactory)
+
+	workspaceRoot := t.TempDir()
+	project := config.WorkspaceProjectConfig{ID: "billing", Path: "services/billing", Type: "backend", Language: "go"}
+	cont := newSyncWorkspaceFlowTestContainer(t, workspaceRoot, []config.WorkspaceProjectConfig{project})
+	initSyncWorkspaceFlowChild(t, workspaceRoot, project)
+
+	wsSkillOut := filepath.Join(workspaceRoot, ".agents", "skills", "demo-workspace-dev")
+	staleRule := domain.Rule{
+		ID:               "billing-storage",
+		Name:             "Billing Storage Rule",
+		Content:          "# Billing Storage\n\nKeep storage boundary.",
+		AffectedProjects: []string{"billing"},
+	}
+	require.NoError(t, ruleoutput.Write([]domain.Rule{staleRule}, wsSkillOut))
+	require.NoError(t, os.WriteFile(filepath.Join(wsSkillOut, "SKILL.md"), []byte("---\nname: \"demo-workspace-dev\"\ndescription: \"ws\"\n---\n\n[Rule](./rules/billing-storage.md)\n"), 0o644))
+
+	childRoot := filepath.Join(workspaceRoot, "services", "billing")
+	childSeed := filepath.Join(childRoot, ".skills-seed")
+	navPath := navigation.SnapshotPath(childRoot)
+	require.NoError(t, os.MkdirAll(filepath.Dir(navPath), 0o755))
+	require.NoError(t, os.WriteFile(navPath, []byte(`{"files":[]}`), 0o600))
+	navHash, err := navigation.Hash(childRoot)
+	require.NoError(t, err)
+
+	childSkillOut := filepath.Join(childRoot, ".agents", "skills", "billing-dev")
+	require.NoError(t, os.MkdirAll(childSkillOut, 0o755))
+	staleChildSkill := "---\nname: \"billing-dev\"\ndescription: \"billing\"\n---\n\n[Stale](../../../../../.agents/skills/demo-workspace-dev/rules/billing-storage.md)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkillOut, "SKILL.md"), []byte(staleChildSkill), 0o644))
+	manifestPath := skilloutput.RuntimeManifestPath(childSeed, "codex")
+	require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0o755))
+	require.NoError(t, skilloutput.WriteManifest(childSkillOut, manifestPath, skilloutput.Manifest{
+		NavigationHash: navHash,
+		TemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
+	}))
+
+	// 模拟外部 Git 删除了 .skills-seed/rules/billing-storage（当前 RuleRepo 为空），且子项目无任何源码变动。
+	childGenerated := false
+	rootGenerated := false
+	_, err = syncLearnWithOptions(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, false, Dependencies{
+		LearnCurrent: func(ctx context.Context, cont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
+		},
+		GenerateChild: func(childCont *container.Container, opts GenerateChildOptions) error {
+			childGenerated = true
+			require.Empty(t, opts.WorkspaceRules)
+			return nil
+		},
+		LearnWorkspaceRelationships: func(cont *container.Container, userContext string) (bool, error) {
+			return false, nil
+		},
+		GenerateWorkspaceRoot: func(cont *container.Container) error {
+			rootGenerated = true
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, childGenerated, "stale workspace rule backlink in child SKILL.md must trigger child regeneration")
+	require.True(t, rootGenerated, "removed workspace rule must trigger workspace root regeneration")
+	require.NoDirExists(t, filepath.Join(wsSkillOut, "rules"))
 }

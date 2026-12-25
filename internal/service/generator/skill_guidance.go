@@ -883,7 +883,7 @@ func truncateRunes(text string, maxRunes int) string {
 	return strings.TrimRight(string(runes[:maxRunes]), " ，,；;：:-")
 }
 
-// sanitizeFrontmatterInlineText 确保生成的单行描述可安全嵌入未加引号的 YAML frontmatter（消除换行、`: ` 与注释符 `#`）。
+// sanitizeFrontmatterInlineText 清理单行描述中的换行、连续注释符 `#` 与映射冒号，结合模板层 yamlQuote 双重保障 frontmatter 安全。
 func sanitizeFrontmatterInlineText(locale, text string) string {
 	cleaned := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text)
 	cleaned = strings.Join(strings.Fields(cleaned), " ")
@@ -892,7 +892,10 @@ func sanitizeFrontmatterInlineText(locale, text string) string {
 	} else {
 		cleaned = strings.ReplaceAll(cleaned, ": ", " - ")
 	}
-	cleaned = strings.ReplaceAll(cleaned, " #", " ")
+	for strings.Contains(cleaned, " #") {
+		cleaned = strings.ReplaceAll(cleaned, " #", " ")
+	}
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
 	cleaned = strings.TrimLeft(cleaned, "-?:,[]{}#&*!|>'\"%@` ")
 	return strings.TrimSpace(cleaned)
 }
