@@ -70,6 +70,95 @@ func Write(rules []domain.Rule, outputPath string) error {
 	return nil
 }
 
+// RuleOutputDir 返回规则投影目录名。
+func RuleOutputDir() string {
+	return ruleOutputDir
+}
+
+// WorkspaceBacklinkReferences 为命中工作区级规则作用域的子项目生成指回根工作区技能 rules/*.md 的相对引用。
+func WorkspaceBacklinkReferences(rules []domain.Rule, childSkillOutputPath, workspaceSkillOutputPath, childProjectPath string) ([]Reference, error) {
+	if len(rules) == 0 || strings.TrimSpace(childSkillOutputPath) == "" || strings.TrimSpace(workspaceSkillOutputPath) == "" {
+		return nil, nil
+	}
+	absChildOut, err := filepath.Abs(filepath.Clean(childSkillOutputPath))
+	if err != nil {
+		return nil, err
+	}
+	absWsRulesDir, err := filepath.Abs(filepath.Join(filepath.Clean(workspaceSkillOutputPath), filepath.FromSlash(ruleOutputDir)))
+	if err != nil {
+		return nil, err
+	}
+
+	refs := make([]Reference, 0, len(rules))
+	for _, rule := range rules {
+		id := strings.TrimSpace(rule.ID)
+		if id == "" {
+			continue
+		}
+		targetFile := filepath.Join(absWsRulesDir, id+".md")
+		relPath, err := filepath.Rel(absChildOut, targetFile)
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimSpace(rule.Name)
+		if name == "" {
+			name = id
+		}
+		refs = append(refs, Reference{
+			ID:               id,
+			Name:             name,
+			Path:             filepath.ToSlash(relPath),
+			Summary:          strings.TrimSpace(rule.Summary),
+			RouteTerms:       append([]string(nil), rule.RouteTerms...),
+			AffectedProjects: append([]string(nil), rule.AffectedProjects...),
+			Paths:            scopePathsToChildProject(rule.Paths, childProjectPath),
+		})
+	}
+	return refs, nil
+}
+
+// scopePathsToChildProject 将工作区根相对路径收敛为当前子项目内的相对路径；若覆盖整个子项目则返回 nil（表示全项目适用）。
+func scopePathsToChildProject(paths []string, childProjectPath string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	cleanChild := strings.Trim(filepath.ToSlash(strings.TrimSpace(childProjectPath)), "/")
+	if cleanChild == "" || cleanChild == "." {
+		return append([]string(nil), paths...)
+	}
+
+	scoped := make([]string, 0, len(paths))
+	matchedChildPrefix := false
+	coversEntireChild := false
+	for _, raw := range paths {
+		cleaned := strings.Trim(filepath.ToSlash(strings.TrimSpace(raw)), "/")
+		if cleaned == "" {
+			continue
+		}
+		if cleaned == cleanChild || cleaned == cleanChild+"/**" {
+			matchedChildPrefix = true
+			coversEntireChild = true
+			continue
+		}
+		if strings.HasPrefix(cleaned, cleanChild+"/") {
+			matchedChildPrefix = true
+			sub := strings.Trim(strings.TrimPrefix(cleaned, cleanChild+"/"), "/")
+			if sub == "" || sub == "**" {
+				coversEntireChild = true
+			} else {
+				scoped = append(scoped, sub)
+			}
+		}
+	}
+	if coversEntireChild {
+		return nil
+	}
+	if matchedChildPrefix {
+		return scoped
+	}
+	return append([]string(nil), paths...)
+}
+
 // ApplicableToProject 返回明确适用于指定工作区子项目的根规则。
 func ApplicableToProject(rules []domain.Rule, projectID, projectPath string) []domain.Rule {
 	var out []domain.Rule

@@ -7,23 +7,25 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
 // maxClaimLocations 限制概要断言展示的证据位置数量，避免 reference 首页过长。
 const maxClaimLocations = 4
 
 type Claim struct {
-	Title         string
-	Text          string
-	Usage         string
-	Strength      ClaimStrength
-	Category      domain.Category
-	Confidence    float64
-	Frequency     int
-	EvidenceCount int
-	Source        domain.Source
-	Scope         string
-	Locations     []string
+	Title           string
+	Text            string
+	Usage           string
+	Strength        ClaimStrength
+	Category        domain.Category
+	OperationalRisk bool
+	Confidence      float64
+	Frequency       int
+	EvidenceCount   int
+	Source          domain.Source
+	Scope           string
+	Locations       []string
 }
 
 type ClaimGroup struct {
@@ -71,18 +73,20 @@ func ClaimGroups(patterns []domain.Pattern, locale string) []ClaimGroup {
 
 func ClaimFromPattern(pattern domain.Pattern, locale string) Claim {
 	decision := EvaluatePatternClaim(pattern)
+	text := claimText(pattern)
 	return Claim{
-		Title:         strings.TrimSpace(pattern.Name),
-		Text:          claimText(pattern),
-		Usage:         usage(decision.Strength, locale),
-		Strength:      decision.Strength,
-		Category:      pattern.Category,
-		Confidence:    pattern.Confidence,
-		Frequency:     pattern.Frequency,
-		EvidenceCount: PatternEvidenceCount(pattern),
-		Source:        pattern.Source,
-		Scope:         scope(pattern),
-		Locations:     locations(pattern),
+		Title:           strings.TrimSpace(pattern.Name),
+		Text:            text,
+		Usage:           usage(decision.Strength, locale),
+		Strength:        decision.Strength,
+		Category:        pattern.Category,
+		OperationalRisk: pattern.HighRiskOperational(),
+		Confidence:      pattern.Confidence,
+		Frequency:       pattern.Frequency,
+		EvidenceCount:   PatternEvidenceCount(pattern),
+		Source:          pattern.Source,
+		Scope:           scope(pattern),
+		Locations:       locations(pattern, text),
 	}
 }
 
@@ -118,24 +122,104 @@ func scope(pattern domain.Pattern) string {
 	return ""
 }
 
-func locations(pattern domain.Pattern) []string {
-	seen := map[string]bool{}
-	result := make([]string, 0, maxClaimLocations)
-	add := func(value string) {
-		value = strings.TrimSpace(value)
-		if value == "" || seen[value] || len(result) >= maxClaimLocations {
+type claimLocationEntry struct {
+	location    string
+	normLoc     string
+	symbol      string
+	normSym     string
+	description string
+}
+
+func locations(pattern domain.Pattern, patternText string) []string {
+	entries := make([]claimLocationEntry, 0, maxClaimLocations)
+	indexByKey := make(map[string]int, maxClaimLocations)
+	trimmedPatternText := strings.TrimSpace(patternText)
+
+	add := func(rawLocation, rawSymbol, rawDescription string) {
+		loc, normLoc := normalizeClaimLocation(rawLocation)
+		if normLoc == "" {
 			return
 		}
-		seen[value] = true
-		result = append(result, value)
+		sym := strings.TrimSpace(rawSymbol)
+		normSym := strings.ToLower(sym)
+		desc := effectiveClaimLocationDescription(rawDescription, trimmedPatternText)
+		key := normLoc + "\x00" + normSym
+
+		if idx, exists := indexByKey[key]; exists {
+			if entries[idx].description == "" && desc != "" {
+				entries[idx].description = desc
+			}
+			return
+		}
+		// 若新条目无符号且无描述，而相同位置已有具名符号条目，避免再输出一条裸位置重复项。
+		if normSym == "" && desc == "" {
+			for i := range entries {
+				if entries[i].normLoc == normLoc && entries[i].normSym != "" {
+					return
+				}
+			}
+		}
+		// 若相同位置此前仅记录了无符号裸条目，而当前条目提供了具体符号，则原地升级该槽位。
+		if normSym != "" {
+			if bareIdx, hasBare := indexByKey[normLoc+"\x00"]; hasBare && entries[bareIdx].description == "" {
+				delete(indexByKey, normLoc+"\x00")
+				entries[bareIdx].location = loc
+				entries[bareIdx].symbol = sym
+				entries[bareIdx].normSym = normSym
+				if desc != "" {
+					entries[bareIdx].description = desc
+				}
+				indexByKey[key] = bareIdx
+				return
+			}
+		}
+		if len(entries) >= maxClaimLocations {
+			return
+		}
+		indexByKey[key] = len(entries)
+		entries = append(entries, claimLocationEntry{
+			location:    loc,
+			normLoc:     normLoc,
+			symbol:      sym,
+			normSym:     normSym,
+			description: desc,
+		})
 	}
+
 	if pattern.BusinessMethod != nil {
-		add(evidenceLabel(pattern.BusinessMethod.DisplayLocation(), pattern.BusinessMethod.Name, pattern.BusinessMethod.Description))
+		add(pattern.BusinessMethod.DisplayLocation(), pattern.BusinessMethod.Name, pattern.BusinessMethod.Description)
 	}
 	for _, location := range pattern.EvidenceLocations {
-		add(evidenceLabel(location.DisplayLocation(), location.Symbol, location.Description))
+		add(location.DisplayLocation(), location.Symbol, location.Description)
+	}
+
+	result := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, evidenceLabel(entry.location, entry.symbol, entry.description))
 	}
 	return result
+}
+
+func normalizeClaimLocation(raw string) (display string, key string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	if cleaned := pathx.CleanEvidenceLocation(trimmed); cleaned != "" {
+		return cleaned, strings.ToLower(cleaned)
+	}
+	return trimmed, strings.ToLower(trimmed)
+}
+
+func effectiveClaimLocationDescription(rawDescription, patternText string) string {
+	desc := strings.TrimSpace(rawDescription)
+	if desc == "" {
+		return ""
+	}
+	if patternText != "" && strings.EqualFold(desc, patternText) {
+		return ""
+	}
+	return desc
 }
 
 func evidenceLabel(location, symbol, description string) string {

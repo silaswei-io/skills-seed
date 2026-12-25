@@ -93,6 +93,11 @@ func Cmd(cont *container.Container) *cobra.Command {
 			}); err != nil {
 				return err
 			}
+			if saved != nil {
+				if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, *saved); err != nil {
+					return err
+				}
+			}
 			logger.Info(i18n.GetWithParams("RuleSaved", map[string]interface{}{"Name": saved.Name, "ID": saved.ID, "Target": targetLabel(targetName)}))
 			return nil
 		},
@@ -157,7 +162,7 @@ func removeCmd(cont *container.Container) *cobra.Command {
 			if err := target.RuleRepo.Delete(existing.ID); err != nil {
 				return err
 			}
-			if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, existing.AffectedProjects); err != nil {
+			if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, *existing); err != nil {
 				return err
 			}
 			logger.Info(i18n.GetWithParams("RuleRemoved", map[string]interface{}{
@@ -172,37 +177,56 @@ func removeCmd(cont *container.Container) *cobra.Command {
 	return cmd
 }
 
-func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Container, affectedProjects []string) error {
+func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Container, rule domain.Rule) error {
 	if target == nil || target.ConfigRepo == nil {
 		return nil
 	}
 	projectCfg := target.ConfigRepo.GetProjectConfig()
 	scopedCtx := runtimecontext.WithSeedPath(ctx, target.SeedPath)
 	if projectCfg.Mode == domain.ModeWorkspace {
+		var wsOutPath string
 		if target.WorkspaceGeneratorSvc != nil && len(target.ConfigRepo.GetWorkspaceConfig().Projects) > 0 {
 			outPath, err := target.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{})
-			if err == nil && hasGeneratedSkillEntry(outPath) {
-				if err := target.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(scopedCtx); err != nil {
-					return err
+			if err == nil {
+				wsOutPath = outPath
+				if hasGeneratedSkillEntry(outPath) {
+					if err := target.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(scopedCtx); err != nil {
+						return err
+					}
 				}
 			}
 		}
-		for _, childID := range affectedProjects {
+		for _, childID := range affectedWorkspaceChildIDs(target.ConfigRepo.GetWorkspaceConfig().Projects, rule) {
 			childTarget, closeChild, _, err := resolveTarget(ctx, target, childID)
 			if err != nil {
 				continue
 			}
-			_ = refreshSingleProjectSkillIfGenerated(ctx, childTarget, target)
+			_ = refreshSingleProjectSkillIfGenerated(ctx, childTarget, target, wsOutPath)
 			if closeChild != nil {
 				closeChild()
 			}
 		}
 		return nil
 	}
-	return refreshSingleProjectSkillIfGenerated(ctx, target, nil)
+	return refreshSingleProjectSkillIfGenerated(ctx, target, nil, "")
 }
 
-func refreshSingleProjectSkillIfGenerated(ctx context.Context, target, workspaceCont *container.Container) error {
+func affectedWorkspaceChildIDs(projects []config.WorkspaceProjectConfig, rule domain.Rule) []string {
+	ids := make([]string, 0, len(projects))
+	seen := make(map[string]bool, len(projects))
+	for _, p := range projects {
+		if len(ruleservice.ApplicableToProject([]domain.Rule{rule}, p.ID, p.Path)) == 0 {
+			continue
+		}
+		if !seen[p.ID] {
+			seen[p.ID] = true
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+func refreshSingleProjectSkillIfGenerated(ctx context.Context, target, workspaceCont *container.Container, wsOutPath string) error {
 	if target == nil || target.ConfigRepo == nil || target.GeneratorSvc == nil {
 		return nil
 	}
@@ -224,30 +248,21 @@ func refreshSingleProjectSkillIfGenerated(ctx context.Context, target, workspace
 	if workspaceCont != nil && workspaceCont.RuleRepo != nil {
 		if wsRules, err := workspaceCont.RuleRepo.List(); err == nil {
 			childID := strings.TrimSpace(projectCfg.Name)
+			childPath := ""
 			for _, p := range workspaceCont.ConfigRepo.GetWorkspaceConfig().Projects {
 				if filepath.Clean(workspacediscovery.ProjectRoot(workspaceCont.ConfigRepo.GetProjectConfig().RootPath, p)) == filepath.Clean(root) {
 					childID = p.ID
+					childPath = p.Path
 					break
 				}
 			}
-			opts.ProjectedRules = filterProjectedWorkspaceRules(wsRules, childID)
+			opts.WorkspaceRules = ruleservice.ApplicableToProject(wsRules, childID, childPath)
+			opts.WorkspaceSkillOutputPath = wsOutPath
+			opts.WorkspaceProjectPath = childPath
 		}
 	}
 	scopedCtx := runtimecontext.WithSeedPath(ctx, target.SeedPath)
 	return target.GeneratorSvc.GenerateSkillsWithOptions(scopedCtx, outPath, opts)
-}
-
-func filterProjectedWorkspaceRules(rules []domain.Rule, childID string) []domain.Rule {
-	var projected []domain.Rule
-	for _, r := range rules {
-		for _, p := range r.AffectedProjects {
-			if p == childID {
-				projected = append(projected, r)
-				break
-			}
-		}
-	}
-	return projected
 }
 
 func loadExistingNavigationSnapshot(root string) (*codegraph.Index, string, bool) {

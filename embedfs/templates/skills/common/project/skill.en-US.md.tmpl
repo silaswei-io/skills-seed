@@ -93,6 +93,7 @@ Rules are explicit user-maintained constraints; workflows are user-maintained ta
 - [Project Spec](./references/project-spec.md) records explicit authoritative constraints; pattern pages only provide source-backed reuse navigation.
 {{else}}- For derived artifacts, interface/message models, adapters, and configuration conventions, apply boundaries from applicable user rules and authoritative project files first. After permission is confirmed, use pattern evidence and current project configuration to locate the implementation.
 {{end}}- Explicit authoritative rules outrank current code and learned references. Current code only corrects a stale source-learned summary; it cannot override or relax authoritative constraints.
+- For authentication, authorization, input/output encoding, cryptography, permissions, destructive state changes, or external side effects, inspect current source before relying on learned observations; observed handling is not a security guarantee.
 
 {{end}}
 

@@ -25,12 +25,12 @@ This page only covers product/domain rules. If the task touches cross-boundary c
 
 ## Reusable Solutions And Evidence
 
-Use the evidence below to locate and prefer existing implementations. Authoritative rules live in Project Spec. For authentication, authorization, input/output encoding, cryptography, permissions, destructive state changes, or external side effects, inspect the source before relying on the observation; observed handling is not a security guarantee.
+Use the evidence below to locate and prefer existing implementations; authoritative rules live in Project Spec.
 
 {{range .PatternObjects}}
 ### {{.Name}}
 
-{{if .HighRiskOperational}}**Risk Checkpoint**: This pattern involves irreversible, privileged, state/resource-changing, or externally visible behavior. Use it to locate verified safeguards; do not treat the dangerous action as ordinary reuse guidance.
+{{if .HighRiskOperational}}**Risk Tag**: `operational_risk` (verify safeguards in source)
 
 {{end}}
 {{if .Description}}{{if .AllowsHardConstraint}}**Description**: {{.Description}}{{else}}**Applicability**: {{.Description}}{{end}}
@@ -38,9 +38,9 @@ Use the evidence below to locate and prefer existing implementations. Authoritat
 {{end}}
 {{if .Rule}}**User rule**: {{.Rule}}{{end}}
 
-{{if .EvidenceLocations}}**Verified Source**
+{{with .RenderableEvidenceLocations}}**Verified Source**
 
-{{range .EvidenceLocations}}- `{{.DisplayLocation}}`{{if .Symbol}} - {{.Symbol}}{{end}}
+{{range .}}- `{{.DisplayLocation}}`{{if .Symbol}} - {{.Symbol}}{{end}}
 {{end}}
 {{end}}{{if .BusinessMethod}}**Verified Entry Point**: `{{.BusinessMethod.DisplayLocation}}` - {{.BusinessMethod.Name}}
 {{end}}

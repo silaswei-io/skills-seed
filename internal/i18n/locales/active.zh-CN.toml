@@ -1008,19 +1008,19 @@ other = "增量学习状态"
 other = "用户规则"
 
 [KnowledgePolicyGroupRuleDescription]
-other = "用户明确配置或工具内置的权威规则，改动相关能力时应按当前源码确认后执行。"
+other = "用户明确配置或内置的权威规则，执行前按当前源码核对边界。"
 
 [KnowledgePolicyGroupSolutionTitle]
 other = "可复用解决方案"
 
 [KnowledgePolicyGroupSolutionDescription]
-other = "以下内容由当前源码证据支撑，用于定位并优先复用已有实现；适用边界仍需按源码确认。"
+other = "由当前源码证据支撑的可复用实现，按位置回源码确认适用边界。"
 
 [KnowledgePolicyGroupObservationTitle]
 other = "参考观察"
 
 [KnowledgePolicyGroupObservationDescription]
-other = "证据较弱或偏归纳，只能作为导航线索，不能作为硬约束。"
+other = "归纳性导航线索，不作为硬约束。"
 
 [KnowledgeClaimUsageRule]
 other = "作为用户维护规则使用；执行前确认规则与当前源码没有冲突。"
@@ -1060,6 +1060,30 @@ other = "project"
 
 [GeneratorSkillDescriptionDefault]
 other = "处理 {{.Project}} 项目的需求实现、问题排查、代码修改、测试或审查时使用，也适用于业务流程、接口与数据契约、配置、模块边界、项目规则、工作流、生成产物及影响分析；用于定位改动归属、复用现有能力并确认验证边界"
+
+[GeneratorSkillDescriptionEnriched]
+other = "处理 {{.Project}} 项目的需求实现、问题排查、代码修改、测试或审查时使用（{{.Traits}}），也适用于业务流程、接口与数据契约、配置、模块边界、项目规则、工作流、生成产物及影响分析；用于定位改动归属、复用现有能力并确认验证边界"
+
+[GeneratorSkillDescriptionTemplate]
+other = "处理 {{.Project}} 模板与脚手架资源项目的模板维护、渲染结构调整、生成约定核对或审查时使用{{if .Traits}}（{{.Traits}}）{{end}}；用于定位模板源文件职责、下游派生影响与维护边界"
+
+[GeneratorSkillDescriptionResourceOnly]
+other = "处理 {{.Project}} 项目的用户规则核对、工作流执行或维护审查时使用{{if .Traits}}（已配置资源：{{.Traits}}）{{end}}；仅路由显式维护的规则约束与标准流程，不包含源码学习模式"
+
+[GeneratorSkillShortDescriptionDefault]
+other = "按 {{.Project}} 已学习约定与模块边界开发"
+
+[GeneratorSkillShortDescriptionEnriched]
+other = "{{.Project}}（{{.Traits}}）开发与约定路由"
+
+[GeneratorSkillShortDescriptionTemplate]
+other = "{{.Project}} 模板与脚手架生成约定维护"
+
+[GeneratorSkillShortDescriptionResourceOnly]
+other = "{{.Project}} 用户规则与工作流资源路由"
+
+[GeneratorSkillShortDescriptionWorkspace]
+other = "{{.Project}} 工作区子项目路由与跨项目规则编排"
 
 [GeneratorCategorySummary]
 other = "{{.Category}} 分类包含 {{.Count}} 个项目特定模式：{{.Patterns}}。"

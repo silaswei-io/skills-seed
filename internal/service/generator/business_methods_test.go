@@ -132,3 +132,91 @@ func TestBuildBusinessMethodIndexEliminatesRepeatedGroupBoilerplateAndKeepsRealM
 	require.Equal(t, "负责证书签发与密钥生命周期编排", summaryByID["internal/ca"])
 	require.Empty(t, summaryByID["internal/crl"], "default boilerplate must be stripped instead of repeated in every group")
 }
+
+func TestBuildBusinessMethodIndexAdaptivelyMergesSparseLeafDirectories(t *testing.T) {
+	makeMethod := func(name, loc string) domain.BusinessMethod {
+		return domain.BusinessMethod{
+			Name:          name,
+			CodeLocation:  domain.CodeLocation{CurrentLocation: loc},
+			Description:   "executes " + name,
+			Usage:         "when invoking " + name,
+			Type:          "domain",
+			Function:      "func " + name + "() error",
+			Prerequisites: "validated domain state",
+			Returns:       "error on failure",
+		}
+	}
+
+	methods := []domain.BusinessMethod{
+		// 同一父域下 3 个单函数稀疏叶子目录 -> 归并到 extensions/billing/internal/logic/invoice
+		makeMethod("CreateInvoice", "extensions/billing/internal/logic/invoice/create/create.go:15"),
+		makeMethod("VoidInvoice", "extensions/billing/internal/logic/invoice/void/void.go:20"),
+		makeMethod("RefundInvoice", "extensions/billing/internal/logic/invoice/refund/refund.go:28"),
+		// 同一父域下已达到 >=3 入口的充实子目录 -> 保持独立分组不继续向上吞并
+		makeMethod("StartSubscription", "extensions/billing/internal/logic/subscription/start.go:10"),
+		makeMethod("RenewSubscription", "extensions/billing/internal/logic/subscription/renew.go:30"),
+		makeMethod("CancelSubscription", "extensions/billing/internal/logic/subscription/cancel.go:50"),
+		// 非对称深度的稀疏兄弟目录 -> 在最近公共父域 internal/logic/account 归并
+		makeMethod("AssignMemberRole", "internal/logic/account/member/role/assign.go:18"),
+		makeMethod("SavePreference", "internal/logic/account/preference/save.go:22"),
+		// 顶层目录已有直接入口 + 稀疏子目录 -> 归并到 cmd
+		makeMethod("ServeApp", "cmd/serve.go:12"),
+		makeMethod("SeedFixtures", "cmd/seedtool/seed.go:19"),
+	}
+
+	index := buildBusinessMethodIndex(methods, "zh-CN", domain.ModuleInfo{
+		Path:        "extensions/billing/internal/logic/invoice",
+		Description: "负责账单开具、作废与退款编排",
+	})
+
+	require.Equal(t, 10, index.Total)
+	require.Len(t, index.Groups, 4)
+
+	byID := make(map[string]businessMethodGroup, len(index.Groups))
+	for _, g := range index.Groups {
+		byID[g.ID] = g
+	}
+	require.Len(t, byID["extensions/billing/internal/logic/invoice"].Methods, 3)
+	require.Equal(t, "负责账单开具、作废与退款编排", byID["extensions/billing/internal/logic/invoice"].Summary)
+	require.Len(t, byID["extensions/billing/internal/logic/subscription"].Methods, 3)
+	require.Len(t, byID["internal/logic/account"].Methods, 2)
+	require.Len(t, byID["cmd"].Methods, 2)
+}
+
+func TestBuildBusinessMethodIndexCompactsTinyScatteredSingletons(t *testing.T) {
+	methods := []domain.BusinessMethod{
+		{
+			Name:          "ParseHeader",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "alpha/header.go:10"},
+			Description:   "parses wire header",
+			Usage:         "packet decoding",
+			Function:      "func ParseHeader() error",
+			Prerequisites: "non-empty frame buffer",
+			Returns:       "error on malformed header",
+		},
+		{
+			Name:          "EncodePayload",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "beta/payload.go:14"},
+			Description:   "encodes frame payload",
+			Usage:         "packet encoding",
+			Function:      "func EncodePayload() error",
+			Prerequisites: "validated payload struct",
+			Returns:       "error on buffer overflow",
+		},
+		{
+			Name:          "VerifyChecksum",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "gamma/checksum.go:22"},
+			Description:   "verifies frame checksum",
+			Usage:         "frame integrity verification",
+			Function:      "func VerifyChecksum() error",
+			Prerequisites: "complete frame bytes",
+			Returns:       "error on checksum mismatch",
+		},
+	}
+
+	index := buildBusinessMethodIndex(methods, "en-US")
+	require.Equal(t, 3, index.Total)
+	require.Len(t, index.Groups, 1)
+	require.Equal(t, "project", index.Groups[0].ID)
+	require.Len(t, index.Groups[0].Methods, 3)
+}

@@ -534,7 +534,7 @@ func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
 	assert.Contains(t, api, "### 可复用解决方案")
 	assert.Contains(t, api, "jzero generates handlers and types from .api files")
 	assert.NotContains(t, api, "Do not hand-edit generated handlers or types")
-	assert.Contains(t, api, "使用：命中相同需求时先检查并优先复用这些入口")
+	assert.NotContains(t, api, "使用：命中相同需求时先检查并优先复用这些入口")
 
 	businessIndex := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	assert.NotContains(t, businessIndex, "## 规则断言")

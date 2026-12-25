@@ -51,3 +51,46 @@ func TestFromPatternKeepsUnverifiedContentAsObservation(t *testing.T) {
 	require.Equal(t, "src/component", item.Scope)
 	require.NotEmpty(t, item.Usage)
 }
+
+func TestClaimFromPatternDeduplicatesSameLocationAndSymbolPreferringDescription(t *testing.T) {
+	pattern := domain.NewPattern("aggregate-store", "Aggregate Store Builder", domain.CategoryDatabase)
+	pattern.Source = domain.SourceLearnedCurrent
+	pattern.SetDescription("Constructs the aggregate store bundle from a shared database connection.")
+	pattern.BusinessMethod = &domain.BusinessMethod{
+		Name:          "NewStore",
+		CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/store/store.go:54"},
+		Description:   "initializes table repositories under a single store handle",
+		Usage:         "service bootstrap",
+		Function:      "func NewStore(conn DBConn) *Store",
+		Prerequisites: "active database connection pool",
+		Returns:       "initialized Store pointer",
+	}
+	pattern.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "./internal/store/store.go", Line: 54, Symbol: "NewStore", Kind: "function", Description: ""},
+		{Path: "internal/store/orders.go", Line: 24, Symbol: "NewOrderRepo", Kind: "function", Description: ""},
+		{Path: "internal/store/orders.go", Line: 24, Symbol: "NewOrderRepo", Kind: "function", Description: "constructs order repository"},
+	}
+
+	claim := ClaimFromPattern(*pattern, "en-US")
+
+	require.Equal(t, []string{
+		"internal/store/store.go:54 - NewStore: initializes table repositories under a single store handle",
+		"internal/store/orders.go:24 - NewOrderRepo: constructs order repository",
+	}, claim.Locations)
+}
+
+func TestClaimFromPatternUpgradesBareLocationWhenSymbolMatchesSameLine(t *testing.T) {
+	pattern := domain.NewPattern("retry-backoff", "Retry Backoff", domain.CategoryUtils)
+	pattern.Source = domain.SourceLearnedCurrent
+	pattern.SetDescription("Applies bounded exponential backoff for transient transport errors.")
+	pattern.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "pkg/retry/backoff.go", Line: 18},
+		{Path: "pkg/retry/backoff.go", Line: 18, Symbol: "NextDelay", Description: "computes next retry delay"},
+	}
+
+	claim := ClaimFromPattern(*pattern, "zh-CN")
+
+	require.Equal(t, []string{
+		"pkg/retry/backoff.go:18 - NextDelay: computes next retry delay",
+	}, claim.Locations)
+}

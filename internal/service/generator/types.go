@@ -90,11 +90,14 @@ func PrecomputedScanFromContext(ctx context.Context) *PrecomputedScan {
 
 // GenerateOptions 描述单次 Skill 生成的显式输入。
 type GenerateOptions struct {
-	Progress        GenerateProgressHooks
-	ProjectedRules  []domain.Rule
-	NavigationIndex *codegraph.Index
-	NavigationHash  string
-	FileChanges     *fileanalysis.FileChanges
+	Progress                 GenerateProgressHooks
+	ProjectedRules           []domain.Rule
+	WorkspaceRules           []domain.Rule // 命中当前子项目作用域的工作区级权威规则（生成指回根工作区技能 rules/*.md 的相对回链）。
+	WorkspaceSkillOutputPath string        // 工作区根技能输出目录绝对路径，用于计算子项目 SKILL.md 到根技能 rules/*.md 的相对链接。
+	WorkspaceProjectPath     string        // 当前子项目相对于工作区根的路径，用于收敛规则路径展示。
+	NavigationIndex          *codegraph.Index
+	NavigationHash           string
+	FileChanges              *fileanalysis.FileChanges
 }
 
 type generationSummary struct {
@@ -108,23 +111,24 @@ type categorySummary struct {
 }
 
 type skillTemplateData struct {
-	ProgramVersion      string
-	SkillsTemplatesHash string
-	ProjectName         string
-	SkillName           string
-	SkillDescription    string
-	Language            string
-	HasNavigation       bool
-	HasKnowledge        bool
-	HasPatterns         bool
-	PatternCount        int
-	LastUpdated         string
-	References          ReferenceAvailability
-	OverviewReferences  []skills.ReferenceItem
-	ReferenceGroups     []skills.ReferenceGroup
-	WorkflowReferences  []WorkflowReference
-	RuleReferences      []RuleReference
-	CommandRules        []domain.EngineeringRule
+	ProgramVersion        string
+	SkillsTemplatesHash   string
+	ProjectName           string
+	SkillName             string
+	SkillDescription      string
+	SkillShortDescription string
+	Language              string
+	HasNavigation         bool
+	HasKnowledge          bool
+	HasPatterns           bool
+	PatternCount          int
+	LastUpdated           string
+	References            ReferenceAvailability
+	OverviewReferences    []skills.ReferenceItem
+	ReferenceGroups       []skills.ReferenceGroup
+	WorkflowReferences    []WorkflowReference
+	RuleReferences        []RuleReference
+	CommandRules          []domain.EngineeringRule
 }
 
 type categoryPatternTemplateData struct {

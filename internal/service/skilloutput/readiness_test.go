@@ -350,3 +350,40 @@ func TestCleanAuditPaths(t *testing.T) {
 
 	require.Equal(t, []string{"references/spec.md"}, paths)
 }
+
+func TestAuditReadinessAcceptsAllowedExternalRootAndRejectsMissingOrUnauthorizedEscape(t *testing.T) {
+	wsDir := t.TempDir()
+	wsRulesDir := filepath.Join(wsDir, ".agents", "skills", "suite-workspace-dev", "rules")
+	require.NoError(t, os.MkdirAll(wsRulesDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wsRulesDir, "boundary.md"), []byte("# Boundary\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(wsDir, "unauthorized.md"), []byte("# Outside\n"), 0o644))
+
+	childSkillRoot := filepath.Join(wsDir, "apps", "billing", ".agents", "skills", "billing-dev")
+	require.NoError(t, os.MkdirAll(childSkillRoot, 0o755))
+
+	validContent := "---\nname: billing-dev\ndescription: Billing skill\n---\n\n[Boundary](../../../../../.agents/skills/suite-workspace-dev/rules/boundary.md)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkillRoot, "SKILL.md"), []byte(validContent), 0o644))
+
+	require.NoError(t, AuditReadiness(childSkillRoot, ReadinessRequirements{
+		ExpectedFiles:        []string{"SKILL.md"},
+		AllowedExternalRoots: []string{wsRulesDir},
+	}))
+
+	// 同一受控外部目录下若目标文件缺失，必须以 broken link 拦截。
+	brokenContent := "---\nname: billing-dev\ndescription: Billing skill\n---\n\n[Missing](../../../../../.agents/skills/suite-workspace-dev/rules/missing.md)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkillRoot, "SKILL.md"), []byte(brokenContent), 0o644))
+	err := AuditReadiness(childSkillRoot, ReadinessRequirements{
+		ExpectedFiles:        []string{"SKILL.md"},
+		AllowedExternalRoots: []string{wsRulesDir},
+	})
+	require.ErrorContains(t, err, "broken link")
+
+	// 跳出受控外部目录的链接仍必须以 escapes skill root 拦截。
+	escapeContent := "---\nname: billing-dev\ndescription: Billing skill\n---\n\n[Escape](../../../../../unauthorized.md)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkillRoot, "SKILL.md"), []byte(escapeContent), 0o644))
+	err = AuditReadiness(childSkillRoot, ReadinessRequirements{
+		ExpectedFiles:        []string{"SKILL.md"},
+		AllowedExternalRoots: []string{wsRulesDir},
+	})
+	require.ErrorContains(t, err, "escapes skill root")
+}

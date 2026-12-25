@@ -205,8 +205,89 @@ func TestGenerateSkillsMarksHighRiskBusinessPatternsAsCheckpoints(t *testing.T) 
 	index := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
 	require.Contains(t, index, "Resource Destroy Command")
 	detail := readGeneratedFile(t, tmpDir, "references", "modules", "tools-commands.md")
-	require.Contains(t, detail, "风险检查点")
-	require.Contains(t, detail, "不要把危险动作当作普通复用建议")
+	require.Contains(t, detail, "**风险标签**: `operational_risk`")
+	require.NotContains(t, detail, "不要把危险动作当作普通复用建议")
+}
+
+func TestGenerateSkillsDeduplicatesModuleVerifiedSourceAndLiftsSecurityDisclaimerOnce(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			singleSourceBiz := domain.NewPattern("order-settle", "Order Settlement Execution", domain.CategoryBusiness)
+			singleSourceBiz.Confidence = 0.92
+			singleSourceBiz.SetDescription("Executes final settlement and ledger posting.")
+			singleSourceBiz.KnowledgeFlags = []string{domain.KnowledgeFlagOperationalRisk}
+			singleSourceBiz.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: "internal/settlement/engine.go", Line: 88, Symbol: "SettleOrder", Kind: "method"},
+			}
+			singleSourceBiz.BusinessMethod = &domain.BusinessMethod{
+				Name:          "SettleOrder",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/settlement/engine.go:88"},
+				Description:   "posts settlement entries to ledger atomically",
+				Usage:         "order settlement completion",
+				Type:          "domain",
+				Function:      "func (e *Engine) SettleOrder(ctx context.Context, orderID string) error",
+				Prerequisites: "order in payable state and active ledger session",
+				Returns:       "error if ledger posting fails",
+			}
+
+			dbPattern := domain.NewPattern("cas-version-update", "Optimistic Version Update", domain.CategoryDatabase)
+			dbPattern.Confidence = 0.91
+			dbPattern.SetDescription("Updates versioned records atomically by expected revision.")
+			dbPattern.KnowledgeFlags = []string{domain.KnowledgeFlagOperationalRisk}
+			dbPattern.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: "internal/store/revision.go", Line: 42, Symbol: "UpdateWithRevision", Kind: "method"},
+			}
+			dbPattern.BusinessMethod = &domain.BusinessMethod{
+				Name:          "UpdateWithRevision",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/store/revision.go:42"},
+				Description:   "distinct detailed capability description kept only in business-methods card",
+				Usage:         "concurrent record mutation",
+				Type:          "common",
+				Function:      "func UpdateWithRevision(id string, rev int64) error",
+				Prerequisites: "loaded current revision number",
+				Returns:       "error on revision conflict",
+			}
+
+			svc := newGeneratorService(&mocks.MockPatternRepository{
+				GetAllFn: func(context.Context) ([]domain.Pattern, error) {
+					return []domain.Pattern{*singleSourceBiz, *dbPattern}, nil
+				},
+			}, &mocks.MockProjectProfileRepository{}, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "ledger", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
+			moduleDoc := readGeneratedFile(t, outDir, "references", "modules", "internal-settlement.md")
+			dbDoc := readGeneratedFile(t, outDir, "references", "patterns", "database.md")
+			bmDetail := readGeneratedFile(t, outDir, "references", "business-methods", "internal-store.md")
+
+			// 1. 通用安全复核声明仅在主 SKILL.md 出现一次，不再在 modules/*.md 与 patterns/*.md 逐页复读。
+			if locale == "zh-CN" {
+				require.Equal(t, 1, strings.Count(skillDoc, "不要把观察到的处理直接理解为安全保证"))
+				require.NotContains(t, moduleDoc, "不要把观察到的处理直接理解为安全保证")
+				require.NotContains(t, dbDoc, "不要把观察到的处理直接理解为安全保证")
+				require.NotContains(t, dbDoc, "命中相同需求时先检查")
+				require.NotContains(t, moduleDoc, "**已验证源码**")
+				require.Contains(t, moduleDoc, "**已验证入口**: `internal/settlement/engine.go:88` - SettleOrder")
+			} else {
+				require.Equal(t, 1, strings.Count(skillDoc, "observed handling is not a security guarantee"))
+				require.NotContains(t, moduleDoc, "observed handling is not a security guarantee")
+				require.NotContains(t, dbDoc, "observed handling is not a security guarantee")
+				require.NotContains(t, dbDoc, "inspect and prefer these existing entry points")
+				require.NotContains(t, moduleDoc, "**Verified Source**")
+				require.Contains(t, moduleDoc, "**Verified Entry Point**: `internal/settlement/engine.go:88` - SettleOrder")
+			}
+
+			// 2. patterns/<non-business>.md 同行只打印一次 path:line - Symbol，且不重复拷贝已在 business-methods 详情页落盘的描述。
+			require.Equal(t, 1, strings.Count(dbDoc, "internal/store/revision.go:42 - UpdateWithRevision"))
+			require.NotContains(t, dbDoc, "distinct detailed capability description kept only in business-methods card")
+			require.Contains(t, bmDetail, "distinct detailed capability description kept only in business-methods card")
+			require.Contains(t, dbDoc, "`[operational_risk]`")
+			assertNoBrokenMarkdownLinks(t, outDir)
+		})
+	}
 }
 
 func TestGenerateSkillsDoesNotProjectLegacyProfileUtilities(t *testing.T) {

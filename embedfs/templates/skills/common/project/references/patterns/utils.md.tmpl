@@ -8,7 +8,7 @@
 
 ## 概述
 
-本页用于定位 {{.Category}} 分类下的 {{.PatternCount}} 个源码证据工具模式。先按标题路由，再按证据回到当前源码确认完整边界；源码学习结果不是安全或行为保证。
+本页用于定位 {{.Category}} 分类下的 {{.PatternCount}} 个源码证据工具模式。
 
 {{if .RelatedReferences}}
 ## 相关参考
@@ -30,12 +30,10 @@
 
 ## 可复用解决方案
 
-涉及认证、授权、输入输出编码、加解密、权限、状态破坏或外部副作用时，必须回源码复核，不要把观察到的处理直接理解为安全保证。
-
 {{range .PatternObjects}}
 ### {{.Name}}
 
-{{if .HighRiskOperational}}**风险检查点**: 该工具涉及不可逆、特权、状态/资源变更或外部副作用。按证据确认保护边界后再复用。
+{{if .HighRiskOperational}}**风险标签**: `operational_risk`（核对源码保护边界）
 
 {{end}}
 {{if .Description}}{{if .AllowsHardConstraint}}**说明**: {{.Description}}{{else}}**适用边界**: {{.Description}}{{end}}

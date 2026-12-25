@@ -19,11 +19,12 @@ type verifiedKnowledgeSnapshot struct {
 	Spec          *domain.ProjectSpec
 }
 
-func knowledgeSnapshotHash(snapshot verifiedKnowledgeSnapshot) string {
+func knowledgeSnapshotHash(snapshot verifiedKnowledgeSnapshot, ruleRefs ...RuleReference) string {
 	type hashInput struct {
 		Profile  *domain.ProjectProfile `json:"profile"`
 		Patterns []domain.Pattern       `json:"patterns"`
 		Spec     *domain.ProjectSpec    `json:"spec"`
+		RuleRefs []RuleReference        `json:"rule_refs,omitempty"`
 	}
 	var profileCopy *domain.ProjectProfile
 	if snapshot.RenderProfile != nil {
@@ -43,6 +44,7 @@ func knowledgeSnapshotHash(snapshot verifiedKnowledgeSnapshot) string {
 		Profile:  profileCopy,
 		Patterns: patterns,
 		Spec:     specCopy,
+		RuleRefs: ruleRefs,
 	})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

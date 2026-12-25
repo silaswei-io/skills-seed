@@ -76,27 +76,39 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	locale := b.skillsLoader.GetLocale()
 	hasKnowledge := !opts.ResourceOnly
 	references := referenceAvailability(profile, patterns, hasKnowledge)
-	triggerDescription := skillTriggerDescription(templateProjectName, locale, profile)
+	guidanceCtx := skillGuidanceContext{
+		ProjectName:        templateProjectName,
+		Language:           templateLanguage,
+		Profile:            profile,
+		Patterns:           patterns,
+		Navigation:         opts.Navigation,
+		ResourceOnly:       opts.ResourceOnly,
+		RuleReferences:     opts.RuleReferences,
+		WorkflowReferences: opts.WorkflowReferences,
+	}
+	triggerDescription := buildSkillTriggerDescription(locale, guidanceCtx)
+	shortDescription := buildSkillShortDescription(locale, guidanceCtx)
 
 	// 准备模板数据
 	data := skillTemplateData{
-		ProgramVersion:      opts.ProgramVersion,
-		SkillsTemplatesHash: opts.SkillsTemplatesHash,
-		ProjectName:         templateProjectName,
-		SkillName:           skillName,
-		SkillDescription:    triggerDescription,
-		Language:            templateLanguage,
-		HasKnowledge:        hasKnowledge,
-		HasNavigation:       opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(opts.Navigation.AuthorityPaths) > 0,
-		HasPatterns:         len(patterns) > 0,
-		PatternCount:        len(patterns),
-		LastUpdated:         knowledgeUpdatedAt(profile, patterns),
-		References:          references,
-		OverviewReferences:  conditionalProfileReferenceItems(profile, locale, "./references/", references.Enabled),
-		ReferenceGroups:     conditionalCategoryReferenceGroups(patterns, locale, references.Enabled),
-		WorkflowReferences:  opts.WorkflowReferences,
-		RuleReferences:      opts.RuleReferences,
-		CommandRules:        commandPolicyRules(profile.EngineeringRules),
+		ProgramVersion:        opts.ProgramVersion,
+		SkillsTemplatesHash:   opts.SkillsTemplatesHash,
+		ProjectName:           templateProjectName,
+		SkillName:             skillName,
+		SkillDescription:      triggerDescription,
+		SkillShortDescription: shortDescription,
+		Language:              templateLanguage,
+		HasKnowledge:          hasKnowledge,
+		HasNavigation:         opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(opts.Navigation.AuthorityPaths) > 0,
+		HasPatterns:           len(patterns) > 0,
+		PatternCount:          len(patterns),
+		LastUpdated:           knowledgeUpdatedAt(profile, patterns),
+		References:            references,
+		OverviewReferences:    conditionalProfileReferenceItems(profile, locale, "./references/", references.Enabled),
+		ReferenceGroups:       conditionalCategoryReferenceGroups(patterns, locale, references.Enabled),
+		WorkflowReferences:    opts.WorkflowReferences,
+		RuleReferences:        opts.RuleReferences,
+		CommandRules:          commandPolicyRules(profile.EngineeringRules),
 	}
 
 	p := skillgen.NewPlan(outputPath)
@@ -160,9 +172,13 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 			return err
 		}
 	}
+	projectedMethods := make(map[string]bool, len(profile.BusinessMethods))
+	for _, method := range profile.BusinessMethods {
+		projectedMethods[businessMethodIdentityKey(method)] = true
+	}
 	for _, categoryName := range categoriesWithPatterns {
 		summary := summaries[categoryName]
-		if err := b.appendCategoryPattern(p, categoryName, summary, patterns, categoriesWithPatterns, profile.Language); err != nil {
+		if err := b.appendCategoryPattern(p, categoryName, summary, patterns, categoriesWithPatterns, profile.Language, projectedMethods); err != nil {
 			return err
 		}
 	}
@@ -314,7 +330,7 @@ func disambiguatedModuleName(name, path string) string {
 	return name + " (" + path + ")"
 }
 
-func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName string, summary categorySummary, allPatterns []domain.Pattern, allCategories []string, language string) error {
+func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName string, summary categorySummary, allPatterns []domain.Pattern, allCategories []string, language string, projectedMethods map[string]bool) error {
 	var categoryPatterns []domain.Pattern
 	for _, pattern := range allPatterns {
 		if string(pattern.Category) == categoryName {
@@ -338,15 +354,26 @@ func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName strin
 		"firstPatternGoodExample", len(categoryPatterns[0].GoodExample),
 	)
 
+	locale := b.skillsLoader.GetLocale()
+	claimPatterns, hasProjectedEntry := trimProjectedMethodDescriptionsForClaims(categoryPatterns, projectedMethods)
+	relatedRefs := categoryReferenceLinks(categoryName, allCategories, locale, "./")
+	if hasProjectedEntry {
+		relatedRefs = append(relatedRefs, PatternReferenceLink{
+			Title:  generatorText(locale, "GeneratorProfileReferenceBusinessMethodsTitle"),
+			Path:   "../business-methods.md",
+			Reason: generatorText(locale, "GeneratorProfileReferenceBusinessMethodsDescription"),
+		})
+	}
+
 	data := categoryPatternTemplateData{
 		Category:          summary.Category,
 		Summary:           summary.Summary,
 		PatternObjects:    patternsForTemplate(categoryPatterns),
-		ClaimGroups:       knowledge.ClaimGroups(categoryPatterns, b.skillsLoader.GetLocale()),
+		ClaimGroups:       knowledge.ClaimGroups(claimPatterns, locale),
 		PatternCount:      len(categoryPatterns),
 		LastUpdated:       knowledgeUpdatedAt(nil, categoryPatterns),
 		CodeFenceLanguage: codeFenceLanguage(language),
-		RelatedReferences: categoryReferenceLinks(categoryName, allCategories, b.skillsLoader.GetLocale(), "./"),
+		RelatedReferences: relatedRefs,
 	}
 
 	outputPath := filepath.Join("references", "patterns", categoryName+".md")
@@ -358,6 +385,26 @@ func (b *planBuilder) appendCategoryPattern(p *skillgen.Plan, categoryName strin
 		"patterns_count", len(categoryPatterns),
 	)
 	return nil
+}
+
+// trimProjectedMethodDescriptionsForClaims 对已在 business-methods 详情页完整落盘的能力入口，
+// 在非业务分类概览页仅保留位置与符号锚点，消除跨文件重复拷贝同一段功能描述。
+func trimProjectedMethodDescriptionsForClaims(patterns []domain.Pattern, projectedMethods map[string]bool) ([]domain.Pattern, bool) {
+	if len(patterns) == 0 || len(projectedMethods) == 0 {
+		return patterns, false
+	}
+	out := make([]domain.Pattern, len(patterns))
+	hasProjected := false
+	for i, pattern := range patterns {
+		if pattern.BusinessMethod != nil && projectedMethods[businessMethodIdentityKey(*pattern.BusinessMethod)] {
+			methodCopy := *pattern.BusinessMethod
+			methodCopy.Description = ""
+			pattern.BusinessMethod = &methodCopy
+			hasProjected = true
+		}
+		out[i] = pattern
+	}
+	return out, hasProjected
 }
 
 func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatterns []domain.Pattern, allCategories []string) error {

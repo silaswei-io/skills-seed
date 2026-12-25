@@ -1008,19 +1008,19 @@ other = "local supplement state"
 other = "User Rules"
 
 [KnowledgePolicyGroupRuleDescription]
-other = "Authoritative rules explicitly configured by users or built into the tool; apply them after confirming they still match current source."
+other = "Authoritative user or built-in rules; confirm current source boundaries before applying."
 
 [KnowledgePolicyGroupSolutionTitle]
 other = "Reusable Solutions"
 
 [KnowledgePolicyGroupSolutionDescription]
-other = "Current source evidence supports these learned solutions. Use them to locate and prefer existing implementations while checking their applicability boundaries."
+other = "Source-backed reusable implementations; inspect locations in current source to confirm applicability."
 
 [KnowledgePolicyGroupObservationTitle]
 other = "Reference Observations"
 
 [KnowledgePolicyGroupObservationDescription]
-other = "Weaker or more inferential findings; use as navigation hints, not hard constraints."
+other = "Inferential navigation hints, not hard constraints."
 
 [KnowledgeClaimUsageRule]
 other = "Use as a user-maintained rule after confirming it does not conflict with current source."
@@ -1060,6 +1060,30 @@ other = "project"
 
 [GeneratorSkillDescriptionDefault]
 other = "Use for requirements, debugging, implementation, testing, or review in the {{.Project}} project, including business flows, APIs and data contracts, configuration, module boundaries, project rules, workflows, generated artifacts, or impact analysis; routes ownership, reusable capabilities, and verification boundaries"
+
+[GeneratorSkillDescriptionEnriched]
+other = "Use for requirements, debugging, implementation, testing, or review in the {{.Project}} project ({{.Traits}}), including business flows, APIs and data contracts, configuration, module boundaries, project rules, workflows, generated artifacts, or impact analysis; routes ownership, reusable capabilities, and verification boundaries"
+
+[GeneratorSkillDescriptionTemplate]
+other = "Use for template maintenance, scaffold layout updates, generation convention checks, or review in the {{.Project}} template repository{{if .Traits}} ({{.Traits}}){{end}}; routes template source ownership, downstream derived impact, and rule boundaries"
+
+[GeneratorSkillDescriptionResourceOnly]
+other = "Use for checking user-maintained rules, executing workflows, or reviewing guidance in {{.Project}}{{if .Traits}} (configured resources - {{.Traits}}){{end}}; routes explicit constraints and procedures without learned source patterns"
+
+[GeneratorSkillShortDescriptionDefault]
+other = "Develop {{.Project}} using learned conventions and boundaries"
+
+[GeneratorSkillShortDescriptionEnriched]
+other = "{{.Project}} ({{.Traits}}) development and convention routing"
+
+[GeneratorSkillShortDescriptionTemplate]
+other = "Maintain {{.Project}} templates and scaffold generation conventions"
+
+[GeneratorSkillShortDescriptionResourceOnly]
+other = "Route {{.Project}} user-maintained rules and workflows"
+
+[GeneratorSkillShortDescriptionWorkspace]
+other = "Route {{.Project}} workspace child skills and cross-project rules"
 
 [GeneratorCategorySummary]
 other = "{{.Category}} category contains {{.Count}} project-specific patterns: {{.Patterns}}."

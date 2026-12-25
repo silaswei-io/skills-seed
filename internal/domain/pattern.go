@@ -3,6 +3,8 @@ package domain
 import (
 	"sort"
 	"strings"
+
+	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
 // AllowsHardConstraint 表示模式来源是否具备直接约束代码修改的权威性。
@@ -47,6 +49,75 @@ func PatternEvidenceFileCount(locations []PatternEvidenceLocation) int {
 	}
 
 	return len(paths)
+}
+
+// RenderableEvidenceLocations 返回去重后的可渲染源码证据位置；
+// 当单条源码证据与当前已验证能力入口完全指向同一 (location, symbol) 时省略源码列表，避免模块详情页双行重复打印。
+func (p Pattern) RenderableEvidenceLocations() []PatternEvidenceLocation {
+	if len(p.EvidenceLocations) == 0 {
+		return nil
+	}
+	deduped := make([]PatternEvidenceLocation, 0, len(p.EvidenceLocations))
+	indexByKey := make(map[string]int, len(p.EvidenceLocations))
+	for _, loc := range p.EvidenceLocations {
+		normLoc := canonicalEvidenceLocation(loc.DisplayLocation())
+		if normLoc == "" {
+			continue
+		}
+		normSym := strings.ToLower(strings.TrimSpace(loc.Symbol))
+		key := normLoc + "\x00" + normSym
+		if _, exists := indexByKey[key]; exists {
+			continue
+		}
+		if normSym == "" {
+			alreadyCovered := false
+			for i := range deduped {
+				if canonicalEvidenceLocation(deduped[i].DisplayLocation()) == normLoc && strings.TrimSpace(deduped[i].Symbol) != "" {
+					alreadyCovered = true
+					break
+				}
+			}
+			if alreadyCovered {
+				continue
+			}
+		} else if bareIdx, hasBare := indexByKey[normLoc+"\x00"]; hasBare {
+			delete(indexByKey, normLoc+"\x00")
+			deduped[bareIdx] = loc
+			indexByKey[key] = bareIdx
+			continue
+		}
+		indexByKey[key] = len(deduped)
+		deduped = append(deduped, loc)
+	}
+	if len(deduped) == 0 {
+		return nil
+	}
+	if p.BusinessMethod != nil && len(deduped) == 1 && isSameMethodAndEvidence(deduped[0], *p.BusinessMethod) {
+		return nil
+	}
+	return deduped
+}
+
+func isSameMethodAndEvidence(loc PatternEvidenceLocation, method BusinessMethod) bool {
+	evLoc := canonicalEvidenceLocation(loc.DisplayLocation())
+	bmLoc := canonicalEvidenceLocation(method.DisplayLocation())
+	if evLoc == "" || bmLoc == "" || evLoc != bmLoc {
+		return false
+	}
+	evSym := strings.TrimSpace(loc.Symbol)
+	bmSym := strings.TrimSpace(method.Name)
+	return evSym == "" || bmSym == "" || strings.EqualFold(evSym, bmSym)
+}
+
+func canonicalEvidenceLocation(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if cleaned := pathx.CleanEvidenceLocation(trimmed); cleaned != "" {
+		return strings.ToLower(cleaned)
+	}
+	return strings.ToLower(trimmed)
 }
 
 // StrongestPatterns 按 confidence 和 frequency 排序后取 top N

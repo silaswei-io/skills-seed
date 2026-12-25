@@ -19,8 +19,9 @@ import (
 
 // ReadinessRequirements 描述生成结果必须满足的确定性交付条件。
 type ReadinessRequirements struct {
-	ExpectedFiles   []string
-	RequiredContent map[string][]string
+	ExpectedFiles        []string
+	RequiredContent      map[string][]string
+	AllowedExternalRoots []string // 允许跨出当前 skill 根目录回链的受控外部目录（如工作区根 skill 的 rules 目录）。
 }
 
 // AuditReadiness 在 staging 发布前校验 Skill 入口、计划文件、本地链接和关键知识投影。
@@ -36,7 +37,7 @@ func AuditReadiness(root string, requirements ReadinessRequirements) error {
 	if err := auditRequiredContent(root, requirements.RequiredContent); err != nil {
 		return err
 	}
-	return auditMarkdownLinks(root)
+	return auditMarkdownLinks(root, requirements.AllowedExternalRoots...)
 }
 
 func auditSkillFrontmatter(path string) error {
@@ -86,7 +87,7 @@ func auditRequiredContent(root string, required map[string][]string) error {
 	return nil
 }
 
-func auditMarkdownLinks(root string) error {
+func auditMarkdownLinks(root string, allowedExternalRoots ...string) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -105,8 +106,20 @@ func auditMarkdownLinks(root string) error {
 			}
 			resolved := filepath.Clean(filepath.Join(filepath.Dir(path), filepath.FromSlash(target)))
 			rel, err := filepath.Rel(root, resolved)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+			escapesRoot := err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+			if escapesRoot {
+				allowedRoot := matchingAllowedExternalRoot(resolved, allowedExternalRoots)
+				if allowedRoot == "" {
+					return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+				}
+				info, statErr := os.Stat(resolved)
+				if statErr != nil || !info.Mode().IsRegular() {
+					return fmt.Errorf("skill readiness: broken link %q in %q", rawTarget, filepath.ToSlash(path))
+				}
+				if _, canonErr := projectpath.CanonicalWithinRoot(allowedRoot, resolved); canonErr != nil {
+					return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+				}
+				continue
 			}
 			info, err := os.Stat(resolved)
 			if err != nil || !info.Mode().IsRegular() {
@@ -118,6 +131,38 @@ func auditMarkdownLinks(root string) error {
 		}
 		return nil
 	})
+}
+
+func matchingAllowedExternalRoot(resolved string, allowedRoots []string) string {
+	canonResolved := canonicalizeExistingPath(resolved)
+	for _, rawRoot := range allowedRoots {
+		cleanedRoot := strings.TrimSpace(rawRoot)
+		if cleanedRoot == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(filepath.Clean(cleanedRoot))
+		if err != nil {
+			continue
+		}
+		canonRoot := canonicalizeExistingPath(absRoot)
+		rel, err := filepath.Rel(canonRoot, canonResolved)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		return canonRoot
+	}
+	return ""
+}
+
+func canonicalizeExistingPath(path string) string {
+	if eval, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(eval)
+	}
+	parent := filepath.Dir(path)
+	if evalParent, err := filepath.EvalSymlinks(parent); err == nil {
+		return filepath.Join(filepath.Clean(evalParent), filepath.Base(path))
+	}
+	return filepath.Clean(path)
 }
 
 // markdownLinkTargets 从 Markdown AST 提取链接目标。

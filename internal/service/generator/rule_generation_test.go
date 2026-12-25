@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
 	rulestore "github.com/silaswei-io/skills-seed/internal/infra/storage/rule"
+	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/require"
@@ -61,4 +63,122 @@ func TestGenerateSkillsRejectsDuplicateLocalAndProjectedRuleID(t *testing.T) {
 	})
 
 	require.ErrorContains(t, err, "当前项目规则与工作区投影规则使用了相同 ID：foundation")
+}
+
+func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsSkillOut := filepath.Join(wsRoot, ".agents", "skills", "commerce-workspace-dev")
+	wsRule := domain.Rule{
+		ID:               "storage-layer-boundary",
+		Name:             "存储层边界红线",
+		Summary:          "仓储生成目录禁止手改扩展",
+		Content:          "# 存储层边界红线\n\n严禁手改自动生成的仓储代码。",
+		AffectedProjects: []string{"billing"},
+		Paths:            []string{"services/billing/internal/storage/**", "services/catalog/internal/storage/**"},
+		RouteTerms:       []string{"仓储", "模型"},
+	}
+	require.NoError(t, ruleoutput.Write([]domain.Rule{wsRule}, wsSkillOut))
+
+	childRoot := filepath.Join(wsRoot, "services", "billing")
+	require.NoError(t, os.MkdirAll(childRoot, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(childRoot, "AGENTS.md"), []byte("# AGENTS\n\nRun unit tests before merge.\n"), 0o644))
+	childSkillOut := filepath.Join(childRoot, ".agents", "skills", "billing-dev")
+
+	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+		return &domain.ProjectProfile{
+			ProjectName: "billing",
+			Language:    "go",
+			Summary:     "负责账单结算与出账任务编排",
+			EngineeringRules: []domain.EngineeringRule{
+				{Title: "Verify", Rule: "Run unit tests before merge", Source: "AGENTS.md", Evidence: []string{"AGENTS.md"}},
+			},
+			AuthorityCoverage: []domain.AuthorityCoverage{
+				{Source: "AGENTS.md"},
+			},
+		}, nil
+	}}
+	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoader("zh-CN"), &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "billing", Language: "go"},
+	}, nil, nil)
+
+	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), childSkillOut, GenerateOptions{
+		WorkspaceRules:           []domain.Rule{wsRule},
+		WorkspaceSkillOutputPath: wsSkillOut,
+		WorkspaceProjectPath:     "services/billing",
+	}))
+
+	wantRelFromSkill := "../../../../../.agents/skills/commerce-workspace-dev/rules/storage-layer-boundary.md"
+	skillDoc := readGeneratedFile(t, childSkillOut, "SKILL.md")
+	require.Contains(t, skillDoc, "## 用户规则")
+	require.Contains(t, skillDoc, "[存储层边界红线]("+wantRelFromSkill+")")
+	require.Contains(t, skillDoc, "`internal/storage/**`")
+	require.NotContains(t, skillDoc, "services/catalog")
+
+	specDoc := readGeneratedFile(t, childSkillOut, "references", "project-spec.md")
+	require.Contains(t, specDoc, "../"+wantRelFromSkill)
+
+	// 子项目自身技能目录下不冗余复制工作区规则文件，且回链物理文件真实可读。
+	require.NoFileExists(t, filepath.Join(childSkillOut, "rules", "storage-layer-boundary.md"))
+	resolvedBacklink := filepath.Clean(filepath.Join(childSkillOut, filepath.FromSlash(wantRelFromSkill)))
+	require.FileExists(t, resolvedBacklink)
+}
+
+func TestGenerateSkillsAutoDiscoversEnclosingWorkspaceRuleBacklinks(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsSeedDir := filepath.Join(wsRoot, ".skills-seed")
+	wsCfgRepo, err := config.NewRepository(wsSeedDir, "en-US")
+	require.NoError(t, err)
+	wsCfg := wsCfgRepo.Get()
+	wsCfg.Project.Name = "suite"
+	wsCfg.Project.Mode = domain.ModeWorkspace
+	wsCfg.Project.RootPath = wsRoot
+	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/suite-workspace-dev"}
+	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "scheduler", Path: "apps/scheduler", Type: "backend", Language: "go"},
+		{ID: "docs", Path: "apps/docs", Type: "docs", Language: "markdown"},
+	}
+	require.NoError(t, wsCfgRepo.Update(wsCfg))
+
+	wsRuleRepo := rulestore.NewRepository(wsSeedDir)
+	sharedRule := domain.Rule{
+		ID:               "contract-generation",
+		Name:             "Contract Generation Policy",
+		Summary:          "Regenerate transport stubs from schema definitions",
+		Content:          "# Contract Generation Policy\n\nNever hand-edit generated transport stubs.",
+		AffectedProjects: []string{"scheduler"},
+	}
+	otherRule := domain.Rule{
+		ID:               "docs-style",
+		Name:             "Docs Style Policy",
+		Content:          "# Docs Style\n\nFollow docs style.",
+		AffectedProjects: []string{"docs"},
+	}
+	require.NoError(t, wsRuleRepo.Save(sharedRule))
+	require.NoError(t, wsRuleRepo.Save(otherRule))
+
+	wsSkillOut := filepath.Join(wsRoot, ".agents", "skills", "suite-workspace-dev")
+	require.NoError(t, ruleoutput.Write([]domain.Rule{sharedRule, otherRule}, wsSkillOut))
+
+	childRoot := filepath.Join(wsRoot, "apps", "scheduler")
+	require.NoError(t, os.MkdirAll(childRoot, 0o755))
+	childCfgRepo, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	childCfg := childCfgRepo.Get()
+	childCfg.Project.Name = "scheduler"
+	childCfg.Project.RootPath = childRoot
+	childCfg.Skills.Target = "codex"
+	require.NoError(t, childCfgRepo.Update(childCfg))
+
+	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+		return nil, profilestore.ErrProfileNotFound
+	}}
+	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoader("en-US"), childCfgRepo, nil, nil)
+	childOut := filepath.Join(childRoot, ".agents", "skills", "scheduler-dev")
+	require.NoError(t, svc.GenerateSkills(context.Background(), childOut))
+
+	skillDoc := readGeneratedFile(t, childOut, "SKILL.md")
+	require.Contains(t, skillDoc, "Contract Generation Policy")
+	require.Contains(t, skillDoc, "../../../../../.agents/skills/suite-workspace-dev/rules/contract-generation.md")
+	require.NotContains(t, skillDoc, "docs-style.md")
 }

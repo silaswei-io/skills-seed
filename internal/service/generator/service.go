@@ -142,7 +142,11 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	if err != nil {
 		return err
 	}
-	ruleReferences := ruleReferences(rules)
+	projectRoot := s.projectRoot(ctx)
+	ruleReferences, allowedExternalRoots, err := s.resolveRuleReferencesAndExternalRoots(projectRoot, resolvedOutputPath, rules, opts)
+	if err != nil {
+		return err
+	}
 	var profile *domain.ProjectProfile
 	resourceOnly := false
 	if err := runStep(i18n.Get("ProgressGenerateLoadProfile"), func() error {
@@ -158,7 +162,6 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 		targetAgent = s.configRepo.GetEffectiveSkillsTarget()
 	}
 	templatesHash := metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS))
-	projectRoot := s.projectRoot(ctx)
 	manifestPath := generatedSkillsManifestPath(projectRoot, targetAgent)
 	manifestOutputPath := generatedSkillsOutputPath(projectRoot, resolvedOutputPath)
 	var navigationIndex *codegraph.Index
@@ -249,14 +252,14 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			if hooks.OnStepUpdate != nil {
 				hooks.OnStepUpdate(i18n.Get("ProgressGenerateAuditReadiness"))
 			}
-			if err := skilloutput.AuditReadiness(staging, skillReadinessRequirements(plan, snapshot)); err != nil {
+			if err := skilloutput.AuditReadiness(staging, skillReadinessRequirements(plan, snapshot, allowedExternalRoots)); err != nil {
 				return err
 			}
 			if manifestPath == "" {
 				return nil
 			}
 			return skilloutput.WriteManifest(staging, manifestPath, skilloutput.Manifest{
-				KnowledgeSnapshotHash: knowledgeSnapshotHash(snapshot),
+				KnowledgeSnapshotHash: knowledgeSnapshotHash(snapshot, ruleReferences...),
 				NavigationHash:        navigationHash,
 				ProgramVersion:        metadata.ProgramVersion,
 				TargetAgent:           targetAgent,
@@ -305,8 +308,11 @@ func generatedSkillsOutputPath(projectRoot, outputPath string) string {
 	return filepath.ToSlash(relative)
 }
 
-func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeSnapshot) skilloutput.ReadinessRequirements {
-	requirements := skilloutput.ReadinessRequirements{RequiredContent: make(map[string][]string)}
+func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeSnapshot, allowedExternalRoots []string) skilloutput.ReadinessRequirements {
+	requirements := skilloutput.ReadinessRequirements{
+		RequiredContent:      make(map[string][]string),
+		AllowedExternalRoots: allowedExternalRoots,
+	}
 	if plan != nil {
 		for _, file := range plan.Files {
 			requirements.ExpectedFiles = append(requirements.ExpectedFiles, file.Path)

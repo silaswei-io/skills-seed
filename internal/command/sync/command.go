@@ -10,6 +10,7 @@ import (
 	"strings"
 	stdsync "sync"
 
+	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
@@ -18,12 +19,15 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
+	"github.com/silaswei-io/skills-seed/internal/metadata"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
+	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
@@ -58,13 +62,16 @@ type LearnCurrentOptions struct {
 
 // GenerateChildOptions 描述工作区同步时子项目生成阶段的进度回调与可复用扫描快照。
 type GenerateChildOptions struct {
-	OnStepStart     func(label string)
-	OnStepUpdate    func(label string)
-	OnStepComplete  func(label string)
-	NavigationIndex *codegraph.Index
-	NavigationHash  string
-	FileChanges     *fileanalysis.FileChanges
-	ProjectedRules  []domain.Rule
+	OnStepStart              func(label string)
+	OnStepUpdate             func(label string)
+	OnStepComplete           func(label string)
+	NavigationIndex          *codegraph.Index
+	NavigationHash           string
+	FileChanges              *fileanalysis.FileChanges
+	ProjectedRules           []domain.Rule
+	WorkspaceRules           []domain.Rule
+	WorkspaceSkillOutputPath string
+	WorkspaceProjectPath     string
 }
 
 const syncWorkspaceChildStepTotal = 11 // 子项目 learn current 6 步 + 子项目 skill 生成 5 步。
@@ -356,6 +363,13 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 			workspaceRules = listed
 		}
 	}
+	workspaceSkillOutputPath := resolveWorkspaceRootSkillOutputPath(cont, projectRoot)
+	if len(workspaceRules) > 0 && workspaceSkillOutputPath != "" {
+		// 预先落盘工作区根技能规则原文，确保首次同步时子项目生成的相对规则回链能通过就绪断链校验。
+		if err := ruleoutput.Write(workspaceRules, workspaceSkillOutputPath); err != nil {
+			return domain.LearnCurrentResult{}, err
+		}
+	}
 
 	focusTargets, err := resolveWorkspaceFocusPlan(projectRoot, workspaceConfig.Projects, focusPaths)
 	if err != nil {
@@ -418,7 +432,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 			return fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 		}
 		learnChanged := syncflow.ShouldGenerateAfterLearn(result)
-		outputMissing := syncGeneratedSkillMissing(childCont)
+		outputMissing := syncGeneratedSkillMissing(childCont) || childSkillMissingWorkspaceRuleBacklinks(childCont, workspaceSkillOutputPath, project.Path, applicableRules)
 		shouldGenerate := learnChanged || outputMissing
 		if shouldGenerate {
 			childGenOpts := GenerateChildOptions{
@@ -431,7 +445,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 				OnStepComplete: func(label string) {
 					childProgress.CompleteStep(progressName, workspacePhaseStepLabel("ProgressSyncWorkspacePhaseGenerate", label))
 				},
-				ProjectedRules: applicableRules,
+				WorkspaceRules:           applicableRules,
+				WorkspaceSkillOutputPath: workspaceSkillOutputPath,
+				WorkspaceProjectPath:     project.Path,
 			}
 			if precomputed := collector.Latest(); precomputed != nil {
 				childGenOpts.NavigationIndex = precomputed.NavigationIndex
@@ -558,9 +574,66 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 		if err != nil || manifest == nil || manifest.NavigationHash != hash {
 			return true
 		}
+		currentTemplatesHash := metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS))
+		if manifest.TemplatesHash != "" && manifest.TemplatesHash != currentTemplatesHash {
+			return true
+		}
 	}
 	outputPath := strings.TrimSpace(cont.ConfigRepo.GetEffectiveSkillsPath())
 	return syncSkillOutputMissing(projectConfig.RootPath, outputPath)
+}
+
+func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoot string) string {
+	if cont == nil || cont.ConfigRepo == nil || strings.TrimSpace(workspaceRoot) == "" {
+		return ""
+	}
+	if cont.WorkspaceGeneratorSvc != nil {
+		if out, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(struct{ RootOutputPath string }{}); err == nil && strings.TrimSpace(out) != "" {
+			return out
+		}
+	}
+	wsName := strings.TrimSpace(cont.ConfigRepo.GetProjectConfig().Name)
+	if wsName == "" {
+		wsName = "workspace"
+	}
+	wsSkillName := skillgen.ConfiguredSkillName(config.ProjectConfig{Name: wsName, Mode: domain.ModeWorkspace}, cont.ConfigRepo.GetSkillsConfig())
+	resolvedOut, err := projectpath.ConfiguredSkillOutput(workspaceRoot, cont.ConfigRepo)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(resolvedOut), wsSkillName)
+}
+
+func childSkillMissingWorkspaceRuleBacklinks(childCont *container.Container, workspaceSkillOutputPath, childProjectPath string, applicableRules []domain.Rule) bool {
+	if len(applicableRules) == 0 || childCont == nil || childCont.ConfigRepo == nil || strings.TrimSpace(workspaceSkillOutputPath) == "" {
+		return false
+	}
+	childRoot := strings.TrimSpace(childCont.ConfigRepo.GetProjectConfig().RootPath)
+	if childRoot == "" && strings.TrimSpace(childCont.SeedPath) != "" {
+		childRoot = filepath.Dir(childCont.SeedPath)
+	}
+	outPath := strings.TrimSpace(childCont.ConfigRepo.GetEffectiveSkillsPath())
+	if outPath == "" {
+		return false
+	}
+	if !filepath.IsAbs(outPath) {
+		outPath = filepath.Join(childRoot, filepath.FromSlash(outPath))
+	}
+	content, err := os.ReadFile(filepath.Join(outPath, "SKILL.md"))
+	if err != nil {
+		return true
+	}
+	refs, err := ruleoutput.WorkspaceBacklinkReferences(applicableRules, outPath, workspaceSkillOutputPath, childProjectPath)
+	if err != nil {
+		return false
+	}
+	skillText := string(content)
+	for _, ref := range refs {
+		if !strings.Contains(skillText, ref.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func syncWorkspaceGeneratedSkillMissing(cont *container.Container) bool {

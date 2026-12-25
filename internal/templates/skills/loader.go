@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -367,6 +368,9 @@ func funcMap() template.FuncMap {
 			return int(toFloat(a) + toFloat(b))
 		},
 		"anchor": markdownAnchor,
+		"yamlQuote": func(v interface{}) string {
+			return strconv.Quote(strings.TrimSpace(fmt.Sprint(v)))
+		},
 		"includeSkillsSeedGeneratedNotice": func() bool {
 			return config.DefaultIncludeSkillsSeedGeneratedNotice
 		},

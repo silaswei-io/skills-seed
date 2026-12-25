@@ -20,13 +20,16 @@ import (
 )
 
 type generateOptions struct {
-	ctx            context.Context
-	quiet          bool
-	progress       generator.GenerateProgressHooks
-	navIndex       *codegraph.Index
-	navHash        string
-	fileChanges    *fileanalysis.FileChanges
-	projectedRules []domain.Rule
+	ctx                      context.Context
+	quiet                    bool
+	progress                 generator.GenerateProgressHooks
+	navIndex                 *codegraph.Index
+	navHash                  string
+	fileChanges              *fileanalysis.FileChanges
+	projectedRules           []domain.Rule
+	workspaceRules           []domain.Rule
+	workspaceSkillOutputPath string
+	workspaceProjectPath     string
 }
 
 // RunGenerate 生成当前项目或工作区的 skills。
@@ -50,10 +53,13 @@ func RunGenerateChild(cont *container.Container, opts GenerateChildOptions) erro
 				OnStepUpdate:   opts.OnStepUpdate,
 				OnStepComplete: opts.OnStepComplete,
 			},
-			navIndex:       opts.NavigationIndex,
-			navHash:        opts.NavigationHash,
-			fileChanges:    opts.FileChanges,
-			projectedRules: opts.ProjectedRules,
+			navIndex:                 opts.NavigationIndex,
+			navHash:                  opts.NavigationHash,
+			fileChanges:              opts.FileChanges,
+			projectedRules:           opts.ProjectedRules,
+			workspaceRules:           opts.WorkspaceRules,
+			workspaceSkillOutputPath: opts.WorkspaceSkillOutputPath,
+			workspaceProjectPath:     opts.WorkspaceProjectPath,
 		})
 	}
 	if !loggingConfig.Enabled {
@@ -123,11 +129,14 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 		}
 		lastStage := i18n.Get("ProgressGenerateWriteSkills")
 		if err := cont.GeneratorSvc.GenerateSkillsWithOptions(ctx, effectiveOutputPath, generator.GenerateOptions{
-			Progress:        generateProjectProgressHooks(tracker, opts, &lastStage),
-			NavigationIndex: opts.navIndex,
-			NavigationHash:  opts.navHash,
-			FileChanges:     opts.fileChanges,
-			ProjectedRules:  opts.projectedRules,
+			Progress:                 generateProjectProgressHooks(tracker, opts, &lastStage),
+			NavigationIndex:          opts.navIndex,
+			NavigationHash:           opts.navHash,
+			FileChanges:              opts.fileChanges,
+			ProjectedRules:           opts.projectedRules,
+			WorkspaceRules:           opts.workspaceRules,
+			WorkspaceSkillOutputPath: opts.workspaceSkillOutputPath,
+			WorkspaceProjectPath:     opts.workspaceProjectPath,
 		}); err != nil {
 			if tracker != nil {
 				tracker.FailStep(lastStage)
