@@ -400,3 +400,62 @@ func TestGroupBusinessPatternsByModuleUsesCollisionFreeStrictGFMAnchors(t *testi
 		"../modules/internal-service-billing.md#pkginterface",
 	}, refs)
 }
+
+func TestBuildBusinessMethodIndexFoldsIsolatedNonCoreRootSingletonsIntoProject(t *testing.T) {
+	makeMethod := func(name, loc string) domain.BusinessMethod {
+		return domain.BusinessMethod{
+			Name:          name,
+			CodeLocation:  domain.CodeLocation{CurrentLocation: loc},
+			Description:   "executes " + name,
+			Usage:         "when calling " + name,
+			Type:          "domain",
+			Function:      "func " + name + "() error",
+			Prerequisites: "initialized context",
+			Returns:       "error on failure",
+		}
+	}
+
+	// 场景 1：2 个充实业务模块 + 1 个根目录孤立单文件（main.go） + 1 个顶层非核心单函数目录（scripts/seed.go）
+	// + 1 个被声明为 KeyModules 的核心根模块（core/engine.go）。
+	methods := []domain.BusinessMethod{
+		makeMethod("CreateOrder", "internal/logic/order/create.go:10"),
+		makeMethod("CancelOrder", "internal/logic/order/cancel.go:20"),
+		makeMethod("QueryOrder", "internal/logic/order/query.go:30"),
+		makeMethod("DispatchEvent", "internal/logic/event/dispatch.go:10"),
+		makeMethod("RetryEvent", "internal/logic/event/retry.go:20"),
+		makeMethod("AckEvent", "internal/logic/event/ack.go:30"),
+		makeMethod("Bootstrap", "main.go:12"),
+		makeMethod("SeedData", "scripts/seed.go:18"),
+		makeMethod("StartEngine", "core/engine.go:25"),
+	}
+	index := buildBusinessMethodIndex(methods, "en-US", domain.ModuleInfo{
+		Path:        "core",
+		Description: "core runtime engine",
+	})
+	byID := make(map[string]businessMethodGroup, len(index.Groups))
+	for _, g := range index.Groups {
+		byID[g.ID] = g
+	}
+	require.Contains(t, byID, "project")
+	require.Len(t, byID["project"].Methods, 2)
+	require.NotContains(t, byID, "main")
+	require.NotContains(t, byID, "scripts")
+	require.Contains(t, byID, "core", "explicit KeyModules root module must not be folded away")
+
+	// 场景 2：1 个充实业务模块 + 1 个根目录孤立单文件（version.go）-> version 平滑归入 project。
+	twoGroupIndex := buildBusinessMethodIndex([]domain.BusinessMethod{
+		makeMethod("CreateInvoice", "internal/service/billing/create.go:10"),
+		makeMethod("VoidInvoice", "internal/service/billing/void.go:20"),
+		makeMethod("RefundInvoice", "internal/service/billing/refund.go:30"),
+		makeMethod("BuildVersion", "version.go:8"),
+	}, "en-US")
+	require.Len(t, twoGroupIndex.Groups, 2)
+	twoByID := make(map[string]businessMethodGroup, 2)
+	for _, g := range twoGroupIndex.Groups {
+		twoByID[g.ID] = g
+	}
+	require.Contains(t, twoByID, "internal/service/billing")
+	require.Contains(t, twoByID, "project")
+	require.Len(t, twoByID["project"].Methods, 1)
+	require.Equal(t, "BuildVersion", twoByID["project"].Methods[0].Name)
+}

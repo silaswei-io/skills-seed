@@ -1085,6 +1085,24 @@ other = "{{.Project}} 用户规则与工作流资源路由"
 [GeneratorSkillShortDescriptionWorkspace]
 other = "{{.Project}} 工作区子项目路由与跨项目规则编排"
 
+[GeneratorSkillShortDescriptionUnindexed]
+other = "{{.Project}} 仓库导航、规则与工程文档路由"
+
+[GeneratorProfileReferenceIDLContractsTitle]
+other = "接口契约摘要"
+
+[GeneratorProfileReferenceIDLContractsDescription]
+other = "本地 CodeGraph 提取的 protobuf/OpenAPI/GraphQL 服务、路由与类型摘要"
+
+[GeneratorProfileReferenceProjectDocsTitle]
+other = "工程与测试文档"
+
+[GeneratorProfileReferenceProjectDocsDescription]
+other = "仓内已有工程、架构与模块 README 文档索引"
+
+[GeneratorProfileReferenceProjectDocsWithTestsDescription]
+other = "仓内已有测试说明、工程指南与模块 README 文档索引"
+
 [GeneratorCategorySummary]
 other = "{{.Category}} 分类包含 {{.Count}} 个项目特定模式：{{.Patterns}}。"
 

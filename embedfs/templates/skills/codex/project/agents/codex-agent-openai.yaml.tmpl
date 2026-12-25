@@ -1,7 +1,7 @@
 interface:
   display_name: {{yamlQuote (printf "%s 开发技能" .ProjectName)}}
   short_description: {{yamlQuote .SkillShortDescription}}
-  default_prompt: {{yamlQuote (printf "使用 $%s 按项目已学习的模式和能力入口处理这个仓库。" .SkillName)}}
+  default_prompt: {{yamlQuote (printf "使用 $%s 处理这个仓库（%s）。" .SkillName .SkillShortDescription)}}
 
 policy:
   allow_implicit_invocation: true

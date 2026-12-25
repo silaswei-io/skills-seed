@@ -1,0 +1,15 @@
+# 接口契约摘要
+
+本页由本地 CodeGraph IDL 索引确定性生成（不调用 LLM），共索引 {{.TotalFiles}} 个契约文件（服务 {{.ServiceCount}} 个，接口/路由/根操作 {{.OperationCount}} 个，顶层数据结构/枚举 {{.TypeCount}} 个）。修改线上传输结构、RPC 签名或 HTTP 路由前，须回到原始契约文件核对字段与兼容性约束。
+{{range .Groups}}
+## {{.Title}}
+{{range .Files}}
+### `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}}
+{{range .Services}}
+- **service `{{.Name}}`** (`L{{.Line}}`){{range .RPCs}}
+  - `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+  - *其余 {{.OmittedOperations}} 个 RPC 请直接查看原始契约文件*{{end}}{{end}}{{if .Operations}}{{range .Operations}}
+- `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+- *其余 {{.OmittedOperations}} 个接口/操作请直接查看原始契约文件*{{end}}{{end}}{{if .TopTypes}}
+- 顶层消息/类型 ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}、`{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} 等共 {{.TotalTopTypeCount}} 项{{end}}{{end}}
+{{end}}{{end}}

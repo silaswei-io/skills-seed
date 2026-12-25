@@ -50,24 +50,88 @@ var genericStructuralDirStopwords = map[string]bool{
 	"server": true, "servers": true, "client": true, "clients": true,
 	"common": true, "shared": true, "utils": true, "util": true, "helper": true, "helpers": true,
 	"handler": true, "handlers": true, "controller": true, "controllers": true,
-	"service": true, "services": true, "logic": true, "usecase": true, "usecases": true,
+	"service": true, "services": true, "svc": true, "svcs": true, "logic": true, "usecase": true, "usecases": true,
 	"model": true, "models": true, "entity": true, "entities": true,
 	"repo": true, "repository": true, "repositories": true, "store": true, "stores": true, "storage": true,
 	"domain": true, "types": true, "type": true, "dto": true, "vo": true,
 	"api": true, "apis": true, "rpc": true, "http": true, "grpc": true, "rest": true,
 	"middleware": true, "middlewares": true, "interceptor": true, "interceptors": true,
 	"config": true, "configs": true, "conf": true, "settings": true,
+	"constant": true, "constants": true, "const": true, "consts": true, "enum": true, "enums": true,
 	"plugins": true, "plugin": true, "modules": true, "module": true,
 	"components": true, "component": true, "views": true, "view": true, "pages": true, "page": true,
+	"widget": true, "widgets": true, "layout": true, "layouts": true, "theme": true, "themes": true,
+	"modal": true, "modals": true, "dialog": true, "dialogs": true, "drawer": true, "drawers": true,
+	"table": true, "tables": true, "form": true, "forms": true, "input": true, "inputs": true,
+	"button": true, "buttons": true, "card": true, "cards": true, "panel": true, "panels": true,
+	"header": true, "footer": true, "sidebar": true, "navbar": true, "menu": true, "menus": true,
+	"tab": true, "tabs": true, "grid": true, "container": true, "containers": true, "wrapper": true, "wrappers": true,
+	"directive": true, "directives": true, "mixin": true, "mixins": true, "filter": true, "filters": true,
+	"slice": true, "slices": true, "reducer": true, "reducers": true, "action": true, "actions": true,
+	"provider": true, "providers": true, "locale": true, "locales": true, "i18n": true, "lang": true, "langs": true,
 	"hooks": true, "hook": true, "composables": true, "router": true, "routes": true,
-	"assets": true, "static": true, "public": true, "styles": true,
+	"assets": true, "static": true, "public": true, "styles": true, "style": true, "icon": true, "icons": true,
 	"scripts": true, "tools": true, "build": true, "deploy": true,
 	"test": true, "tests": true, "testing": true, "gentest": true, "testdata": true,
-	"mock": true, "mocks": true, "fixture": true, "fixtures": true,
+	"mock": true, "mocks": true, "fixture": true, "fixtures": true, "stub": true, "stubs": true,
 	"demo": true, "demos": true, "example": true, "examples": true, "sample": true, "samples": true, "hello": true,
 	"main": true, "index": true, "default": true, "custom": true, "base": true, "core": true, "root": true,
+	"bootstrap": true, "startup": true, "setup": true, "registry": true, "factory": true, "builder": true,
+	"misc": true, "other": true, "others": true, "extra": true, "ui": true, "ux": true,
 	"infra": true, "infrastructure": true, "adapter": true, "adapters": true, "transport": true,
-	"impl": true, "gen": true, "generated": true, "v1": true, "v2": true, "v3": true,
+	"impl": true, "gen": true, "generated": true, "proto": true, "pb": true, "v1": true, "v2": true, "v3": true,
+}
+
+// genericCompositeWords 定义跨语言通用 UI/CRUD/脚手架词根；当 ASCII 复合词全部由这些词根组成（如 submitData、user-list）时视为低区分度噪音词过滤。
+var genericCompositeWords = map[string]bool{
+	// 通用 CRUD/交互动词
+	"get": true, "set": true, "new": true, "init": true, "run": true, "start": true, "stop": true,
+	"close": true, "open": true, "show": true, "hide": true, "toggle": true, "load": true, "save": true,
+	"read": true, "write": true, "fetch": true, "send": true, "post": true, "put": true, "patch": true,
+	"delete": true, "del": true, "remove": true, "add": true, "create": true, "edit": true, "update": true,
+	"upsert": true, "insert": true, "submit": true, "reset": true, "clear": true, "cancel": true, "confirm": true,
+	"apply": true, "check": true, "validate": true, "verify": true, "parse": true, "format": true, "render": true,
+	"mount": true, "unmount": true, "bind": true, "handle": true, "on": true, "do": true, "exec": true,
+	"execute": true, "call": true, "invoke": true, "process": true, "build": true, "make": true, "gen": true,
+	"generate": true, "export": true, "import": true, "copy": true, "clone": true, "merge": true, "split": true,
+	"sort": true, "filter": true, "search": true, "query": true, "find": true, "select": true, "refresh": true,
+	"reload": true, "sync": true, "watch": true, "listen": true, "emit": true, "dispatch": true, "use": true,
+	"with": true, "is": true, "has": true, "can": true, "to": true, "from": true, "click": true, "change": true,
+	// 通用 UI/数据/脚手架名词
+	"data": true, "info": true, "item": true, "items": true, "list": true, "lists": true,
+	"table": true, "tables": true, "row": true, "rows": true, "col": true, "cols": true, "column": true, "columns": true, "cell": true,
+	"form": true, "forms": true, "field": true, "fields": true, "input": true, "inputs": true,
+	"value": true, "values": true, "val": true, "option": true, "options": true, "opt": true, "opts": true,
+	"param": true, "params": true, "arg": true, "args": true, "prop": true, "props": true, "attr": true, "attrs": true,
+	"state": true, "status": true, "result": true, "results": true, "res": true, "resp": true, "response": true,
+	"req": true, "request": true, "payload": true, "body": true, "header": true, "headers": true, "footer": true,
+	"page": true, "pages": true, "pager": true, "pagination": true, "view": true, "views": true,
+	"modal": true, "modals": true, "dialog": true, "dialogs": true, "drawer": true, "drawers": true, "popup": true,
+	"panel": true, "panels": true, "card": true, "cards": true, "tab": true, "tabs": true, "menu": true, "menus": true,
+	"nav": true, "navbar": true, "sidebar": true, "bar": true, "btn": true, "button": true, "buttons": true,
+	"icon": true, "icons": true, "label": true, "text": true, "title": true, "name": true, "id": true, "ids": true,
+	"key": true, "keys": true, "type": true, "types": true, "kind": true, "flag": true, "code": true,
+	"msg": true, "message": true, "err": true, "error": true, "errors": true, "log": true, "logs": true,
+	"file": true, "files": true, "path": true, "dir": true, "url": true, "uri": true, "link": true, "node": true, "nodes": true, "tree": true,
+	"index": true, "main": true, "app": true, "apps": true, "root": true, "base": true, "core": true,
+	"common": true, "shared": true, "util": true, "utils": true, "helper": true, "helpers": true,
+	"svc": true, "svcs": true, "service": true, "services": true, "handler": true, "controller": true, "logic": true,
+	"api": true, "apis": true, "rpc": true, "http": true, "rest": true, "client": true, "server": true,
+	"store": true, "stores": true, "repo": true, "model": true, "models": true, "entity": true, "dto": true, "vo": true,
+	"ctx": true, "context": true, "config": true, "configs": true, "conf": true, "cfg": true, "setting": true, "settings": true,
+	"const": true, "consts": true, "constant": true, "constants": true, "var": true, "vars": true, "enum": true, "enums": true,
+	"widget": true, "widgets": true, "layout": true, "layouts": true, "component": true, "components": true,
+	"module": true, "modules": true, "plugin": true, "plugins": true, "theme": true, "themes": true, "style": true, "styles": true,
+	"user": true, "users": true, "admin": true, "home": true, "dashboard": true, "detail": true, "details": true,
+	"default": true, "custom": true, "global": true, "local": true, "tmp": true, "temp": true, "test": true, "tests": true,
+	"mock": true, "demo": true, "example": true, "sample": true, "ui": true, "ux": true, "i18n": true, "locale": true,
+}
+
+// uiShellSuffixWords 标识虽携带业务前缀但属于常见 UI 壳层后缀的词，适度降低权重让核心业务概念优先排前。
+var uiShellSuffixWords = map[string]bool{
+	"list": true, "table": true, "form": true, "view": true, "page": true,
+	"modal": true, "dialog": true, "drawer": true, "card": true, "panel": true,
+	"widget": true, "layout": true,
 }
 
 // genericTopicStopwords 定义跨语言通用的元描述、编程原语和泛化占位停用词。
@@ -156,6 +220,11 @@ func buildSkillShortDescription(locale string, ctx skillGuidanceContext) string 
 			"Project": project,
 		}))
 	}
+	if isZeroIndexedSymbolNavigation(ctx.Navigation) && !hasLearnedCodeSignals(ctx.Profile, ctx.Patterns) {
+		return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionUnindexed", map[string]interface{}{
+			"Project": project,
+		}))
+	}
 
 	shortTraits := buildShortCodeGuidanceTraits(locale, project, lang, ctx.Profile, ctx.Patterns)
 	if shortTraits == "" {
@@ -210,6 +279,13 @@ func resolveGuidanceLanguage(language string, profile *domain.ProjectProfile, na
 		return ""
 	}
 	return lang
+}
+
+func isZeroIndexedSymbolNavigation(nav *codegraph.Index) bool {
+	if nav == nil {
+		return false
+	}
+	return indexedSymbolCount(nav) == 0 && len(nav.Files)+len(nav.Unindexed)+len(nav.AuthorityPaths) > 0
 }
 
 func isTemplateResourceProject(lang string, ctx skillGuidanceContext) bool {
@@ -558,20 +634,21 @@ func extractLearnedDomainTopics(project, lang string, profile *domain.ProjectPro
 			return
 		}
 		key := strings.ToLower(term)
-		if excluded[key] || genericTopicStopwords[key] || genericStructuralDirStopwords[key] {
+		if excluded[key] || genericTopicStopwords[key] || genericStructuralDirStopwords[key] || isGenericCompositeTopic(term) {
 			return
 		}
 		if isNoiseTableOrHashToken(key) {
 			return
 		}
+		effectiveWeight := adjustTopicDistinctivenessWeight(term, weight)
 		if existing, ok := candidates[key]; ok {
-			existing.score += weight
+			existing.score += effectiveWeight
 			return
 		}
 		candidates[key] = &scoredTopic{
 			display: term,
 			key:     key,
-			score:   weight,
+			score:   effectiveWeight,
 			order:   nextOrder,
 		}
 		nextOrder++
@@ -581,7 +658,7 @@ func extractLearnedDomainTopics(project, lang string, profile *domain.ProjectPro
 	if profile != nil {
 		for _, mod := range profile.KeyModules {
 			for _, seg := range extractDomainModuleSegments(mod.Path, mod.Name) {
-				record(seg, 4)
+				record(seg, 5)
 			}
 			for _, method := range mod.KeyMethods {
 				if isCleanSymbolTopic(method) {
@@ -595,7 +672,7 @@ func extractLearnedDomainTopics(project, lang string, profile *domain.ProjectPro
 	for _, pat := range patterns {
 		baseWeight := 3
 		if pat.Category == domain.CategoryBusiness {
-			baseWeight = 5
+			baseWeight = 6
 		}
 		for _, phrase := range extractPatternTopicPhrases(pat.Name) {
 			record(phrase, baseWeight)
@@ -701,7 +778,7 @@ func extractDomainModuleSegments(rawPath, rawName string) []string {
 				continue
 			}
 			lower := strings.ToLower(seg)
-			if genericStructuralDirStopwords[lower] || genericTopicStopwords[lower] || isNoiseTableOrHashToken(lower) {
+			if genericStructuralDirStopwords[lower] || genericTopicStopwords[lower] || isGenericCompositeTopic(seg) || isNoiseTableOrHashToken(lower) {
 				continue
 			}
 			out = append(out, seg)
@@ -790,7 +867,7 @@ func extractTechnicalIdentifierTokens(text string) []string {
 			continue
 		}
 		lower := strings.ToLower(tok)
-		if genericTopicStopwords[lower] || genericStructuralDirStopwords[lower] {
+		if genericTopicStopwords[lower] || genericStructuralDirStopwords[lower] || isGenericCompositeTopic(tok) {
 			continue
 		}
 		tokens = append(tokens, tok)
@@ -810,7 +887,46 @@ func isCleanSymbolTopic(raw string) bool {
 	if strings.HasPrefix(lower, "todo") || strings.HasPrefix(lower, "new") && len(sym) > 3 && unicode.IsUpper(rune(sym[3])) {
 		return false
 	}
-	return !genericTopicStopwords[lower] && !genericStructuralDirStopwords[lower]
+	return !genericTopicStopwords[lower] && !genericStructuralDirStopwords[lower] && !isGenericCompositeTopic(sym)
+}
+
+// isGenericCompositeTopic 检测仅由跨语言通用 UI/CRUD/脚手架词根拼接而成的 ASCII 标识符（如 submitData、user-list、getTableData）。
+// 含非 ASCII 业务语义短语（如中文业务流程名）不受此规则误杀。
+func isGenericCompositeTopic(term string) bool {
+	trimmed := strings.TrimSpace(term)
+	if trimmed == "" {
+		return true
+	}
+	for _, r := range trimmed {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	words := knowledge.SplitIdentifierWords(trimmed)
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		lw := strings.ToLower(w)
+		if lw == "" {
+			continue
+		}
+		if !genericCompositeWords[lw] && !genericStructuralDirStopwords[lw] && !genericTopicStopwords[lw] {
+			return false
+		}
+	}
+	return true
+}
+
+func adjustTopicDistinctivenessWeight(term string, weight int) int {
+	if weight <= 1 {
+		return weight
+	}
+	words := knowledge.SplitIdentifierWords(term)
+	if len(words) >= 2 && uiShellSuffixWords[strings.ToLower(words[len(words)-1])] {
+		return weight - 1
+	}
+	return weight
 }
 
 func isNoiseTableOrHashToken(lower string) bool {

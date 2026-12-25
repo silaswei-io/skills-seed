@@ -40,7 +40,7 @@ This list makes the input boundary included in authority sync auditable. An incl
 {{if .AuthorityPaths}}
 ## Authoritative Sources
 
-Paths are relative to the project root. Read root instructions first, then instructions applicable to the changed directory. Directory rules do not automatically apply repository-wide. These are source locations, not a claim that their rules have been extracted.
+Paths are relative to the project root. Read root instructions first, then instructions applicable to the changed directory. Directory rules do not automatically apply repository-wide. These are discovered instruction locations, not a claim that their rules have been extracted; verify architectural, path, or implementation descriptions against current source rather than treating stale root instructions as outranking code.
 
 {{range .AuthorityPaths}}- `{{.}}`
 {{end}}{{end}}

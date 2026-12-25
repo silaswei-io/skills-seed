@@ -11,15 +11,61 @@ import (
 )
 
 type projectManifestInfo struct {
-	project      domain.WorkspaceProject
-	absRoot      string
-	goMods       []goModEntry
-	packageJSONs []packageJSONEntry
-	cargoTomls   []cargoTomlEntry
-	pomXMLs      []pomXMLEntry
-	pyprojects   []pyprojectEntry
-	gradles      []gradleEntry
-	dotnetProjs  []dotnetProjEntry
+	project           domain.WorkspaceProject
+	absRoot           string
+	primaryDirs       map[string]bool
+	localOverrideDirs map[string]bool
+	goMods            []goModEntry
+	packageJSONs      []packageJSONEntry
+	cargoTomls        []cargoTomlEntry
+	pomXMLs           []pomXMLEntry
+	pyprojects        []pyprojectEntry
+	gradles           []gradleEntry
+	dotnetProjs       []dotnetProjEntry
+}
+
+func (p *projectManifestInfo) isPrimaryDir(dir string) bool {
+	if p == nil {
+		return false
+	}
+	clean := filepath.Clean(dir)
+	if p.primaryDirs[clean] {
+		return true
+	}
+	if realDir, err := filepath.EvalSymlinks(clean); err == nil {
+		return p.primaryDirs[filepath.Clean(realDir)]
+	}
+	return false
+}
+
+func (p *projectManifestInfo) isLocalOverrideDir(dir string) bool {
+	if p == nil || len(p.localOverrideDirs) == 0 {
+		return false
+	}
+	checkAncestors := func(start string) bool {
+		cleanRoot := filepath.Clean(p.absRoot)
+		current := filepath.Clean(start)
+		for {
+			if p.localOverrideDirs[current] {
+				return true
+			}
+			if current == cleanRoot {
+				return false
+			}
+			parent := filepath.Dir(current)
+			if parent == current {
+				return false
+			}
+			current = parent
+		}
+	}
+	if checkAncestors(dir) {
+		return true
+	}
+	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return checkAncestors(realDir)
+	}
+	return false
 }
 
 type goModParsed struct {
@@ -36,10 +82,13 @@ type goModReplace struct {
 
 type packageJSONParsed struct {
 	Name                 string            `json:"name"`
+	Workspaces           any               `json:"workspaces"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	Overrides            any               `json:"overrides"`
+	Resolutions          map[string]string `json:"resolutions"`
 }
 
 type cargoTomlParsed struct {
@@ -49,9 +98,12 @@ type cargoTomlParsed struct {
 	DevDependencies   map[string]any                    `toml:"dev-dependencies"`
 	BuildDependencies map[string]any                    `toml:"build-dependencies"`
 	Target            map[string]cargoTargetDepsSection `toml:"target"`
+	Patch             map[string]map[string]any         `toml:"patch"`
 }
 
 type cargoWorkspaceSection struct {
+	Members      []string       `toml:"members"`
+	Exclude      []string       `toml:"exclude"`
 	Dependencies map[string]any `toml:"dependencies"`
 }
 
@@ -69,6 +121,7 @@ type pomXMLParsed struct {
 	GroupID      string          `xml:"groupId"`
 	ArtifactID   string          `xml:"artifactId"`
 	Parent       pomParent       `xml:"parent"`
+	Modules      []string        `xml:"modules>module"`
 	Dependencies []pomDependency `xml:"dependencies>dependency"`
 }
 
@@ -109,15 +162,15 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 	infos := make([]projectManifestInfo, 0, len(projects))
 	projectOrder := make(map[string]int, len(projects))
 	projectByAbsRoot := make(map[string]string, len(projects)*2)
-	goModuleIndex := newUniqueOwnerIndex(len(projects))
-	goModuleTrimGitIndex := newUniqueOwnerIndex(len(projects))
-	npmPackageIndex := newUniqueOwnerIndex(len(projects))
-	cargoCrateIndex := newUniqueOwnerIndex(len(projects))
-	mavenGAIndex := newUniqueOwnerIndex(len(projects))
-	mavenArtifactIndex := newUniqueOwnerIndex(len(projects))
-	pythonPkgIndex := newUniqueOwnerIndex(len(projects))
-	gradleProjectIndex := newUniqueOwnerIndex(len(projects))
-	dotnetPkgIndex := newUniqueOwnerIndex(len(projects))
+	goModuleIndex := newTieredOwnerIndex(len(projects))
+	goModuleTrimGitIndex := newTieredOwnerIndex(len(projects))
+	npmPackageIndex := newTieredOwnerIndex(len(projects))
+	cargoCrateIndex := newTieredOwnerIndex(len(projects))
+	mavenGAIndex := newTieredOwnerIndex(len(projects))
+	mavenArtifactIndex := newTieredOwnerIndex(len(projects))
+	pythonPkgIndex := newTieredOwnerIndex(len(projects))
+	gradleProjectIndex := newTieredOwnerIndex(len(projects))
+	dotnetPkgIndex := newTieredOwnerIndex(len(projects))
 
 	// 先建立全部子项目绝对路径索引，避免递归扫描时越界进入嵌套的另一个工作区子项目。
 	for idx, project := range projects {
@@ -144,69 +197,101 @@ func ScanStaticDependencies(root string, projects []domain.WorkspaceProject, loc
 		walkProjectManifests(info, projectByAbsRoot)
 
 		for _, entry := range info.goMods {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if mod := strings.TrimSpace(entry.data.modulePath); mod != "" {
-				goModuleIndex.add(mod, id)
-				goModuleTrimGitIndex.add(strings.TrimSuffix(mod, ".git"), id)
+				goModuleIndex.add(mod, id, isPrimary)
+				goModuleTrimGitIndex.add(strings.TrimSuffix(mod, ".git"), id, isPrimary)
 			}
 		}
 		for _, entry := range info.packageJSONs {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if name := strings.TrimSpace(entry.data.Name); name != "" {
-				npmPackageIndex.add(name, id)
+				npmPackageIndex.add(name, id, isPrimary)
 			}
 		}
 		for _, entry := range info.cargoTomls {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if name := strings.TrimSpace(entry.data.Package.Name); name != "" {
-				cargoCrateIndex.add(name, id)
+				cargoCrateIndex.add(name, id, isPrimary)
 			}
 		}
 		for _, entry := range info.pomXMLs {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			groupID := effectivePomGroupID(entry.data)
 			artifactID := strings.TrimSpace(entry.data.ArtifactID)
 			if artifactID != "" {
 				if groupID != "" {
-					mavenGAIndex.add(groupID+":"+artifactID, id)
+					mavenGAIndex.add(groupID+":"+artifactID, id, isPrimary)
 				}
-				mavenArtifactIndex.add(artifactID, id)
+				mavenArtifactIndex.add(artifactID, id, isPrimary)
 			}
 		}
 		for _, entry := range info.pyprojects {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if norm := normalizePythonPackageName(entry.data.Project.Name); norm != "" {
-				pythonPkgIndex.add(norm, id)
+				pythonPkgIndex.add(norm, id, isPrimary)
 			}
 			if norm := normalizePythonPackageName(entry.data.Tool.Poetry.Name); norm != "" {
-				pythonPkgIndex.add(norm, id)
+				pythonPkgIndex.add(norm, id, isPrimary)
 			}
 		}
 		// 同一目录下 settings.gradle* 的 rootProject.name 与 build.gradle* 的 group 可组合成 Maven/Gradle 坐标。
 		gradleRootNameByDir := make(map[string]string)
 		for _, entry := range info.gradles {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if entry.data.rootProjectName != "" {
 				gradleRootNameByDir[entry.dir] = entry.data.rootProjectName
-				gradleProjectIndex.add(entry.data.rootProjectName, id)
-				mavenArtifactIndex.add(entry.data.rootProjectName, id)
+				gradleProjectIndex.add(entry.data.rootProjectName, id, isPrimary)
+				mavenArtifactIndex.add(entry.data.rootProjectName, id, isPrimary)
 			}
 		}
 		for _, entry := range info.gradles {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if entry.data.groupID != "" {
 				artifact := gradleRootNameByDir[entry.dir]
 				if artifact == "" {
 					artifact = filepath.Base(entry.dir)
 				}
 				if artifact != "" && artifact != "." {
-					mavenGAIndex.add(entry.data.groupID+":"+artifact, id)
-					mavenArtifactIndex.add(artifact, id)
+					mavenGAIndex.add(entry.data.groupID+":"+artifact, id, isPrimary)
+					mavenArtifactIndex.add(artifact, id, isPrimary)
 				}
 			}
 		}
 		for _, entry := range info.dotnetProjs {
+			if info.isLocalOverrideDir(entry.dir) {
+				continue
+			}
+			isPrimary := info.isPrimaryDir(entry.dir)
 			if entry.data.PackageID != "" {
-				dotnetPkgIndex.add(strings.ToLower(entry.data.PackageID), id)
+				dotnetPkgIndex.add(strings.ToLower(entry.data.PackageID), id, isPrimary)
 			}
 			if entry.data.AssemblyName != "" {
-				dotnetPkgIndex.add(strings.ToLower(entry.data.AssemblyName), id)
+				dotnetPkgIndex.add(strings.ToLower(entry.data.AssemblyName), id, isPrimary)
 			}
 			if entry.data.ProjectStem != "" {
-				dotnetPkgIndex.add(strings.ToLower(entry.data.ProjectStem), id)
+				dotnetPkgIndex.add(strings.ToLower(entry.data.ProjectStem), id, isPrimary)
 			}
 		}
 	}

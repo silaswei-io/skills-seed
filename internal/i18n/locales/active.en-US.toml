@@ -1085,6 +1085,24 @@ other = "Route {{.Project}} user-maintained rules and workflows"
 [GeneratorSkillShortDescriptionWorkspace]
 other = "Route {{.Project}} workspace child skills and cross-project rules"
 
+[GeneratorSkillShortDescriptionUnindexed]
+other = "{{.Project}} repository navigation, rules, and engineering docs"
+
+[GeneratorProfileReferenceIDLContractsTitle]
+other = "IDL Contract Summary"
+
+[GeneratorProfileReferenceIDLContractsDescription]
+other = "Deterministic protobuf/OpenAPI/GraphQL services, routes, and schemas from local CodeGraph"
+
+[GeneratorProfileReferenceProjectDocsTitle]
+other = "Engineering & Testing Docs"
+
+[GeneratorProfileReferenceProjectDocsDescription]
+other = "Index of existing repository engineering, architecture, and module README docs"
+
+[GeneratorProfileReferenceProjectDocsWithTestsDescription]
+other = "Index of existing repository testing guides, engineering docs, and module READMEs"
+
 [GeneratorCategorySummary]
 other = "{{.Category}} category contains {{.Count}} project-specific patterns: {{.Patterns}}."
 

@@ -129,15 +129,17 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string, ke
 
 	validMethods := make([]domain.BusinessMethod, 0, len(methods))
 	rawModules := make([]string, 0, len(methods))
+	isRootFiles := make([]bool, 0, len(methods))
 	for _, method := range methods {
 		if strings.TrimSpace(method.Name) == "" {
 			continue
 		}
 		validMethods = append(validMethods, method)
 		rawModules = append(rawModules, businessMethodModule(method))
+		isRootFiles = append(isRootFiles, isBusinessMethodRootFile(method))
 	}
 
-	assignedGroupIDs := assignAdaptiveBusinessMethodGroups(rawModules, knownModules)
+	assignedGroupIDs := assignAdaptiveBusinessMethodGroups(rawModules, isRootFiles, knownModules)
 
 	groupsByID := make(map[string]*businessMethodGroup)
 	order := make([]string, 0)
@@ -414,8 +416,8 @@ func isDefaultBusinessMethodGroupSummary(summary string) bool {
 //  1. 优先将稀疏叶子目录（入口数 <3）对齐到最具体的已知模块路径（KeyModules）；
 //  2. 自底向上按最近公共父域归并入口数 <3 的稀疏子目录；超阈值时先按同子前缀再分组并贪心吸收单函数叶子，避免全量放弃归并；
 //  3. 合并同父域下的同前缀稀疏兄弟模块（如 cert_create/cert_revoke -> cert）；
-//  4. 在多分组仓库中将同一顶层父域下残留的 >=2 个单函数微文件上卷至顶层父域，并将跨无关顶层目录残余的零散单函数归并到 project 分组。
-func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[string]bool) []string {
+//  4. 在多分组仓库中将同一顶层父域下残留的 >=2 个单函数微文件上卷至顶层父域，并将跨无关顶层目录残余的零散单函数与根目录孤立非核心单函数桶平滑归并到 project 分组。
+func assignAdaptiveBusinessMethodGroups(rawModules []string, isRootFiles []bool, knownModules map[string]bool) []string {
 	n := len(rawModules)
 	if n == 0 {
 		return nil
@@ -649,11 +651,11 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 		}
 	}
 
-	// 阶段 3：在多分组仓库（>=3 个分组）中，将跨无关顶层目录残余的零散单函数微文件紧凑归并到 project 分组。
+	// 阶段 3：在多分组仓库（>=3 个分组）中，将跨无关顶层目录残余的零散非核心单函数微文件紧凑归并到 project 分组。
 	if len(buckets) >= businessMethodCompactMinSingletons {
 		singletonBuckets := make([]string, 0, len(buckets))
 		for bucketID, idxs := range buckets {
-			if bucketID == "project" || len(idxs) != 1 {
+			if bucketID == "project" || len(idxs) != 1 || (!strings.Contains(bucketID, "/") && knownModules[bucketID]) {
 				continue
 			}
 			singletonBuckets = append(singletonBuckets, bucketID)
@@ -672,6 +674,54 @@ func assignAdaptiveBusinessMethodGroups(rawModules []string, knownModules map[st
 			}
 			if len(selected) >= 2 || (existingProject > 0 && len(selected) >= 1) {
 				mergeBucketsInto("project", selected)
+			}
+		}
+	}
+
+	// 阶段 3.5：在存在其他已成型模块/分组的仓库中，将根目录孤立非核心单函数桶平滑归入 project 分组：
+	// - 根目录单文件桶（如 main.go / version.go）：只要仓库存在其他模块/分组（>=2 组）即归入 project；
+	// - 顶层单段非核心目录单函数桶：在多分组仓库（>=3 组）且存在充实模块时归入 project，避免在 2 文件小仓中误吞 cmd 等目录。
+	if len(buckets) >= 2 {
+		hasEstablishedPeer := false
+		hasDensePeer := false
+		for bucketID, idxs := range buckets {
+			if bucketID == "project" || len(idxs) >= 2 || strings.Contains(bucketID, "/") || knownModules[bucketID] {
+				hasEstablishedPeer = true
+			}
+			if bucketID != "project" && len(idxs) >= 2 {
+				hasDensePeer = true
+			}
+		}
+		if hasEstablishedPeer {
+			rootOrphans := make([]string, 0)
+			for bucketID, idxs := range buckets {
+				if bucketID == "project" || len(idxs) != 1 || knownModules[bucketID] {
+					continue
+				}
+				idx := idxs[0]
+				isRootFile := idx >= 0 && idx < len(isRootFiles) && isRootFiles[idx]
+				if isRootFile {
+					rootOrphans = append(rootOrphans, bucketID)
+					continue
+				}
+				if !strings.Contains(bucketID, "/") && len(buckets) >= businessMethodCompactMinSingletons && hasDensePeer {
+					rootOrphans = append(rootOrphans, bucketID)
+				}
+			}
+			if len(rootOrphans) > 0 {
+				sort.Strings(rootOrphans)
+				running := len(buckets["project"])
+				selected := make([]string, 0, len(rootOrphans))
+				for _, sb := range rootOrphans {
+					if running+1 > businessMethodMaxMergedGroupSize {
+						break
+					}
+					selected = append(selected, sb)
+					running++
+				}
+				if len(selected) > 0 {
+					mergeBucketsInto("project", selected)
+				}
 			}
 		}
 	}
@@ -834,4 +884,14 @@ func businessMethodModule(method domain.BusinessMethod) string {
 		return ""
 	}
 	return moduleKeyFromFilePath(path)
+}
+
+func isBusinessMethodRootFile(method domain.BusinessMethod) bool {
+	filePath := pathx.CleanEvidenceLocationPath(method.DisplayLocation())
+	cleaned := strings.Trim(filepath.ToSlash(filepath.Clean(strings.TrimSpace(filePath))), "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	dir := strings.Trim(filepath.ToSlash(filepath.Dir(cleaned)), "/")
+	return dir == "" || dir == "."
 }

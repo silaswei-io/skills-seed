@@ -295,3 +295,65 @@ func TestSkillFrontmatterAndPatternTOCAnchorsSurviveSpecialCharsAndMergedCollisi
 		})
 	}
 }
+
+func TestExtractLearnedDomainTopicsFiltersFrontendAndScaffoldNoiseAndPrioritizesBusinessDomains(t *testing.T) {
+	profile := &domain.ProjectProfile{
+		ProjectName: "portal-console",
+		Language:    "typescript",
+		Frameworks:  []string{"Vue", "Vite"},
+		KeyModules: []domain.ModuleInfo{
+			{Name: "widgets", Path: "src/widgets", KeyMethods: []string{"submitData", "getList", "handleSubmit"}},
+			{Name: "layout", Path: "src/layout", KeyMethods: []string{"initApp", "renderView"}},
+			{Name: "user-list", Path: "src/views/user-list", KeyMethods: []string{"loadData"}},
+			{Name: "constant", Path: "src/constant"},
+			{Name: "svc", Path: "src/svc/common/utils/index.ts"},
+			{Name: "billing", Path: "src/modules/billing/widgets/Summary.vue"},
+			{Name: "quota-policy", Path: "src/modules/quota-policy"},
+		},
+		BusinessMethods: []domain.BusinessMethod{
+			{
+				Name:          "submitData",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "src/views/user-list/index.ts:12"},
+				Description:   "submits form data",
+				Usage:         "form submission",
+				Function:      "function submitData()",
+				Prerequisites: "form mounted",
+				Returns:       "promise",
+			},
+			{
+				Name:          "EvaluateQuotaThreshold",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: "src/modules/quota-policy/eval.ts:30"},
+				Description:   "evaluates quota threshold",
+				Usage:         "quota enforcement",
+				Function:      "function EvaluateQuotaThreshold()",
+				Prerequisites: "loaded quota rules",
+				Returns:       "evaluation decision",
+			},
+		},
+	}
+	patterns := []domain.Pattern{
+		*domain.NewPattern("p1", "账期配额审批状态机", domain.CategoryBusiness),
+		*domain.NewPattern("p2", "main common utils convention", domain.CategoryUtils),
+	}
+
+	topics := extractLearnedDomainTopics("portal-console", "typescript", profile, patterns, 6)
+	for _, noise := range []string{"widgets", "layout", "submitData", "user-list", "constant", "svc", "common", "utils", "index", "main", "getList", "handleSubmit", "loadData"} {
+		require.NotContains(t, topics, noise, "generic UI/scaffold token %q must be filtered", noise)
+	}
+	require.Contains(t, topics, "billing")
+	require.Contains(t, topics, "quota-policy")
+	require.Contains(t, topics, "账期配额审批状态机")
+	require.ElementsMatch(t, []string{"quota-policy", "billing", "账期配额审批状态机"}, topics[:3], "top 3 topics should be pure high-distinctiveness business domains")
+
+	// 验证同频度下纯业务域主题优先于带 UI 壳层后缀的主题（如 invoice-table）。
+	tieBreakProfile := &domain.ProjectProfile{
+		ProjectName: "ops-ui",
+		Language:    "typescript",
+		KeyModules: []domain.ModuleInfo{
+			{Path: "src/views/invoice-table"},
+			{Path: "src/modules/settlement"},
+		},
+	}
+	tieBreakTopics := extractLearnedDomainTopics("ops-ui", "typescript", tieBreakProfile, nil, 2)
+	require.Equal(t, []string{"settlement", "invoice-table"}, tieBreakTopics)
+}

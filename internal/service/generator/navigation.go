@@ -13,13 +13,36 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
 
+// indexedSymbolCount 统计 CodeGraph 索引中除 file/import 外真实可查询的符号节点数。
+func indexedSymbolCount(index *codegraph.Index) int {
+	if index == nil || len(index.Nodes) == 0 {
+		return 0
+	}
+	count := 0
+	for _, n := range index.Nodes {
+		if n.Kind == "file" || n.Kind == "import" {
+			continue
+		}
+		if strings.TrimSpace(n.Name) == "" {
+			continue
+		}
+		count++
+	}
+	return count
+}
+
 // appendNavigation 只生成查询入口，不把结构图复制成大量目录和符号页面。
-func appendNavigation(p *skillgen.Plan, index *codegraph.Index, methods []domain.BusinessMethod) {
-	p.AddFile("references/code-navigation.md", skillgen.RelativeTemplate, "project/references/code-navigation", struct {
+// 当项目 0 索引符号时，切换为无符号导航模板以隐藏无效的 codegraph query/callers/callees 命令。
+func appendNavigation(p *skillgen.Plan, index *codegraph.Index, methods []domain.BusinessMethod, authorityPaths []string) {
+	templateName := "project/references/code-navigation"
+	if indexedSymbolCount(index) == 0 {
+		templateName = "project/references/code-navigation-unindexed"
+	}
+	p.AddFile("references/code-navigation.md", skillgen.RelativeTemplate, templateName, struct {
 		Files, Unindexed   int
 		AuthorityPaths     []string
 		HasBusinessMethods bool
-	}{len(index.Files), len(index.Unindexed), index.AuthorityPaths, len(methods) > 0})
+	}{len(index.Files), len(index.Unindexed), authorityPaths, len(methods) > 0})
 }
 
 // localKnowledge 只投影证据指纹仍有效的语义知识；不修改原知识或语义学习基线。

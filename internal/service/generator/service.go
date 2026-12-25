@@ -17,6 +17,7 @@ import (
 	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
+	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
@@ -232,7 +233,10 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			if err := s.writeWorkflowOutputs(staging); err != nil {
 				return err
 			}
+			excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(s.configRepo, projectRoot)
 			plan, err := s.planBuilder.Build(staging, snapshot, summaryResult, PlanOptions{
+				ProjectRoot:         projectRoot,
+				ExcludeDirs:         excludeDirs,
 				SkillName:           skillgen.ConfiguredSkillName(projectConfig, s.configRepo.GetSkillsConfig()),
 				ProjectName:         projectConfig.Name,
 				Language:            projectConfig.Language,

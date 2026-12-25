@@ -68,6 +68,17 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	locale := b.skillsLoader.GetLocale()
 	hasKnowledge := !opts.ResourceOnly
 	references := referenceAvailability(profile, patterns, hasKnowledge)
+	idlSummary := buildIDLContractSummary(opts.Navigation)
+	repoDocs := discoverRepoDocs(opts.ProjectRoot, opts.ExcludeDirs)
+	var rawAuthorityPaths []string
+	if opts.Navigation != nil {
+		rawAuthorityPaths = opts.Navigation.AuthorityPaths
+	}
+	activeAuthorityPaths, staleRootDocs := classifyAuthorityPaths(opts.ProjectRoot, rawAuthorityPaths)
+	if len(staleRootDocs) > 0 {
+		repoDocs.StaleNotes = append(repoDocs.StaleNotes, staleRootDocs...)
+	}
+	hasNavigation := opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(activeAuthorityPaths) > 0
 	guidanceCtx := skillGuidanceContext{
 		ProjectName:        templateProjectName,
 		Language:           templateLanguage,
@@ -80,6 +91,10 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	}
 	triggerDescription := buildSkillTriggerDescription(locale, guidanceCtx)
 	shortDescription := buildSkillShortDescription(locale, guidanceCtx)
+	overviewRefs := conditionalProfileReferenceItems(profile, locale, "./references/", references.Enabled)
+	if references.Enabled {
+		overviewRefs = append(overviewRefs, deterministicOverviewReferenceItems(locale, "./references/", idlSummary, repoDocs)...)
+	}
 
 	// 准备模板数据
 	data := skillTemplateData{
@@ -91,12 +106,12 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		SkillShortDescription: shortDescription,
 		Language:              templateLanguage,
 		HasKnowledge:          hasKnowledge,
-		HasNavigation:         opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(opts.Navigation.AuthorityPaths) > 0,
+		HasNavigation:         hasNavigation,
 		HasPatterns:           len(patterns) > 0,
 		PatternCount:          len(patterns),
 		LastUpdated:           knowledgeUpdatedAt(profile, patterns),
 		References:            references,
-		OverviewReferences:    conditionalProfileReferenceItems(profile, locale, "./references/", references.Enabled),
+		OverviewReferences:    overviewRefs,
 		ReferenceGroups:       conditionalCategoryReferenceGroups(patterns, locale, references.Enabled),
 		WorkflowReferences:    opts.WorkflowReferences,
 		RuleReferences:        opts.RuleReferences,
@@ -106,16 +121,16 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	p := skillgen.NewPlan(outputPath)
 	p.AddFile("SKILL.md", skillgen.CatalogTemplate, "project-skill", data)
 	p.AgentMetadataData = data
-	if opts.Navigation != nil && len(opts.Navigation.Files)+len(opts.Navigation.Unindexed)+len(opts.Navigation.AuthorityPaths) > 0 {
+	if hasNavigation {
 		var methods []domain.BusinessMethod
 		if hasKnowledge {
 			methods = profile.BusinessMethods
 		}
-		appendNavigation(p, opts.Navigation, methods)
+		appendNavigation(p, opts.Navigation, methods, activeAuthorityPaths)
 	}
 
 	if hasKnowledge {
-		if err := b.appendReferenceFiles(p, summaryResult.CategorySummaries, snapshot, references, opts.RuleReferences, opts.Navigation); err != nil {
+		if err := b.appendReferenceFiles(p, summaryResult.CategorySummaries, snapshot, references, opts.RuleReferences, activeAuthorityPaths, idlSummary, repoDocs); err != nil {
 			logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),
 				"operation", "generator.append_reference_files",
 				"duration", time.Since(startedAt),
@@ -135,7 +150,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	return p, nil
 }
 
-func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[string]categorySummary, snapshot verifiedKnowledgeSnapshot, references ReferenceAvailability, ruleReferences []RuleReference, index *codegraph.Index) error {
+func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[string]categorySummary, snapshot verifiedKnowledgeSnapshot, references ReferenceAvailability, ruleReferences []RuleReference, authorityPaths []string, idlSummary idlContractSummary, repoDocs repoDocsIndex) error {
 	patterns := snapshot.Patterns
 	profile := snapshot.RenderProfile
 	startedAt := time.Now()
@@ -146,7 +161,7 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 	)
 
 	if references.ProjectOverview {
-		if err := b.appendProjectOverview(p, profile); err != nil {
+		if err := b.appendProjectOverview(p, profile, idlSummary, repoDocs); err != nil {
 			return err
 		}
 	}
@@ -155,11 +170,13 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 	if err := b.appendProfileReferenceFiles(p, profile, categoriesWithPatterns); err != nil {
 		return err
 	}
+	if !idlSummary.Empty() {
+		p.AddFile("references/idl-contracts.md", skillgen.RelativeTemplate, "project/references/idl-contracts", idlSummary)
+	}
+	if !repoDocs.Empty() {
+		p.AddFile("references/project-docs.md", skillgen.RelativeTemplate, "project/references/project-docs", repoDocs)
+	}
 	if snapshot.Spec != nil && references.ProjectSpec {
-		var authorityPaths []string
-		if index != nil {
-			authorityPaths = index.AuthorityPaths
-		}
 		if err := b.appendProjectSpec(p, snapshot.Spec, references, ruleReferences, authorityPaths); err != nil {
 			return err
 		}
@@ -231,18 +248,44 @@ func nonResourceEngineeringRules(rules []domain.EngineeringRule) []domain.Engine
 	return out
 }
 
-func (b *planBuilder) appendProjectOverview(p *skillgen.Plan, profile *domain.ProjectProfile) error {
+func (b *planBuilder) appendProjectOverview(p *skillgen.Plan, profile *domain.ProjectProfile, idlSummary idlContractSummary, repoDocs repoDocsIndex) error {
+	locale := b.skillsLoader.GetLocale()
+	refs := profileReferenceItems(profile, locale, "./")
+	refs = append(refs, deterministicOverviewReferenceItems(locale, "./", idlSummary, repoDocs)...)
 	data := projectOverviewTemplateData{
 		ProjectProfile:      *profile,
-		OverviewReferences:  profileReferenceItems(profile, b.skillsLoader.GetLocale(), "./"),
-		OverviewSummary:     projectOverviewSummary(profile, b.skillsLoader.GetLocale()),
-		ArchitectureSummary: projectArchitectureSummary(profile, b.skillsLoader.GetLocale()),
+		OverviewReferences:  refs,
+		OverviewSummary:     projectOverviewSummary(profile, locale),
+		ArchitectureSummary: projectArchitectureSummary(profile, locale),
 	}
 	p.AddFile("references/project-overview.md", skillgen.ProjectOverviewTemplate, "project-overview", data)
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticOperationComplete"),
 		"operation", "generator.append_project_overview",
 	)
 	return nil
+}
+
+func deterministicOverviewReferenceItems(locale, prefix string, idlSummary idlContractSummary, repoDocs repoDocsIndex) []skills.ReferenceItem {
+	items := make([]skills.ReferenceItem, 0, 2)
+	if !idlSummary.Empty() {
+		items = append(items, skills.ReferenceItem{
+			Title:       generatorText(locale, "GeneratorProfileReferenceIDLContractsTitle"),
+			Description: generatorText(locale, "GeneratorProfileReferenceIDLContractsDescription"),
+			Path:        prefix + "idl-contracts.md",
+		})
+	}
+	if !repoDocs.Empty() {
+		descKey := "GeneratorProfileReferenceProjectDocsDescription"
+		if repoDocs.HasTestingDocs() {
+			descKey = "GeneratorProfileReferenceProjectDocsWithTestsDescription"
+		}
+		items = append(items, skills.ReferenceItem{
+			Title:       generatorText(locale, "GeneratorProfileReferenceProjectDocsTitle"),
+			Description: generatorText(locale, descKey),
+			Path:        prefix + "project-docs.md",
+		})
+	}
+	return items
 }
 
 func (b *planBuilder) appendProfileReferenceFiles(p *skillgen.Plan, profile *domain.ProjectProfile, categoriesWithPatterns []string) error {
@@ -456,6 +499,8 @@ func codeFenceLanguage(language string) string {
 // PlanOptions 封装生成计划所需的项目级参数。
 type PlanOptions struct {
 	Navigation          *codegraph.Index // 仅用于结构导航，不解释业务含义。
+	ProjectRoot         string
+	ExcludeDirs         []string
 	SkillName           string
 	ProjectName         string
 	Language            string

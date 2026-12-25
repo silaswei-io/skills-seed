@@ -41,11 +41,11 @@ Before implementing, read [local code navigation](./references/code-navigation.m
 {{end}}1. From the pattern page, check its "Related References" section first, then verify applicability, inputs, outputs and failure semantics in the evidence source.
 {{if .References.ProjectSpec}}1. Read [Project Spec](./references/project-spec.md) first for interfaces, messages, derived artifacts, configuration or generation boundaries. Existing code does not establish editing or execution permission.
 {{else}}1. Confirm interfaces, messages, derived artifacts, configuration, or generation boundaries against applicable user rules and authoritative project files first. Existing code does not establish editing or execution permission.
-{{end}}{{if .WorkflowReferences}}1. Follow applicable user workflows for testing, deployment, release and acceptance.{{else}}1. No user-maintained validation workflow is available; follow the current user instruction to establish validation.{{end}}
+{{end}}{{if .WorkflowReferences}}1. Follow applicable user workflows for testing, deployment, release and acceptance.{{else}}1. When no custom user workflow is configured, check repository engineering/testing docs (see "Project Details" or `docs/`, `tests/`, and module `README.md` files) and follow the current user instruction to confirm validation.{{end}}
 {{else}}{{if .WorkflowReferences}}1. Choose the user workflow that best matches the task goal.
 2. Read the workflow document before acting; do not execute from the list summary alone.
 3. When the latest user instruction conflicts with the saved workflow, follow the latest instruction and call out the difference.
-{{else}}1. No workflow is available; read the user request and current project context directly.
+{{else}}1. No custom user workflow is configured; read the user request, repository engineering/testing docs, and current project context directly.
 {{end}}
 
 Rules are explicit user-maintained constraints; workflows are user-maintained task procedures. When code patterns and the project profile are absent, do not invent project facts.

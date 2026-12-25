@@ -410,3 +410,165 @@ func TestScanStaticDependenciesHandlesSymlinkLoopsAndMutualCycles(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, reconciled.Dependencies, 2)
 }
+
+func TestScanStaticDependenciesTwoTierOwnershipProtectsRootFromNestedCollision(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 1. Go: shared-go 根清单声明 example.com/platform/shared，而 app-with-nested 内部嵌套子目录也声明同名模块；
+	// 两级归属必须保证根清单绝对优先，nested 绝不能撞毁 shared-go 的归属。
+	write("shared-go/go.mod", "module example.com/platform/shared\n\ngo 1.26\n")
+	write("app-with-nested/go.mod", "module example.com/platform/app-a\n\ngo 1.26\n")
+	write("app-with-nested/nested/copy/go.mod", "module example.com/platform/shared\n\ngo 1.26\n")
+	write("app-with-nested/plugins/billing/go.mod", "module example.com/platform/app-a/billing\n\nrequire example.com/platform/shared v1.0.0\n")
+	write("consumer-go/go.mod", "module example.com/platform/consumer\n\nrequire example.com/platform/shared v1.0.0\n")
+
+	// 2. Node/TS: ui-workspace 通过根 package.json workspaces 显式声明 packages/tokens 为一级成员；
+	// 另一仓嵌套同名 @acme/tokens 不能撞毁其一级归属。
+	write("ui-workspace/package.json", `{"name":"ui-root","private":true,"workspaces":["packages/*"]}`)
+	write("ui-workspace/packages/tokens/package.json", `{"name":"@acme/tokens","version":"1.0.0"}`)
+	write("other-web/package.json", `{"name":"other-web","version":"1.0.0"}`)
+	write("other-web/internal/embed/package.json", `{"name":"@acme/tokens","version":"0.0.1"}`)
+	write("portal-web/package.json", `{"name":"portal-web","dependencies":{"@acme/tokens":"^1.0.0"}}`)
+
+	// 3. Rust: cargo-ws 通过根 Cargo.toml [workspace].members 显式声明 crates/proto 为一级成员；
+	// 另一仓嵌套同名 crate 不能撞毁其归属。
+	write("cargo-ws/Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
+	write("cargo-ws/crates/proto/Cargo.toml", "[package]\nname = \"acme_proto\"\nversion = \"0.1.0\"\n")
+	write("other-rs/Cargo.toml", "[package]\nname = \"other_rs\"\nversion = \"0.1.0\"\n")
+	write("other-rs/extra/proto/Cargo.toml", "[package]\nname = \"acme_proto\"\nversion = \"0.0.1\"\n")
+	write("consumer-rs/Cargo.toml", "[package]\nname = \"consumer_rs\"\n[dependencies]\nacme_proto = \"0.1\"\n")
+
+	// 4. Python: py-ws 通过 [tool.uv.workspace].members 声明 packages/sdk 为一级成员。
+	write("py-ws/pyproject.toml", "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n")
+	write("py-ws/packages/sdk/pyproject.toml", "[project]\nname = \"acme-py-sdk\"\nversion = \"1.0.0\"\n")
+	write("other-py/pyproject.toml", "[project]\nname = \"other-py\"\nversion = \"1.0.0\"\n")
+	write("other-py/bundled/sdk/pyproject.toml", "[project]\nname = \"acme-py-sdk\"\nversion = \"0.1.0\"\n")
+	write("consumer-py/pyproject.toml", "[project]\nname = \"consumer-py\"\ndependencies = [\"acme-py-sdk>=1.0\"]\n")
+
+	projects := []domain.WorkspaceProject{
+		{ID: "shared-go", Path: "shared-go", Type: "library", Language: "go"},
+		{ID: "app-with-nested", Path: "app-with-nested", Type: "backend", Language: "go"},
+		{ID: "consumer-go", Path: "consumer-go", Type: "backend", Language: "go"},
+		{ID: "ui-workspace", Path: "ui-workspace", Type: "library", Language: "typescript"},
+		{ID: "other-web", Path: "other-web", Type: "frontend", Language: "typescript"},
+		{ID: "portal-web", Path: "portal-web", Type: "frontend", Language: "typescript"},
+		{ID: "cargo-ws", Path: "cargo-ws", Type: "library", Language: "rust"},
+		{ID: "other-rs", Path: "other-rs", Type: "service", Language: "rust"},
+		{ID: "consumer-rs", Path: "consumer-rs", Type: "service", Language: "rust"},
+		{ID: "py-ws", Path: "py-ws", Type: "library", Language: "python"},
+		{ID: "other-py", Path: "other-py", Type: "backend", Language: "python"},
+		{ID: "consumer-py", Path: "consumer-py", Type: "backend", Language: "python"},
+	}
+
+	deps, _ := ScanStaticDependencies(root, projects, "en-US")
+	edges := make(map[string]string, len(deps))
+	for _, d := range deps {
+		edges[d.FromProjectID+"->"+d.To.Value] = d.Reason
+	}
+
+	require.Contains(t, edges, "consumer-go->shared-go")
+	require.Contains(t, edges, "app-with-nested->shared-go")
+	require.NotContains(t, edges, "consumer-go->app-with-nested")
+
+	require.Contains(t, edges, "portal-web->ui-workspace")
+	require.NotContains(t, edges, "portal-web->other-web")
+
+	require.Contains(t, edges, "consumer-rs->cargo-ws")
+	require.NotContains(t, edges, "consumer-rs->other-rs")
+
+	require.Contains(t, edges, "consumer-py->py-ws")
+	require.NotContains(t, edges, "consumer-py->other-py")
+}
+
+func TestScanStaticDependenciesLocalOverrideDirsExcludedFromProviders(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 1. Go: svc-a 通过本地 replace 覆写第三方驱动到 ./local_patches/driver；
+	// local_patches/driver 必须被标记为 localOverrideDir 禁止注册为 Provider，svc-b 引用该第三方驱动时绝不产生 svc-b -> svc-a 伪边。
+	write("svc-a/go.mod", `module example.com/org/svc-a
+
+go 1.26
+
+require example.com/thirdparty/sql-driver v1.0.0
+
+replace example.com/thirdparty/sql-driver => ./local_patches/driver
+`)
+	write("svc-a/local_patches/driver/go.mod", "module example.com/thirdparty/sql-driver\n\ngo 1.26\n")
+	write("svc-b/go.mod", "module example.com/org/svc-b\n\nrequire example.com/thirdparty/sql-driver v1.0.0\n")
+
+	// 2. Node: web-a 通过 file:./patched/router 本地覆写第三方包；web-b 正常引用第三方包不得误连 web-a。
+	write("web-a/package.json", `{"name":"web-a","dependencies":{"thirdparty-router":"file:./patched/router"}}`)
+	write("web-a/patched/router/package.json", `{"name":"thirdparty-router","version":"1.0.0"}`)
+	write("web-b/package.json", `{"name":"web-b","dependencies":{"thirdparty-router":"^1.0.0"}}`)
+
+	// 3. Rust: rs-a 通过 [patch.crates-io] 本地覆写第三方 crate；rs-b 引用该 crate 不得误连 rs-a。
+	write("rs-a/Cargo.toml", "[package]\nname = \"rs_a\"\nversion = \"0.1.0\"\n\n[patch.crates-io]\nthirdparty_tls = { path = \"./vendor_patch/tls\" }\n")
+	write("rs-a/vendor_patch/tls/Cargo.toml", "[package]\nname = \"thirdparty_tls\"\nversion = \"0.1.0\"\n")
+	write("rs-b/Cargo.toml", "[package]\nname = \"rs_b\"\nversion = \"0.1.0\"\n[dependencies]\nthirdparty_tls = \"0.1\"\n")
+
+	// 4. Python: py-a 通过 [tool.uv.sources] 本地路径覆写第三方包；py-b 引用该包不得误连 py-a。
+	write("py-a/pyproject.toml", "[project]\nname = \"py-a\"\ndependencies = [\"thirdparty-orm\"]\n\n[tool.uv.sources]\nthirdparty-orm = { path = \"./local_orm\" }\n")
+	write("py-a/local_orm/pyproject.toml", "[project]\nname = \"thirdparty-orm\"\nversion = \"0.1.0\"\n")
+	write("py-b/pyproject.toml", "[project]\nname = \"py-b\"\ndependencies = [\"thirdparty-orm>=0.1\"]\n")
+
+	projects := []domain.WorkspaceProject{
+		{ID: "svc-a", Path: "svc-a", Type: "backend", Language: "go"},
+		{ID: "svc-b", Path: "svc-b", Type: "backend", Language: "go"},
+		{ID: "web-a", Path: "web-a", Type: "frontend", Language: "typescript"},
+		{ID: "web-b", Path: "web-b", Type: "frontend", Language: "typescript"},
+		{ID: "rs-a", Path: "rs-a", Type: "service", Language: "rust"},
+		{ID: "rs-b", Path: "rs-b", Type: "service", Language: "rust"},
+		{ID: "py-a", Path: "py-a", Type: "backend", Language: "python"},
+		{ID: "py-b", Path: "py-b", Type: "backend", Language: "python"},
+	}
+
+	deps, shared := ScanStaticDependencies(root, projects, "en-US")
+	require.Empty(t, deps, "local override directories must never register as workspace providers")
+	require.Empty(t, shared)
+}
+
+func TestScanStaticDependenciesSkipsTempTestExampleAndGitIgnoreKeepsProdSubManifests(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	write("lib-prod/go.mod", "module example.com/ws/lib-prod\n\ngo 1.26\n")
+	write("lib-noise/go.mod", "module example.com/ws/lib-noise\n\ngo 1.26\n")
+
+	// app-main 的 .gitignore 排除 scratch_work/ 与 generated_sub/；
+	// tmp/temp/test/tests/examples/demo 下的清单必须全部跳过，但生产子目录 services/worker/go.mod 仍作为 Consumer 贡献出边。
+	write("app-main/.gitignore", "scratch_work/\ngenerated_sub/\n")
+	write("app-main/go.mod", "module example.com/ws/app-main\n\ngo 1.26\n")
+	write("app-main/services/worker/go.mod", "module example.com/ws/app-main/worker\n\nrequire example.com/ws/lib-prod v1.0.0\n")
+	for _, skippedDir := range []string{"tmp", "temp", "test", "tests", "examples", "demo", "scratch_work", "generated_sub"} {
+		write("app-main/"+skippedDir+"/sub/go.mod", "module example.com/ws/noise/"+skippedDir+"\n\nrequire example.com/ws/lib-noise v1.0.0\n")
+	}
+
+	projects := []domain.WorkspaceProject{
+		{ID: "app-main", Path: "app-main", Type: "backend", Language: "go"},
+		{ID: "lib-prod", Path: "lib-prod", Type: "library", Language: "go"},
+		{ID: "lib-noise", Path: "lib-noise", Type: "library", Language: "go"},
+	}
+
+	deps, _ := ScanStaticDependencies(root, projects, "en-US")
+	require.Len(t, deps, 1)
+	require.Equal(t, "app-main", deps[0].FromProjectID)
+	require.Equal(t, "lib-prod", deps[0].To.Value)
+	require.Contains(t, deps[0].Reason, "example.com/ws/lib-prod")
+}
