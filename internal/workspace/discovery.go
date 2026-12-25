@@ -449,7 +449,7 @@ func sanitizeID(value string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-// ProfileFromConfig 从配置构造工作区画像
+// ProfileFromConfig 从配置构造工作区画像（保留配置中手工声明的依赖与特殊路径）
 func ProfileFromConfig(name, root string, cfg config.WorkspaceConfig) *domain.WorkspaceProfile {
 	projects := make([]domain.WorkspaceProject, 0, len(cfg.Projects))
 	for _, project := range cfg.Projects {
@@ -462,8 +462,12 @@ func ProfileFromConfig(name, root string, cfg config.WorkspaceConfig) *domain.Wo
 	}
 
 	return &domain.WorkspaceProfile{
-		Name:     name,
-		RootPath: root,
-		Projects: projects,
+		Name:         name,
+		RootPath:     root,
+		Projects:     projects,
+		Shared:       cleanWorkspacePaths(cfg.Shared),
+		Contracts:    cleanWorkspacePaths(cfg.Contracts),
+		Infra:        cleanWorkspacePaths(cfg.Infra),
+		Dependencies: cleanWorkspaceDependencies(cfg.Dependencies),
 	}
 }

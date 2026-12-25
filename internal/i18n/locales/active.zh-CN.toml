@@ -61,6 +61,30 @@ other = "工作区根规则明确影响的子项目 ID，可重复或逗号分�
 [RuleFlagPath]
 other = "规则明确约束的项目相对路径或工作区相对路径，可重复或逗号分隔"
 
+[RuleFlagFile]
+other = "从指定 Markdown/文本文件读取规则原文（与 --content 二选一）"
+
+[RuleContentFileConflict]
+other = "--content 与 --file 不能同时使用"
+
+[RuleFileReadFailed]
+other = "读取规则文件失败: {{.Path}}"
+
+[RuleRemoveShort]
+other = "删除已保存的用户规则"
+
+[RuleRemoveLongDesc]
+other = "从当前项目、工作区根或指定子项目（--child）删除已保存的规则目录，并在目标已生成 Skill 时自动刷新清理对应投影规则文件。"
+
+[RuleRemoveExample]
+other = "  skills-seed rule remove foundation-code\n  skills-seed rule remove backend-boundary --child backend"
+
+[RuleRemoveFlagChild]
+other = "工作区模式下删除指定子项目中的规则"
+
+[RuleRemoved]
+other = "规则已删除: {{.Name}} ({{.ID}}) -> {{.Target}}"
+
 [RuleShowShort]
 other = "查看已有规则的范围或完整原文"
 
@@ -192,6 +216,30 @@ other = "完全覆盖同名工作流"
 
 [WorkflowFlagChild]
 other = "工作区模式下把工作流保存到指定子项目，例如 --child backend"
+
+[WorkflowFlagFile]
+other = "从指定 Markdown/文本文件读取工作流原文（与 --content 二选一）"
+
+[WorkflowContentFileConflict]
+other = "--content 与 --file 不能同时使用"
+
+[WorkflowFileReadFailed]
+other = "读取工作流文件失败: {{.Path}}"
+
+[WorkflowRemoveShort]
+other = "删除已保存的用户工作流"
+
+[WorkflowRemoveLongDesc]
+other = "从当前项目、工作区根或指定子项目（--child）删除已保存的工作流及关联脚本，并在目标已生成 Skill 时自动刷新清理对应投影工作流文件。"
+
+[WorkflowRemoveExample]
+other = "  skills-seed workflow remove deploy\n  skills-seed workflow remove migrate --child backend"
+
+[WorkflowRemoveFlagChild]
+other = "工作区模式下删除指定子项目中的工作流"
+
+[WorkflowRemoved]
+other = "工作流已删除: {{.Name}} ({{.ID}}) -> {{.Target}}"
 
 [WorkflowShowShort]
 other = "查看已有工作流的摘要或完整详情"
@@ -650,6 +698,27 @@ other = "向 workspace 添加后续拷入或新增的子项目。命令会检测
 
 [WorkspaceAddExample]
 other = "  # 自动检测并添加所有子仓\n  skills-seed workspace add .\n\n  # 只添加指定子仓\n  skills-seed workspace add backend frontend"
+
+[WorkspaceRemoveShort]
+other = "从工作区移除子项目注册"
+
+[WorkspaceRemoveLongDesc]
+other = "从工作区根仓的 workspace.projects 中移除指定子项目注册（不会删除磁盘上的子项目源码目录），并在工作区根已生成 Skill 时同步刷新概览路由。"
+
+[WorkspaceRemoveExample]
+other = "  skills-seed workspace remove backend\n  skills-seed workspace remove ./backend ./frontend"
+
+[WorkspaceRemoveRequireWorkspaceMode]
+other = "workspace remove 只能在 workspace 模式根仓中运行"
+
+[WorkspaceRemoveTargetRequired]
+other = "请指定要移除的子项目 ID 或相对路径"
+
+[WorkspaceRemoveProjectNotFound]
+other = "未在当前工作区配置中找到子项目: {{.ProjectName}}"
+
+[WorkspaceRemoveComplete]
+other = "已从工作区移除子项目: {{.Projects}}"
 
 [ProjectProfileReadFailed]
 other = "读取项目画像失败"
@@ -1202,6 +1271,9 @@ other = "共享代码变更需要检查所有导入方或复用方"
 [WorkspaceRouteInfraReason]
 other = "基础设施变更需要检查受部署或运行时配置影响的子项目"
 
+[WorkspaceSharedMultiConsumerDescription]
+other = "被多个子项目静态依赖的共享子项目"
+
 [WorkspaceRuleBoundaryTitle]
 other = "跨项目改动先定边界"
 
@@ -1394,6 +1466,78 @@ other = "本地扫描完成：{{.Files}} 个索引文件，{{.Symbols}} 个符�
 [CodeGraphShort]
 other = "查询本地代码结构与已有能力（不调用 AI）"
 
+[CodeGraphLongDesc]
+other = "基于本地 .codegraph 索引执行确定性只读结构查询（符号搜索、节点详情、调用方、被调用方、影响半径与调用链追踪），全程不调用外部 AI。工作区模式下请通过 --project <id> 指定目标子项目。"
+
+[CodeGraphExample]
+other = "  skills-seed codegraph query \"HTTP\"\n  skills-seed codegraph --project backend query \"Login\"\n  skills-seed codegraph callers \"pkg/auth.Login\""
+
+[CodeGraphFlagProject]
+other = "工作区模式下指定要查询的子项目 ID 或路径"
+
+[CodeGraphProjectRequiresWorkspace]
+other = "--project 只能在工作区模式下使用"
+
+[CodeGraphWorkspaceProjectRequired]
+other = "当前为工作区模式，请通过 --project <id> 指定要查询的子项目（可选子项目: {{.Projects}}）"
+
+[CodeGraphWorkspaceProjectNotFound]
+other = "未找到工作区子项目 {{.Project}}（可选子项目: {{.Projects}}）"
+
+[CodeGraphQueryShort]
+other = "按关键词搜索符号名称、签名与定义位置"
+
+[CodeGraphQueryLongDesc]
+other = "在本地 CodeGraph 索引中按关键词检索匹配的符号定义、文件路径及签名摘要，并以 JSON 输出。"
+
+[CodeGraphQueryExample]
+other = "  skills-seed codegraph query \"Login\"\n  skills-seed codegraph --project backend query \"Certificate\""
+
+[CodeGraphNodeShort]
+other = "查看指定符号节点的签名、源码位置与元信息"
+
+[CodeGraphNodeLongDesc]
+other = "根据符号 ID 或符号名查询单个 CodeGraph 节点的详细签名、定义行号与导出属性。"
+
+[CodeGraphNodeExample]
+other = "  skills-seed codegraph node \"NewService\""
+
+[CodeGraphCallersShort]
+other = "查询调用指定符号的所有上游调用方"
+
+[CodeGraphCallersLongDesc]
+other = "在本地调用图中查找直接调用目标符号的所有上游函数或方法节点。"
+
+[CodeGraphCallersExample]
+other = "  skills-seed codegraph callers \"ValidateToken\""
+
+[CodeGraphCalleesShort]
+other = "查询指定符号内部调用的所有下游符号"
+
+[CodeGraphCalleesLongDesc]
+other = "在本地调用图中查找目标函数或方法直接调用的所有下游符号节点。"
+
+[CodeGraphCalleesExample]
+other = "  skills-seed codegraph callees \"HandleLogin\""
+
+[CodeGraphImpactShort]
+other = "分析修改指定符号可能波及的上下游影响范围"
+
+[CodeGraphImpactLongDesc]
+other = "基于本地调用与依赖边计算修改目标符号后的传递受影响符号与文件范围。"
+
+[CodeGraphImpactExample]
+other = "  skills-seed codegraph impact \"IssueCertificate\""
+
+[CodeGraphTraceShort]
+other = "追踪两个符号之间的静态调用路径"
+
+[CodeGraphTraceLongDesc]
+other = "在本地调用图中搜索并输出从起始符号到目标符号之间的静态调用链路。"
+
+[CodeGraphTraceExample]
+other = "  skills-seed codegraph trace \"HandleRequest\" \"SaveOrder\""
+
 [LearnLocalPending]
 other = "还有 {{.Count}} 个候选文件待评估业务语义，详情：{{.Path}}。{{.Reason}}"
 
@@ -1463,14 +1607,26 @@ other = "CodeGraph 索引: 已就绪（文件 {{.Files}}，符号 {{.Nodes}}，�
 [StatusCodeGraphMissing]
 other = "CodeGraph 索引: 未生成"
 
+[StatusCodeGraphError]
+other = "CodeGraph 索引: 读取失败（文件损坏或不可读: {{.Error}}）"
+
 [StatusSemanticBaselineReady]
 other = "语义基线 (semantic-baseline.json): 已就绪（文件 {{.Files}}，导出符号 {{.Nodes}}，更新于 {{.UpdatedAt}}）"
 
 [StatusSemanticBaselineMissing]
 other = "语义基线 (semantic-baseline.json): 未生成"
 
+[StatusSemanticBaselineError]
+other = "语义基线 (semantic-baseline.json): 读取失败（文件损坏或不可读: {{.Error}}）"
+
 [StatusPatternsLine]
 other = "已学模式: 共 {{.Total}} 条（活跃 {{.Active}}，过期 {{.Stale}}）"
+
+[StatusPatternsLocked]
+other = "已学模式: 数据库正被其他进程写锁占用（project.db），请等待同步完成后重试"
+
+[StatusPatternsError]
+other = "已学模式: 读取失败（project.db 损坏或不可读: {{.Error}}）"
 
 [StatusProfileLine]
 other = "项目画像: 语言 {{.Language}}，模块 {{.Modules}}，能力入口 {{.Methods}}，框架 {{.Frameworks}}"
@@ -1489,3 +1645,12 @@ other = "已就绪"
 
 [StatusStateMissing]
 other = "未生成"
+
+[StatusStateLocked]
+other = "锁占用"
+
+[StatusStateError]
+other = "损坏/错误"
+
+[StatusWorkspaceChildDiagnostic]
+other = "    ! {{.ID}} 诊断: {{.Detail}}"

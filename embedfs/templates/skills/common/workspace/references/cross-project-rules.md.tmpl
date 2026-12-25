@@ -24,6 +24,15 @@
 {{end}}
 {{end}}
 
+{{if .HasDependencies}}
+## 子项目依赖边界
+
+修改被依赖方导出接口或共享模型前，先稳定上游契约并同步核查全部消费方子项目：
+
+{{range .Dependencies}}- `{{.FromProjectID}}` -> `{{.To.Value}}`（{{.To.Kind}}）：{{.Reason}}
+{{end}}
+{{end}}
+
 {{if .HasRouting}}
 ## 跨项目路由
 

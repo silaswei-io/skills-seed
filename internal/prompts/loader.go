@@ -45,13 +45,14 @@ type promptPartDebug struct {
 }
 
 type renderedPromptManifest struct {
-	Template    string            `json:"template"`
-	Agent       string            `json:"agent"`
-	Locale      string            `json:"locale"`
-	RuntimeID   string            `json:"runtime_id,omitempty"`
-	Slug        string            `json:"slug,omitempty"`
-	FinalLength int               `json:"final_length"`
-	Parts       []promptPartDebug `json:"parts"`
+	Template         string            `json:"template"`
+	Agent            string            `json:"agent"`
+	Locale           string            `json:"locale"`
+	RuntimeID        string            `json:"runtime_id,omitempty"`
+	Slug             string            `json:"slug,omitempty"`
+	StructuredOutput bool              `json:"structured_output,omitempty"`
+	FinalLength      int               `json:"final_length"`
+	Parts            []promptPartDebug `json:"parts"`
 }
 
 type contextPromptFile struct {
@@ -69,10 +70,11 @@ var knowledgePromptNames = map[string]bool{
 	"learning-supplement": true,
 }
 
-// RuntimeTask 标识一次 agent 调用共用的 runtime 文件名前缀。
+// RuntimeTask 标识一次 agent 调用共用的 runtime 文件名前缀与结构化输出约束状态。
 type RuntimeTask struct {
-	ID   string
-	Slug string
+	ID               string
+	Slug             string
+	StructuredOutput bool // 目标 Runtime 已启用原生 JSON Schema 结构化输出约束
 }
 
 // New 创建提示词模板加载器。
@@ -173,7 +175,11 @@ func (l *Loader) RenderForRuntimeTask(name string, data interface{}, task Runtim
 
 	base := l.prependKnowledgeGoal(locale, name, buf.String())
 	base = l.prependMaintainedGuidance(locale, name, base, data)
-	contractGuard := l.outputContractGuard(locale, name)
+	contractGuard := l.outputContractGuardWithMode(locale, name, task.StructuredOutput)
+	guardPartName := "output-contract-guard"
+	if task.StructuredOutput {
+		guardPartName = "output-contract-guard-structured"
+	}
 	if l.seedPath == "" {
 		rendered := l.appendOutputContractGuard(base, contractGuard)
 		logger.Diagnostic(i18n.Get("LoggerDiagnosticPromptRendered"),
@@ -222,7 +228,7 @@ func (l *Loader) RenderForRuntimeTask(name string, data interface{}, task Runtim
 		contextLengths[file.partName] = len(cleaned)
 	}
 	if contractGuard != "" {
-		addPart("output-contract-guard", contractGuard, contractGuard)
+		addPart(guardPartName, contractGuard, contractGuard)
 	}
 
 	rendered := strings.TrimSpace(strings.Join(parts, "\n\n"))
@@ -235,17 +241,19 @@ func (l *Loader) RenderForRuntimeTask(name string, data interface{}, task Runtim
 		"context_terminology_length", contextLengths["context-terminology"],
 		"context_workspace_length", contextLengths["context-workspace"],
 		"output_contract_guard_length", len(contractGuard),
+		"structured_output", task.StructuredOutput,
 		"final_length", len(rendered),
 		"has_seed_path", true,
 	)
 	l.saveRenderedPrompt(name, rendered, renderedPromptManifest{
-		Template:    name,
-		Agent:       l.agentName,
-		Locale:      locale,
-		RuntimeID:   task.ID,
-		Slug:        task.Slug,
-		FinalLength: len(rendered),
-		Parts:       debugParts,
+		Template:         name,
+		Agent:            l.agentName,
+		Locale:           locale,
+		RuntimeID:        task.ID,
+		Slug:             task.Slug,
+		StructuredOutput: task.StructuredOutput,
+		FinalLength:      len(rendered),
+		Parts:            debugParts,
 	})
 
 	return rendered, nil
@@ -276,15 +284,23 @@ func (l *Loader) readPromptFile(path string) string {
 	return string(data)
 }
 
-func (l *Loader) outputContractGuard(locale, promptName string) string {
-	if promptName == "output-contract-guard" {
+func (l *Loader) outputContractGuardWithMode(locale, promptName string, structuredOutput bool) string {
+	if promptName == "output-contract-guard" || promptName == "output-contract-guard-structured" {
 		return ""
 	}
-	data, err := readAppendTemplate("output-contract-guard")
+	templateName := "output-contract-guard"
+	if structuredOutput {
+		templateName = "output-contract-guard-structured"
+	}
+	data, err := readAppendTemplate(templateName)
+	if err != nil && structuredOutput {
+		templateName = "output-contract-guard"
+		data, err = readAppendTemplate(templateName)
+	}
 	if err != nil {
 		return ""
 	}
-	tmpl, err := template.New("output-contract-guard").Option("missingkey=error").Funcs(funcMap(locale, l.agentName)).Parse(string(data))
+	tmpl, err := template.New(templateName).Option("missingkey=error").Funcs(funcMap(locale, l.agentName)).Parse(string(data))
 	if err != nil {
 		return ""
 	}

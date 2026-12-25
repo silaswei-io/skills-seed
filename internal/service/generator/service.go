@@ -315,8 +315,10 @@ func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeS
 	if snapshot.RenderProfile == nil {
 		return requirements
 	}
-	for _, rule := range snapshot.RenderProfile.EngineeringRules {
+	for _, rule := range nonResourceEngineeringRules(snapshot.RenderProfile.EngineeringRules) {
 		requirements.RequiredContent["references/project-spec.md"] = append(requirements.RequiredContent["references/project-spec.md"], rule.Rule)
+	}
+	for _, rule := range snapshot.RenderProfile.EngineeringRules {
 		if rule.CommandPolicy == "" {
 			continue
 		}

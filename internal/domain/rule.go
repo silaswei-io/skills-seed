@@ -20,4 +20,5 @@ type RuleRepository interface {
 	List() ([]Rule, error)
 	Get(id string) (*Rule, error)
 	Save(rule Rule) error
+	Delete(id string) error
 }

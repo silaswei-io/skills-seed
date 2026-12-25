@@ -65,8 +65,8 @@ func referenceAvailability(profile *domain.ProjectProfile, patterns []domain.Pat
 	if !enabled {
 		return refs
 	}
-	refs.ProjectSpec = true
 	if profile != nil {
+		refs.ProjectSpec = len(nonResourceEngineeringRules(profile.EngineeringRules)) > 0 || len(profile.AuthorityCoverage) > 0
 		refs.ProjectOverview = profile.Summary != "" || profile.Architecture != "" || profile.DataFlow != "" || profile.DependencyGraph != "" ||
 			len(profile.Layers)+len(profile.Frameworks)+len(profile.Dependencies)+len(profile.KeyModules)+len(profile.ConfigPatterns)+len(profile.FrameworkPatterns) > 0
 		refs.BusinessMethods = len(profile.BusinessMethods) > 0

@@ -28,6 +28,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // Run 初始化运行时依赖并执行命令行入口
@@ -102,13 +103,13 @@ func initContainerWithArgs(seedPath string, args []string) (*container.Container
 		return nil, fmt.Errorf("%s: %w", i18n.Get("InitCreateContainerFailed"), err)
 	}
 
-	// --dry-run 只读预览命令跳过文件日志初始化，避免在 runtime/logs/ 下产生任何文件副作用。
-	if containsDryRunFlag(args) {
+	// 只读命令（如 status 或带 --dry-run 的预览命令）跳过文件日志初始化，避免在 runtime/logs/ 下产生文件副作用。
+	if !commandWritesRuntimeLogs(args) {
 		_ = logger.Close()
 		return cont, nil
 	}
 
-	if err := initLogger(seedPath, cont); err != nil {
+	if err := initLoggerWithCommand(seedPath, cont, getCommandNameFromArgs(args)); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", i18n.Get("BootstrapLoggerInitWarn"), err)
 	}
 
@@ -116,6 +117,10 @@ func initContainerWithArgs(seedPath string, args []string) (*container.Container
 }
 
 func initLogger(seedPath string, cont *container.Container) error {
+	return initLoggerWithCommand(seedPath, cont, getCommandName())
+}
+
+func initLoggerWithCommand(seedPath string, cont *container.Container, commandName string) error {
 	loggingConfig := cont.GetLoggingConfig()
 	if !loggingConfig.Enabled {
 		return logger.Close()
@@ -123,7 +128,7 @@ func initLogger(seedPath string, cont *container.Container) error {
 	logDir := filepath.Join(seedPath, loggingConfig.LogsPath)
 	logLevel := logger.ParseLevel(loggingConfig.Level)
 
-	if err := logger.InitWithRetention(logDir, getCommandName(), logLevel, loggingConfig.MaxLogFiles); err != nil {
+	if err := logger.InitWithRetention(logDir, commandName, logLevel, loggingConfig.MaxLogFiles); err != nil {
 		return err
 	}
 
@@ -140,8 +145,13 @@ func initLogger(seedPath string, cont *container.Container) error {
 }
 
 func getCommandName() string {
-	if len(os.Args) > 1 {
-		return os.Args[1]
+	return getCommandNameFromArgs(os.Args[1:])
+}
+
+func getCommandNameFromArgs(args []string) string {
+	info := inspectCLIArgs(args)
+	if len(info.commandPath) > 0 {
+		return info.commandPath[0]
 	}
 	return "skills-seed"
 }
@@ -222,31 +232,36 @@ func commandNeedsProjectRuntime(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-
-	cleaned := leadingNonHelpArgs(args)
-	if len(cleaned) == 0 {
-		return false
-	}
-	if containsHelpOrVersionFlag(args) {
+	info := inspectCLIArgs(args)
+	if info.helpOrVersion || len(info.commandPath) == 0 {
 		return false
 	}
 
-	command := cleaned[0]
+	command := info.commandPath[0]
 	if _, ok := projectRuntimeExcludedCommands[command]; ok {
 		return false
 	}
 	if _, ok := projectRuntimeCommands[command]; ok {
 		return true
 	}
-	if len(cleaned) < 2 {
+	if len(info.commandPath) < 2 {
 		return false
 	}
 	subcommands, ok := projectRuntimeSubcommands[command]
 	if !ok {
 		return false
 	}
-	_, ok = subcommands[cleaned[1]]
+	_, ok = subcommands[info.commandPath[1]]
 	return ok
+}
+
+func commandWritesRuntimeLogs(args []string) bool {
+	info := inspectCLIArgs(args)
+	if info.dryRun || info.helpOrVersion || len(info.commandPath) == 0 {
+		return false
+	}
+	_, readOnly := readOnlyNoLogCommands[info.commandPath[0]]
+	return !readOnly
 }
 
 var projectRuntimeExcludedCommands = map[string]struct{}{
@@ -264,45 +279,149 @@ var projectRuntimeCommands = map[string]struct{}{
 	"workflow":  {},
 }
 
+var readOnlyNoLogCommands = map[string]struct{}{
+	"status": {},
+}
+
 var projectRuntimeSubcommands = map[string]map[string]struct{}{
-	"workspace": {"add": {}},
+	"workspace": {"add": {}, "remove": {}},
 }
 
-func leadingNonHelpArgs(args []string) []string {
-	cleaned := make([]string, 0, len(args))
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		cleaned = append(cleaned, arg)
+type cliArgInspection struct {
+	commandPath   []string
+	helpOrVersion bool
+	dryRun        bool
+}
+
+func inspectCLIArgs(args []string) cliArgInspection {
+	var result cliArgInspection
+	if len(args) == 0 {
+		return result
 	}
-	return cleaned
-}
 
-func containsHelpOrVersionFlag(args []string) bool {
-	for _, arg := range args {
-		switch arg {
-		case "-h", "--help", "-v", "--version":
-			return true
-		}
-	}
-	return false
-}
+	rootCmd := createRootCmd()
+	registerCommands(rootCmd, nil)
+	currentCmd := rootCmd
+	acceptSubcommands := true
 
-func containsDryRunFlag(args []string) bool {
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
 		}
-		if arg == "--dry-run" {
-			return true
-		}
-		if strings.HasPrefix(arg, "--dry-run=") {
-			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(arg, "--dry-run=")))
-			if val != "false" && val != "0" {
-				return true
+
+		if strings.HasPrefix(arg, "--") {
+			raw := strings.TrimPrefix(arg, "--")
+			name := raw
+			inlineVal := ""
+			hasInlineVal := false
+			if eq := strings.IndexByte(raw, '='); eq >= 0 {
+				name = raw[:eq]
+				inlineVal = raw[eq+1:]
+				hasInlineVal = true
 			}
+
+			switch name {
+			case "help":
+				if !hasInlineVal || isTruthyBoolFlagValue(inlineVal) {
+					result.helpOrVersion = true
+				}
+			case "version":
+				if currentCmd == rootCmd && (!hasInlineVal || isTruthyBoolFlagValue(inlineVal)) {
+					result.helpOrVersion = true
+				}
+			case "dry-run":
+				if !hasInlineVal || isTruthyBoolFlagValue(inlineVal) {
+					result.dryRun = true
+				}
+			}
+
+			flag := lookupCommandFlag(currentCmd, name)
+			if !hasInlineVal && flag != nil && flag.NoOptDefVal == "" && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			shorts := strings.TrimPrefix(arg, "-")
+			for pos := 0; pos < len(shorts); pos++ {
+				ch := shorts[pos]
+				if ch == '=' {
+					break
+				}
+				if ch == 'h' {
+					result.helpOrVersion = true
+				} else if ch == 'v' && currentCmd == rootCmd {
+					result.helpOrVersion = true
+				}
+				flag := lookupShorthandFlag(currentCmd, string(ch))
+				if flag != nil && flag.NoOptDefVal == "" {
+					if pos+1 >= len(shorts) && i+1 < len(args) {
+						i++
+					}
+					break
+				}
+			}
+			continue
+		}
+
+		if acceptSubcommands {
+			if sub := findDirectSubcommand(currentCmd, arg); sub != nil {
+				currentCmd = sub
+				result.commandPath = append(result.commandPath, sub.Name())
+				continue
+			}
+			acceptSubcommands = false
 		}
 	}
-	return false
+
+	return result
+}
+
+func isTruthyBoolFlagValue(val string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(val))
+	return normalized != "false" && normalized != "0"
+}
+
+func lookupCommandFlag(cmd *cobra.Command, name string) *pflag.Flag {
+	if cmd == nil || name == "" {
+		return nil
+	}
+	if f := cmd.Flags().Lookup(name); f != nil {
+		return f
+	}
+	if f := cmd.PersistentFlags().Lookup(name); f != nil {
+		return f
+	}
+	return cmd.InheritedFlags().Lookup(name)
+}
+
+func lookupShorthandFlag(cmd *cobra.Command, shorthand string) *pflag.Flag {
+	if cmd == nil || shorthand == "" {
+		return nil
+	}
+	if f := cmd.Flags().ShorthandLookup(shorthand); f != nil {
+		return f
+	}
+	if f := cmd.PersistentFlags().ShorthandLookup(shorthand); f != nil {
+		return f
+	}
+	return cmd.InheritedFlags().ShorthandLookup(shorthand)
+}
+
+func findDirectSubcommand(parent *cobra.Command, token string) *cobra.Command {
+	if parent == nil || token == "" {
+		return nil
+	}
+	for _, sub := range parent.Commands() {
+		if sub.Name() == token || sub.HasAlias(token) {
+			return sub
+		}
+	}
+	return nil
+}
+
+func containsHelpOrVersionFlag(args []string) bool {
+	return inspectCLIArgs(args).helpOrVersion
 }

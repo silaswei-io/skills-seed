@@ -524,17 +524,10 @@ func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
 	assert.NotContains(t, skill, "`jzero gen`")
 	assert.NotContains(t, skill, "`go test ./...`")
 	assert.NotContains(t, skill, "`go test ./internal/application/vocab`")
-	assert.Contains(t, skill, "[项目规范](./references/project-spec.md) 记录显式权威约束")
+	assert.NotContains(t, skill, "references/project-spec.md")
 	assert.Contains(t, skill, "显式权威规则优先于当前代码和学习到的 reference")
 	assert.Contains(t, skill, "## 参考入口")
-	spec := readGeneratedFile(t, tmpDir, "references", "project-spec.md")
-	assert.NotContains(t, spec, "## 修改来源")
-	assert.NotContains(t, spec, "## 参考观察")
-	assert.NotContains(t, spec, "验证策略")
-	assert.NotContains(t, spec, "jzero gen generates handlers, types, routes, and swagger from desc/api .api files")
-	assert.NotContains(t, spec, "Only one plan can be active")
-	assert.NotContains(t, spec, "Do not hand-edit generated handlers or types")
-	assert.NotContains(t, spec, "Deactivate existing active plans before creating or activating a plan")
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
 
 	api := readGeneratedFile(t, tmpDir, "references", "patterns", "api.md")
 	assert.Contains(t, api, "## 用户规则与可复用解决方案")
@@ -649,7 +642,61 @@ func TestGenerateSkills_FiltersMissingEvidencePaths(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business.md"), "incomplete semantic evidence must not be projected")
 
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "business-methods.md"))
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
+}
 
-	spec := readGeneratedFile(t, tmpDir, "references", "project-spec.md")
-	require.NotContains(t, spec, missingPath)
+func TestGenerateSkillsRendersProjectSpecOnlyWhenEngineeringRulesExistAndDeduplicatesBusinessMethods(t *testing.T) {
+	mockProfile := &mocks.MockProjectProfileRepository{
+		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
+			return &domain.ProjectProfile{
+				ProjectName: "demo",
+				Language:    "go",
+				EngineeringRules: []domain.EngineeringRule{
+					{
+						Title:    "禁止直接改生成代码",
+						Rule:     "严禁手改 *_gen.go 文件，必须通过代码生成器重新生成。",
+						Source:   "AGENTS.md",
+						Section:  "Rules",
+						Evidence: []string{"AGENTS.md"},
+					},
+				},
+				BusinessMethods: []domain.BusinessMethod{
+					{
+						Name:          "Login",
+						CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/auth/login.go:2"},
+						Description:   "authenticates user credentials",
+						Usage:         "user sign-in",
+						Function:      "func Login() error",
+						Prerequisites: "valid credentials",
+						Returns:       "error on failure",
+					},
+					{
+						Name:          "Charge",
+						CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/billing/charge.go:2"},
+						Description:   "charges customer invoice",
+						Usage:         "invoice settlement",
+						Function:      "func Charge() error",
+						Prerequisites: "verified order",
+						Returns:       "error on failure",
+					},
+				},
+			}, nil
+		},
+	}
+
+	svc := newGeneratorService(&mocks.MockPatternRepository{}, mockProfile, skills.NewLoader("zh-CN"), &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "demo", Language: "go"},
+	})
+	outDir := t.TempDir()
+	require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+	skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+	require.Contains(t, skillMD, "[项目规范](./references/project-spec.md)")
+	specMD := readGeneratedFile(t, outDir, "references", "project-spec.md")
+	require.Contains(t, specMD, "严禁手改 *_gen.go 文件")
+
+	methodsMD := readGeneratedFile(t, outDir, "references", "business-methods.md")
+	require.Contains(t, methodsMD, "同一模块或相邻路径下的能力入口已归并分组")
+	require.NotContains(t, methodsMD, "同一模块或相邻路径下的能力入口，优先按本组定位复用能力。")
+	assertNoBrokenMarkdownLinks(t, outDir)
 }

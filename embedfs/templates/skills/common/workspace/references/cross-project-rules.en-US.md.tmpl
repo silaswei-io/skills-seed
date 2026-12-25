@@ -24,6 +24,15 @@ The following items are inferred from workspace facts and are only for navigatio
 {{end}}
 {{end}}
 
+{{if .HasDependencies}}
+## Child Project Dependency Boundaries
+
+Before modifying exported interfaces or shared models of an upstream dependency, stabilize the upstream contract and verify every consumer child project:
+
+{{range .Dependencies}}- `{{.FromProjectID}}` -> `{{.To.Value}}` ({{.To.Kind}}): {{.Reason}}
+{{end}}
+{{end}}
+
 {{if .HasRouting}}
 ## Cross-Project Routes
 

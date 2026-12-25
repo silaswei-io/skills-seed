@@ -39,8 +39,9 @@ description: {{.SkillDescription}}
 1. 按需求及改动路径选择下方参考入口，再进入相关知识条目；不要一次加载全部模式。
 {{if .References.BusinessPatterns}}   产品/领域需求可先读 [业务模式地图](./references/patterns/business.md)。
 {{end}}1. 进入模式页后，先检查其中的“相关参考”，再回到证据源码验证适用范围、输入输出和失败语义。
-1. 接口、消息、派生产物、配置或生成边界先读 [项目规范](./references/project-spec.md)；不得从现有代码推断可直接编辑或执行命令。
-{{if .WorkflowReferences}}1. 测试、部署、发布和验收按适用的用户工作流执行。{{else}}1. 当前没有用户维护的验证工作流，按用户当次指令确认验证方式。{{end}}
+{{if .References.ProjectSpec}}1. 接口、消息、派生产物、配置或生成边界先读 [项目规范](./references/project-spec.md)；不得从现有代码推断可直接编辑或执行命令。
+{{else}}1. 接口、消息、派生产物、配置或生成边界先按适用用户规则与项目权威文件确认；不得从现有代码推断可直接编辑或执行命令。
+{{end}}{{if .WorkflowReferences}}1. 测试、部署、发布和验收按适用的用户工作流执行。{{else}}1. 当前没有用户维护的验证工作流，按用户当次指令确认验证方式。{{end}}
 {{else}}{{if .WorkflowReferences}}1. 先从“用户工作流”中选择与任务目标最匹配的流程。
 2. 读取对应 workflow 文档后再执行，不要根据列表摘要直接操作。
 3. 用户本次指令与已保存工作流冲突时，以用户本次指令为准，并说明偏离点。
@@ -66,9 +67,10 @@ description: {{.SkillDescription}}
 {{if .HasKnowledge}}
 ## 参考入口
 
-{{if .References.Enabled}}- **[项目规范](./references/project-spec.md)** - 明确权威规则及其同步覆盖
-{{if .References.ProjectOverview}}- **[项目概览](./references/project-overview.md)** - 架构、技术栈和关键模块{{end}}
-{{else}}*本次生成未写入 references。*
+{{if .References.Enabled}}{{if .References.ProjectSpec}}- **[项目规范](./references/project-spec.md)** - 明确权威规则及其同步覆盖
+{{end}}{{if .References.ProjectOverview}}- **[项目概览](./references/project-overview.md)** - 架构、技术栈和关键模块
+{{end}}{{if and (not .References.ProjectSpec) (not .References.ProjectOverview) (not .OverviewReferences) (not .ReferenceGroups)}}*当前仅生成本地代码导航，请先结合代码导航与源码定位实现。*
+{{end}}{{else}}*本次生成未写入 references。*
 {{end}}{{if .OverviewReferences}}
 
 ### 项目详情
@@ -87,9 +89,10 @@ description: {{.SkillDescription}}
 
 - 引入新模式或抽象前，先检查附近已有代码。
 - 如果参考中已有项目特定入口或工具方法，优先复用。
-- 派生产物、接口/消息模型、适配层和配置约定先受用户规则与 [项目规范](./references/project-spec.md) 的边界约束；确认允许后，再以相关模式的证据源码及当前项目配置定位实现。
+{{if .References.ProjectSpec}}- 派生产物、接口/消息模型、适配层和配置约定先受用户规则与 [项目规范](./references/project-spec.md) 的边界约束；确认允许后，再以相关模式的证据源码及当前项目配置定位实现。
 - [项目规范](./references/project-spec.md) 记录显式权威约束；模式页只提供有源码证据的复用导航。
-- 显式权威规则优先于当前代码和学习到的 reference；当前代码只用于校正陈旧的源码学习摘要，不能推翻或放宽权威约束。
+{{else}}- 派生产物、接口/消息模型、适配层和配置约定先受适用用户规则与项目权威文件的边界约束；确认允许后，再以相关模式的证据源码及当前项目配置定位实现。
+{{end}}- 显式权威规则优先于当前代码和学习到的 reference；当前代码只用于校正陈旧的源码学习摘要，不能推翻或放宽权威约束。
 
 {{end}}
 

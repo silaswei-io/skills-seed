@@ -93,3 +93,42 @@ func newWorkspaceContainer(t *testing.T) *container.Container {
 	require.NoError(t, err)
 	return cont
 }
+
+func TestRuleCommandSupportsFileFlagRejectsConflictAndRemovesWithSkillCleanup(t *testing.T) {
+	cont := newWorkspaceContainer(t)
+	defer cont.Close()
+
+	wsRoot := cont.ConfigRepo.GetProjectConfig().RootPath
+	ruleFile := filepath.Join(t.TempDir(), "foundation.md")
+	require.NoError(t, os.WriteFile(ruleFile, []byte("核心签名校验模块未经审批不得修改。"), 0o644))
+
+	// --content 与 --file 同时传必须报错。
+	conflictCmd := Cmd(cont)
+	conflictCmd.SetArgs([]string{"--name", "foundation", "--content", "inline", "--file", ruleFile})
+	require.Error(t, conflictCmd.Execute())
+
+	// --file 正常导入保存。
+	saveCmd := Cmd(cont)
+	saveCmd.SetArgs([]string{"--name", "foundation", "--file", ruleFile, "--project", "backend"})
+	require.NoError(t, saveCmd.Execute())
+	require.FileExists(t, filepath.Join(cont.SeedPath, "rules", "foundation", "RULE.md"))
+
+	// 生成工作区根 Skill，确认投影出 rules/foundation.md。
+	require.NoError(t, cont.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(context.Background()))
+	rootOut, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(struct{ RootOutputPath string }{})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(rootOut, "rules", "foundation.md"))
+
+	// 执行 rule remove foundation，确认 .skills-seed/rules/foundation 与已投影的 rules/foundation.md 一并清理。
+	rmCmd := Cmd(cont)
+	rmCmd.SetArgs([]string{"remove", "foundation"})
+	require.NoError(t, rmCmd.Execute())
+	require.NoDirExists(t, filepath.Join(cont.SeedPath, "rules", "foundation"))
+	require.NoFileExists(t, filepath.Join(rootOut, "rules", "foundation.md"))
+	_ = wsRoot
+
+	// 删除不存在的规则应明确报错。
+	rmMissing := Cmd(cont)
+	rmMissing.SetArgs([]string{"remove", "foundation"})
+	require.Error(t, rmMissing.Execute())
+}

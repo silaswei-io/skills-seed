@@ -8,36 +8,20 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 {{.WorkspaceFacts}}
 {{end}}
 
-## Gaps To Confirm
+## Routing Table
 
-- If this file and the child skills do not confirm product boundaries, project responsibility, or cross-project dependencies, ask the user before continuing.
-- Do not invent workspace facts from path names alone; use repository evidence.
+{{if .Projects}}| Path Pattern | Child Project | Type / Language | What To Read | Default Write Boundary |
+| --- | --- | --- | --- | --- |
+{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | {{if and .HasProjectSpec .HasProjectOverview}}`{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}`{{else if .HasProjectSpec}}`{{.SkillPath}}` and `{{.ProjectSpecPath}}`{{else if .HasProjectOverview}}`{{.SkillPath}}` and `{{.ProjectOverviewPath}}`{{else}}`{{.SkillPath}}`{{end}} | `{{.Path}}/**` |
+{{end -}}
+{{else}}No child projects are configured. Check `.skills-seed/config.yaml` `workspace.projects` first.
+{{end}}
 
-## Child Projects
+{{if .HasProjectNotes}}
+### Child Project Responsibilities
 
-{{range .Projects}}
-### {{.ID}}
-
-- Path: `{{.Path}}`
-- Type: `{{.Type}}`
-- Language: `{{.Language}}`
-{{if .Responsibility}}- Responsibility: {{.Responsibility}}{{end}}
-{{if .HasFrameworks}}- Framework/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
-{{- if .SelfManaged}}
-- Management: child project has its own skills-seed
-- Child config: `{{.SelfManagedConfigPath}}`
-{{- end}}
-- Skill: `{{.SkillPath}}`
-{{- if .HasProjectSpec}}
-- Project spec: `{{.ProjectSpecPath}}`
-{{- end}}
-{{- if .HasProjectOverview}}
-- Project overview: `{{.ProjectOverviewPath}}`
-{{- end}}
-{{if .SkillSummary}}- Skill summary: {{.SkillSummary}}{{end}}
-- Default write boundary: `{{.Path}}/**`
-{{else}}
-No child projects are configured. Check `.skills-seed/config.yaml` `workspace.projects` first.
+{{range .ProjectsWithNotes}}- **`{{.ID}}`**{{if .Responsibility}}: {{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}; {{else}}: {{end}}framework/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
+{{end}}
 {{end}}
 
 {{if .HasDependencies}}
@@ -48,36 +32,8 @@ No child projects are configured. Check `.skills-seed/config.yaml` `workspace.pr
 {{end}}
 {{end}}
 
-## Routing Table
-
-| Path Pattern | Child Project | What To Read | Default Write Boundary |
-| --- | --- | --- | --- |
-{{range .Projects -}}
-{{if .SelfManaged -}}
-{{if and .HasProjectSpec .HasProjectOverview -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
-{{else if .HasProjectSpec -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, and `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
-{{else if .HasProjectOverview -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}`, `{{.SkillPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
-{{else -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SelfManagedConfigPath}}` and `{{.SkillPath}}` | `{{.Path}}/**` |
-{{end -}}
-{{else -}}
-{{if and .HasProjectSpec .HasProjectOverview -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
-{{else if .HasProjectSpec -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` and `{{.ProjectSpecPath}}` | `{{.Path}}/**` |
-{{else if .HasProjectOverview -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` and `{{.ProjectOverviewPath}}` | `{{.Path}}/**` |
-{{else -}}
-| `{{.Path}}/**` | `{{.ID}}` | `{{.SkillPath}}` | `{{.Path}}/**` |
-{{end -}}
-{{end -}}
-{{end}}
-
 {{if .HasImpactRoutes}}
-## AI-Analyzed Impact Routes
+## Impact Routes
 
 {{range .ImpactRoutes}}
 - `{{.PathPattern}}`
@@ -98,9 +54,7 @@ No child projects are configured. Check `.skills-seed/config.yaml` `workspace.pr
   - When changing it, check producers, consumers, derived artifacts, and adapters together.
 {{end}}
 {{else}}
-- No explicit contract paths were analyzed.
-- Treat paths related to interface definitions, shared schemas, type definitions, event definitions, generation inputs, or derived artifacts as contract changes.
-- Contract changes usually affect at least one producer and one consumer; do not update only one side.
+- No explicit contract paths were analyzed; treat interface definitions, shared schemas, type/event definitions, or generation inputs as contract changes across producers and consumers.
 {{end}}
 
 ### Shared Paths
@@ -112,9 +66,7 @@ No child projects are configured. Check `.skills-seed/config.yaml` `workspace.pr
   - After changes, check every child project that imports, packages, or generates this shared content.
 {{end}}
 {{else}}
-- No explicit shared paths were analyzed.
-- When touching `pkg`, `common`, `shared`, `lib`, `utils`, or `components`, identify importers or packagers first.
-- Stabilize shared APIs before consumer child projects follow.
+- No explicit shared paths were analyzed; when touching `pkg`, `common`, `shared`, `lib`, or `components`, identify importers first and stabilize public APIs.
 {{end}}
 
 ### Infrastructure Paths
@@ -126,14 +78,11 @@ No child projects are configured. Check `.skills-seed/config.yaml` `workspace.pr
   - When changing it, check child projects affected by environment variables, routing rules, or middleware config.
 {{end}}
 {{else}}
-- No explicit infrastructure paths were analyzed.
-- When touching environment, routing, middleware, or runtime config paths, identify the affected child projects first.
+- No explicit infrastructure paths were analyzed; when touching environment, routing, middleware, or deployment config, confirm affected child projects first.
 {{end}}
 
 ## Decision Rules
 
-- Path matches one child project only: read that child skill and keep writes inside that child project path.
-- Path matches special paths or root scripts: identify covered child projects, then read every affected child skill.
-- Filename or content represents interfaces, types, error codes, events, messages, or generation inputs: treat as a contract change.
-- Filename or content represents runtime config, routing, or middleware: inspect its cross-project impact.
-- If ownership is unclear, stop and inspect the workspace overview, child skills, or ask the user before assigning responsibility.
+- Path matches one child project only: read only that child `SKILL.md` and keep writes inside that child project path.
+- Path matches special paths, shared dependencies, or root scripts: confirm covered child projects first, then read every affected child `SKILL.md`.
+- If this file and child skills do not confirm product boundaries, project responsibility, or cross-project dependencies, verify against repository evidence or ask the user instead of guessing from names.

@@ -22,6 +22,8 @@ type workspaceLearnInputData struct {
 	RootPath          string                       `json:"root_path"`
 	AllowedProjectIDs []string                     `json:"allowed_project_ids"`
 	Projects          []workspaceLearnInputProject `json:"projects"`
+	Dependencies      []domain.WorkspaceDependency `json:"dependencies,omitempty"`
+	Shared            []domain.WorkspacePath       `json:"shared,omitempty"`
 	ConfigPath        string                       `json:"config_path,omitempty"`
 }
 type workspaceLearnInputProject struct {
@@ -49,15 +51,20 @@ func saveWorkspaceRelationshipArtifacts(ctx context.Context, cont *container.Con
 		return false, nil
 	}
 	generatedAt := time.Now().Format(time.RFC3339)
+	skillsLocale := cont.ConfigRepo.GetSkillsLocale()
 	baseProfile := workspacediscovery.ProfileFromConfig(workspaceName, projectRoot, workspaceConfig)
+	workspacediscovery.EnrichProfileWithStaticDependencies(baseProfile, skillsLocale)
 
 	input, err := workspaceLearnInput(ctx, cont, workspaceName, projectRoot, workspaceConfig)
 	if err != nil {
 		return false, err
 	}
+	input.Dependencies = append([]domain.WorkspaceDependency(nil), baseProfile.Dependencies...)
+	input.Shared = append([]domain.WorkspacePath(nil), baseProfile.Shared...)
+
 	userContext := runtimecontext.UserContext(ctx)
 	decision, err := domain.PrepareInputFingerprint(ctx, cont.FileTracker, workspaceRelationshipFingerprintScope(), "workspace-relationships.json", workspaceRelationshipFingerprintInput{
-		Kind:           "workspace_relationships/local-v2",
+		Kind:           "workspace_relationships/local-v3",
 		WorkspaceInput: input,
 		UserContext:    userContext,
 	})
@@ -71,10 +78,23 @@ func saveWorkspaceRelationshipArtifacts(ctx context.Context, cont *container.Con
 		logger.Info(i18n.Get("LearnWorkspaceRelationshipsSkipped"))
 		return false, nil
 	}
+
 	baseProfile.GeneratedAt = generatedAt
-	spec := workspacediscovery.SpecFromProfile(baseProfile, cont.ConfigRepo.GetSkillsLocale())
-	spec.GeneratedAt = generatedAt
-	return true, saveWorkspaceRelationshipResult(ctx, cont, baseProfile, spec, decision)
+	finalProfile := baseProfile
+	if cont.WorkspaceProfileRepo != nil {
+		if storedProfile, err := cont.WorkspaceProfileRepo.Get(ctx); err == nil && storedProfile != nil {
+			finalProfile = workspacediscovery.MergeStoredWorkspaceProfile(baseProfile, storedProfile)
+		}
+	}
+	baseSpec := workspacediscovery.SpecFromProfile(finalProfile, skillsLocale)
+	baseSpec.GeneratedAt = generatedAt
+	finalSpec := baseSpec
+	if cont.WorkspaceSpecRepo != nil {
+		if storedSpec, err := cont.WorkspaceSpecRepo.Get(ctx); err == nil && storedSpec != nil {
+			finalSpec = workspacediscovery.MergeStoredWorkspaceSpec(baseSpec, storedSpec, finalProfile)
+		}
+	}
+	return true, saveWorkspaceRelationshipResult(ctx, cont, finalProfile, finalSpec, decision)
 }
 
 func saveWorkspaceRelationshipResult(ctx context.Context, cont *container.Container, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, decision *domain.InputFingerprintDecision) error {
@@ -157,7 +177,13 @@ func workspaceProfileFromInput(input workspaceLearnInputData) *domain.WorkspaceP
 			Language: project.Language,
 		})
 	}
-	return &domain.WorkspaceProfile{Name: input.Name, RootPath: input.RootPath, Projects: projects}
+	return &domain.WorkspaceProfile{
+		Name:         input.Name,
+		RootPath:     input.RootPath,
+		Projects:     projects,
+		Dependencies: append([]domain.WorkspaceDependency(nil), input.Dependencies...),
+		Shared:       append([]domain.WorkspacePath(nil), input.Shared...),
+	}
 }
 
 func workspaceLearnInput(ctx context.Context, cont *container.Container, workspaceName, projectRoot string, workspaceConfig config.WorkspaceConfig) (workspaceLearnInputData, error) {

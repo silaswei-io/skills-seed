@@ -15,8 +15,10 @@ import (
 func TestCommandMetadataAndNilContainer(t *testing.T) {
 	cmd := Cmd(nil)
 	require.Equal(t, "workspace", cmd.Use)
-	require.Len(t, cmd.Commands(), 1)
+	require.Len(t, cmd.Commands(), 2)
 	cmd.SetArgs([]string{"add", "."})
+	require.Error(t, cmd.Execute())
+	cmd.SetArgs([]string{"remove", "api"})
 	require.Error(t, cmd.Execute())
 }
 
@@ -138,4 +140,36 @@ func createDetectedProject(t *testing.T, root, name string) {
 	projectRoot := filepath.Join(root, name)
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "go.mod"), []byte("module example.com/"+name+"\n"), 0o644))
+}
+
+func TestRunRemoveWorkspaceProjectsValidatesAndPreservesChildRepoOnDisk(t *testing.T) {
+	root := t.TempDir()
+	createDetectedProject(t, root, "api")
+	createDetectedProject(t, root, "web")
+
+	projRepo := newWorkspaceConfigRepository(t, root, domain.ModeProject)
+	_, err := runRemoveWorkspaceProjects(context.Background(), root, projRepo, []string{"api"})
+	require.Error(t, err)
+
+	wsRepo := newWorkspaceConfigRepository(t, root, domain.ModeWorkspace)
+	cfg := wsRepo.Get()
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "api", Path: "services/api", Type: "backend", Language: "go"},
+		{ID: "web", Path: "apps/web", Type: "frontend", Language: "typescript"},
+	}
+	require.NoError(t, wsRepo.Update(cfg))
+
+	_, err = runRemoveWorkspaceProjects(context.Background(), root, wsRepo, nil)
+	require.Error(t, err)
+	_, err = runRemoveWorkspaceProjects(context.Background(), root, wsRepo, []string{"unknown"})
+	require.Error(t, err)
+
+	removed, err := runRemoveWorkspaceProjects(context.Background(), root, wsRepo, []string{"./services/api"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"api"}, removed)
+	require.Equal(t, []config.WorkspaceProjectConfig{
+		{ID: "web", Path: "apps/web", Type: "frontend", Language: "typescript"},
+	}, wsRepo.GetWorkspaceProjects())
+	// 磁盘上的子仓源码目录决不能被误删。
+	require.FileExists(t, filepath.Join(root, "api", "go.mod"))
 }

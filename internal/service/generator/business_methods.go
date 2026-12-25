@@ -58,7 +58,22 @@ func reviewedBusinessMethods(profileMethods []domain.BusinessMethod, patterns []
 	return methods
 }
 
-func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string) businessMethodIndex {
+func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string, keyModules ...domain.ModuleInfo) businessMethodIndex {
+	moduleDescriptions := make(map[string]string, len(keyModules))
+	for _, mod := range keyModules {
+		desc := strings.TrimSpace(mod.Description)
+		if desc == "" || isDefaultBusinessMethodGroupSummary(desc) {
+			continue
+		}
+		key := strings.Trim(filepath.ToSlash(strings.TrimSpace(mod.Path)), "/")
+		if key == "" || key == "." {
+			continue
+		}
+		if _, exists := moduleDescriptions[key]; !exists {
+			moduleDescriptions[key] = desc
+		}
+	}
+
 	groupsByID := make(map[string]*businessMethodGroup)
 	order := make([]string, 0)
 	for _, method := range methods {
@@ -121,7 +136,7 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string) bu
 				group.Methods[i].ReferencePath = group.ReferencePath
 			}
 		}
-		group.Summary = businessMethodGroupSummary(*group, locale)
+		group.Summary = businessMethodGroupSummary(*group, moduleDescriptions)
 		index.Total += len(group.Methods)
 		index.Groups = append(index.Groups, *group)
 	}
@@ -160,11 +175,26 @@ func businessMethodGroupTitle(module, locale string) string {
 	return strings.Join(parts, " / ")
 }
 
-func businessMethodGroupSummary(group businessMethodGroup, locale string) string {
-	if group.ID == "project" {
-		return generatorText(locale, "GeneratorBusinessMethodProjectGroupSummary")
+func businessMethodGroupSummary(group businessMethodGroup, moduleDescriptions map[string]string) string {
+	desc := strings.TrimSpace(moduleDescriptions[group.ID])
+	if desc == "" || isDefaultBusinessMethodGroupSummary(desc) {
+		return ""
 	}
-	return generatorText(locale, "GeneratorBusinessMethodModuleGroupSummary")
+	return desc
+}
+
+func isDefaultBusinessMethodGroupSummary(summary string) bool {
+	trimmed := strings.TrimSpace(summary)
+	if trimmed == "" {
+		return true
+	}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		if trimmed == strings.TrimSpace(generatorText(locale, "GeneratorBusinessMethodModuleGroupSummary")) ||
+			trimmed == strings.TrimSpace(generatorText(locale, "GeneratorBusinessMethodProjectGroupSummary")) {
+			return true
+		}
+	}
+	return false
 }
 
 // businessMethodModule 返回稳定相对模块路径（而非仅叶子目录名），避免多处 handler/service 跨模块错误合并。

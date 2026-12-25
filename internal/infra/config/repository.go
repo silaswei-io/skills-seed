@@ -12,6 +12,7 @@ import (
 	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
 	"gopkg.in/yaml.v3"
 )
 
@@ -130,9 +131,13 @@ type ProjectConfig struct {
 	Locale        string `yaml:"locale"`         // 语言设置：zh-CN, en-US
 }
 
-// WorkspaceConfig 保存工作区模式下的子项目列表。
+// WorkspaceConfig 保存工作区模式下的子项目列表及可选手工声明的跨项目边界。
 type WorkspaceConfig struct {
-	Projects []WorkspaceProjectConfig `yaml:"projects"`
+	Projects     []WorkspaceProjectConfig     `yaml:"projects"`
+	Shared       []domain.WorkspacePath       `yaml:"shared,omitempty"`
+	Contracts    []domain.WorkspacePath       `yaml:"contracts,omitempty"`
+	Infra        []domain.WorkspacePath       `yaml:"infra,omitempty"`
+	Dependencies []domain.WorkspaceDependency `yaml:"dependencies,omitempty"`
 }
 
 // WorkspaceProjectConfig 描述一个工作区子项目的路径、类型和语言。
@@ -478,8 +483,8 @@ func (r *Repository) save(cfg *Config) error {
 		return r.saveWithMarshal(cfg)
 	}
 
-	// 写入文件
-	if err := os.WriteFile(r.configPath, []byte(content), 0644); err != nil {
+	// 原子写入文件，避免进程异常中断导致 config.yaml 被截断为空文件
+	if err := fileio.WriteFileAtomic(r.configPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("%s: %w", i18n.Get("ConfigWriteFailed"), err)
 	}
 
@@ -530,7 +535,7 @@ func (r *Repository) saveWithMarshal(cfg *Config) error {
 		return fmt.Errorf("%s: %w", i18n.Get("ConfigMarshalFailed"), err)
 	}
 
-	if err := os.WriteFile(r.configPath, data, 0644); err != nil {
+	if err := fileio.WriteFileAtomic(r.configPath, data, 0644); err != nil {
 		return fmt.Errorf("%s: %w", i18n.Get("ConfigWriteFailed"), err)
 	}
 

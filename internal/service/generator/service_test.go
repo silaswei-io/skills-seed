@@ -150,9 +150,9 @@ func TestGenerateSkillsBuildsProjectSpecFromCurrentPatterns(t *testing.T) {
 	outputPath := filepath.Join(root, ".agents", "skills", "demo-dev")
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
-	spec := readGeneratedFile(t, outputPath, "references", "project-spec.md")
-	require.NotContains(t, spec, "Keep application boundary")
-	require.NotContains(t, spec, "stale rule")
+	require.NoFileExists(t, filepath.Join(outputPath, "references", "project-spec.md"))
+	skill := readGeneratedFile(t, outputPath, "SKILL.md")
+	require.NotContains(t, skill, "references/project-spec.md")
 	structure := readGeneratedFile(t, outputPath, "references", "patterns", "structure.md")
 	require.Contains(t, structure, "Keep application boundary")
 }
@@ -336,11 +336,11 @@ func TestGenerateSkillsExcludesCacheKnowledgeFromRenderedReferences(t *testing.T
 
 	for _, path := range []string{
 		"SKILL.md",
-		"references/project-spec.md",
 		"references/patterns/business.md",
 	} {
 		assert.NotContains(t, readGeneratedFile(t, outputPath, strings.Split(path, "/")...), ".test/quality/cache")
 	}
+	require.NoFileExists(t, filepath.Join(outputPath, "references/project-spec.md"))
 	require.NoFileExists(t, filepath.Join(outputPath, "references/project-overview.md"))
 	assertNoBrokenMarkdownLinks(t, outputPath)
 }
@@ -506,7 +506,7 @@ func TestGenerateSkills_OverwritesExistingUnmarkedSkill(t *testing.T) {
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 	require.NotEqual(t, "# Existing Skill\n", readGeneratedFile(t, tmpDir, "SKILL.md"))
-	require.FileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
+	require.FileExists(t, filepath.Join(tmpDir, "references", "patterns", "business.md"))
 }
 
 func TestGenerateSkills_OverwritesGeneratedSkill(t *testing.T) {

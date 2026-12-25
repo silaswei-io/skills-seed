@@ -129,6 +129,18 @@ func (r *Repository) Save(rule domain.Rule) error {
 	})
 }
 
+// Delete 删除指定规则目录。
+func (r *Repository) Delete(id string) error {
+	id = ruleID(id)
+	if id == "" {
+		return ErrNotFound
+	}
+	if _, err := r.Get(id); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(r.root, id))
+}
+
 func (r *Repository) readMetadata(id string) (ruleMetadata, error) {
 	data, err := os.ReadFile(filepath.Join(r.root, id, ruleMetaFileName))
 	if err != nil {

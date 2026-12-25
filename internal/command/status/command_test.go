@@ -179,3 +179,54 @@ func TestStatusReadsReadOnlyPatternDBWithoutWritePermission(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	require.Contains(t, out.String(), "1 total (active 1, stale 0)")
 }
+
+func TestStatusReportsLockedAndCorruptedStorageExplicitly(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "diag-app"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	// 1. 写入损坏的 navigation.json 与 semantic-baseline.json，并持有 project.db 排他写锁。
+	navPath := navigation.SnapshotPath(root)
+	require.NoError(t, os.MkdirAll(filepath.Dir(navPath), 0o755))
+	require.NoError(t, os.WriteFile(navPath, []byte("{bad-json"), 0o644))
+
+	baselinePath := layout.New(seedPath).SemanticBaseline()
+	require.NoError(t, os.MkdirAll(filepath.Dir(baselinePath), 0o755))
+	require.NoError(t, os.WriteFile(baselinePath, []byte("{bad-baseline"), 0o644))
+
+	dbPath := layout.New(seedPath).ProjectDB()
+	lockedWriter, err := boltdb.NewPatternRepository(dbPath)
+	require.NoError(t, err)
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+	var out bytes.Buffer
+	cmd := Cmd(cont)
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+	require.NoError(t, lockedWriter.Close())
+
+	text := out.String()
+	require.Contains(t, text, "CodeGraph 索引: 读取失败")
+	require.Contains(t, text, "语义基线 (semantic-baseline.json): 读取失败")
+	require.Contains(t, text, "写锁占用")
+	require.NotContains(t, text, "共 0 条")
+
+	// 2. 破坏 project.db 文件头，验证提示数据库损坏而非静默显示 0。
+	require.NoError(t, os.WriteFile(dbPath, []byte("not-a-bolt-database"), 0o600))
+	out.Reset()
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "project.db 损坏或不可读")
+	require.NotContains(t, out.String(), "共 0 条")
+}

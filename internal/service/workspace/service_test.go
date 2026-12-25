@@ -165,7 +165,7 @@ func TestGenerateWorkspaceSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *te
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
 	outputPath := filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev")
-	missingPath := filepath.Join(outputPath, "references", "cross-project-rules.md")
+	missingPath := filepath.Join(outputPath, "references", "workspace-overview.md")
 	require.NoError(t, os.Remove(missingPath))
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
@@ -203,10 +203,11 @@ func TestGenerateWorkspaceSkillsDoesNotUseRootPatternsAsWorkspaceRules(t *testin
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	rules := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md")
-	require.NotContains(t, rules, "插件源码修改规范")
-	require.NotContains(t, rules, "改代码时应该改源插件代码")
-	require.Contains(t, rules, "本文件只提供工作区路由和有证据的跨项目影响边界")
+	// 无真实跨项目规则与依赖时不应生成空壳 cross-project-rules.md，也不得把单仓模式提升为工作区内容。
+	require.NoFileExists(t, filepath.Join(projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
+	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
+	require.NotContains(t, overview, "插件源码修改规范")
+	require.NotContains(t, overview, "改代码时应该改源插件代码")
 }
 
 func TestGenerateWorkspaceSkillsWritesWorkspaceWorkflows(t *testing.T) {
@@ -457,13 +458,8 @@ func TestGenerateWorkspaceSkills_DoesNotCallWorkspaceAIInGenerate(t *testing.T) 
 	require.NotContains(t, overview, "HSM 工作区负责私有化密码设备管理")
 	require.NotContains(t, overview, "hsmwebapi 调用 kmip-go 实现 KMIP 能力")
 
-	rules := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md")
-	require.Contains(t, rules, "hsmwebapi/**")
-	require.Contains(t, rules, "kmip-go/**")
-	require.NotContains(t, rules, "KMIP 能力同步")
-	require.NotContains(t, rules, "先确认 KMIP 契约和核心能力边界")
-	require.Contains(t, rules, "本文件只提供工作区路由和有证据的跨项目影响边界")
-	require.Contains(t, rules, "任务只命中一个子项目时")
+	// 无静态跨仓依赖或跨项目规则时不生成空壳 cross-project-rules.md。
+	require.NoFileExists(t, filepath.Join(projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
 }
 
 func TestGenerateWorkspaceSkills_RootSkillStaysConciseAndRoutesViaOverview(t *testing.T) {
@@ -507,10 +503,10 @@ skills:
 	require.NotContains(t, rootSkill, "## 并发边界")
 	require.NotContains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
 	require.Contains(t, rootSkill, "[工作区概览](./references/workspace-overview.md)")
-	require.Contains(t, rootSkill, "[跨项目规则](./references/cross-project-rules.md)")
+	require.NotContains(t, rootSkill, "./references/cross-project-rules.md")
 
 	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
-	require.Contains(t, overview, "子项目配置：`backend/.skills-seed/config.yaml`")
+	require.NotContains(t, overview, "backend/.skills-seed/config.yaml")
 	require.Contains(t, overview, "backend/.agents/skills/custom-child-skill/SKILL.md")
 }
 
@@ -585,7 +581,7 @@ func TestGenerateWorkspaceSkills_UsesConfiguredTargetOnly(t *testing.T) {
 
 	rootSkill := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "SKILL.md")
 	require.Contains(t, rootSkill, "[工作区概览](./references/workspace-overview.md)")
-	require.Contains(t, rootSkill, "[跨项目规则](./references/cross-project-rules.md)")
+	require.NotContains(t, rootSkill, "./references/cross-project-rules.md")
 	require.NotContains(t, rootSkill, "backend/.claude/skills/skills-seed-skills/SKILL.md")
 
 	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
@@ -656,7 +652,8 @@ skills:
 	assert.NotContains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
 
 	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
-	assert.Contains(t, overview, "子项目配置：`backend/.skills-seed/config.yaml`")
+	assert.NotContains(t, overview, "backend/.skills-seed/config.yaml")
+	assert.NotContains(t, overview, "子项目自带 skills-seed")
 	assert.Contains(t, overview, "backend/.agents/skills/custom-child-skill/SKILL.md")
 }
 
@@ -835,4 +832,58 @@ func (r *memoryWorkspaceSpecRepo) Get(ctx context.Context) (*domain.WorkspaceSpe
 func (r *memoryWorkspaceSpecRepo) Save(ctx context.Context, spec *domain.WorkspaceSpec) error {
 	r.spec = spec
 	return nil
+}
+
+func TestGenerateWorkspaceSkillsExtractsStaticDependenciesAndDeduplicatesOverviewAndCrossProjectRoutes(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	}
+
+	write("core-engine/go.mod", "module example.com/org/core-engine\n\ngo 1.26\n")
+	write("ca_admin/go.mod", "module ca_admin\n\ngo 1.26\n\nrequire example.com/org/core-engine v1.0.0\n")
+	write("ra_admin/go.mod", "module ra_admin\n\ngo 1.26\n\nrequire example.com/org/core-engine v1.0.0\n")
+	write("ui-shared/package.json", `{"name":"@org/ui-shared","version":"1.0.0"}`)
+	write("admin-web/package.json", `{"name":"admin-web","dependencies":{"@org/ui-shared":"workspace:*"}}`)
+
+	cfg := &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "ca-ws", Mode: domain.ModeWorkspace, RootPath: root, Language: "go"},
+		WorkspaceCfg: config.WorkspaceConfig{
+			Projects: []config.WorkspaceProjectConfig{
+				{ID: "ca_admin", Path: "ca_admin", Type: "backend", Language: "go"},
+				{ID: "ra_admin", Path: "ra_admin", Type: "backend", Language: "go"},
+				{ID: "core-engine", Path: "core-engine", Type: "library", Language: "go"},
+				{ID: "ui-shared", Path: "ui-shared", Type: "library", Language: "typescript"},
+				{ID: "admin-web", Path: "admin-web", Type: "frontend", Language: "typescript"},
+			},
+		},
+		SkillsCfg: config.SkillsConfig{Target: "codex"},
+		AgentCfg:  config.AgentConfig{Engine: "codex"},
+	}
+
+	svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil, nil, nil)
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+	outDir := filepath.Join(root, ".agents", "skills", "ca-ws-workspace-dev")
+	skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+	overview := readGeneratedFile(t, outDir, "references", "workspace-overview.md")
+	crossRules := readGeneratedFile(t, outDir, "references", "cross-project-rules.md")
+
+	require.Contains(t, skillMD, "[跨项目规则](./references/cross-project-rules.md)")
+	require.NotContains(t, overview, ".skills-seed/config.yaml")
+	require.NotContains(t, overview, "## 子项目\n")
+	require.Contains(t, overview, "`ca_admin` -> `core-engine`")
+	require.Contains(t, overview, "`ra_admin` -> `core-engine`")
+	require.Contains(t, overview, "`admin-web` -> `ui-shared`")
+	// core-engine 被 ca_admin 与 ra_admin 多方依赖，应自动出现在共享路径中。
+	require.Contains(t, overview, "### 共享路径\n\n- `core-engine`")
+
+	// cross-project-rules.md 呈现真实依赖边界与多项目共享路由，但不重复罗列单子项目自路由。
+	require.Contains(t, crossRules, "## 子项目依赖边界")
+	require.Contains(t, crossRules, "`core-engine/**`：读取 `core-engine`、`ca_admin`、`ra_admin`")
+	require.NotContains(t, crossRules, "`ca_admin/**`")
+	require.NotContains(t, crossRules, "`admin-web/**`")
 }

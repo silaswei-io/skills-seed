@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	bolt "go.etcd.io/bbolt"
+	bberrors "go.etcd.io/bbolt/errors"
 )
 
 // PatternRepository Pattern 仓储实现
@@ -74,6 +76,11 @@ func NewReadOnlyPatternRepository(dbPath string) (*PatternRepository, error) {
 		return nil, fmt.Errorf("failed to open read-only db: %w", err)
 	}
 	return &PatternRepository{db: db}, nil
+}
+
+// IsLockTimeout 判断错误是否为 BoltDB 文件锁等待超时。
+func IsLockTimeout(err error) bool {
+	return errors.Is(err, bberrors.ErrTimeout)
 }
 
 // Get 根据ID获取模式

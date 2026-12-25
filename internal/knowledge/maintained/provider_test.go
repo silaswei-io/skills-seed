@@ -36,6 +36,7 @@ func (ruleRepositoryStub) Get(string) (*domain.Rule, error) {
 	return nil, nil
 }
 func (ruleRepositoryStub) Save(domain.Rule) error { return nil }
+func (ruleRepositoryStub) Delete(string) error    { return nil }
 
 type workflowRepositoryStub struct {
 	workflows []domain.Workflow
@@ -47,6 +48,7 @@ func (workflowRepositoryStub) Get(string) (*domain.Workflow, error) {
 	return nil, nil
 }
 func (workflowRepositoryStub) Save(domain.Workflow) error { return nil }
+func (workflowRepositoryStub) Delete(string) error        { return nil }
 func (workflowRepositoryStub) ScriptsDir(string) string   { return "" }
 func (workflowRepositoryStub) Scripts(string) ([]domain.WorkflowScript, error) {
 	return nil, nil

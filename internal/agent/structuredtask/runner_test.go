@@ -52,7 +52,7 @@ func TestRunnerRun(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, called)
 	require.Equal(t, "result", result)
-	require.Equal(t, prompts.RuntimeTask{ID: runtimeTask.ID, Slug: runtimeTask.Slug}, renderer.task)
+	require.Equal(t, prompts.RuntimeTask{ID: runtimeTask.ID, Slug: runtimeTask.Slug, StructuredOutput: true}, renderer.task)
 }
 
 func TestRunnerRunRejectsRenderFailureAndEmptyPrompt(t *testing.T) {

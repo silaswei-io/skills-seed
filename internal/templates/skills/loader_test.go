@@ -192,14 +192,15 @@ func TestLoader_RenderWorkspaceSkillFromEmbedTemplate(t *testing.T) {
 				"SelfManaged":     false,
 			},
 		},
-		"Shared":             []map[string]string{},
-		"Contracts":          []map[string]string{{"Path": "proto"}},
-		"Infra":              []map[string]string{},
-		"HasShared":          false,
-		"HasContracts":       true,
-		"HasInfra":           false,
-		"WorkflowReferences": []map[string]string{},
-		"RuleReferences":     []map[string]string{},
+		"Shared":               []map[string]string{},
+		"Contracts":            []map[string]string{{"Path": "proto"}},
+		"Infra":                []map[string]string{},
+		"HasShared":            false,
+		"HasContracts":         true,
+		"HasInfra":             false,
+		"HasCrossProjectRules": true,
+		"WorkflowReferences":   []map[string]string{},
+		"RuleReferences":       []map[string]string{},
 	}
 
 	content, err := loader.Render("workspace-skill", data)
@@ -216,13 +217,14 @@ func TestLoader_RenderWorkspaceSkillFromEmbedTemplate(t *testing.T) {
 func TestLoader_RenderEnglishWorkspaceSkillHasBroadTriggerDescription(t *testing.T) {
 	loader := NewLoaderForAgent("codex", "en-US")
 	data := map[string]interface{}{
-		"ProgramVersion":      "v0.0.4",
-		"SkillsTemplatesHash": "hash",
-		"SkillName":           "demo-workspace-dev",
-		"WorkspaceName":       "demo",
-		"Projects":            []map[string]interface{}{},
-		"WorkflowReferences":  []map[string]string{},
-		"RuleReferences":      []map[string]string{},
+		"ProgramVersion":       "v0.0.4",
+		"SkillsTemplatesHash":  "hash",
+		"SkillName":            "demo-workspace-dev",
+		"WorkspaceName":        "demo",
+		"Projects":             []map[string]interface{}{},
+		"HasCrossProjectRules": false,
+		"WorkflowReferences":   []map[string]string{},
+		"RuleReferences":       []map[string]string{},
 	}
 
 	content, err := loader.Render("workspace-skill", data)

@@ -61,6 +61,30 @@ other = "Child project IDs explicitly affected by a workspace-root rule; repeat 
 [RuleFlagPath]
 other = "Project- or workspace-relative paths explicitly governed by the rule; repeat or comma-separate"
 
+[RuleFlagFile]
+other = "Read rule text from a Markdown/text file (mutually exclusive with --content)"
+
+[RuleContentFileConflict]
+other = "--content and --file cannot be used together"
+
+[RuleFileReadFailed]
+other = "Failed to read rule file: {{.Path}}"
+
+[RuleRemoveShort]
+other = "Remove a saved user rule"
+
+[RuleRemoveLongDesc]
+other = "Remove a saved rule directory from the current project, workspace root, or child project (--child), and refresh already-generated Skill output to clean up projected rule files."
+
+[RuleRemoveExample]
+other = "  skills-seed rule remove foundation-code\n  skills-seed rule remove backend-boundary --child backend"
+
+[RuleRemoveFlagChild]
+other = "In workspace mode, remove a rule from a child project"
+
+[RuleRemoved]
+other = "Rule removed: {{.Name}} ({{.ID}}) -> {{.Target}}"
+
 [RuleShowShort]
 other = "Show existing rule scopes or full text"
 
@@ -192,6 +216,30 @@ other = "Completely replace a workflow with the same name"
 
 [WorkflowFlagChild]
 other = "In workspace mode, save the workflow to a child project, for example --child backend"
+
+[WorkflowFlagFile]
+other = "Read workflow text from a Markdown/text file (mutually exclusive with --content)"
+
+[WorkflowContentFileConflict]
+other = "--content and --file cannot be used together"
+
+[WorkflowFileReadFailed]
+other = "Failed to read workflow file: {{.Path}}"
+
+[WorkflowRemoveShort]
+other = "Remove a saved user workflow"
+
+[WorkflowRemoveLongDesc]
+other = "Remove a saved workflow and its associated scripts from the current project, workspace root, or child project (--child), and refresh already-generated Skill output to clean up projected workflow files."
+
+[WorkflowRemoveExample]
+other = "  skills-seed workflow remove deploy\n  skills-seed workflow remove migrate --child backend"
+
+[WorkflowRemoveFlagChild]
+other = "In workspace mode, remove a workflow from a child project"
+
+[WorkflowRemoved]
+other = "Workflow removed: {{.Name}} ({{.ID}}) -> {{.Target}}"
 
 [WorkflowShowShort]
 other = "Show existing workflow summaries or full details"
@@ -650,6 +698,27 @@ other = "Add new or existing sub-projects to the workspace. Detects first-level 
 
 [WorkspaceAddExample]
 other = "  # Auto-detect and add all sub-projects\n  skills-seed workspace add .\n\n  # Add specific sub-projects\n  skills-seed workspace add backend frontend"
+
+[WorkspaceRemoveShort]
+other = "Remove sub-project registrations from workspace"
+
+[WorkspaceRemoveLongDesc]
+other = "Remove target sub-projects from workspace.projects in the workspace root (without deleting child repository files on disk), and refresh existing root workspace Skill output."
+
+[WorkspaceRemoveExample]
+other = "  skills-seed workspace remove backend\n  skills-seed workspace remove ./backend ./frontend"
+
+[WorkspaceRemoveRequireWorkspaceMode]
+other = "workspace remove can only run in a workspace-mode root repository"
+
+[WorkspaceRemoveTargetRequired]
+other = "Specify child project IDs or relative paths to remove"
+
+[WorkspaceRemoveProjectNotFound]
+other = "Child project is not configured in this workspace: {{.ProjectName}}"
+
+[WorkspaceRemoveComplete]
+other = "Removed child projects from workspace: {{.Projects}}"
 
 [ProjectProfileReadFailed]
 other = "Failed to read project profile"
@@ -1202,6 +1271,9 @@ other = "Shared code changes require checking all importers or consumers"
 [WorkspaceRouteInfraReason]
 other = "Infrastructure changes require checking child projects affected by deployment or runtime configuration"
 
+[WorkspaceSharedMultiConsumerDescription]
+other = "Shared child project statically depended on by multiple sibling projects"
+
 [WorkspaceRuleBoundaryTitle]
 other = "Define cross-project boundaries first"
 
@@ -1394,6 +1466,78 @@ other = "Local scan complete: {{.Files}} indexed files, {{.Symbols}} symbols, {{
 [CodeGraphShort]
 other = "Query local code structure and existing capabilities (no AI calls)"
 
+[CodeGraphLongDesc]
+other = "Run deterministic read-only structural queries against the local .codegraph index (symbol search, node details, callers, callees, impact radius, and call-chain trace) without invoking any external AI. In workspace mode, pass --project <id> to select a child project."
+
+[CodeGraphExample]
+other = "  skills-seed codegraph query \"HTTP\"\n  skills-seed codegraph --project backend query \"Login\"\n  skills-seed codegraph callers \"pkg/auth.Login\""
+
+[CodeGraphFlagProject]
+other = "In workspace mode, select the child project ID or path to query"
+
+[CodeGraphProjectRequiresWorkspace]
+other = "--project can only be used in workspace mode"
+
+[CodeGraphWorkspaceProjectRequired]
+other = "Workspace mode requires --project <id> to select a child project to query (available: {{.Projects}})"
+
+[CodeGraphWorkspaceProjectNotFound]
+other = "Workspace child project {{.Project}} not found (available: {{.Projects}})"
+
+[CodeGraphQueryShort]
+other = "Search symbol names, signatures, and definition locations by keyword"
+
+[CodeGraphQueryLongDesc]
+other = "Search the local CodeGraph index by keyword for matching symbol definitions, file paths, and signatures as JSON."
+
+[CodeGraphQueryExample]
+other = "  skills-seed codegraph query \"Login\"\n  skills-seed codegraph --project backend query \"Certificate\""
+
+[CodeGraphNodeShort]
+other = "Inspect signature, source location, and metadata of a symbol node"
+
+[CodeGraphNodeLongDesc]
+other = "Look up detailed signature, line range, and export metadata of a single CodeGraph node by symbol ID or name."
+
+[CodeGraphNodeExample]
+other = "  skills-seed codegraph node \"NewService\""
+
+[CodeGraphCallersShort]
+other = "List upstream callers of a target symbol"
+
+[CodeGraphCallersLongDesc]
+other = "Find all upstream functions or methods that directly call the target symbol in the local call graph."
+
+[CodeGraphCallersExample]
+other = "  skills-seed codegraph callers \"ValidateToken\""
+
+[CodeGraphCalleesShort]
+other = "List downstream callees invoked by a target symbol"
+
+[CodeGraphCalleesLongDesc]
+other = "Find all downstream symbols directly called by the target function or method in the local call graph."
+
+[CodeGraphCalleesExample]
+other = "  skills-seed codegraph callees \"HandleLogin\""
+
+[CodeGraphImpactShort]
+other = "Analyze transitive impact radius of changing a symbol"
+
+[CodeGraphImpactLongDesc]
+other = "Compute transitive affected symbols and files across local call and dependency edges when modifying the target symbol."
+
+[CodeGraphImpactExample]
+other = "  skills-seed codegraph impact \"IssueCertificate\""
+
+[CodeGraphTraceShort]
+other = "Trace static call paths between two symbols"
+
+[CodeGraphTraceLongDesc]
+other = "Search the local call graph and return static call chains connecting a source symbol to a destination symbol."
+
+[CodeGraphTraceExample]
+other = "  skills-seed codegraph trace \"HandleRequest\" \"SaveOrder\""
+
 [LearnLocalPending]
 other = "Candidate files awaiting business-semantic assessment: {{.Count}}. Details: {{.Path}}. {{.Reason}}"
 
@@ -1463,14 +1607,26 @@ other = "CodeGraph index: ready (files {{.Files}}, symbols {{.Nodes}}, edges {{.
 [StatusCodeGraphMissing]
 other = "CodeGraph index: not built"
 
+[StatusCodeGraphError]
+other = "CodeGraph index: read error (corrupted or unreadable: {{.Error}})"
+
 [StatusSemanticBaselineReady]
 other = "Semantic baseline (semantic-baseline.json): ready (files {{.Files}}, exported symbols {{.Nodes}}, updated {{.UpdatedAt}})"
 
 [StatusSemanticBaselineMissing]
 other = "Semantic baseline (semantic-baseline.json): not built"
 
+[StatusSemanticBaselineError]
+other = "Semantic baseline (semantic-baseline.json): read error (corrupted or unreadable: {{.Error}})"
+
 [StatusPatternsLine]
 other = "Learned patterns: {{.Total}} total (active {{.Active}}, stale {{.Stale}})"
+
+[StatusPatternsLocked]
+other = "Learned patterns: database is locked by another process (project.db); retry after sync finishes"
+
+[StatusPatternsError]
+other = "Learned patterns: read error (project.db corrupted or unreadable: {{.Error}})"
 
 [StatusProfileLine]
 other = "Project profile: language {{.Language}}, modules {{.Modules}}, capabilities {{.Methods}}, frameworks {{.Frameworks}}"
@@ -1489,3 +1645,12 @@ other = "ready"
 
 [StatusStateMissing]
 other = "missing"
+
+[StatusStateLocked]
+other = "locked"
+
+[StatusStateError]
+other = "error"
+
+[StatusWorkspaceChildDiagnostic]
+other = "    ! {{.ID}} diagnostic: {{.Detail}}"

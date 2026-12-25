@@ -4,6 +4,7 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,6 +30,7 @@ type codeGraphStatus struct {
 	Nodes     int
 	Edges     int
 	UpdatedAt string
+	Err       error
 }
 
 type semanticBaselineStatus struct {
@@ -36,12 +38,15 @@ type semanticBaselineStatus struct {
 	Files     int
 	Nodes     int
 	UpdatedAt string
+	Err       error
 }
 
 type patternOverview struct {
 	Total  int
 	Active int
 	Stale  int
+	Locked bool
+	Err    error
 }
 
 type childProjectStatus struct {
@@ -137,11 +142,7 @@ func renderProjectStatus(ctx context.Context, out io.Writer, cont *container.Con
 	if err := printSemanticBaselineLine(out, "", sb); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusPatternsLine", map[string]interface{}{
-		"Total":  patterns.Total,
-		"Active": patterns.Active,
-		"Stale":  patterns.Stale,
-	})); err != nil {
+	if err := printPatternsLine(out, "", patterns); err != nil {
 		return err
 	}
 	if cont.ProfileRepo != nil {
@@ -201,31 +202,66 @@ func printChildStatus(out io.Writer, item childProjectStatus) error {
 	if item.Initialized {
 		initState = i18n.Get("StatusStateReady")
 	}
+	var diagnostics []string
+
 	cgState := i18n.Get("StatusStateMissing")
-	if item.CodeGraph.Ready {
+	if item.CodeGraph.Err != nil {
+		cgState = i18n.Get("StatusStateError")
+		diagnostics = append(diagnostics, "CodeGraph: "+item.CodeGraph.Err.Error())
+	} else if item.CodeGraph.Ready {
 		cgState = fmt.Sprintf("%d/%d", item.CodeGraph.Files, item.CodeGraph.Nodes)
 	}
+
 	sbState := i18n.Get("StatusStateMissing")
-	if item.Baseline.Ready {
+	if item.Baseline.Err != nil {
+		sbState = i18n.Get("StatusStateError")
+		diagnostics = append(diagnostics, "semantic-baseline.json: "+item.Baseline.Err.Error())
+	} else if item.Baseline.Ready {
 		sbState = fmt.Sprintf("%d/%d", item.Baseline.Files, item.Baseline.Nodes)
 	}
+
+	var patternsState any = item.Patterns.Total
+	if item.Patterns.Locked {
+		patternsState = i18n.Get("StatusStateLocked")
+		diagnostics = append(diagnostics, i18n.Get("StatusPatternsLocked"))
+	} else if item.Patterns.Err != nil {
+		patternsState = i18n.Get("StatusStateError")
+		diagnostics = append(diagnostics, "project.db: "+item.Patterns.Err.Error())
+	}
+
 	lang := item.Language
 	if strings.TrimSpace(lang) == "" {
 		lang = "-"
 	}
-	_, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceProjectLine", map[string]interface{}{
+	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceProjectLine", map[string]interface{}{
 		"ID":          item.ID,
 		"Path":        item.Path,
 		"Language":    lang,
 		"Initialized": initState,
 		"CodeGraph":   cgState,
 		"Baseline":    sbState,
-		"Patterns":    item.Patterns.Total,
-	}))
-	return err
+		"Patterns":    patternsState,
+	})); err != nil {
+		return err
+	}
+	for _, detail := range diagnostics {
+		if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": detail,
+		})); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printCodeGraphLine(out io.Writer, prefix string, cg codeGraphStatus) error {
+	if cg.Err != nil {
+		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusCodeGraphError", map[string]interface{}{
+			"Error": cg.Err.Error(),
+		}))
+		return err
+	}
 	if !cg.Ready {
 		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusCodeGraphMissing"))
 		return err
@@ -240,6 +276,12 @@ func printCodeGraphLine(out io.Writer, prefix string, cg codeGraphStatus) error 
 }
 
 func printSemanticBaselineLine(out io.Writer, prefix string, sb semanticBaselineStatus) error {
+	if sb.Err != nil {
+		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusSemanticBaselineError", map[string]interface{}{
+			"Error": sb.Err.Error(),
+		}))
+		return err
+	}
 	if !sb.Ready {
 		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusSemanticBaselineMissing"))
 		return err
@@ -252,19 +294,44 @@ func printSemanticBaselineLine(out io.Writer, prefix string, sb semanticBaseline
 	return err
 }
 
+func printPatternsLine(out io.Writer, prefix string, patterns patternOverview) error {
+	if patterns.Locked {
+		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusPatternsLocked"))
+		return err
+	}
+	if patterns.Err != nil {
+		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusPatternsError", map[string]interface{}{
+			"Error": patterns.Err.Error(),
+		}))
+		return err
+	}
+	_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusPatternsLine", map[string]interface{}{
+		"Total":  patterns.Total,
+		"Active": patterns.Active,
+		"Stale":  patterns.Stale,
+	}))
+	return err
+}
+
 func inspectCodeGraph(projectRoot string) codeGraphStatus {
 	snapshotPath := navigation.SnapshotPath(projectRoot)
 	info, err := os.Stat(snapshotPath)
-	if err != nil || info.IsDir() {
-		return codeGraphStatus{}
+	if err != nil {
+		if os.IsNotExist(err) {
+			return codeGraphStatus{}
+		}
+		return codeGraphStatus{Err: err}
+	}
+	if info.IsDir() {
+		return codeGraphStatus{Err: errors.New("navigation.json is a directory")}
 	}
 	data, err := os.ReadFile(snapshotPath)
 	if err != nil {
-		return codeGraphStatus{}
+		return codeGraphStatus{Err: err}
 	}
 	var index codegraph.Index
 	if err := json.Unmarshal(data, &index); err != nil {
-		return codeGraphStatus{}
+		return codeGraphStatus{Err: err}
 	}
 	return codeGraphStatus{
 		Ready:     true,
@@ -278,12 +345,18 @@ func inspectCodeGraph(projectRoot string) codeGraphStatus {
 func inspectSemanticBaseline(seedPath string) semanticBaselineStatus {
 	baselinePath := layout.New(seedPath).SemanticBaseline()
 	info, err := os.Stat(baselinePath)
-	if err != nil || info.IsDir() {
-		return semanticBaselineStatus{}
+	if err != nil {
+		if os.IsNotExist(err) {
+			return semanticBaselineStatus{}
+		}
+		return semanticBaselineStatus{Err: err}
+	}
+	if info.IsDir() {
+		return semanticBaselineStatus{Err: errors.New("semantic-baseline.json is a directory")}
 	}
 	data, err := os.ReadFile(baselinePath)
 	if err != nil {
-		return semanticBaselineStatus{}
+		return semanticBaselineStatus{Err: err}
 	}
 	var baseline struct {
 		Version int `json:"version"`
@@ -295,7 +368,7 @@ func inspectSemanticBaseline(seedPath string) semanticBaselineStatus {
 		FileHashes map[string]string `json:"file_hashes"`
 	}
 	if err := json.Unmarshal(data, &baseline); err != nil {
-		return semanticBaselineStatus{}
+		return semanticBaselineStatus{Err: err}
 	}
 	if len(baseline.Entries) > 0 || (baseline.Version >= 2 && len(baseline.Files) == 0 && len(baseline.Nodes) == 0 && len(baseline.FileHashes) == 0) {
 		nodes := 0
@@ -322,27 +395,33 @@ func inspectSemanticBaseline(seedPath string) semanticBaselineStatus {
 }
 
 func inspectPatternsReadOnly(ctx context.Context, seedPath string) patternOverview {
-	if !patternDBExists(seedPath) {
+	if strings.TrimSpace(seedPath) == "" {
 		return patternOverview{}
 	}
-	repo, err := boltdb.NewReadOnlyPatternRepository(layout.New(seedPath).ProjectDB())
+	dbPath := layout.New(seedPath).ProjectDB()
+	info, err := os.Stat(dbPath)
 	if err != nil {
-		return patternOverview{}
+		if os.IsNotExist(err) {
+			return patternOverview{}
+		}
+		return patternOverview{Err: err}
+	}
+	if info.IsDir() {
+		return patternOverview{Err: errors.New("project.db is a directory")}
+	}
+	repo, err := boltdb.NewReadOnlyPatternRepository(dbPath)
+	if err != nil {
+		return patternOverview{
+			Locked: boltdb.IsLockTimeout(err),
+			Err:    err,
+		}
 	}
 	defer repo.Close()
 	patterns, err := repo.GetAll(ctx)
 	if err != nil {
-		return patternOverview{}
+		return patternOverview{Err: err}
 	}
 	return summarizePatterns(patterns)
-}
-
-func patternDBExists(seedPath string) bool {
-	if strings.TrimSpace(seedPath) == "" {
-		return false
-	}
-	info, err := os.Stat(layout.New(seedPath).ProjectDB())
-	return err == nil && !info.IsDir()
 }
 
 func summarizePatterns(patterns []domain.Pattern) patternOverview {

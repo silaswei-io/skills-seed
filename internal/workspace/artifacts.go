@@ -34,17 +34,19 @@ func ReconcileProfile(base, stored *domain.WorkspaceProfile) (*domain.WorkspaceP
 		issues.add("root_path", "stored value %q does not match configured root %q", stored.RootPath, base.RootPath)
 	}
 
+	mergedDeps := mergeWorkspaceDependencies(stored.Dependencies, base.Dependencies)
+	multiShared := deriveMultiConsumerSharedPaths(base.RootPath, projects, mergedDeps, "")
 	profile := &domain.WorkspaceProfile{
 		Name:         base.Name,
 		RootPath:     base.RootPath,
-		Summary:      strings.TrimSpace(stored.Summary),
+		Summary:      stringx.FirstNonEmpty(strings.TrimSpace(stored.Summary), strings.TrimSpace(base.Summary)),
 		Projects:     projects,
-		Shared:       cleanWorkspacePaths(stored.Shared),
-		Contracts:    cleanWorkspacePaths(stored.Contracts),
-		Infra:        cleanWorkspacePaths(stored.Infra),
-		Dependencies: cleanWorkspaceDependencies(stored.Dependencies),
-		ImpactRoutes: mergeRoutes(nil, stored.ImpactRoutes),
-		GeneratedAt:  stored.GeneratedAt,
+		Shared:       cleanWorkspacePaths(append(append(append([]domain.WorkspacePath(nil), stored.Shared...), base.Shared...), multiShared...)),
+		Contracts:    cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), stored.Contracts...), base.Contracts...)),
+		Infra:        cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), stored.Infra...), base.Infra...)),
+		Dependencies: mergedDeps,
+		ImpactRoutes: mergeRoutes(base.ImpactRoutes, stored.ImpactRoutes),
+		GeneratedAt:  stringx.FirstNonEmpty(stored.GeneratedAt, base.GeneratedAt),
 	}
 	validateProfile(profile, projectSet, issues)
 	if err := issues.err(); err != nil {

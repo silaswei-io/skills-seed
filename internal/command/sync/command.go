@@ -64,7 +64,7 @@ type GenerateChildOptions struct {
 	FileChanges     *fileanalysis.FileChanges
 }
 
-const syncWorkspaceChildStepTotal = 13 // 子项目 learn current 8 步 + 子项目 skill 生成 5 步。
+const syncWorkspaceChildStepTotal = 11 // 子项目 learn current 6 步 + 子项目 skill 生成 5 步。
 
 // Cmd 返回 sync 命令
 func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {

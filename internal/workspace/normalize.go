@@ -77,12 +77,44 @@ func cleanWorkspacePaths(items []domain.WorkspacePath) []domain.WorkspacePath {
 }
 
 func cleanWorkspaceDependencies(items []domain.WorkspaceDependency) []domain.WorkspaceDependency {
-	out := make([]domain.WorkspaceDependency, len(items))
-	for i, item := range items {
+	out := make([]domain.WorkspaceDependency, 0, len(items))
+	for _, item := range items {
 		item.FromProjectID = strings.TrimSpace(item.FromProjectID)
 		item.To = cleanReference(item.To)
 		item.Reason = strings.TrimSpace(item.Reason)
-		out[i] = item
+		if item.FromProjectID == "" && item.To.Value == "" && item.Reason == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func mergeWorkspaceDependencies(primary, secondary []domain.WorkspaceDependency) []domain.WorkspaceDependency {
+	cleanedPrimary := cleanWorkspaceDependencies(primary)
+	cleanedSecondary := cleanWorkspaceDependencies(secondary)
+	out := make([]domain.WorkspaceDependency, 0, len(cleanedPrimary)+len(cleanedSecondary))
+	indexByKey := make(map[string]int, len(cleanedPrimary)+len(cleanedSecondary))
+	depKey := func(d domain.WorkspaceDependency) string {
+		return d.FromProjectID + "\x00" + string(d.To.Kind) + "\x00" + d.To.Value
+	}
+	for _, item := range cleanedPrimary {
+		key := depKey(item)
+		if idx, ok := indexByKey[key]; ok {
+			out[idx].Reason = stringx.FirstNonEmpty(out[idx].Reason, item.Reason)
+			continue
+		}
+		indexByKey[key] = len(out)
+		out = append(out, item)
+	}
+	for _, item := range cleanedSecondary {
+		key := depKey(item)
+		if idx, ok := indexByKey[key]; ok {
+			out[idx].Reason = stringx.FirstNonEmpty(out[idx].Reason, item.Reason)
+			continue
+		}
+		indexByKey[key] = len(out)
+		out = append(out, item)
 	}
 	return out
 }

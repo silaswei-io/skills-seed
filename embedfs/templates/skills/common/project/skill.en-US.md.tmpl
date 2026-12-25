@@ -39,8 +39,9 @@ Before implementing, read [local code navigation](./references/code-navigation.m
 1. Choose the references below by request and changed path, then open the relevant knowledge entry instead of loading every pattern.
 {{if .References.BusinessPatterns}}   For product/domain work, start with the [Business Pattern Map](./references/patterns/business.md).
 {{end}}1. From the pattern page, check its "Related References" section first, then verify applicability, inputs, outputs and failure semantics in the evidence source.
-1. Read [Project Spec](./references/project-spec.md) first for interfaces, messages, derived artifacts, configuration or generation boundaries. Existing code does not establish editing or execution permission.
-{{if .WorkflowReferences}}1. Follow applicable user workflows for testing, deployment, release and acceptance.{{else}}1. No user-maintained validation workflow is available; follow the current user instruction to establish validation.{{end}}
+{{if .References.ProjectSpec}}1. Read [Project Spec](./references/project-spec.md) first for interfaces, messages, derived artifacts, configuration or generation boundaries. Existing code does not establish editing or execution permission.
+{{else}}1. Confirm interfaces, messages, derived artifacts, configuration, or generation boundaries against applicable user rules and authoritative project files first. Existing code does not establish editing or execution permission.
+{{end}}{{if .WorkflowReferences}}1. Follow applicable user workflows for testing, deployment, release and acceptance.{{else}}1. No user-maintained validation workflow is available; follow the current user instruction to establish validation.{{end}}
 {{else}}{{if .WorkflowReferences}}1. Choose the user workflow that best matches the task goal.
 2. Read the workflow document before acting; do not execute from the list summary alone.
 3. When the latest user instruction conflicts with the saved workflow, follow the latest instruction and call out the difference.
@@ -66,9 +67,10 @@ Rules are explicit user-maintained constraints; workflows are user-maintained ta
 {{if .HasKnowledge}}
 ## Reference Entry Points
 
-{{if .References.Enabled}}- **[Project Spec](./references/project-spec.md)** - Explicit authoritative rules and synchronization coverage
-{{if .References.ProjectOverview}}- **[Project Overview](./references/project-overview.md)** - Architecture, technology stack, and key modules{{end}}
-{{else}}*References were omitted from this generation.*
+{{if .References.Enabled}}{{if .References.ProjectSpec}}- **[Project Spec](./references/project-spec.md)** - Explicit authoritative rules and synchronization coverage
+{{end}}{{if .References.ProjectOverview}}- **[Project Overview](./references/project-overview.md)** - Architecture, technology stack, and key modules
+{{end}}{{if and (not .References.ProjectSpec) (not .References.ProjectOverview) (not .OverviewReferences) (not .ReferenceGroups)}}*Only local code navigation was generated; locate implementations via code navigation and current source.*
+{{end}}{{else}}*References were omitted from this generation.*
 {{end}}{{if .OverviewReferences}}
 
 ### Project Details
@@ -87,9 +89,10 @@ Rules are explicit user-maintained constraints; workflows are user-maintained ta
 
 - Check nearby code before introducing a pattern or abstraction.
 - Reuse project-specific entries and utilities from references when available.
-- For derived artifacts, interface/message models, adapters, and configuration conventions, apply boundaries from user rules and the [Project Spec](./references/project-spec.md) first. After permission is confirmed, use pattern evidence and current project configuration to locate the implementation.
+{{if .References.ProjectSpec}}- For derived artifacts, interface/message models, adapters, and configuration conventions, apply boundaries from user rules and the [Project Spec](./references/project-spec.md) first. After permission is confirmed, use pattern evidence and current project configuration to locate the implementation.
 - [Project Spec](./references/project-spec.md) records explicit authoritative constraints; pattern pages only provide source-backed reuse navigation.
-- Explicit authoritative rules outrank current code and learned references. Current code only corrects a stale source-learned summary; it cannot override or relax authoritative constraints.
+{{else}}- For derived artifacts, interface/message models, adapters, and configuration conventions, apply boundaries from applicable user rules and authoritative project files first. After permission is confirmed, use pattern evidence and current project configuration to locate the implementation.
+{{end}}- Explicit authoritative rules outrank current code and learned references. Current code only corrects a stale source-learned summary; it cannot override or relax authoritative constraints.
 
 {{end}}
 

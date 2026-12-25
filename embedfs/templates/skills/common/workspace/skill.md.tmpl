@@ -14,8 +14,9 @@ description: 处理 {{.WorkspaceName}} 工作区中的需求、问题排查、�
 
 1. 先读取 [工作区概览](./references/workspace-overview.md)，用路由表确认路径归属、子项目 skill 位置和默认写入边界。
 2. 单子项目任务只进入该子项目的 `SKILL.md`，并按其索引按需读取已生成的参考文档（如存在 `references/project-spec.md`），不要顺手读取或修改其他子项目。
-3. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先读取 [跨项目规则](./references/cross-project-rules.md)，再决定执行顺序。
-{{if .WorkflowReferences}}4. 命中已沉淀的工作区工作流时，先读取对应工作流，再结合概览和跨项目规则执行。
+{{if .HasCrossProjectRules}}3. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先读取 [跨项目规则](./references/cross-project-rules.md)，再决定执行顺序。
+{{else}}3. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先在工作区概览中确认受影响的全部子项目并读取对应 `SKILL.md`，再决定执行顺序。
+{{end}}{{if .WorkflowReferences}}4. 命中已沉淀的工作区工作流时，先读取对应工作流，再结合概览{{if .HasCrossProjectRules}}和跨项目规则{{end}}执行。
 5. 如果概览、子项目 skill、工作流或配置无法确认产品边界、项目职责或跨项目依赖，先询问用户，不要编造。
 {{else}}4. 如果概览、子项目 skill 或配置无法确认产品边界、项目职责或跨项目依赖，先询问用户，不要编造。
 {{end}}
@@ -42,5 +43,6 @@ description: 处理 {{.WorkspaceName}} 工作区中的需求、问题排查、�
 
 ## 参考
 
-- [工作区概览](./references/workspace-overview.md)：子项目、路由表、仓库证据支持的依赖和影响范围。
-- [跨项目规则](./references/cross-project-rules.md)：多项目改动、契约/共享/运行时配置变更、依赖顺序和并发边界。
+- [工作区概览](./references/workspace-overview.md)：子项目路由表、仓库证据支持的依赖和影响范围。
+{{if .HasCrossProjectRules}}- [跨项目规则](./references/cross-project-rules.md)：多项目改动、契约/共享/运行时配置变更、依赖顺序和并发边界。
+{{end}}

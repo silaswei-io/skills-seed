@@ -25,12 +25,24 @@ func knowledgeSnapshotHash(snapshot verifiedKnowledgeSnapshot) string {
 		Patterns []domain.Pattern       `json:"patterns"`
 		Spec     *domain.ProjectSpec    `json:"spec"`
 	}
+	var profileCopy *domain.ProjectProfile
+	if snapshot.RenderProfile != nil {
+		cp := *snapshot.RenderProfile
+		cp.GeneratedAt = ""
+		profileCopy = &cp
+	}
+	var specCopy *domain.ProjectSpec
+	if snapshot.Spec != nil {
+		cp := *snapshot.Spec
+		cp.GeneratedAt = ""
+		specCopy = &cp
+	}
 	patterns := append([]domain.Pattern(nil), snapshot.Patterns...)
 	sort.Slice(patterns, func(i, j int) bool { return patterns[i].ID < patterns[j].ID })
 	data, _ := json.Marshal(hashInput{
-		Profile:  snapshot.RenderProfile,
+		Profile:  profileCopy,
 		Patterns: patterns,
-		Spec:     snapshot.Spec,
+		Spec:     specCopy,
 	})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

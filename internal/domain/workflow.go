@@ -26,6 +26,7 @@ type WorkflowRepository interface {
 	List() ([]Workflow, error)
 	Get(id string) (*Workflow, error)
 	Save(workflow Workflow) error
+	Delete(id string) error
 	ScriptsDir(id string) string
 	Scripts(id string) ([]WorkflowScript, error)
 }

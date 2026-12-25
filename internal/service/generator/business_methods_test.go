@@ -96,3 +96,39 @@ func TestRouteableBusinessMethodsDropsIncompleteContracts(t *testing.T) {
 	require.Len(t, methods, 1)
 	require.Equal(t, "BuildServiceDeps", methods[0].Name)
 }
+
+func TestBuildBusinessMethodIndexEliminatesRepeatedGroupBoilerplateAndKeepsRealModuleDescriptions(t *testing.T) {
+	methods := []domain.BusinessMethod{
+		{
+			Name:          "IssueCert",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/ca/issue.go:12"},
+			Description:   "issues X.509 certificates",
+			Usage:         "certificate issuance",
+			Function:      "func IssueCert() error",
+			Prerequisites: "CA key loaded",
+			Returns:       "error on failure",
+		},
+		{
+			Name:          "RevokeCert",
+			CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/crl/revoke.go:25"},
+			Description:   "revokes certificate and updates CRL",
+			Usage:         "revocation flow",
+			Function:      "func RevokeCert() error",
+			Prerequisites: "serial validated",
+			Returns:       "error on failure",
+		},
+	}
+	modules := []domain.ModuleInfo{
+		{Path: "internal/ca", Description: "负责证书签发与密钥生命周期编排"},
+		{Path: "internal/crl", Description: "同一模块或相邻路径下的能力入口，优先按本组定位复用能力。"},
+	}
+
+	index := buildBusinessMethodIndex(methods, "zh-CN", modules...)
+	require.Len(t, index.Groups, 2)
+	summaryByID := make(map[string]string, 2)
+	for _, g := range index.Groups {
+		summaryByID[g.ID] = g.Summary
+	}
+	require.Equal(t, "负责证书签发与密钥生命周期编排", summaryByID["internal/ca"])
+	require.Empty(t, summaryByID["internal/crl"], "default boilerplate must be stripped instead of repeated in every group")
+}

@@ -132,7 +132,7 @@ func (b *planBuilder) appendReferenceFiles(p *skillgen.Plan, summaries map[strin
 	if err := b.appendProfileReferenceFiles(p, profile, categoriesWithPatterns); err != nil {
 		return err
 	}
-	if snapshot.Spec != nil {
+	if snapshot.Spec != nil && references.ProjectSpec {
 		var authorityPaths []string
 		if index != nil {
 			authorityPaths = index.AuthorityPaths
@@ -224,7 +224,7 @@ func (b *planBuilder) appendProfileReferenceFiles(p *skillgen.Plan, profile *dom
 		ProjectProfile:      *profile,
 		HasBusinessPatterns: categorySet[string(domain.CategoryBusiness)],
 		CodeFenceLanguage:   codeFenceLanguage(profile.Language),
-		BusinessMethodIndex: buildBusinessMethodIndex(profile.BusinessMethods, b.skillsLoader.GetLocale()),
+		BusinessMethodIndex: buildBusinessMethodIndex(profile.BusinessMethods, b.skillsLoader.GetLocale(), profile.KeyModules...),
 	}
 	files := []struct {
 		templateName string

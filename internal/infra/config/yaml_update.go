@@ -155,7 +155,23 @@ func setYAMLStringList(root *yaml.Node, path []string, values []string) {
 
 func setYAMLWorkspaceConfig(root *yaml.Node, workspace WorkspaceConfig) {
 	setYAMLProjects(root, []string{"workspace", "projects"}, workspace.Projects)
-	removeYAMLMappingKeys(root, []string{"workspace"}, "shared", "contracts", "infra")
+	setOptionalYAMLSequence(root, []string{"workspace"}, "shared", len(workspace.Shared) > 0, workspace.Shared)
+	setOptionalYAMLSequence(root, []string{"workspace"}, "contracts", len(workspace.Contracts) > 0, workspace.Contracts)
+	setOptionalYAMLSequence(root, []string{"workspace"}, "infra", len(workspace.Infra) > 0, workspace.Infra)
+	setOptionalYAMLSequence(root, []string{"workspace"}, "dependencies", len(workspace.Dependencies) > 0, workspace.Dependencies)
+}
+
+func setOptionalYAMLSequence(root *yaml.Node, parentPath []string, key string, nonEmpty bool, value any) {
+	if !nonEmpty {
+		removeYAMLMappingKeys(root, parentPath, key)
+		return
+	}
+	var encoded yaml.Node
+	if err := encoded.Encode(value); err != nil {
+		return
+	}
+	target := ensureYAMLPath(root, append(append([]string(nil), parentPath...), key))
+	*target = encoded
 }
 
 func setYAMLProjects(root *yaml.Node, path []string, projects []WorkspaceProjectConfig) {

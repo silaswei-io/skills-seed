@@ -2,20 +2,27 @@ package rule
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	rulestore "github.com/silaswei-io/skills-seed/internal/infra/storage/rule"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
+	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	ruleservice "github.com/silaswei-io/skills-seed/internal/service/rule"
+	ws "github.com/silaswei-io/skills-seed/internal/service/workspace"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
 	"github.com/silaswei-io/skills-seed/internal/utils/stringx"
@@ -26,6 +33,7 @@ import (
 type options struct {
 	name      string
 	content   string
+	file      string
 	overwrite bool
 	child     string
 	projects  []string
@@ -50,6 +58,10 @@ func Cmd(cont *container.Container) *cobra.Command {
 			if cont == nil || cont.RuleSvc == nil {
 				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
 			}
+			content, err := resolveRuleContent(opts.content, opts.file)
+			if err != nil {
+				return err
+			}
 			target, closeTarget, targetName, err := resolveTarget(cmd.Context(), cont, opts.child)
 			if err != nil {
 				return err
@@ -71,7 +83,7 @@ func Cmd(cont *container.Container) *cobra.Command {
 				var callErr error
 				saved, callErr = target.RuleSvc.UpsertRule(ctx, ruleservice.UpsertRequest{
 					Name:             opts.name,
-					Content:          opts.content,
+					Content:          content,
 					AffectedProjects: ruleScope.projects,
 					Paths:            ruleScope.paths,
 					Overwrite:        opts.overwrite,
@@ -87,12 +99,183 @@ func Cmd(cont *container.Container) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.name, "name", "", i18n.Get("RuleFlagName"))
 	cmd.Flags().StringVar(&opts.content, "content", "", i18n.Get("RuleFlagContent"))
+	cmd.Flags().StringVar(&opts.file, "file", "", i18n.Get("RuleFlagFile"))
 	cmd.Flags().BoolVar(&opts.overwrite, "overwrite", false, i18n.Get("RuleFlagOverwrite"))
 	cmd.Flags().StringVar(&opts.child, "child", "", i18n.Get("RuleFlagChild"))
 	cmd.Flags().StringSliceVar(&opts.projects, "project", nil, i18n.Get("RuleFlagProject"))
 	cmd.Flags().StringSliceVar(&opts.paths, "path", nil, i18n.Get("RuleFlagPath"))
 	cmd.AddCommand(showCmd(cont))
+	cmd.AddCommand(removeCmd(cont))
 	return cmd
+}
+
+func resolveRuleContent(inlineContent, filePath string) (string, error) {
+	hasContent := strings.TrimSpace(inlineContent) != ""
+	trimmedFile := strings.TrimSpace(filePath)
+	if hasContent && trimmedFile != "" {
+		return "", fmt.Errorf("%s", i18n.Get("RuleContentFileConflict"))
+	}
+	if trimmedFile == "" {
+		return inlineContent, nil
+	}
+	data, err := os.ReadFile(trimmedFile)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", i18n.GetWithParams("RuleFileReadFailed", map[string]interface{}{"Path": trimmedFile}), err)
+	}
+	return string(data), nil
+}
+
+func removeCmd(cont *container.Container) *cobra.Command {
+	var child string
+	cmd := &cobra.Command{
+		Use:     "remove <rule-id>",
+		Short:   i18n.Get("RuleRemoveShort"),
+		Long:    i18n.Get("RuleRemoveLongDesc"),
+		Example: i18n.Get("RuleRemoveExample"),
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if cont == nil || cont.ConfigRepo == nil {
+				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+			}
+			target, closeTarget, targetName, err := resolveTarget(cmd.Context(), cont, child)
+			if err != nil {
+				return err
+			}
+			if closeTarget != nil {
+				defer closeTarget()
+			}
+			if target == nil || target.RuleRepo == nil {
+				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+			}
+			existing, err := target.RuleRepo.Get(args[0])
+			if errors.Is(err, rulestore.ErrNotFound) {
+				return fmt.Errorf("%s", i18n.GetWithParams("RuleShowNotFound", map[string]interface{}{"ID": args[0]}))
+			}
+			if err != nil {
+				return err
+			}
+			if err := target.RuleRepo.Delete(existing.ID); err != nil {
+				return err
+			}
+			if err := refreshTargetSkillsIfGenerated(cmd.Context(), target, existing.AffectedProjects); err != nil {
+				return err
+			}
+			logger.Info(i18n.GetWithParams("RuleRemoved", map[string]interface{}{
+				"Name":   existing.Name,
+				"ID":     existing.ID,
+				"Target": targetLabel(targetName),
+			}))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&child, "child", "", i18n.Get("RuleRemoveFlagChild"))
+	return cmd
+}
+
+func refreshTargetSkillsIfGenerated(ctx context.Context, target *container.Container, affectedProjects []string) error {
+	if target == nil || target.ConfigRepo == nil {
+		return nil
+	}
+	projectCfg := target.ConfigRepo.GetProjectConfig()
+	scopedCtx := runtimecontext.WithSeedPath(ctx, target.SeedPath)
+	if projectCfg.Mode == domain.ModeWorkspace {
+		if target.WorkspaceGeneratorSvc != nil && len(target.ConfigRepo.GetWorkspaceConfig().Projects) > 0 {
+			outPath, err := target.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{})
+			if err == nil && hasGeneratedSkillEntry(outPath) {
+				if err := target.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(scopedCtx); err != nil {
+					return err
+				}
+			}
+		}
+		for _, childID := range affectedProjects {
+			childTarget, closeChild, _, err := resolveTarget(ctx, target, childID)
+			if err != nil {
+				continue
+			}
+			_ = refreshSingleProjectSkillIfGenerated(ctx, childTarget, target)
+			if closeChild != nil {
+				closeChild()
+			}
+		}
+		return nil
+	}
+	return refreshSingleProjectSkillIfGenerated(ctx, target, nil)
+}
+
+func refreshSingleProjectSkillIfGenerated(ctx context.Context, target, workspaceCont *container.Container) error {
+	if target == nil || target.ConfigRepo == nil || target.GeneratorSvc == nil {
+		return nil
+	}
+	projectCfg := target.ConfigRepo.GetProjectConfig()
+	root := strings.TrimSpace(projectCfg.RootPath)
+	if root == "" && strings.TrimSpace(target.SeedPath) != "" {
+		root = filepath.Dir(target.SeedPath)
+	}
+	relOut := target.ConfigRepo.GetEffectiveSkillsPath()
+	outPath, err := projectpath.ResolveOutput(root, relOut)
+	if err != nil || !hasGeneratedSkillEntry(outPath) {
+		return nil
+	}
+	opts := generator.GenerateOptions{}
+	if navIdx, navHash, ok := loadExistingNavigationSnapshot(root); ok {
+		opts.NavigationIndex = navIdx
+		opts.NavigationHash = navHash
+	}
+	if workspaceCont != nil && workspaceCont.RuleRepo != nil {
+		if wsRules, err := workspaceCont.RuleRepo.List(); err == nil {
+			childID := strings.TrimSpace(projectCfg.Name)
+			for _, p := range workspaceCont.ConfigRepo.GetWorkspaceConfig().Projects {
+				if filepath.Clean(workspacediscovery.ProjectRoot(workspaceCont.ConfigRepo.GetProjectConfig().RootPath, p)) == filepath.Clean(root) {
+					childID = p.ID
+					break
+				}
+			}
+			opts.ProjectedRules = filterProjectedWorkspaceRules(wsRules, childID)
+		}
+	}
+	scopedCtx := runtimecontext.WithSeedPath(ctx, target.SeedPath)
+	return target.GeneratorSvc.GenerateSkillsWithOptions(scopedCtx, outPath, opts)
+}
+
+func filterProjectedWorkspaceRules(rules []domain.Rule, childID string) []domain.Rule {
+	var projected []domain.Rule
+	for _, r := range rules {
+		for _, p := range r.AffectedProjects {
+			if p == childID {
+				projected = append(projected, r)
+				break
+			}
+		}
+	}
+	return projected
+}
+
+func loadExistingNavigationSnapshot(root string) (*codegraph.Index, string, bool) {
+	if strings.TrimSpace(root) == "" {
+		return nil, "", false
+	}
+	data, err := os.ReadFile(navigation.SnapshotPath(root))
+	if err != nil {
+		return nil, "", false
+	}
+	var idx codegraph.Index
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return nil, "", false
+	}
+	codegraph.NormalizeIndex(&idx)
+	hash, err := navigation.Hash(root)
+	if err != nil {
+		return nil, "", false
+	}
+	return &idx, hash, true
+}
+
+func hasGeneratedSkillEntry(outputPath string) bool {
+	if strings.TrimSpace(outputPath) == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(outputPath, "SKILL.md"))
+	return err == nil && !info.IsDir()
 }
 
 func resolveScope(cont, target *container.Container, opts options) (scope, error) {

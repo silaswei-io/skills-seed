@@ -2,19 +2,27 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	workflowstore "github.com/silaswei-io/skills-seed/internal/infra/storage/workflow"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
+	"github.com/silaswei-io/skills-seed/internal/service/generator"
+	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	workflowservice "github.com/silaswei-io/skills-seed/internal/service/workflow"
+	ws "github.com/silaswei-io/skills-seed/internal/service/workspace"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
@@ -24,6 +32,7 @@ import (
 type options struct {
 	name      string
 	content   string
+	file      string
 	overwrite bool
 	child     string
 }
@@ -40,6 +49,10 @@ func Cmd(cont *container.Container) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cont == nil || cont.WorkflowSvc == nil {
 				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+			}
+			content, err := resolveWorkflowContent(opts.content, opts.file)
+			if err != nil {
+				return err
 			}
 			targetCont, closeTarget, targetName, err := resolveWorkflowTarget(cmd.Context(), cont, opts.child)
 			if err != nil {
@@ -58,7 +71,7 @@ func Cmd(cont *container.Container) *cobra.Command {
 				var callErr error
 				workflow, callErr = targetCont.WorkflowSvc.UpsertWorkflow(ctx, workflowservice.UpsertRequest{
 					Name:      opts.name,
-					Content:   opts.content,
+					Content:   content,
 					Overwrite: opts.overwrite,
 				})
 				retryProgress.FinishStep(label, callErr == nil)
@@ -77,10 +90,124 @@ func Cmd(cont *container.Container) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.name, "name", "", i18n.Get("WorkflowFlagName"))
 	cmd.Flags().StringVar(&opts.content, "content", "", i18n.Get("WorkflowFlagContent"))
+	cmd.Flags().StringVar(&opts.file, "file", "", i18n.Get("WorkflowFlagFile"))
 	cmd.Flags().BoolVar(&opts.overwrite, "overwrite", false, i18n.Get("WorkflowFlagOverwrite"))
 	cmd.Flags().StringVar(&opts.child, "child", "", i18n.Get("WorkflowFlagChild"))
 	cmd.AddCommand(showCmd(cont))
+	cmd.AddCommand(removeCmd(cont))
 	return cmd
+}
+
+func resolveWorkflowContent(inlineContent, filePath string) (string, error) {
+	hasContent := strings.TrimSpace(inlineContent) != ""
+	trimmedFile := strings.TrimSpace(filePath)
+	if hasContent && trimmedFile != "" {
+		return "", fmt.Errorf("%s", i18n.Get("WorkflowContentFileConflict"))
+	}
+	if trimmedFile == "" {
+		return inlineContent, nil
+	}
+	data, err := os.ReadFile(trimmedFile)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", i18n.GetWithParams("WorkflowFileReadFailed", map[string]interface{}{"Path": trimmedFile}), err)
+	}
+	return string(data), nil
+}
+
+func removeCmd(cont *container.Container) *cobra.Command {
+	var child string
+	cmd := &cobra.Command{
+		Use:     "remove <workflow-id>",
+		Short:   i18n.Get("WorkflowRemoveShort"),
+		Long:    i18n.Get("WorkflowRemoveLongDesc"),
+		Example: i18n.Get("WorkflowRemoveExample"),
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if cont == nil || cont.ConfigRepo == nil {
+				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+			}
+			targetCont, closeTarget, targetName, err := resolveWorkflowTarget(cmd.Context(), cont, child)
+			if err != nil {
+				return err
+			}
+			if closeTarget != nil {
+				defer closeTarget()
+			}
+			if targetCont == nil || targetCont.WorkflowRepo == nil {
+				return fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+			}
+			existing, err := targetCont.WorkflowRepo.Get(args[0])
+			if errors.Is(err, workflowstore.ErrNotFound) {
+				return fmt.Errorf("%s", i18n.GetWithParams("WorkflowShowNotFound", map[string]interface{}{"ID": args[0]}))
+			}
+			if err != nil {
+				return err
+			}
+			if err := targetCont.WorkflowRepo.Delete(existing.ID); err != nil {
+				return err
+			}
+			if err := refreshWorkflowTargetSkillsIfGenerated(cmd.Context(), targetCont); err != nil {
+				return err
+			}
+			logger.Info(i18n.GetWithParams("WorkflowRemoved", map[string]interface{}{
+				"Name":   existing.Name,
+				"ID":     existing.ID,
+				"Target": workflowTargetLabel(targetName),
+			}))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&child, "child", "", i18n.Get("WorkflowRemoveFlagChild"))
+	return cmd
+}
+
+func refreshWorkflowTargetSkillsIfGenerated(ctx context.Context, target *container.Container) error {
+	if target == nil || target.ConfigRepo == nil {
+		return nil
+	}
+	projectCfg := target.ConfigRepo.GetProjectConfig()
+	scopedCtx := runtimecontext.WithSeedPath(ctx, target.SeedPath)
+	if projectCfg.Mode == domain.ModeWorkspace {
+		if target.WorkspaceGeneratorSvc == nil || len(target.ConfigRepo.GetWorkspaceConfig().Projects) == 0 {
+			return nil
+		}
+		outPath, err := target.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{})
+		if err != nil || !hasGeneratedWorkflowSkillEntry(outPath) {
+			return nil
+		}
+		return target.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(scopedCtx)
+	}
+	if target.GeneratorSvc == nil {
+		return nil
+	}
+	root := strings.TrimSpace(projectCfg.RootPath)
+	if root == "" && strings.TrimSpace(target.SeedPath) != "" {
+		root = filepath.Dir(target.SeedPath)
+	}
+	outPath, err := projectpath.ResolveOutput(root, target.ConfigRepo.GetEffectiveSkillsPath())
+	if err != nil || !hasGeneratedWorkflowSkillEntry(outPath) {
+		return nil
+	}
+	opts := generator.GenerateOptions{}
+	if data, err := os.ReadFile(navigation.SnapshotPath(root)); err == nil {
+		var idx codegraph.Index
+		if json.Unmarshal(data, &idx) == nil {
+			codegraph.NormalizeIndex(&idx)
+			if hash, err := navigation.Hash(root); err == nil {
+				opts.NavigationIndex = &idx
+				opts.NavigationHash = hash
+			}
+		}
+	}
+	return target.GeneratorSvc.GenerateSkillsWithOptions(scopedCtx, outPath, opts)
+}
+
+func hasGeneratedWorkflowSkillEntry(outputPath string) bool {
+	if strings.TrimSpace(outputPath) == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(outputPath, "SKILL.md"))
+	return err == nil && !info.IsDir()
 }
 
 func resolveWorkflowTarget(ctx context.Context, cont *container.Container, child string) (*container.Container, func(), string, error) {

@@ -115,6 +115,7 @@ func (g *WorkspaceGenerator) resolveWorkspaceRootOutputPath(projectRoot, workspa
 func (g *WorkspaceGenerator) analyzeWorkspaceForGenerate(ctx context.Context, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig) (*domain.WorkspaceProfile, *domain.WorkspaceSpec, error) {
 	workspaceName := workspaceNameOrDefault(projectConfig.Name)
 	projectRoot := projectConfig.RootPath
+	locale := g.skillsLoader.GetLocale()
 	if profile, spec, ok, err := g.loadPersistedWorkspaceArtifacts(ctx, workspaceName, projectRoot, workspaceConfig); err != nil {
 		return nil, nil, err
 	} else if ok {
@@ -122,7 +123,8 @@ func (g *WorkspaceGenerator) analyzeWorkspaceForGenerate(ctx context.Context, pr
 	}
 
 	profile := workspacediscovery.ProfileFromConfig(workspaceName, projectRoot, workspaceConfig)
-	spec := workspacediscovery.SpecFromProfile(profile, g.skillsLoader.GetLocale())
+	workspacediscovery.EnrichProfileWithStaticDependencies(profile, locale)
+	spec := workspacediscovery.SpecFromProfile(profile, locale)
 	return profile, spec, nil
 }
 
@@ -130,6 +132,10 @@ func (g *WorkspaceGenerator) loadPersistedWorkspaceArtifacts(ctx context.Context
 	if g.workspaceProfileRepo == nil && g.workspaceSpecRepo == nil {
 		return nil, nil, false, nil
 	}
+
+	locale := g.skillsLoader.GetLocale()
+	baseProfile := workspacediscovery.ProfileFromConfig(workspaceName, projectRoot, workspaceConfig)
+	workspacediscovery.EnrichProfileWithStaticDependencies(baseProfile, locale)
 
 	var profile *domain.WorkspaceProfile
 	var spec *domain.WorkspaceSpec
@@ -141,7 +147,7 @@ func (g *WorkspaceGenerator) loadPersistedWorkspaceArtifacts(ctx context.Context
 				return nil, nil, false, err
 			}
 		} else {
-			profile, err = workspacediscovery.ReconcileProfile(workspacediscovery.ProfileFromConfig(workspaceName, projectRoot, workspaceConfig), storedProfile)
+			profile, err = workspacediscovery.ReconcileProfile(baseProfile, storedProfile)
 			if err != nil {
 				return nil, nil, false, err
 			}
@@ -149,7 +155,7 @@ func (g *WorkspaceGenerator) loadPersistedWorkspaceArtifacts(ctx context.Context
 		}
 	}
 	if profile == nil {
-		profile = workspacediscovery.ProfileFromConfig(workspaceName, projectRoot, workspaceConfig)
+		profile = baseProfile
 	}
 	if g.workspaceSpecRepo != nil {
 		storedSpec, err := g.workspaceSpecRepo.Get(ctx)
@@ -159,7 +165,7 @@ func (g *WorkspaceGenerator) loadPersistedWorkspaceArtifacts(ctx context.Context
 			}
 		} else {
 			spec, err = workspacediscovery.ReconcileSpec(
-				workspacediscovery.SpecFromProfile(profile, g.skillsLoader.GetLocale()),
+				workspacediscovery.SpecFromProfile(profile, locale),
 				storedSpec,
 				profile,
 				workspacediscovery.ValidationOptions{RootPath: projectRoot},
@@ -171,7 +177,7 @@ func (g *WorkspaceGenerator) loadPersistedWorkspaceArtifacts(ctx context.Context
 		}
 	}
 	if spec == nil {
-		spec = workspacediscovery.SpecFromProfile(profile, g.skillsLoader.GetLocale())
+		spec = workspacediscovery.SpecFromProfile(profile, locale)
 	}
 	return profile, spec, loaded, nil
 }
@@ -211,7 +217,9 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		p.AddFile("SKILL.md", skillgen.CatalogTemplate, "workspace-skill", data)
 		p.AgentMetadataData = data
 		p.AddFile("references/workspace-overview.md", skillgen.CatalogTemplate, "workspace-reference-overview", data)
-		p.AddFile("references/cross-project-rules.md", skillgen.CatalogTemplate, "workspace-reference-cross-project-rules", data)
+		if data.HasCrossProjectRules {
+			p.AddFile("references/cross-project-rules.md", skillgen.CatalogTemplate, "workspace-reference-cross-project-rules", data)
+		}
 		if err := g.renderer.Render(ctx, p); err != nil {
 			return err
 		}
@@ -317,6 +325,12 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 			HasFrameworks:          len(profileProject.Frameworks) > 0,
 		})
 	}
+	projectsWithNotes := make([]workspaceProjectTemplateData, 0, len(projects))
+	for _, item := range projects {
+		if strings.TrimSpace(item.Responsibility) != "" || item.HasFrameworks {
+			projectsWithNotes = append(projectsWithNotes, item)
+		}
+	}
 	var shared []domain.WorkspacePath
 	var contracts []domain.WorkspacePath
 	var infra []domain.WorkspacePath
@@ -336,10 +350,13 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 	var parallelGuidance []domain.WorkspaceParallelGuidance
 	var loadMultipleWhen []domain.WorkspaceLoadMultipleSkill
 	if spec != nil {
-		routing = spec.Routing
+		routing = filterCrossProjectRoutes(spec.Routing, workspaceConfig.Projects)
 		for _, rule := range spec.Rules {
 			if rule.Authority == domain.WorkspaceRuleAuthorityInferred {
 				guidance = append(guidance, rule)
+				continue
+			}
+			if isDefaultWorkspaceBoundaryRule(rule) {
 				continue
 			}
 			specRules = append(specRules, rule)
@@ -361,42 +378,56 @@ func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectC
 	if profile != nil {
 		summary = profile.Summary
 	}
+	hasCrossProjectRules := len(specRules) > 0 ||
+		len(guidance) > 0 ||
+		len(routing) > 0 ||
+		len(impactRoutes) > 0 ||
+		len(dependencies) > 0 ||
+		len(shared) > 0 ||
+		len(contracts) > 0 ||
+		len(infra) > 0 ||
+		len(changeOrder) > 0 ||
+		len(parallelGuidance) > 0 ||
+		len(loadMultipleWhen) > 0
 	return workspaceSkillTemplateData{
-		ProgramVersion:      metadata.ProgramVersion,
-		SkillsTemplatesHash: metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
-		SkillName:           skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
-		ProjectName:         name,
-		WorkspaceName:       name,
-		WorkspaceFacts:      summary,
-		ProjectCount:        len(projects),
-		Projects:            projects,
-		Shared:              shared,
-		Contracts:           contracts,
-		Infra:               infra,
-		Dependencies:        dependencies,
-		ImpactRoutes:        impactRoutes,
-		Routing:             routing,
-		Rules:               specRules,
-		Guidance:            guidance,
-		ChangeOrder:         changeOrder,
-		ParallelGuidance:    parallelGuidance,
-		LoadMultipleWhen:    loadMultipleWhen,
-		WorkflowReferences:  workflowReferences,
-		RuleReferences:      ruleReferences,
-		HasWorkspaceFacts:   summary != "",
-		HasShared:           len(shared) > 0,
-		HasContracts:        len(contracts) > 0,
-		HasInfra:            len(infra) > 0,
-		HasDependencies:     len(dependencies) > 0,
-		HasImpactRoutes:     len(impactRoutes) > 0,
-		HasRouting:          len(routing) > 0,
-		HasRules:            len(specRules) > 0,
-		HasGuidance:         len(guidance) > 0,
-		HasChangeOrder:      len(changeOrder) > 0,
-		HasParallelGuidance: len(parallelGuidance) > 0,
-		HasLoadMultipleWhen: len(loadMultipleWhen) > 0,
-		HasWorkflowRefs:     len(workflowReferences) > 0,
-		HasRuleRefs:         len(ruleReferences) > 0,
+		ProgramVersion:       metadata.ProgramVersion,
+		SkillsTemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
+		SkillName:            skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
+		ProjectName:          name,
+		WorkspaceName:        name,
+		WorkspaceFacts:       summary,
+		ProjectCount:         len(projects),
+		Projects:             projects,
+		ProjectsWithNotes:    projectsWithNotes,
+		Shared:               shared,
+		Contracts:            contracts,
+		Infra:                infra,
+		Dependencies:         dependencies,
+		ImpactRoutes:         impactRoutes,
+		Routing:              routing,
+		Rules:                specRules,
+		Guidance:             guidance,
+		ChangeOrder:          changeOrder,
+		ParallelGuidance:     parallelGuidance,
+		LoadMultipleWhen:     loadMultipleWhen,
+		WorkflowReferences:   workflowReferences,
+		RuleReferences:       ruleReferences,
+		HasWorkspaceFacts:    summary != "",
+		HasProjectNotes:      len(projectsWithNotes) > 0,
+		HasCrossProjectRules: hasCrossProjectRules,
+		HasShared:            len(shared) > 0,
+		HasContracts:         len(contracts) > 0,
+		HasInfra:             len(infra) > 0,
+		HasDependencies:      len(dependencies) > 0,
+		HasImpactRoutes:      len(impactRoutes) > 0,
+		HasRouting:           len(routing) > 0,
+		HasRules:             len(specRules) > 0,
+		HasGuidance:          len(guidance) > 0,
+		HasChangeOrder:       len(changeOrder) > 0,
+		HasParallelGuidance:  len(parallelGuidance) > 0,
+		HasLoadMultipleWhen:  len(loadMultipleWhen) > 0,
+		HasWorkflowRefs:      len(workflowReferences) > 0,
+		HasRuleRefs:          len(ruleReferences) > 0,
 	}, nil
 }
 
@@ -439,4 +470,50 @@ func childSkillSummary(skillPath string) string {
 		}
 	}
 	return ""
+}
+
+func filterCrossProjectRoutes(routes []domain.WorkspaceRoute, projects []config.WorkspaceProjectConfig) []domain.WorkspaceRoute {
+	singleChildPattern := make(map[string]string, len(projects))
+	for _, project := range projects {
+		rel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(project.Path))))
+		if rel != "" && rel != "." {
+			singleChildPattern[filepath.ToSlash(filepath.Join(rel, "**"))] = strings.TrimSpace(project.ID)
+		}
+	}
+	out := make([]domain.WorkspaceRoute, 0, len(routes))
+	for _, route := range routes {
+		if len(route.ProjectIDs) == 1 && singleChildPattern[route.PathPattern] == strings.TrimSpace(route.ProjectIDs[0]) && isDefaultSingleProjectRouteReason(route.Reason) {
+			continue
+		}
+		out = append(out, route)
+	}
+	return out
+}
+
+func isDefaultSingleProjectRouteReason(reason string) bool {
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" {
+		return true
+	}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		if trimmed == strings.TrimSpace(i18n.GetForLocale(locale, "WorkspaceRouteProjectReason")) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDefaultWorkspaceBoundaryRule(rule domain.WorkspaceRule) bool {
+	if rule.Authority != domain.WorkspaceRuleAuthoritySystem && strings.TrimSpace(rule.Source) != "system" {
+		return false
+	}
+	title := strings.TrimSpace(rule.Title)
+	desc := strings.TrimSpace(rule.Description)
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		if title == strings.TrimSpace(i18n.GetForLocale(locale, "WorkspaceRuleBoundaryTitle")) &&
+			desc == strings.TrimSpace(i18n.GetForLocale(locale, "WorkspaceRuleBoundaryDescription")) {
+			return true
+		}
+	}
+	return false
 }

@@ -249,3 +249,36 @@ func captureWorkflowStdout(t *testing.T, fn func()) string {
 	require.NoError(t, err)
 	return string(data)
 }
+
+func TestWorkflowCommandSupportsFileFlagRejectsConflictAndRemovesWithSkillCleanup(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	cont := newWorkflowWorkspaceContainer(t)
+	defer cont.Close()
+
+	wfFile := filepath.Join(t.TempDir(), "deploy.md")
+	require.NoError(t, os.WriteFile(wfFile, []byte("# Deploy\n\n## 步骤\n1. 执行预检脚本"), 0o644))
+
+	conflictCmd := Cmd(cont)
+	conflictCmd.SetArgs([]string{"--name", "deploy", "--content", "inline", "--file", wfFile})
+	require.Error(t, conflictCmd.Execute())
+
+	saveCmd := Cmd(cont)
+	saveCmd.SetArgs([]string{"--name", "deploy", "--file", wfFile})
+	require.NoError(t, saveCmd.Execute())
+	require.FileExists(t, filepath.Join(cont.SeedPath, "workflows", "deploy", "WORKFLOW.md"))
+
+	require.NoError(t, cont.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(context.Background()))
+	rootOut, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(struct{ RootOutputPath string }{})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(rootOut, "workflows", "deploy.md"))
+
+	rmCmd := Cmd(cont)
+	rmCmd.SetArgs([]string{"remove", "deploy"})
+	require.NoError(t, rmCmd.Execute())
+	require.NoDirExists(t, filepath.Join(cont.SeedPath, "workflows", "deploy"))
+	require.NoFileExists(t, filepath.Join(rootOut, "workflows", "deploy.md"))
+
+	rmMissing := Cmd(cont)
+	rmMissing.SetArgs([]string{"remove", "deploy"})
+	require.Error(t, rmMissing.Execute())
+}

@@ -233,3 +233,25 @@ func TestKnowledgePromptsStartWithSharedGoalContract(t *testing.T) {
 	require.Contains(t, prompt, "Source-backed behavior is reusable knowledge or a navigation boundary, not authority.")
 	require.Less(t, strings.Index(prompt, "# Skills Seed Knowledge Objective"), strings.Index(prompt, "# Mandatory Final Output Rules"))
 }
+
+func TestLoaderStructuredOutputUsesCompactGuardAndSavesOver2KB(t *testing.T) {
+	loader := New("claude", "zh-CN", "")
+	fullPrompt, err := loader.RenderForRuntimeTask("learning-supplement", sampleLearningSupplementData(), RuntimeTask{
+		ID:               "t1",
+		Slug:             "learning-supplement",
+		StructuredOutput: false,
+	})
+	require.NoError(t, err)
+
+	compactPrompt, err := loader.RenderForRuntimeTask("learning-supplement", sampleLearningSupplementData(), RuntimeTask{
+		ID:               "t2",
+		Slug:             "learning-supplement",
+		StructuredOutput: true,
+	})
+	require.NoError(t, err)
+
+	require.Contains(t, compactPrompt, "# Mandatory Final Output Rules")
+	require.Contains(t, compactPrompt, "All user-facing natural-language fields must be written in Simplified Chinese (zh-CN).")
+	require.NotContains(t, compactPrompt, "every brace, bracket, and quote is closed")
+	require.Greater(t, len(fullPrompt)-len(compactPrompt), 2400, "StructuredOutput guard should save >2.4 KB of JSON brace-closing boilerplate")
+}

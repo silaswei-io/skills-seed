@@ -430,3 +430,113 @@ func commandPath(cmd *cobra.Command) string {
 func isBuiltinHelpCommand(cmd *cobra.Command) bool {
 	return cmd.Name() == "help"
 }
+
+func TestInspectCLIArgsHandlesFlagValuesAndDoubleDashTerminator(t *testing.T) {
+	tests := []struct {
+		name          string
+		args          []string
+		wantRuntime   bool
+		wantHelpOrVer bool
+		wantCmdName   string
+		wantWritesLog bool
+	}{
+		{
+			name:          "rule content equals -v is not version flag",
+			args:          []string{"rule", "--name", "ver-rule", "--content", "-v"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "rule",
+			wantWritesLog: true,
+		},
+		{
+			name:          "sync context equals -h is not help flag",
+			args:          []string{"sync", "--context", "-h"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "sync",
+			wantWritesLog: true,
+		},
+		{
+			name:          "workflow file equals --help is not help flag",
+			args:          []string{"workflow", "--name", "wf", "--file", "--help"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "workflow",
+			wantWritesLog: true,
+		},
+		{
+			name:          "codegraph query after -- terminator treats -v and -h as literals",
+			args:          []string{"codegraph", "query", "--", "-v"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "codegraph",
+			wantWritesLog: true,
+		},
+		{
+			name:          "sync context equals --dry-run does not trigger dry-run skip",
+			args:          []string{"sync", "--context", "--dry-run"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "sync",
+			wantWritesLog: true,
+		},
+		{
+			name:          "workspace remove requires runtime",
+			args:          []string{"workspace", "remove", "backend"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "workspace",
+			wantWritesLog: true,
+		},
+		{
+			name:          "status requires runtime but never writes file logs",
+			args:          []string{"status"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "status",
+			wantWritesLog: false,
+		},
+		{
+			name:          "leading unknown flag before subcommand still resolves command name",
+			args:          []string{"--unknown", "sync"},
+			wantRuntime:   true,
+			wantHelpOrVer: false,
+			wantCmdName:   "sync",
+			wantWritesLog: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.wantHelpOrVer, containsHelpOrVersionFlag(tt.args))
+			require.Equal(t, tt.wantRuntime, commandNeedsProjectRuntime(tt.args))
+			require.Equal(t, tt.wantCmdName, getCommandNameFromArgs(tt.args))
+			require.Equal(t, tt.wantWritesLog, commandWritesRuntimeLogs(tt.args))
+		})
+	}
+}
+
+func TestRunStatusDoesNotCreateLogWhenLoggingEnabled(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	projectRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(projectRoot, ".git"), 0o755))
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	configRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := configRepo.Get()
+	cfg.Project.Name = "status-ro"
+	cfg.Project.Mode = "project"
+	cfg.Project.RootPath = projectRoot
+	cfg.Logging.Enabled = true
+	require.NoError(t, configRepo.Update(cfg))
+
+	t.Chdir(projectRoot)
+	origArgs := os.Args
+	os.Args = []string{"skills-seed", "status"}
+	defer func() { os.Args = origArgs }()
+
+	require.NoError(t, Run())
+	require.Empty(t, logger.CurrentLogPath())
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime", "logs"))
+}

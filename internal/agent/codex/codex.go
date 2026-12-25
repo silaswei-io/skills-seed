@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
@@ -65,7 +66,9 @@ func (c *CodexAgent) OptimizeRule(ctx context.Context, req *agent.OptimizeRuleRe
 }
 
 func (c *CodexAgent) optimizeContent(ctx context.Context, operation, promptName string, data interface{}, contract, renderError, callError string) (*agent.OptimizeContentResult, error) {
-	prompt, err := c.promptLoader.Render(promptName, data)
+	prompt, err := c.promptLoader.RenderForRuntimeTask(promptName, data, promptloader.RuntimeTask{
+		StructuredOutput: strings.TrimSpace(contract) != "",
+	})
 	if err != nil || prompt == "" {
 		return nil, fmt.Errorf("%s", i18n.Get(renderError))
 	}

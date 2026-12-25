@@ -145,6 +145,18 @@ func (r *Repository) Save(workflow domain.Workflow) error {
 	})
 }
 
+// Delete 删除指定工作流及其关联脚本目录。
+func (r *Repository) Delete(id string) error {
+	id = workflowID(id)
+	if id == "" {
+		return ErrNotFound
+	}
+	if _, err := r.Get(id); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(r.root, id))
+}
+
 // ScriptsDir 返回工作流脚本目录。
 func (r *Repository) ScriptsDir(id string) string {
 	return filepath.Join(r.root, workflowID(id), scriptsDirName)

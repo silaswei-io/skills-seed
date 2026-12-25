@@ -81,8 +81,9 @@ func (r *Runner) RunResult(ctx context.Context, task Task) (Result, error) {
 		return Result{}, err
 	}
 	prompt, err := r.renderer.RenderForRuntimeTask(task.Template, data, prompts.RuntimeTask{
-		ID:   task.Runtime.ID,
-		Slug: task.Runtime.Slug,
+		ID:               task.Runtime.ID,
+		Slug:             task.Runtime.Slug,
+		StructuredOutput: strings.TrimSpace(task.OutputContract) != "",
 	})
 	if err != nil {
 		return Result{}, err
