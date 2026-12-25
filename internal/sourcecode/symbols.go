@@ -37,6 +37,8 @@ func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 
 // IsProcessEntrypointSymbol 判断符号是否为跨语言通用的 OS/运行时进程入口点。
 // 这类入口只能由运行时启动，不应作为可复用业务能力出现在 business-methods 索引中，但仍保留于模块结构描述。
+// 严格限定具备语言级进程入口语义的语言与签名形态，避免误杀业务类方法（如 Java OrderDomain.main、
+// C# BillingService.Main 或 TS/JS export function main）。
 func IsProcessEntrypointSymbol(path string, symbol Symbol) bool {
 	kind := canonicalKind(symbol.Kind)
 	if kind != "function" && kind != "method" {
@@ -48,7 +50,14 @@ func IsProcessEntrypointSymbol(path string, symbol Symbol) bool {
 
 	switch ext {
 	case ".go":
-		return kind == "function" && (name == "main" || name == "init")
+		if kind != "function" || (name != "main" && name != "init") {
+			return false
+		}
+		// 带 receiver 的方法（func (s *Svc) main()）不属于包级顶层进程入口。
+		if strings.HasPrefix(sig, "func (") || strings.HasPrefix(sig, "func(") {
+			return false
+		}
+		return true
 	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx":
 		if kind != "function" {
 			return false
@@ -59,22 +68,138 @@ func IsProcessEntrypointSymbol(path string, symbol Symbol) bool {
 		}
 	case ".rs":
 		return kind == "function" && name == "main"
-	case ".java", ".kt", ".kts", ".scala":
-		return name == "main"
+	case ".java":
+		return name == "main" && isJavaMainSignature(sig)
+	case ".kt", ".kts":
+		if name != "main" {
+			return false
+		}
+		if kind == "function" {
+			return true
+		}
+		return strings.Contains(sig, "@JvmStatic")
+	case ".scala":
+		if name != "main" {
+			return false
+		}
+		return strings.Contains(sig, "@main") || strings.Contains(sig, "Array[String]")
 	case ".cs":
-		return name == "Main" || name == "main"
+		return name == "Main" && isCSharpMainSignature(sig)
 	case ".py", ".pyi":
-		if name == "__main__" || (kind == "function" && name == "main") {
+		if name == "__main__" {
 			return true
 		}
 		if strings.Contains(sig, "__name__") && strings.Contains(sig, "__main__") {
 			return true
 		}
+		return kind == "function" && name == "main" && isPythonCLIMainSignature(sig)
 	case ".dart", ".swift", ".zig":
 		return kind == "function" && name == "main"
 	default:
-		// 未知扩展名或空路径兜底：顶层 main 函数同样视为进程入口。
-		return kind == "function" && name == "main"
+		// TS/JS/Vue/PHP/Ruby 等无语言级 OS 进程 main() 入口的语言绝不误杀常规 main 导出函数。
+		return false
+	}
+	return false
+}
+
+// isJavaMainSignature 仅识别标准 JVM 静态入口签名（如 `public static void main(String[] args)` / `static void main()`）。
+func isJavaMainSignature(sig string) bool {
+	if sig == "" {
+		return false
+	}
+	prefix, params, ok := splitSignaturePrefixAndParams(sig)
+	if !ok {
+		return false
+	}
+	if !hasSignatureWord(prefix, "static") || !hasSignatureWord(prefix, "void") {
+		return false
+	}
+	if params == "" {
+		return true
+	}
+	if strings.Contains(params, ",") {
+		return false
+	}
+	return strings.Contains(params, "String[]") || strings.Contains(params, "String...") ||
+		strings.Contains(params, "String []") || strings.Contains(params, "String ...") ||
+		(strings.Contains(params, "String") && strings.Contains(params, "[]"))
+}
+
+// isCSharpMainSignature 仅识别标准 .NET 静态 Main 入口签名（如 `static void Main(string[] args)` / `static async Task<int> Main()`）。
+func isCSharpMainSignature(sig string) bool {
+	if sig == "" {
+		return false
+	}
+	prefix, params, ok := splitSignaturePrefixAndParams(sig)
+	if !ok {
+		return false
+	}
+	if !hasSignatureWord(prefix, "static") {
+		return false
+	}
+	if !hasSignatureWord(prefix, "void") && !hasSignatureWord(prefix, "int") &&
+		!hasSignatureWord(prefix, "Task") && !strings.Contains(prefix, "Task<") {
+		return false
+	}
+	if params == "" {
+		return true
+	}
+	if strings.Contains(params, ",") {
+		return false
+	}
+	lowerParams := strings.ToLower(params)
+	return strings.Contains(lowerParams, "string[]") || strings.Contains(lowerParams, "string []") ||
+		(strings.Contains(lowerParams, "string") && strings.Contains(lowerParams, "[]"))
+}
+
+// isPythonCLIMainSignature 区分无参或 CLI 参数入口 `def main()` / `def main(argv=None)` 与带业务入参的库函数 `def main(order_id)`。
+func isPythonCLIMainSignature(sig string) bool {
+	if sig == "" {
+		return true
+	}
+	_, params, ok := splitSignaturePrefixAndParams(sig)
+	if !ok {
+		return false
+	}
+	if params == "" {
+		return true
+	}
+	if strings.Contains(params, ",") {
+		return false
+	}
+	paramName := strings.TrimLeft(params, "*")
+	for _, sep := range []string{":", "=", " "} {
+		if idx := strings.Index(paramName, sep); idx >= 0 {
+			paramName = paramName[:idx]
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(paramName)) {
+	case "argv", "args":
+		return true
+	default:
+		return false
+	}
+}
+
+func splitSignaturePrefixAndParams(sig string) (prefix, params string, ok bool) {
+	openIdx := strings.IndexByte(sig, '(')
+	if openIdx < 0 {
+		return "", "", false
+	}
+	closeIdx := strings.IndexByte(sig[openIdx+1:], ')')
+	if closeIdx < 0 {
+		return "", "", false
+	}
+	return strings.TrimSpace(sig[:openIdx]), strings.TrimSpace(sig[openIdx+1 : openIdx+1+closeIdx]), true
+}
+
+func hasSignatureWord(text, word string) bool {
+	for _, field := range strings.FieldsFunc(text, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_')
+	}) {
+		if field == word {
+			return true
+		}
 	}
 	return false
 }

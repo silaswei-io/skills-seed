@@ -179,6 +179,48 @@ const title = 'Order'
 	require.Equal(t, "component OrderCard", methods[1].Function)
 }
 
+func TestVerifierPreservesJavaCSharpTSBusinessMainMethodsWithRealCodeGraphScan(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "OrderDomain.java"), []byte(`public class OrderDomain {
+  public String main(String orderId) {
+    return orderId;
+  }
+}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "App.java"), []byte(`public class App {
+  public static void main(String[] args) {}
+}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "BillingService.cs"), []byte(`public class BillingService {
+  public string Main(string invoiceId) {
+    return invoiceId;
+  }
+}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Program.cs"), []byte(`public class Program {
+  public static void Main(string[] args) {}
+}
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "flow.ts"), []byte(`export function main(req: string): string {
+  return req;
+}
+`), 0o644))
+
+	verifier := newTestVerifier(t, root)
+	methods := verifier.VerifyBusinessMethods([]domain.BusinessMethod{
+		{Name: "main", CodeLocation: domain.CodeLocation{CurrentLocation: "OrderDomain.java:2"}, Function: "placeholder"},
+		{Name: "main", CodeLocation: domain.CodeLocation{CurrentLocation: "App.java:2"}, Function: "placeholder"},
+		{Name: "Main", CodeLocation: domain.CodeLocation{CurrentLocation: "BillingService.cs:2"}, Function: "placeholder"},
+		{Name: "Main", CodeLocation: domain.CodeLocation{CurrentLocation: "Program.cs:2"}, Function: "placeholder"},
+		{Name: "main", CodeLocation: domain.CodeLocation{CurrentLocation: "flow.ts:1"}, Function: "placeholder"},
+	})
+
+	require.Len(t, methods, 3)
+	require.Equal(t, "OrderDomain.java:2", methods[0].DisplayLocation())
+	require.Equal(t, "BillingService.cs:2", methods[1].DisplayLocation())
+	require.Equal(t, "flow.ts:1", methods[2].DisplayLocation())
+}
+
 func newTestVerifier(t *testing.T, root string) *Verifier {
 	t.Helper()
 	entries, err := os.ReadDir(root)

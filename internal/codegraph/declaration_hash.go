@@ -147,7 +147,7 @@ func computeNormalizedDeclarationHash(lines []string, ext string, node Node, met
 
 func supportsHashLineComment(ext string) bool {
 	switch ext {
-	case ".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs", ".yaml", ".yml", ".toml":
+	case ".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs", ".yaml", ".yml", ".toml", ".graphql", ".gql":
 		return true
 	default:
 		return false
@@ -158,6 +158,8 @@ func supportsHashLineComment(ext string) bool {
 func stripDeclarationComments(src string, ext string) string {
 	hashComment := supportsHashLineComment(ext)
 	phpStyle := ext == ".php"
+	isGraphQL := ext == ".graphql" || ext == ".gql"
+	isPython := ext == ".py" || ext == ".pyi"
 	var out strings.Builder
 	out.Grow(len(src))
 
@@ -165,11 +167,19 @@ func stripDeclarationComments(src string, ext string) string {
 	for i := 0; i < n; {
 		ch := src[i]
 
-		// Python 三引号字符串/文档字符串：三引号注释在 Python class/enum 中属于 docstring，剥离以聚焦字段声明。
-		if (ext == ".py" || ext == ".pyi") && i+2 < n && (src[i:i+3] == `"""` || src[i:i+3] == `'''`) {
+		// Python 三引号 docstring 与 GraphQL """...""" 块描述：仅承载文档说明，剥离以聚焦字段/类型契约变更。
+		if (isPython && (i+2 < n && (src[i:i+3] == `"""` || src[i:i+3] == `'''`))) ||
+			(isGraphQL && i+2 < n && src[i:i+3] == `"""`) {
 			quote := src[i : i+3]
 			i += 3
-			for i+2 < n && src[i:i+3] != quote {
+			for i+2 < n {
+				if src[i] == '\\' && i+3 < n && src[i+1:i+4] == quote {
+					i += 4
+					continue
+				}
+				if src[i:i+3] == quote {
+					break
+				}
 				i++
 			}
 			if i+2 < n {
@@ -196,8 +206,8 @@ func stripDeclarationComments(src string, ext string) string {
 			continue
 		}
 
-		// 双引号或单引号字面量：保留转义与字面量内容。
-		if ch == '"' || ch == '\'' {
+		// 双引号或单引号字面量：保留转义与字面量内容（GraphQL 无单引号字符串，避免注释外撇号误入字面量）。
+		if ch == '"' || (ch == '\'' && !isGraphQL) {
 			quote := ch
 			out.WriteByte(ch)
 			i++

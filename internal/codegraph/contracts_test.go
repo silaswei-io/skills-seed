@@ -1,6 +1,7 @@
 package codegraph
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -366,6 +367,158 @@ func TestMergeContractIndexPromotesContractsOutOfUnindexed(t *testing.T) {
 	require.True(t, nodeNames["Product"])
 	require.True(t, nodeNames["Currency"])
 	require.True(t, nodeNames["healthCheck"])
+}
+
+func TestOpenAPIYAMLHierarchyPreventsNestedEnumCorruptionAndFakeParameterRoutes(t *testing.T) {
+	openAPIYAML := `openapi: 3.0.3
+info:
+  title: Orders API
+  version: 1.0.0
+paths:
+  /v1/orders:
+    parameters:
+      - name: filter
+        in: query
+        schema:
+          type: object
+          properties:
+            options:
+              type: string
+            get:
+              type: string
+    get:
+      operationId: listOrders
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                operationId:
+                  type: string
+components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - PENDING
+            - PAID
+    OrderState:
+      type: string
+      enum:
+        - OPEN
+        - CLOSED
+`
+	_, nodes, ok := ParseContractFile("contracts/openapi.yaml", []byte(openAPIYAML))
+	require.True(t, ok)
+
+	routes := make(map[string]Node)
+	schemas := make(map[string]Node)
+	for _, n := range nodes {
+		if n.Kind == "route" {
+			routes[n.Name] = n
+		} else {
+			schemas[n.Name] = n
+		}
+	}
+
+	// 严禁把 parameters 下的 options/get 属性误产为伪路由，且深层 operationId 属性绝不覆盖真实路由名。
+	require.Len(t, routes, 1)
+	listRoute, hasList := routes["listOrders"]
+	require.True(t, hasList)
+	require.Equal(t, "GET /v1/orders (listOrders)", listRoute.Signature)
+	require.NotContains(t, routes, "OPTIONS:/v1/orders")
+
+	// 对象 Schema 仅含嵌套属性 enum 时必须保持 struct/schema 类型；顶层 enum Schema 仍保持 enum 类型。
+	orderSchema, hasOrder := schemas["Order"]
+	require.True(t, hasOrder)
+	require.Equal(t, "struct", orderSchema.Kind)
+	require.Equal(t, "schema Order", orderSchema.Signature)
+
+	stateSchema, hasState := schemas["OrderState"]
+	require.True(t, hasState)
+	require.Equal(t, "enum", stateSchema.Kind)
+	require.Equal(t, "enum OrderState", stateSchema.Signature)
+}
+
+func TestGraphQLDeclarationHashIgnoresHashCommentsAndBlockDescriptions(t *testing.T) {
+	v1 := `type Invoice {
+  # v1 comment: don't trigger structural diff
+  """
+  v1 block description
+  """
+  id: ID!
+  amount: Int!
+}
+`
+	v2CommentsOnly := `type Invoice {
+  # v2 updated comment: shouldn't trigger structural diff either
+  """
+  v2 updated block description with quote \"example\"
+  """
+  id: ID!
+  amount: Int!
+}
+`
+	v3FieldAdded := `type Invoice {
+  # v2 updated comment
+  id: ID!
+  amount: Int!
+  currency: String!
+}
+`
+	f1, n1, ok := ParseContractFile("schema/invoice.graphql", []byte(v1))
+	require.True(t, ok)
+	f2, n2, ok := ParseContractFile("schema/invoice.graphql", []byte(v2CommentsOnly))
+	require.True(t, ok)
+	f3, n3, ok := ParseContractFile("schema/invoice.graphql", []byte(v3FieldAdded))
+	require.True(t, ok)
+
+	require.Equal(t, n1[0].DeclarationHash, n2[0].DeclarationHash, "pure # comment and triple-quote description edits must not change GraphQL DeclarationHash")
+	diffComments := DiffExportedSignatures(
+		&Index{Files: []File{f1}, Nodes: n1},
+		&Index{Files: []File{f2}, Nodes: n2},
+	)
+	require.False(t, diffComments.HasStructuralChange("schema/invoice.graphql"))
+
+	require.NotEqual(t, n1[0].DeclarationHash, n3[0].DeclarationHash)
+	diffField := DiffExportedSignatures(
+		&Index{Files: []File{f1}, Nodes: n1},
+		&Index{Files: []File{f3}, Nodes: n3},
+	)
+	require.True(t, diffField.HasStructuralChange("schema/invoice.graphql"))
+	fd, _ := diffField.FileDiff("schema/invoice.graphql")
+	require.Contains(t, fd.ModifiedSymbols, "Invoice")
+}
+
+func TestScanCohesivelyPromotesIDLContractsWithoutCallerGlue(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	}
+	write("contracts/orders.proto", "syntax = \"proto3\";\npackage acme.v1;\nservice Orders { rpc Get(Req) returns (Resp); }\n")
+	write("contracts/api.yaml", "openapi: 3.0.3\npaths:\n  /v1/orders:\n    get:\n      operationId: listOrders\n")
+
+	idx, err := Scan(context.Background(), root, []string{"contracts/orders.proto", "contracts/api.yaml"}, "embedded")
+	require.NoError(t, err)
+	require.Empty(t, idx.Unindexed)
+
+	langs := make(map[string]string, len(idx.Files))
+	for _, f := range idx.Files {
+		langs[f.Path] = f.Language
+	}
+	require.Equal(t, "protobuf", langs["contracts/orders.proto"])
+	require.Equal(t, "openapi", langs["contracts/api.yaml"])
 }
 
 func replaceOnce(s, old, new string) string {

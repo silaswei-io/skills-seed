@@ -262,6 +262,148 @@ func TestModulePackExcludesProcessEntrypointsFromBusinessMethodsAcrossLanguages(
 	require.Equal(t, "launch", pack.Symbols["jvm/App.java"][0].Name)
 }
 
+func TestEntryBodySkeletonPreservesVariablePAssignmentsInlineBlockCommentsAndComplexHeaders(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. Go: `p := s.repo.LoadPayment()` 与行内块注释前缀 `/* guard */ if p == nil { return ErrNil }` 绝不能被误杀。
+	goSrc := `package payment
+
+func (s *Service) HandlePayment(id string /* "(" */) error {
+	p := s.repo.LoadPayment(id)
+	/* guard */ if p == nil { return ErrNil }
+	return s.gateway.Settle(p)
+}
+`
+	writeLearnFile(t, root, "internal/payment/service.go", goSrc)
+
+	// 2. Python: 默认字符串参数含 `(` 与 `):`，且体含 `p = self.client.fetch_policy(open_ch)`。
+	pySrc := `class PolicyService:
+    def fetch_policy(self, open_ch="(", close_ch="):") -> dict:
+        p = self.client.fetch_policy(open_ch)
+        if not p:
+            raise ValueError("missing policy")
+        return p
+`
+	writeLearnFile(t, root, "services/policy.py", pySrc)
+
+	// 3. TypeScript: 多行泛型对象返回类型 `Promise<{\n ok: boolean;\n}> {` + `p = this.repo.saveResult(res);`。
+	tsSrc := `export async function submitOrder(
+  req: OrderReq,
+): Promise<{
+  ok: boolean;
+  id: string;
+}> {
+  /* validate */ if (!req.id) { throw new Error('missing id'); }
+  p = this.repo.saveResult(req);
+  return { ok: true, id: p.id };
+}
+`
+	writeLearnFile(t, root, "web/orders.ts", tsSrc)
+
+	// 4. Ruby: 仅 Ruby 过滤调试打印 `p debug_obj` 与 `puts`，但保留赋值 `p = store.load(id)`。
+	rbSrc := `def process_order(id)
+  p debug_obj
+  puts "debug trace"
+  p = store.load(id)
+  return p
+end
+`
+	writeLearnFile(t, root, "lib/orders.rb", rbSrc)
+
+	index := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "internal/payment/service.go", Language: "go"},
+			{Path: "services/policy.py", Language: "python"},
+			{Path: "web/orders.ts", Language: "typescript"},
+			{Path: "lib/orders.rb", Language: "ruby"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "go-pay", Path: "internal/payment/service.go", Name: "HandlePayment", Kind: "method", Parent: "Service", Exported: true, Line: 3, EndLine: 7},
+			{ID: "py-pol", Path: "services/policy.py", Name: "fetch_policy", Kind: "method", Parent: "PolicyService", Exported: true, Line: 2, EndLine: 6},
+			{ID: "ts-sub", Path: "web/orders.ts", Name: "submitOrder", Kind: "function", Exported: true, Line: 1, EndLine: 10},
+			{ID: "rb-ord", Path: "lib/orders.rb", Name: "process_order", Kind: "function", Exported: true, Line: 1, EndLine: 6},
+		},
+	}
+
+	buildSummary := func(modPath, filePath string) string {
+		pack, err := buildModuleStructuralPack(root, index, candidateModule{
+			ID:            "mod-" + filepath.Base(filePath),
+			Path:          modPath,
+			Files:         []string{filePath},
+			ExportedCount: 1,
+		}, map[string]string{filePath: modPath}, nil, nil)
+		require.NoError(t, err)
+		return pack.Summary
+	}
+
+	goSummary := buildSummary("internal/payment", "internal/payment/service.go")
+	require.Contains(t, goSummary, "p := s.repo.LoadPayment(id)")
+	require.Contains(t, goSummary, "/* guard */ if p == nil { return ErrNil }")
+	require.Contains(t, goSummary, "return s.gateway.Settle(p)")
+
+	pySummary := buildSummary("services", "services/policy.py")
+	require.Contains(t, pySummary, "p = self.client.fetch_policy(open_ch)")
+	require.Contains(t, pySummary, "raise ValueError(\"missing policy\")")
+
+	tsSummary := buildSummary("web", "web/orders.ts")
+	require.NotContains(t, tsSummary, "body L4: `ok: boolean;`")
+	require.Contains(t, tsSummary, "/* validate */ if (!req.id)")
+	require.Contains(t, tsSummary, "p = this.repo.saveResult(req);")
+	require.Contains(t, tsSummary, "return { ok: true, id: p.id };")
+
+	rbSummary := buildSummary("lib", "lib/orders.rb")
+	require.NotContains(t, rbSummary, "p debug_obj")
+	require.NotContains(t, rbSummary, "puts \"debug trace\"")
+	require.Contains(t, rbSummary, "p = store.load(id)")
+}
+
+func TestPackModuleBatchesAvoidsThreePlusOneFragmentationForFullFourteenKBPacks(t *testing.T) {
+	packs := make([]*moduleStructuralPack, 0, 38)
+	for i := 0; i < 38; i++ {
+		modPath := fmt.Sprintf("src/domain_%02d", i)
+		packs = append(packs, &moduleStructuralPack{
+			Module: candidateModule{
+				ID:    fmt.Sprintf("mod-%02d", i),
+				Path:  modPath,
+				Files: []string{modPath + "/handler.go"},
+			},
+			Summary: strings.Repeat("x", modulePackMaxBytes),
+			Focus: domain.EvidenceFocus{
+				ID:         fmt.Sprintf("mod-%02d", i),
+				Name:       modPath,
+				EntryPaths: []string{modPath + "/handler.go"},
+			},
+		})
+	}
+
+	jobs, err := packModuleBatches(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize)
+	require.NoError(t, err)
+	require.Equal(t, 10, len(jobs), "38 full 14KB modules should pack cleanly into 10 balanced batches without [3,1] fragmentation")
+	for _, job := range jobs {
+		require.GreaterOrEqual(t, len(job.packs), 3, "no single-module orphan batch should be emitted")
+		require.LessOrEqual(t, len(job.packs), maxModuleBatchSize)
+		totalBytes := 0
+		for _, p := range job.packs {
+			totalBytes += len(p.Summary)
+		}
+		require.LessOrEqual(t, totalBytes, defaultModuleBatchByteLimit)
+	}
+
+	// 验证自定义更小字节上限时，4 × 12KB 在 36KB 上限下均衡切分为 [2, 2] 而非 [3, 1]。
+	tight := make([]*moduleStructuralPack, 4)
+	for i := 0; i < 4; i++ {
+		tight[i] = &moduleStructuralPack{
+			Module:  candidateModule{ID: fmt.Sprintf("t-%d", i), Path: fmt.Sprintf("m/%d", i), Files: []string{"a.go"}},
+			Summary: strings.Repeat("y", 12*1024),
+			Focus:   domain.EvidenceFocus{ID: fmt.Sprintf("t-%d", i), Name: fmt.Sprintf("m/%d", i)},
+		}
+	}
+	balanced := splitChunkByByteLimit(tight, 36*1024)
+	require.Len(t, balanced, 2)
+	require.Len(t, balanced[0], 2)
+	require.Len(t, balanced[1], 2)
+}
+
 func TestIDLContractsFlowThroughNavigationAggregationAndStructuralPacks(t *testing.T) {
 	root := t.TempDir()
 	writeLearnFile(t, root, "go.mod", "module example.com/idlcheck\n\ngo 1.22\n")

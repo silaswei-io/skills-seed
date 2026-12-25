@@ -218,12 +218,7 @@ func scanIsolatedReferences(ctx context.Context, paths []string, sources map[str
 	if selected == "" {
 		selected = codegraph.DefaultRuntime
 	}
-	scanned, err := codegraph.Scan(ctx, scratch, paths, selected)
-	if err != nil {
-		return nil, err
-	}
-	codegraph.MergeContractIndex(scratch, scanned)
-	return scanned, nil
+	return codegraph.Scan(ctx, scratch, paths, selected)
 }
 
 // EvidenceReferences 返回模式证据中的符号引用。

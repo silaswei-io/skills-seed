@@ -1180,7 +1180,8 @@ func extractEntryBodySkeleton(path string, lines []string, node codegraph.Node, 
 				continue
 			}
 
-			// 过滤跨行块注释与 Python 三引号 docstring / Ruby =begin...=end 文档块。
+			// 过滤跨行块注释、行内 /* ... */ 注释及 Python 三引号 docstring / Ruby =begin...=end 文档块。
+			var codePart string
 			if isPython {
 				if pyTripleQuote != "" {
 					if strings.Contains(trimmed, pyTripleQuote) {
@@ -1195,6 +1196,7 @@ func extractEntryBodySkeleton(path string, lines []string, node codegraph.Node, 
 					}
 					continue
 				}
+				codePart, _ = stripSkeletonComments(trimmed, true, false, false)
 			} else if isRuby {
 				if inRubyBlockDoc {
 					if strings.HasPrefix(trimmed, "=end") {
@@ -1206,22 +1208,11 @@ func extractEntryBodySkeleton(path string, lines []string, node codegraph.Node, 
 					inRubyBlockDoc = true
 					continue
 				}
+				codePart, _ = stripSkeletonComments(trimmed, true, false, false)
 			} else {
-				if inBlockComment {
-					if strings.Contains(trimmed, "*/") {
-						inBlockComment = false
-					}
-					continue
-				}
-				if strings.HasPrefix(trimmed, "/*") {
-					if !strings.Contains(trimmed, "*/") {
-						inBlockComment = true
-					}
-					continue
-				}
+				codePart, inBlockComment = stripSkeletonComments(trimmed, false, inBlockComment, false)
 			}
 
-			codePart := stripSkeletonInlineComment(trimmed, isPython || isRuby)
 			if codePart == "" {
 				continue
 			}
@@ -1254,6 +1245,8 @@ func extractEntryBodySkeleton(path string, lines []string, node codegraph.Node, 
 func findEntryBodyStartAndDecorators(lines []string, node codegraph.Node, endLine int, ext string) (int, []skeletonCandidate) {
 	isPython := ext == ".py" || ext == ".pyi"
 	isRuby := ext == ".rb"
+	isHashLang := isPython || isRuby
+	isTSLike := ext == ".ts" || ext == ".tsx" || ext == ".mts" || ext == ".cts" || ext == ".vue"
 
 	var decorators []skeletonCandidate
 	seenDecLine := make(map[int]bool)
@@ -1287,52 +1280,133 @@ func findEntryBodyStartAndDecorators(lines []string, node codegraph.Node, endLin
 		decorators[i], decorators[j] = decorators[j], decorators[i]
 	}
 
-	headerLimit := min(endLine, node.Line+16)
+	headerLimit := min(endLine, node.Line+20)
 	parenDepth := 0
-	sawDef := !isPython && !isRuby
+	bracketDepth := 0
+	angleDepth := 0
+	returnTypeBraceDepth := 0
+	sawParamsOpen := false
+	sawParamsClosed := false
+	sawDef := !isHashLang
+	inBlockComment := false
+
 	for idx := node.Line - 1; idx < headerLimit; idx++ {
 		trimmed := strings.TrimSpace(lines[idx])
 		if trimmed == "" {
 			continue
 		}
-		if isSkeletonDecoratorLine(trimmed) && !sawDef {
+		if isSkeletonDecoratorLine(trimmed) && !sawDef && !inBlockComment {
 			addDecorator(idx, trimmed)
 			continue
 		}
-		code := stripSkeletonInlineComment(trimmed, isPython || isRuby)
+		// 词法级剥离行内/跨行注释与字符串字面量，防止默认参数值（如 open_ch="(" 或 sep="{"）污染括号与花括号深度。
+		code, nextBlock := stripSkeletonComments(trimmed, isHashLang, inBlockComment, true)
+		inBlockComment = nextBlock
 		if code == "" {
 			continue
 		}
-		if (isPython || isRuby) && (strings.HasPrefix(code, "def ") || strings.HasPrefix(code, "async def ")) {
+		if isHashLang && (strings.HasPrefix(code, "def ") || strings.HasPrefix(code, "async def ")) {
 			sawDef = true
 		}
+
+		// 若当前行仍处于 TS 匿名对象返回类型（如 `): {\n ok: boolean;\n} {`）内，先闭合该返回类型块再寻找函数体 '{'。
+		lineOpenedBody := false
+		inlineTypeBraceDepth := 0
 		for i := 0; i < len(code); i++ {
-			switch code[i] {
+			ch := code[i]
+			switch ch {
 			case '(':
 				parenDepth++
+				sawParamsOpen = true
 			case ')':
 				if parenDepth > 0 {
 					parenDepth--
+					if parenDepth == 0 && sawParamsOpen {
+						sawParamsClosed = true
+					}
+				}
+			case '[':
+				bracketDepth++
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+				}
+			case '<':
+				// 仅在参数列表闭合后的返回类型区域追踪泛型尖括号（如 TS `Promise<{\n ok: boolean;\n}> {`），忽略 <= 比较符。
+				if !isHashLang && sawParamsClosed && parenDepth == 0 && bracketDepth == 0 {
+					if !(i+1 < len(code) && code[i+1] == '=') {
+						angleDepth++
+					}
+				}
+			case '>':
+				// 忽略箭头 `=>`、`->` 与 `>=` 比较符。
+				if !isHashLang && angleDepth > 0 && parenDepth == 0 && bracketDepth == 0 {
+					prev := byte(0)
+					if i > 0 {
+						prev = code[i-1]
+					}
+					if prev != '=' && prev != '-' && !(i+1 < len(code) && code[i+1] == '=') {
+						angleDepth--
+					}
+				}
+			case '{':
+				if isHashLang || parenDepth > 0 || bracketDepth > 0 || angleDepth > 0 {
+					continue
+				}
+				if returnTypeBraceDepth > 0 {
+					returnTypeBraceDepth++
+					continue
+				}
+				// TS 匿名对象返回类型（如 `): {` 后接字段行），不误判为函数体起点。
+				if isTSLike && sawParamsClosed && isTSInlineReturnTypeOpenBrace(code, i) {
+					returnTypeBraceDepth = 1
+					continue
+				}
+				inlineTypeBraceDepth++
+			case '}':
+				if isHashLang || parenDepth > 0 || bracketDepth > 0 || angleDepth > 0 {
+					continue
+				}
+				if returnTypeBraceDepth > 0 {
+					returnTypeBraceDepth--
+					continue
+				}
+				if inlineTypeBraceDepth > 0 {
+					inlineTypeBraceDepth--
 				}
 			}
 		}
+		if inlineTypeBraceDepth > 0 {
+			lineOpenedBody = true
+		}
+
 		if isPython {
-			if sawDef && parenDepth == 0 && strings.HasSuffix(code, ":") {
+			if sawDef && parenDepth == 0 && bracketDepth == 0 && strings.HasSuffix(code, ":") {
 				return idx + 1, decorators
 			}
 			continue
 		}
 		if isRuby {
-			if sawDef && parenDepth == 0 {
+			if sawDef && parenDepth == 0 && bracketDepth == 0 {
 				return idx + 1, decorators
 			}
 			continue
 		}
-		if parenDepth == 0 && strings.Contains(code, "{") {
+		if parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && returnTypeBraceDepth == 0 && lineOpenedBody {
 			return idx + 1, decorators
 		}
 	}
 	return node.Line, decorators
+}
+
+// isTSInlineReturnTypeOpenBrace 判断位于 `:` 之后且其后不存在未闭合函数体 `{` 的 TypeScript 对象返回类型起始 `{`。
+func isTSInlineReturnTypeOpenBrace(code string, braceIdx int) bool {
+	before := strings.TrimSpace(code[:braceIdx])
+	if !strings.HasSuffix(before, ":") {
+		return false
+	}
+	// 若同一行后续存在闭合 `}` 与函数体 `{`（如 `): { ok: boolean } {`），交由 inlineTypeBraceDepth 正常配对即可。
+	return !strings.Contains(code[braceIdx+1:], "}")
 }
 
 func isSkeletonDecoratorLine(trimmed string) bool {
@@ -1345,65 +1419,68 @@ func isSkeletonDecoratorLine(trimmed string) bool {
 	return false
 }
 
-func stripSkeletonInlineComment(trimmed string, hashLang bool) string {
-	if hashLang {
-		if strings.HasPrefix(trimmed, "#") {
-			return ""
-		}
-	} else {
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "*/") {
-			return ""
-		}
-	}
-	inSingle := false
-	inDouble := false
-	inBacktick := false
-	for i := 0; i < len(trimmed); i++ {
-		ch := trimmed[i]
-		if inBacktick {
-			if ch == '`' {
-				inBacktick = false
-			}
-			continue
-		}
-		if inDouble {
-			if ch == '\\' && i+1 < len(trimmed) {
-				i++
+// stripSkeletonComments 按词法状态剥离行内/跨行 `/* ... */`、`//`、`#` 注释；
+// 当 maskStrings 为 true 时同时将字符串字面量内容替换为空格，确保字符串内的括号与花括号不会干扰函数头边界判定。
+func stripSkeletonComments(line string, hashLang bool, inBlock bool, maskStrings bool) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(line))
+	n := len(line)
+	for i := 0; i < n; {
+		if inBlock {
+			if i+1 < n && line[i] == '*' && line[i+1] == '/' {
+				inBlock = false
+				i += 2
+				b.WriteByte(' ')
 				continue
 			}
-			if ch == '"' {
-				inDouble = false
-			}
+			i++
 			continue
 		}
-		if inSingle {
-			if ch == '\\' && i+1 < len(trimmed) {
+		ch := line[i]
+		if !hashLang && ch == '/' && i+1 < n && line[i+1] == '/' {
+			break
+		}
+		if !hashLang && ch == '/' && i+1 < n && line[i+1] == '*' {
+			inBlock = true
+			i += 2
+			b.WriteByte(' ')
+			continue
+		}
+		if hashLang && ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			break
+		}
+		if ch == '"' || ch == '\'' || (!hashLang && ch == '`') {
+			quote := ch
+			if maskStrings {
+				b.WriteByte(' ')
+			} else {
+				b.WriteByte(ch)
+			}
+			i++
+			for i < n {
+				c := line[i]
+				if quote != '`' && c == '\\' && i+1 < n {
+					if !maskStrings {
+						b.WriteByte(c)
+						b.WriteByte(line[i+1])
+					}
+					i += 2
+					continue
+				}
+				if !maskStrings {
+					b.WriteByte(c)
+				}
 				i++
-				continue
-			}
-			if ch == '\'' {
-				inSingle = false
+				if c == quote {
+					break
+				}
 			}
 			continue
 		}
-		switch ch {
-		case '`':
-			inBacktick = true
-		case '"':
-			inDouble = true
-		case '\'':
-			inSingle = true
-		case '/':
-			if !hashLang && i+1 < len(trimmed) && trimmed[i+1] == '/' {
-				return strings.TrimSpace(trimmed[:i])
-			}
-		case '#':
-			if hashLang && (i == 0 || trimmed[i-1] == ' ' || trimmed[i-1] == '\t') {
-				return strings.TrimSpace(trimmed[:i])
-			}
-		}
+		b.WriteByte(ch)
+		i++
 	}
-	return trimmed
+	return strings.TrimSpace(b.String()), inBlock
 }
 
 func classifySkeletonStatement(code string, ext string) (priority int, isDec bool, isExit bool, ok bool) {
@@ -1469,14 +1546,14 @@ func classifySkeletonStatement(code string, ext string) (priority int, isDec boo
 		return 5, false, false, true
 	}
 	if strings.HasPrefix(code, "await ") || strings.Contains(code, " await ") || strings.Contains(code, ".await") || strings.Contains(code, "<-") {
-		if isLoggingBoilerplate(code) {
+		if isLoggingBoilerplate(code, ext) {
 			return 0, false, false, false
 		}
 		return 4, false, false, true
 	}
 
 	// 5. 跳过普通日志与调试输出样板，避免挤占核心逻辑预算。
-	if isLoggingBoilerplate(code) {
+	if isLoggingBoilerplate(code, ext) {
 		return 0, false, false, false
 	}
 
@@ -1521,7 +1598,7 @@ func isErrorBearingReturn(code string) bool {
 	return false
 }
 
-func isLoggingBoilerplate(code string) bool {
+func isLoggingBoilerplate(code, ext string) bool {
 	lower := strings.ToLower(strings.TrimSpace(code))
 	// 去除 Go/Rust/Python 忽略返回值前缀如 `_ = fmt.Println(...)`。
 	if strings.HasPrefix(lower, "_ = ") {
@@ -1542,12 +1619,21 @@ func isLoggingBoilerplate(code string) bool {
 		"log::debug!(", "log::info!(", "log::trace!(",
 		"tracing::debug!(", "tracing::info!(", "tracing::trace!(",
 		"printf(", "std::cout", "spdlog_debug(", "spdlog_info(", "log(info)",
-		"puts ", "p ", "rails.logger.debug", "rails.logger.info",
-		"error_log(", "var_dump(", "echo ",
+		"rails.logger.debug", "rails.logger.info",
+		"error_log(", "var_dump(",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
 		}
+	}
+	// 语言专属无括号打印语句：严格限定语言且排除赋值/运算，绝不误杀 `p := ...` / `p = ...` 业务语句。
+	if ext == ".rb" {
+		if strings.HasPrefix(lower, "puts ") || isRubyBareDebugPrint(lower) {
+			return true
+		}
+	}
+	if (ext == ".php" || ext == ".sh") && strings.HasPrefix(lower, "echo ") {
+		return true
 	}
 	// 匹配对象日志调用如 s.logger.Debug(...), l.Logger.Infof(...), this.logger.info(...), self.log.debug(...).
 	for _, sub := range []string{
@@ -1561,6 +1647,22 @@ func isLoggingBoilerplate(code string) bool {
 		}
 	}
 	return false
+}
+
+// isRubyBareDebugPrint 仅在 Ruby 文件中识别 `p expr` 调试打印，严格排除 `p = ...` / `p += ...` 等赋值或成员访问语句。
+func isRubyBareDebugPrint(lower string) bool {
+	if !strings.HasPrefix(lower, "p ") {
+		return false
+	}
+	rest := strings.TrimSpace(lower[2:])
+	if rest == "" {
+		return false
+	}
+	switch rest[0] {
+	case '=', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '!', '?', '.', '[', ',':
+		return false
+	}
+	return true
 }
 
 // hasQualifiedCallInvocation 检测跨包、对象方法或命名空间限定调用（如 pkg.Fn(、obj.Method(、ns::fn(、ptr->call(）。

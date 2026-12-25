@@ -72,6 +72,8 @@ func Scan(ctx context.Context, root string, paths []string, runtime string) (*In
 	if err := json.Unmarshal(data, &index); err != nil {
 		return nil, fmt.Errorf("decode CodeGraph index: %w", err)
 	}
+	// 统一在 Scan 尾部并入通用 IDL 契约（.proto/.graphql/.gql 及标准 OpenAPI/Swagger），确保所有直调 Scan 与导航刷新的路径口径一致。
+	MergeContractIndex(root, &index)
 	normalizeIndex(root, &index)
 	PopulateStructuralSignatures(root, &index)
 	return &index, nil

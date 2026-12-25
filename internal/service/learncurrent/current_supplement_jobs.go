@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，适配 14 KB 模块结构包上限并防止单批膨胀）。
-	defaultModuleBatchByteLimit = 52 * 1024
+	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（与 maxModuleBatchSize × modulePackMaxBytes 对齐为 56 KB，避免 4 模块满载被劈成 [3,1] 碎片）。
+	defaultModuleBatchByteLimit = maxModuleBatchSize * modulePackMaxBytes
 	// defaultModuleBatchTargetSize 控制冷启动每批打包的默认目标模块数（每批 2~4 个模块，16 模块收敛为 5~6 批）。
 	defaultModuleBatchTargetSize = 3
 	// maxModuleBatchSize 单批最多包含的模块数上限。
@@ -164,6 +164,18 @@ func splitChunkByByteLimit(chunk []*moduleStructuralPack, maxBytes int) [][]*mod
 	}
 	if len(current) > 0 {
 		out = append(out, current)
+	}
+	// 当自定义较小字节上限导致末尾退化为 [3, 1] 孤儿批时，在满足上限前提下平滑重平衡为 [2, 2]。
+	if len(out) >= 2 {
+		prev := out[len(out)-2]
+		last := out[len(out)-1]
+		if len(last) == 1 && len(prev) >= 3 {
+			moved := prev[len(prev)-1]
+			if len(moved.Summary)+len(last[0].Summary) <= maxBytes {
+				out[len(out)-2] = prev[:len(prev)-1]
+				out[len(out)-1] = []*moduleStructuralPack{moved, last[0]}
+			}
+		}
 	}
 	return out
 }

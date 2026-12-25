@@ -59,8 +59,6 @@ func RefreshWithDetails(ctx context.Context, cfg config.Reader, root string) (*R
 	if err != nil {
 		return nil, err
 	}
-	// 将仓内通用 IDL 契约文件（.proto/.graphql/.gql 及标准 OpenAPI/Swagger）从 unindexed 提升为正式符号索引。
-	codegraph.MergeContractIndex(root, index)
 	excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(cfg, root)
 	revision, err := analyzer.EngineeringKnowledgeRevisionWithExcludes(root, excludeDirs)
 	if err != nil {

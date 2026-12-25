@@ -657,15 +657,20 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 	subSection := ""
 	subSectionIndent := -1
 
+	pathsChildIndent := -1
 	currentPath := ""
 	currentPathIndent := -1
+	currentPathChildIndent := -1
+
 	currentOpIdx := -1
 	currentOpIndent := -1
+	currentOpChildIndent := -1
 	currentOpMethod := ""
 	currentOpPath := ""
 
 	currentSchemaIdx := -1
 	currentSchemaIndent := -1
+	currentSchemaChildIndent := -1
 
 	closeOp := func(endLine int) {
 		if currentOpIdx >= 0 && currentOpIdx < len(nodes) {
@@ -676,6 +681,7 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 		}
 		currentOpIdx = -1
 		currentOpIndent = -1
+		currentOpChildIndent = -1
 		currentOpMethod = ""
 		currentOpPath = ""
 	}
@@ -688,6 +694,7 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 		}
 		currentSchemaIdx = -1
 		currentSchemaIndent = -1
+		currentSchemaChildIndent = -1
 	}
 
 	for idx, rawLine := range lines {
@@ -711,8 +718,10 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 		if indent == 0 {
 			closeOp(lineNum - 1)
 			closeSchema(lineNum - 1)
+			pathsChildIndent = -1
 			currentPath = ""
 			currentPathIndent = -1
+			currentPathChildIndent = -1
 			subSection = ""
 			subSectionIndent = -1
 			if key, _, ok := parseYAMLKeyValue(trimmed); ok {
@@ -734,40 +743,59 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 
 		switch topSection {
 		case "paths":
-			if strings.HasPrefix(key, "/") && (currentPathIndent < 0 || indent <= currentPathIndent) {
+			if pathsChildIndent < 0 || indent < pathsChildIndent {
+				pathsChildIndent = indent
+			}
+			if indent == pathsChildIndent {
 				closeOp(lineNum - 1)
-				currentPath = key
-				currentPathIndent = indent
+				currentPathChildIndent = -1
+				if strings.HasPrefix(key, "/") {
+					currentPath = key
+					currentPathIndent = indent
+				} else {
+					currentPath = ""
+					currentPathIndent = -1
+				}
 				continue
 			}
 			if currentPath != "" && indent > currentPathIndent {
-				lowerKey := strings.ToLower(key)
-				if openAPIHTTPMethods[lowerKey] && (currentOpIndent < 0 || indent <= currentOpIndent) {
+				if currentPathChildIndent < 0 || indent < currentPathChildIndent {
+					currentPathChildIndent = indent
+				}
+				// 仅在路径项直接子缩进层级识别 HTTP 动词，绝不将 parameters/requestBody/schema 深层字段误产为伪路由。
+				if indent == currentPathChildIndent {
 					closeOp(lineNum - 1)
-					methodUpper := strings.ToUpper(lowerKey)
-					routeName := methodUpper + ":" + currentPath
-					currentOpIdx = len(nodes)
-					currentOpIndent = indent
-					currentOpMethod = methodUpper
-					currentOpPath = currentPath
-					nodes = append(nodes, Node{
-						ID:              contractNodeID("openapi", relPath, "route", "", routeName, lineNum),
-						Name:            routeName,
-						Kind:            "route",
-						ParentKind:      "file",
-						Path:            relPath,
-						Line:            lineNum,
-						EndLine:         lineNum,
-						Signature:       methodUpper + " " + currentPath,
-						Visibility:      "public",
-						Exported:        true,
-						DeclarationOnly: true,
-					})
+					lowerKey := strings.ToLower(key)
+					if openAPIHTTPMethods[lowerKey] {
+						methodUpper := strings.ToUpper(lowerKey)
+						routeName := methodUpper + ":" + currentPath
+						currentOpIdx = len(nodes)
+						currentOpIndent = indent
+						currentOpChildIndent = -1
+						currentOpMethod = methodUpper
+						currentOpPath = currentPath
+						nodes = append(nodes, Node{
+							ID:              contractNodeID("openapi", relPath, "route", "", routeName, lineNum),
+							Name:            routeName,
+							Kind:            "route",
+							ParentKind:      "file",
+							Path:            relPath,
+							Line:            lineNum,
+							EndLine:         lineNum,
+							Signature:       methodUpper + " " + currentPath,
+							Visibility:      "public",
+							Exported:        true,
+							DeclarationOnly: true,
+						})
+					}
 					continue
 				}
-				// 在当前操作作用域内识别 operationId / summary 丰富路由符号名与签名。
+				// 仅在当前 HTTP 操作的直接子缩进层级识别 operationId，防止深层属性穿透覆盖路由名。
 				if currentOpIdx >= 0 && indent > currentOpIndent {
-					if lowerKey == "operationid" {
+					if currentOpChildIndent < 0 || indent < currentOpChildIndent {
+						currentOpChildIndent = indent
+					}
+					if indent == currentOpChildIndent && strings.EqualFold(key, "operationId") {
 						opID := unquoteYAMLScalar(val)
 						if isValidSymbolToken(opID) {
 							nodes[currentOpIdx].Name = opID
@@ -791,6 +819,7 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 					if isValidSymbolToken(key) {
 						currentSchemaIdx = len(nodes)
 						currentSchemaIndent = indent
+						currentSchemaChildIndent = -1
 						nodes = append(nodes, Node{
 							ID:              contractNodeID("openapi", relPath, "struct", "", key, lineNum),
 							Name:            key,
@@ -805,10 +834,16 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 							DeclarationOnly: true,
 						})
 					}
-				} else if currentSchemaIdx >= 0 && key == "enum" {
-					nodes[currentSchemaIdx].Kind = "enum"
-					nodes[currentSchemaIdx].Signature = "enum " + nodes[currentSchemaIdx].Name
-					nodes[currentSchemaIdx].ID = contractNodeID("openapi", relPath, "enum", "", nodes[currentSchemaIdx].Name, nodes[currentSchemaIdx].Line)
+				} else if currentSchemaIdx >= 0 && indent > currentSchemaIndent {
+					if currentSchemaChildIndent < 0 || indent < currentSchemaChildIndent {
+						currentSchemaChildIndent = indent
+					}
+					// 仅当 enum: 为当前 Schema 自身的直接子键时才标注为 enum，绝不被 properties 内子属性的 enum 篡改。
+					if indent == currentSchemaChildIndent && key == "enum" {
+						nodes[currentSchemaIdx].Kind = "enum"
+						nodes[currentSchemaIdx].Signature = "enum " + nodes[currentSchemaIdx].Name
+						nodes[currentSchemaIdx].ID = contractNodeID("openapi", relPath, "enum", "", nodes[currentSchemaIdx].Name, nodes[currentSchemaIdx].Line)
+					}
 				}
 			}
 
@@ -819,6 +854,7 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 				if isValidSymbolToken(key) {
 					currentSchemaIdx = len(nodes)
 					currentSchemaIndent = indent
+					currentSchemaChildIndent = -1
 					nodes = append(nodes, Node{
 						ID:              contractNodeID("openapi", relPath, "struct", "", key, lineNum),
 						Name:            key,
@@ -833,10 +869,15 @@ func parseOpenAPIYAMLContract(relPath string, src []byte) []Node {
 						DeclarationOnly: true,
 					})
 				}
-			} else if currentSchemaIdx >= 0 && key == "enum" {
-				nodes[currentSchemaIdx].Kind = "enum"
-				nodes[currentSchemaIdx].Signature = "enum " + nodes[currentSchemaIdx].Name
-				nodes[currentSchemaIdx].ID = contractNodeID("openapi", relPath, "enum", "", nodes[currentSchemaIdx].Name, nodes[currentSchemaIdx].Line)
+			} else if currentSchemaIdx >= 0 && indent > currentSchemaIndent {
+				if currentSchemaChildIndent < 0 || indent < currentSchemaChildIndent {
+					currentSchemaChildIndent = indent
+				}
+				if indent == currentSchemaChildIndent && key == "enum" {
+					nodes[currentSchemaIdx].Kind = "enum"
+					nodes[currentSchemaIdx].Signature = "enum " + nodes[currentSchemaIdx].Name
+					nodes[currentSchemaIdx].ID = contractNodeID("openapi", relPath, "enum", "", nodes[currentSchemaIdx].Name, nodes[currentSchemaIdx].Line)
+				}
 			}
 		}
 	}
