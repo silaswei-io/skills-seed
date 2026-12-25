@@ -175,3 +175,59 @@ func TestScanHandlesNilPathsWithoutTypeError(t *testing.T) {
 	require.Empty(t, index.Files)
 	require.Empty(t, index.Nodes)
 }
+
+func TestLegacySchemaUpgradeCorruptRebuildAndUnresolvedCleanup(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	src := "package example\nimport \"fmt\"\ntype Worker struct{}\nfunc (w *Worker) Run() { fmt.Println(len(\"ok\")) }\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "worker.go"), []byte(src), 0600))
+
+	index, err := Scan(context.Background(), root, []string{"worker.go"}, "embedded")
+	require.NoError(t, err)
+	var sawMethod bool
+	for _, n := range index.Nodes {
+		require.NotEqual(t, "file", n.Kind)
+		require.NotEqual(t, "import", n.Kind)
+		if n.Name == "Run" && n.Kind == "method" {
+			sawMethod = true
+			require.Equal(t, "Worker", n.Parent)
+			require.Equal(t, "struct", n.ParentKind)
+		}
+	}
+	require.True(t, sawMethod)
+
+	home, err := runtimeHome(context.Background(), "embedded")
+	require.NoError(t, err)
+	node := "node"
+	if runtime.GOOS == "windows" {
+		node += ".exe"
+	}
+	dbPath := filepath.Join(root, IndexDir, "codegraph.db")
+
+	// 1. 验证 sync 后 unresolved_refs 中 status='failed' 记录已被自动清理。
+	checkClean := exec.Command(filepath.Join(home, node), "--disable-warning=ExperimentalWarning", "-e",
+		`const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true});const row=db.prepare("SELECT COUNT(*) AS c FROM unresolved_refs WHERE status='failed'").get();process.stdout.write(String(row.c));db.close();`,
+		dbPath)
+	out, err := checkClean.CombinedOutput()
+	require.NoError(t, err, string(out))
+	require.Equal(t, "0", string(out))
+
+	// 2. 模拟低版本旧库（回退 schema_versions 至 11 并删掉 v17 新增表），验证 Query 与 Scan 自动前向迁移。
+	downgrade := exec.Command(filepath.Join(home, node), "--disable-warning=ExperimentalWarning", "-e",
+		`const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1]);db.exec("DROP TABLE IF EXISTS object_members_fts; DROP TABLE IF EXISTS object_members; INSERT OR REPLACE INTO schema_versions(version, applied_at, description) VALUES (11, 0, 'v11'); DELETE FROM schema_versions WHERE version > 11;");db.close();`,
+		dbPath)
+	out, err = downgrade.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	qOut, err := Query(context.Background(), root, "query", []string{"Worker"}, "embedded")
+	require.NoError(t, err)
+	require.Contains(t, string(qOut), "Worker")
+
+	// 3. 模拟损坏的旧库文件，验证 Scan 能自动清理并重建索引。
+	require.NoError(t, os.WriteFile(dbPath, []byte("corrupted-sqlite-header"), 0600))
+	rebuilt, err := Scan(context.Background(), root, []string{"worker.go"}, "embedded")
+	require.NoError(t, err)
+	require.Len(t, rebuilt.Files, 1)
+}

@@ -16,48 +16,36 @@ const (
 	workspaceRuleSourceUser    = "user_context"
 )
 
-// AssembleProfile 使用配置画像作为身份真源，只合并 AI 拥有的事实和关系字段。
-func AssembleProfile(base, analyzed *domain.WorkspaceProfile) (*domain.WorkspaceProfile, error) {
-	return assembleProfile(base, analyzed, false)
-}
-
 // ReconcileProfile 校验已持久化画像仍与当前配置身份完全一致。
 func ReconcileProfile(base, stored *domain.WorkspaceProfile) (*domain.WorkspaceProfile, error) {
-	return assembleProfile(base, stored, true)
-}
-
-func assembleProfile(base, analyzed *domain.WorkspaceProfile, strictIdentity bool) (*domain.WorkspaceProfile, error) {
 	if base == nil {
 		return nil, fmt.Errorf("workspace base profile is required")
 	}
-	if analyzed == nil {
-		analyzed = &domain.WorkspaceProfile{}
+	if stored == nil {
+		stored = &domain.WorkspaceProfile{}
 	}
 
 	issues := &validationIssues{}
-	projects, projectSet := assembleProjects(base.Projects, analyzed.Projects, strictIdentity, issues)
-	if strictIdentity {
-		if analyzed.Name != base.Name {
-			issues.add("name", "stored value %q does not match configured workspace %q", analyzed.Name, base.Name)
-		}
-		if filepath.Clean(analyzed.RootPath) != filepath.Clean(base.RootPath) {
-			issues.add("root_path", "stored value %q does not match configured root %q", analyzed.RootPath, base.RootPath)
-		}
+	projects, projectSet := reconcileProjects(base.Projects, stored.Projects, issues)
+	if stored.Name != base.Name {
+		issues.add("name", "stored value %q does not match configured workspace %q", stored.Name, base.Name)
+	}
+	if filepath.Clean(stored.RootPath) != filepath.Clean(base.RootPath) {
+		issues.add("root_path", "stored value %q does not match configured root %q", stored.RootPath, base.RootPath)
 	}
 
 	profile := &domain.WorkspaceProfile{
 		Name:         base.Name,
 		RootPath:     base.RootPath,
-		Summary:      strings.TrimSpace(analyzed.Summary),
+		Summary:      strings.TrimSpace(stored.Summary),
 		Projects:     projects,
-		Shared:       cleanWorkspacePaths(analyzed.Shared),
-		Contracts:    cleanWorkspacePaths(analyzed.Contracts),
-		Infra:        cleanWorkspacePaths(analyzed.Infra),
-		Dependencies: cleanWorkspaceDependencies(analyzed.Dependencies),
-		ImpactRoutes: cleanWorkspaceRoutes(analyzed.ImpactRoutes),
-		GeneratedAt:  analyzed.GeneratedAt,
+		Shared:       cleanWorkspacePaths(stored.Shared),
+		Contracts:    cleanWorkspacePaths(stored.Contracts),
+		Infra:        cleanWorkspacePaths(stored.Infra),
+		Dependencies: cleanWorkspaceDependencies(stored.Dependencies),
+		ImpactRoutes: mergeRoutes(nil, stored.ImpactRoutes),
+		GeneratedAt:  stored.GeneratedAt,
 	}
-	newWorkspaceCandidateSanitizer(profile.RootPath, projectSet).sanitizeProfile(profile)
 	validateProfile(profile, projectSet, issues)
 	if err := issues.err(); err != nil {
 		return nil, err
@@ -65,9 +53,8 @@ func assembleProfile(base, analyzed *domain.WorkspaceProfile, strictIdentity boo
 	return profile, nil
 }
 
-func assembleProjects(base, analyzed []domain.WorkspaceProject, strict bool, issues *validationIssues) ([]domain.WorkspaceProject, map[string]domain.WorkspaceProject) {
+func reconcileProjects(base, stored []domain.WorkspaceProject, issues *validationIssues) ([]domain.WorkspaceProject, map[string]domain.WorkspaceProject) {
 	known := make(map[string]domain.WorkspaceProject, len(base))
-	aliases := make(map[string]string, len(base)*2)
 	result := make([]domain.WorkspaceProject, 0, len(base))
 	for i, project := range base {
 		project.ID = strings.TrimSpace(project.ID)
@@ -83,22 +70,15 @@ func assembleProjects(base, analyzed []domain.WorkspaceProject, strict bool, iss
 			continue
 		}
 		known[project.ID] = project
-		addWorkspaceProjectAlias(aliases, project.ID, project.ID)
-		if project.Path != "" {
-			addWorkspaceProjectAlias(aliases, project.Path, project.ID)
-		}
 		result = append(result, project)
 	}
 
-	if strict && len(analyzed) != len(result) {
-		issues.add("projects", "stored project count %d does not match configured count %d", len(analyzed), len(result))
+	if len(stored) != len(result) {
+		issues.add("projects", "stored project count %d does not match configured count %d", len(stored), len(result))
 	}
-	seen := make(map[string]bool, len(analyzed))
-	for i, candidate := range analyzed {
+	seen := make(map[string]bool, len(stored))
+	for i, candidate := range stored {
 		id := strings.TrimSpace(candidate.ID)
-		if resolved, ok := aliases[projectIDAlias(id)]; ok {
-			id = resolved
-		}
 		configured, ok := known[id]
 		if !ok {
 			issues.add(fmt.Sprintf("projects[%d].id", i), "unknown project %q", id)
@@ -109,13 +89,11 @@ func assembleProjects(base, analyzed []domain.WorkspaceProject, strict bool, iss
 			continue
 		}
 		seen[id] = true
-		if strict {
-			if i >= len(result) || result[i].ID != id {
-				issues.add(fmt.Sprintf("projects[%d].id", i), "stored project order does not match configuration")
-			}
-			if cleanRelativePath(candidate.Path) != configured.Path || strings.TrimSpace(candidate.Type) != configured.Type || strings.TrimSpace(candidate.Language) != configured.Language {
-				issues.add(fmt.Sprintf("projects[%d]", i), "stored identity for %q does not match configuration", id)
-			}
+		if i >= len(result) || result[i].ID != id {
+			issues.add(fmt.Sprintf("projects[%d].id", i), "stored project order does not match configuration")
+		}
+		if cleanRelativePath(candidate.Path) != configured.Path || strings.TrimSpace(candidate.Type) != configured.Type || strings.TrimSpace(candidate.Language) != configured.Language {
+			issues.add(fmt.Sprintf("projects[%d]", i), "stored identity for %q does not match configuration", id)
 		}
 		for j := range result {
 			if result[j].ID != id {
@@ -130,46 +108,32 @@ func assembleProjects(base, analyzed []domain.WorkspaceProject, strict bool, iss
 	return result, known
 }
 
-// AssembleSpec 合并默认规范与 AI 候选规范，并根据可信来源确定规则权威级别。
-func AssembleSpec(base, analyzed *domain.WorkspaceSpec, profile *domain.WorkspaceProfile, opts ValidationOptions) (*domain.WorkspaceSpec, error) {
-	return assembleSpec(base, analyzed, profile, opts, false)
-}
-
-func assembleSpec(base, analyzed *domain.WorkspaceSpec, profile *domain.WorkspaceProfile, opts ValidationOptions, persisted bool) (*domain.WorkspaceSpec, error) {
+// ReconcileSpec 重新校验持久化规范，不信任其中保存的 authority 字段。
+func ReconcileSpec(base, stored *domain.WorkspaceSpec, profile *domain.WorkspaceProfile, opts ValidationOptions) (*domain.WorkspaceSpec, error) {
 	if base == nil {
 		base = &domain.WorkspaceSpec{}
 	}
-	if analyzed == nil {
-		analyzed = &domain.WorkspaceSpec{}
+	if stored == nil {
+		stored = &domain.WorkspaceSpec{}
 	}
 	spec := &domain.WorkspaceSpec{
-		Routing:                mergeRoutes(base.Routing, analyzed.Routing),
-		Rules:                  mergeRules(base.Rules, analyzed.Rules),
-		ChangeOrder:            cleanStrings(analyzed.ChangeOrder),
-		ParallelAgentGuidance:  cleanParallelGuidance(analyzed.ParallelAgentGuidance),
-		LoadMultipleSkillsWhen: cleanLoadMultiple(analyzed.LoadMultipleSkillsWhen),
-		GeneratedAt:            analyzed.GeneratedAt,
+		Routing:                mergeRoutes(base.Routing, stored.Routing),
+		Rules:                  mergeRules(base.Rules, stored.Rules),
+		ChangeOrder:            cleanStrings(stored.ChangeOrder),
+		ParallelAgentGuidance:  cleanParallelGuidance(stored.ParallelAgentGuidance),
+		LoadMultipleSkillsWhen: cleanLoadMultiple(stored.LoadMultipleSkillsWhen),
+		GeneratedAt:            stored.GeneratedAt,
 	}
 	if spec.GeneratedAt == "" {
 		spec.GeneratedAt = base.GeneratedAt
 	}
 
 	issues := &validationIssues{}
-	root := opts.RootPath
-	if root == "" && profile != nil {
-		root = profile.RootPath
-	}
-	newWorkspaceCandidateSanitizer(root, workspaceProjectMap(profile)).sanitizeSpec(spec)
-	validateSpec(spec, profile, opts, persisted, issues)
+	validateSpec(spec, profile, opts, true, issues)
 	if err := issues.err(); err != nil {
 		return nil, err
 	}
 	return spec, nil
-}
-
-// ReconcileSpec 重新校验持久化规范，不信任其中保存的 authority 字段。
-func ReconcileSpec(base, stored *domain.WorkspaceSpec, profile *domain.WorkspaceProfile, opts ValidationOptions) (*domain.WorkspaceSpec, error) {
-	return assembleSpec(base, stored, profile, opts, true)
 }
 
 // SpecFromProfile 根据工作区画像生成指定语言的保守路由规则和跨项目规则。
@@ -222,6 +186,10 @@ func SpecFromProfile(profile *domain.WorkspaceProfile, locale string) *domain.Wo
 			Authority:   domain.WorkspaceRuleAuthoritySystem,
 		}},
 	}
+}
+
+func routePatternForPath(path string) string {
+	return filepath.ToSlash(filepath.Join(path, "**"))
 }
 
 // ProjectIDs 按原顺序返回非空的工作区子项目 ID。

@@ -1,16 +1,13 @@
-// Package sourcecode 提供可切换 provider 的只读源码事实提取与校验。
+// Package sourcecode 提供基于统一 CodeGraph 结构索引的只读源码事实提取与校验。
 package sourcecode
 
 import (
-	"fmt"
-	"path/filepath"
 	"strings"
 
-	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 )
 
-// Symbol 是 tree-sitter tags query 返回的统一符号定义。
+// Symbol 是源码结构核验使用的统一符号定义。
 type Symbol struct {
 	Name      string
 	Kind      string
@@ -18,42 +15,12 @@ type Symbol struct {
 	Signature string
 }
 
-// parseSymbols 使用 grammar 自带或自动推导的 tags query 提取符号。
-func parseSymbols(filename string, src []byte) ([]Symbol, error) {
-	entry := grammars.DetectLanguage(filepath.Base(filename))
-	if entry == nil {
-		return nil, fmt.Errorf("unsupported file type: %s", filename)
-	}
-	query := grammars.ResolveTagsQuery(*entry)
-	if strings.TrimSpace(query) == "" {
-		return nil, fmt.Errorf("tags query unavailable: %s", filename)
-	}
-	lang := entry.Language()
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(src)
-	if err != nil {
-		return nil, err
-	}
-	defer tree.Release()
-	return extractSymbols(tree.RootNode(), lang, query, src, true), nil
-}
-
-// ExtractSymbols 从已有语法树提取符号，供结构扫描与事实校验共同使用。
-func ExtractSymbols(root *gotreesitter.Node, lang *gotreesitter.Language, filename string, src []byte) []Symbol {
-	entry := grammars.DetectLanguage(filepath.Base(filename))
-	if root == nil || lang == nil || entry == nil {
-		return nil
-	}
-	query := grammars.ResolveTagsQuery(*entry)
-	if strings.TrimSpace(query) == "" {
-		return nil
-	}
-	return extractSymbols(root, lang, query, src, false)
-}
-
 // FindSymbol 按名称、统一类型和期望行号匹配最接近的真实符号。
 func FindSymbol(symbols []Symbol, name, kind string, line int) (Symbol, bool) {
 	wanted := simpleSymbolName(name)
+	if wanted == "" {
+		return Symbol{}, false
+	}
 	var match Symbol
 	found := false
 	for _, symbol := range symbols {
@@ -66,6 +33,101 @@ func FindSymbol(symbols []Symbol, name, kind string, line int) (Symbol, bool) {
 		}
 	}
 	return match, found
+}
+
+func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
+	if len(nodes) == 0 {
+		return nil
+	}
+	var lines []string
+	if len(src) > 0 {
+		lines = strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	}
+	symbols := make([]Symbol, 0, len(nodes))
+	for _, node := range nodes {
+		if node.Kind == "import" || node.Kind == "file" || strings.TrimSpace(node.Name) == "" {
+			continue
+		}
+		symbols = append(symbols, Symbol{
+			Name:      strings.TrimSpace(node.Name),
+			Kind:      canonicalKind(node.Kind),
+			Line:      node.Line,
+			Signature: extractNodeDeclaration(lines, node),
+		})
+	}
+	return symbols
+}
+
+// extractNodeDeclaration 从源码声明起始行提取不含函数体的真实声明头，回退到 CodeGraph 提取的签名。
+func extractNodeDeclaration(lines []string, node codegraph.Node) string {
+	if len(lines) > 0 && node.Line >= 1 && node.Line <= len(lines) {
+		endLimit := node.Line + 11
+		if node.EndLine >= node.Line && node.EndLine-1 < endLimit {
+			endLimit = node.EndLine - 1
+		}
+		if endLimit >= len(lines) {
+			endLimit = len(lines) - 1
+		}
+		var parts []string
+		parenDepth := 0
+		for idx := node.Line - 1; idx <= endLimit; idx++ {
+			line := strings.TrimSpace(lines[idx])
+			if line == "" {
+				break
+			}
+			if brace := strings.IndexByte(line, '{'); brace >= 0 {
+				head := strings.TrimSpace(line[:brace])
+				if head != "" {
+					parts = append(parts, head)
+				}
+				break
+			}
+			for i := 0; i < len(line); i++ {
+				switch line[i] {
+				case '(':
+					parenDepth++
+				case ')':
+					if parenDepth > 0 {
+						parenDepth--
+					}
+				}
+			}
+			if strings.HasSuffix(line, ";") {
+				head := strings.TrimSpace(strings.TrimSuffix(line, ";"))
+				if head != "" {
+					parts = append(parts, head)
+				}
+				break
+			}
+			if parenDepth == 0 && strings.HasSuffix(line, ":") {
+				head := strings.TrimSpace(strings.TrimSuffix(line, ":"))
+				if head != "" {
+					parts = append(parts, head)
+				}
+				break
+			}
+			parts = append(parts, line)
+		}
+		if joined := normalizeDeclarationSpacing(strings.Join(parts, " ")); joined != "" {
+			return joined
+		}
+	}
+	if sig := strings.TrimSpace(node.Signature); sig != "" {
+		if strings.HasPrefix(sig, "(") {
+			return node.Name + sig
+		}
+		return sig
+	}
+	return node.Name
+}
+
+func normalizeDeclarationSpacing(raw string) string {
+	joined := strings.Join(strings.Fields(raw), " ")
+	joined = strings.ReplaceAll(joined, "( ", "(")
+	joined = strings.ReplaceAll(joined, ", )", ")")
+	joined = strings.ReplaceAll(joined, " )", ")")
+	joined = strings.ReplaceAll(joined, ",)", ")")
+	return strings.TrimSpace(joined)
 }
 
 func simpleSymbolName(value string) string {
@@ -94,70 +156,25 @@ func compatibleKind(requested, actual string) bool {
 		return true
 	}
 	if requested == "function" || requested == "method" {
-		return actual == "function" || actual == "method"
+		return actual == "function" || actual == "method" || actual == "component" || actual == "route"
+	}
+	if requested == "variable" || requested == "constant" {
+		switch actual {
+		case "variable", "constant", "field", "property", "enum_member":
+			return true
+		default:
+			return false
+		}
 	}
 	if requested != "type" {
 		return false
 	}
 	switch actual {
-	case "type", "class", "interface", "struct", "enum", "trait", "protocol", "module", "object":
+	case "type", "type_alias", "class", "interface", "struct", "enum", "trait", "protocol", "module", "namespace", "object", "union", "component":
 		return true
 	default:
 		return false
 	}
-}
-
-func extractSymbols(root *gotreesitter.Node, lang *gotreesitter.Language, query string, src []byte, includeSignature bool) []Symbol {
-	compiled, err := gotreesitter.NewQuery(query, lang)
-	if err != nil {
-		return nil
-	}
-	cursor := compiled.Exec(root, lang, src)
-	var symbols []Symbol
-	for {
-		match, ok := cursor.NextMatch()
-		if !ok {
-			break
-		}
-		var definition *gotreesitter.Node
-		var name *gotreesitter.Node
-		var kind string
-		for _, capture := range match.Captures {
-			switch {
-			case capture.Name == "name":
-				name = capture.Node
-			case strings.HasPrefix(capture.Name, "definition."):
-				definition = capture.Node
-				kind = capture.Name
-			}
-		}
-		if definition == nil || name == nil || int(definition.EndByte()) > len(src) {
-			continue
-		}
-		symbol := Symbol{
-			Name: strings.TrimSpace(name.Text(src)),
-			Kind: canonicalKind(kind),
-			Line: int(name.StartPoint().Row) + 1,
-		}
-		if includeSignature {
-			symbol.Signature = definitionSignature(definition, lang, src)
-		}
-		symbols = append(symbols, symbol)
-	}
-	return symbols
-}
-
-// definitionSignature 通过语法定义的 body 字段截取声明部分。
-// 没有 body 的定义保留完整文本，避免引入语言或节点类型分支。
-func definitionSignature(definition *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
-	end := definition.EndByte()
-	if body := definition.ChildByFieldName("body", lang); body != nil {
-		end = body.StartByte()
-	}
-	if definition.StartByte() > end || int(end) > len(src) {
-		return ""
-	}
-	return strings.TrimSpace(string(src[definition.StartByte():end]))
 }
 
 func canonicalKind(kind string) string {
@@ -166,6 +183,10 @@ func canonicalKind(kind string) string {
 	switch kind {
 	case "func":
 		return "function"
+	case "const":
+		return "constant"
+	case "var":
+		return "variable"
 	default:
 		return kind
 	}

@@ -52,12 +52,6 @@ func ValidateContractResult(contract string, opts aicontract.StructuredOutputOpt
 	case aicontract.ContractNormalizePatterns:
 		_, err := ParseNormalizePatternsResult(output)
 		return err
-	case aicontract.ContractWorkspaceProfile:
-		_, err := ParseWorkspaceProfile(output)
-		return err
-	case aicontract.ContractWorkspaceSpec:
-		_, err := ParseWorkspaceSpec(output)
-		return err
 	case aicontract.ContractOptimizeWorkflow, aicontract.ContractOptimizeRule:
 		_, err := ParseOptimizeContentResult(output)
 		return err

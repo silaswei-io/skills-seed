@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,10 +109,21 @@ func PrepareCurrentChangesWithOptions(ctx context.Context, tracker domain.FileAn
 		candidateIndices = append(candidateIndices, i)
 	}
 	// 纯本地文件指纹计算按 CPU 核数并发，与 Agent 并发预算完全解耦。
+	fingerprintAt := func(idx int) {
+		relPath := results[idx].relPath
+		var prevPtr *domain.FileAnalysisRecord
+		if !opts.Force {
+			if prev, ok := previous[relPath]; ok {
+				prevCopy := prev
+				prevPtr = &prevCopy
+			}
+		}
+		results[idx].record, results[idx].err = fingerprintLearnFileWithPrevious(scanRoot, scope, relPath, prevPtr)
+	}
 	workers := min(max(1, runtime.NumCPU()), len(candidateIndices))
 	if workers <= 1 || len(candidateIndices) <= 32 {
 		for _, idx := range candidateIndices {
-			results[idx].record, results[idx].err = fingerprintLearnFile(scanRoot, scope, results[idx].relPath)
+			fingerprintAt(idx)
 		}
 	} else {
 		jobs := make(chan int, len(candidateIndices))
@@ -125,7 +137,7 @@ func PrepareCurrentChangesWithOptions(ctx context.Context, tracker domain.FileAn
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
-					results[idx].record, results[idx].err = fingerprintLearnFile(scanRoot, scope, results[idx].relPath)
+					fingerprintAt(idx)
 				}
 			}()
 		}
@@ -234,12 +246,14 @@ func (c *FileChanges) addSkipped(path string, reason SkipReason) {
 }
 
 func fingerprintLearnFile(projectRoot string, scope domain.FileAnalysisScope, relPath string) (domain.FileAnalysisRecord, error) {
+	return fingerprintLearnFileWithPrevious(projectRoot, scope, relPath, nil)
+}
+
+// fingerprintLearnFileWithPrevious 在非强制模式下先通过 os.Stat 对比 (Size, ModTime)，
+// 命中未变快路径时直接复用 prev.Hash，避免增量同步对数千个未变文件重复整文件读取与哈希计算。
+func fingerprintLearnFileWithPrevious(projectRoot string, scope domain.FileAnalysisScope, relPath string, prev *domain.FileAnalysisRecord) (domain.FileAnalysisRecord, error) {
 	path := filepath.Join(projectRoot, filepath.FromSlash(relPath))
 	path, err := projectpath.CanonicalWithinRoot(projectRoot, path)
-	if err != nil {
-		return domain.FileAnalysisRecord{}, err
-	}
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return domain.FileAnalysisRecord{}, err
 	}
@@ -247,8 +261,31 @@ func fingerprintLearnFile(projectRoot string, scope domain.FileAnalysisScope, re
 	if err != nil {
 		return domain.FileAnalysisRecord{}, err
 	}
-	sum := md5.Sum(data)
 	now := time.Now().Format(time.RFC3339)
+	modTimeNano := info.ModTime().Format(time.RFC3339Nano)
+	if prev != nil && prev.Hash != "" && prev.Size == info.Size() && fileModTimeMatches(info.ModTime(), prev.ModTime) {
+		algo := prev.HashAlgorithm
+		if algo == "" {
+			algo = domain.FileAnalysisHashMD5
+		}
+		return domain.FileAnalysisRecord{
+			ProjectID:      scope.ProjectID,
+			ScopePath:      scope.ScopePath,
+			Path:           relPath,
+			Hash:           prev.Hash,
+			HashAlgorithm:  algo,
+			Size:           info.Size(),
+			ModTime:        modTimeNano,
+			Source:         domain.FileAnalysisSourceCurrentCode,
+			AnalysisStatus: domain.FileAnalysisStatusAnalyzed,
+			LastAnalyzedAt: now,
+		}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return domain.FileAnalysisRecord{}, err
+	}
+	sum := md5.Sum(data)
 	return domain.FileAnalysisRecord{
 		ProjectID:      scope.ProjectID,
 		ScopePath:      scope.ScopePath,
@@ -256,11 +293,25 @@ func fingerprintLearnFile(projectRoot string, scope domain.FileAnalysisScope, re
 		Hash:           hex.EncodeToString(sum[:]),
 		HashAlgorithm:  domain.FileAnalysisHashMD5,
 		Size:           info.Size(),
-		ModTime:        info.ModTime().Format(time.RFC3339),
+		ModTime:        modTimeNano,
 		Source:         domain.FileAnalysisSourceCurrentCode,
 		AnalysisStatus: domain.FileAnalysisStatusAnalyzed,
 		LastAnalyzedAt: now,
 	}, nil
+}
+
+func fileModTimeMatches(mtime time.Time, recorded string) bool {
+	if recorded == "" {
+		return false
+	}
+	if mtime.Format(time.RFC3339Nano) == recorded {
+		return true
+	}
+	// 兼容旧版秒级 RFC3339 存档：仅在已过 2 秒同秒竞争窗口后命中快路径，避免同秒覆写漏检。
+	if !strings.Contains(recorded, ".") && time.Since(mtime) > 2*time.Second {
+		return mtime.Format(time.RFC3339) == recorded
+	}
+	return false
 }
 
 func ConfiguredLearnExcludes(configRepo config.Reader, projectRoot string) []string {

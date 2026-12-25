@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 	"github.com/stretchr/testify/require"
 )
@@ -152,7 +151,7 @@ func TestCurrentPatternValidatorRejectsSymlinkEvidenceOutsideRoot(t *testing.T) 
 
 func validateCurrentPatternsForTest(t *testing.T, root string, patterns []domain.Pattern) []domain.Pattern {
 	t.Helper()
-	resolver := sourcecode.NewResolver(config.StructuralConfig{Provider: config.StructuralProviderTreeSitter})
+	resolver := sourcecode.NewResolver("embedded")
 	validator, err := newCurrentPatternValidator(context.Background(), root, patterns, resolver)
 	require.NoError(t, err)
 	return validator.validatePatterns(patterns)

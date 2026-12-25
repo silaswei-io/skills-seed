@@ -93,31 +93,3 @@ type WorkspaceSpecRepository interface {
 	Get(ctx context.Context) (*WorkspaceSpec, error)
 	Save(ctx context.Context, spec *WorkspaceSpec) error
 }
-
-// GitRepository Git 操作接口
-type GitRepository interface {
-	// GetCommits 获取提交历史
-	// since 参数支持时间过滤，格式如 "30d", "7d", "1m" 等
-	GetCommits(ctx context.Context, limit int, since string) ([]CommitInfo, error)
-
-	// GetChangedFiles 获取指定提交涉及的文件路径
-	GetChangedFiles(ctx context.Context, hash string) ([]string, error)
-
-	// GetStagedFiles 获取暂存文件
-	GetStagedFiles(ctx context.Context) ([]FileInfo, error)
-
-	// GetCurrentBranch 获取当前分支
-	GetCurrentBranch(ctx context.Context) (string, error)
-
-	// GetProjectRoot 获取项目根目录
-	GetProjectRoot(ctx context.Context) (string, error)
-
-	// Stash 将当前修改保存到 stash
-	Stash(ctx context.Context, message string) error
-
-	// CreateBranch 创建并切换到新分支
-	CreateBranch(ctx context.Context, branchName string) error
-
-	// Checkout 切换到指定分支
-	Checkout(ctx context.Context, branchName string) error
-}

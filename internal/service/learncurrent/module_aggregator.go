@@ -16,13 +16,13 @@ import (
 )
 
 const (
-	moduleAggregationMinTarget     = 6
-	moduleAggregationMaxTarget     = 18
-	moduleDominancePercent         = 85
-	moduleFlatSplitMinFiles        = 16
-	moduleSmallRepoThreshold       = 20
-	moduleSmallRepoMaxBuckets      = 6
-	moduleMaxSlugLen               = 56
+	moduleAggregationMinTarget = 6
+	moduleAggregationMaxTarget = 18
+	moduleDominancePercent     = 85
+	moduleFlatSplitMinFiles    = 16
+	moduleSmallRepoThreshold   = 20
+	moduleSmallRepoMaxBuckets  = 6
+	moduleMaxSlugLen           = 56
 )
 
 // candidateModule 表示由本地 CodeGraph 与目录结构聚合出的稳定模块单元。
@@ -624,20 +624,20 @@ func stableModuleIDSlug(raw string) string {
 
 // moduleSelectionRequest 封装增量语义模块筛选所需的全部本地事实。
 type moduleSelectionRequest struct {
-	Index             *codegraph.Index
-	Aggregation       moduleAggregationResult
-	ChangedPaths      map[string]bool
-	DeletedPaths      []string
-	PendingModules    map[string]bool
-	PendingFilePaths  map[string]bool
-	FocusScopePaths   map[string]bool
-	Patterns          []domain.Pattern
-	SigDiff           *codegraph.SignatureDiff
-	Mode              config.SemanticMode
-	SemanticCfg       config.SemanticConfig
-	Force             bool
-	Initial           bool
-	ExplicitSemantic  bool
+	Index            *codegraph.Index
+	Aggregation      moduleAggregationResult
+	ChangedPaths     map[string]bool
+	DeletedPaths     []string
+	PendingModules   map[string]bool
+	PendingFilePaths map[string]bool
+	FocusScopePaths  map[string]bool
+	Patterns         []domain.Pattern
+	SigDiff          *codegraph.SignatureDiff
+	Mode             config.SemanticMode
+	SemanticCfg      config.SemanticConfig
+	Force            bool
+	Initial          bool
+	ExplicitSemantic bool
 }
 
 // moduleSelectionResult 记录需要执行语义合成的模块、因仅函数体修改而保留 stale 的路径及筛选原因。
@@ -859,45 +859,7 @@ func fileBelongsToModulePath(filePath, modPath string) bool {
 
 // deterministicExcludedCandidateReason 对通用生成代码、测试夹具和 mock/stub 文件执行确定性排除。
 func deterministicExcludedCandidateReason(path string) string {
-	slash := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./"))
-	if slash == "" {
-		return "empty path"
-	}
-	base := filepath.Base(slash)
-
-	for _, segment := range strings.Split(slash, "/") {
-		switch segment {
-		case "testdata", "fixtures", "fixture", "__tests__", "__mocks__", "mocks", "stubs":
-			return "test or mock fixture directory"
-		}
-	}
-
-	for _, suffix := range []string{
-		"_gen.go", ".pb.go", ".pb.gw.go", "_string.go", "wire_gen.go",
-		"_generated.go", ".generated.go", ".generated.ts", ".generated.js",
-		"_generated.ts", "_generated.js", ".gen.go", ".gen.ts", ".gen.js", ".d.ts",
-	} {
-		if strings.HasSuffix(base, suffix) {
-			return "generated source artifact"
-		}
-	}
-	if strings.HasPrefix(base, "zz_generated.") {
-		return "generated source artifact"
-	}
-
-	for _, suffix := range []string{
-		"_test.go", ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
-		".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
-		"_mock.go", ".mock.ts", ".mock.js",
-	} {
-		if strings.HasSuffix(base, suffix) {
-			return "test or mock source file"
-		}
-	}
-	if strings.HasPrefix(base, "mock_") && strings.HasSuffix(base, ".go") {
-		return "mock source file"
-	}
-	return ""
+	return sourcecode.DeterministicExcludeReason(path)
 }
 
 func isTrivialAccessorSymbol(name string) bool {

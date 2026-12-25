@@ -74,39 +74,6 @@ func TestParseSimpleResultsRejectInvalidJSON(t *testing.T) {
 	}
 }
 
-func TestParseWorkspaceSpecParsesStringChangeOrder(t *testing.T) {
-	output := `{
-		  "routing": [],
-		  "rules": [],
-		  "change_order": [
-		    "确认契约或共享接口稳定：修改 proto、API、SDK 前先确认兼容性。",
-		    "更新消费方：同步适配依赖方。"
-	  ]
-	}`
-
-	result, err := ParseWorkspaceSpec(output)
-	require.NoError(t, err)
-	require.Equal(t, []string{
-		"确认契约或共享接口稳定：修改 proto、API、SDK 前先确认兼容性。",
-		"更新消费方：同步适配依赖方。",
-	}, result.ChangeOrder)
-}
-
-func TestParseWorkspaceSpecRejectsObjectChangeOrder(t *testing.T) {
-	output := `{
-		  "routing": [],
-	  "rules": [],
-	  "change_order": [
-	    {"step": 1, "action": "确认契约或共享接口稳定", "details": "修改 proto、API、SDK 前先确认兼容性。"}
-	  ]
-	}`
-
-	result, err := ParseWorkspaceSpec(output)
-
-	require.Error(t, err)
-	require.Nil(t, result)
-}
-
 func TestParseAnalyzeProjectResult_FullSchema(t *testing.T) {
 	output := `{
 	  "project_name": "demo",

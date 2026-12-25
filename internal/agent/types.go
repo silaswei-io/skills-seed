@@ -413,16 +413,11 @@ type OptimizeContentResult struct {
 
 // ProjectAnalyzer 项目分析接口
 type ProjectAnalyzer interface {
-	RefreshProjectProfile(ctx context.Context, req *AnalyzeProjectRequest) (*AnalyzeProjectResult, error)
-	ExtractAuthority(ctx context.Context, req *ExtractAuthorityRequest) (*ExtractAuthorityResult, error)
-	ReviewAuthority(ctx context.Context, req *ReviewAuthorityRequest) (*ExtractAuthorityResult, error)
 	// AnalyzeCurrentFocusBatch 是焦点分析的统一入口；Mode 选择 full 或 delta 材料与契约。
 	AnalyzeCurrentFocusBatch(ctx context.Context, req *AnalyzeCurrentFocusBatchRequest) (*AnalyzeCurrentFocusBatchResult, error)
 	AnalyzeCurrentCodebaseBatch(ctx context.Context, req *AnalyzeCurrentCodebaseBatchRequest) (*AnalyzeCurrentCodebaseBatchResult, error)
 	AnalyzeCurrentDeltaBatch(ctx context.Context, req *AnalyzeCurrentDeltaBatchRequest) (*AnalyzeCurrentDeltaBatchResult, error)
 	NormalizePatterns(ctx context.Context, req *NormalizePatternsRequest) (*NormalizePatternsResult, error)
-	AnalyzeWorkspaceProfile(ctx context.Context, req *AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error)
-	AnalyzeWorkspaceSpec(ctx context.Context, req *AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error)
 }
 
 // PatternNormalizer 优化当前学习候选模式归并。

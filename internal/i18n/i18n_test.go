@@ -40,7 +40,7 @@ func TestGet(t *testing.T) {
 		wantEmpty bool
 	}{
 		{"existing key", "RootShort", false},
-		{"another existing key", "ProgressLearnCurrentPrepareProject", false},
+		{"another existing key", "LearnLocalIndex", false},
 		{"non-existing key returns key itself", "NonExistingKey12345", false},
 	}
 
@@ -68,8 +68,8 @@ func TestGetForLocaleDoesNotMutateGlobalLocale(t *testing.T) {
 	err := Init("zh-CN")
 	assert.NoError(t, err)
 
-	assert.Equal(t, "Summary", GetForLocale("en-US", "CommandDocsHeaderSummary"))
-	assert.Equal(t, "摘要", Get("CommandDocsHeaderSummary"))
+	assert.Equal(t, "Help about any command", GetForLocale("en-US", "CobraHelpShort"))
+	assert.Equal(t, "查看命令帮助", Get("CobraHelpShort"))
 }
 
 func TestActiveLocalesHaveMatchingKeys(t *testing.T) {

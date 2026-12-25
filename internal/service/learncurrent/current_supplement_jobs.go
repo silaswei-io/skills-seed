@@ -221,16 +221,16 @@ func buildModuleBatchSupplement(packs []*moduleStructuralPack) (*agent.LearningS
 	}
 
 	payload, err := json.Marshal(struct {
-		Mode      string                `json:"mode"`
-		Modules   []moduleBatchQuestion `json:"modules"`
-		Sources   map[string]string     `json:"sources"`
-		Calls     []string              `json:"calls,omitempty"`
-		Boundary  string                `json:"boundary"`
+		Mode     string                `json:"mode"`
+		Modules  []moduleBatchQuestion `json:"modules"`
+		Sources  map[string]string     `json:"sources"`
+		Calls    []string              `json:"calls,omitempty"`
+		Boundary string                `json:"boundary"`
 	}{
-		Mode:    "module_synthesis",
-		Modules: questions,
-		Sources: sources,
-		Calls:   calls,
+		Mode:     "module_synthesis",
+		Modules:  questions,
+		Sources:  sources,
+		Calls:    calls,
 		Boundary: "Module-level structural packs extracted locally from CodeGraph, file/symbol doc comments, and exported signatures (function bodies are intentionally omitted). Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and call relationships.",
 	})
 	if err != nil {

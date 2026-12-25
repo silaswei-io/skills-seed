@@ -11,7 +11,8 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 )
 
-const semanticBaselineVersion = 1
+// semanticBaselineVersion 为按文件紧凑聚合存储的版本号；读取时同时兼容旧版 version=1 平铺格式。
+const semanticBaselineVersion = 2
 
 // semanticBaseline 持久记录最近一次完成语义学习时的 CodeGraph 导出签名与文件指纹。
 // 独立于静态 navigation.json 与 FileTracker，确保默认 off 模式 sync 不会覆盖后续 --semantic 的签名变更基线。
@@ -20,6 +21,34 @@ type semanticBaseline struct {
 	Files      []codegraph.File  `json:"files,omitempty"`
 	Nodes      []codegraph.Node  `json:"nodes,omitempty"`
 	FileHashes map[string]string `json:"file_hashes,omitempty"`
+}
+
+// compactBaselineSymbol 仅持久化签名 diff 所需的符号契约字段，剔除行号、节点 ID 与重复文件路径。
+type compactBaselineSymbol struct {
+	Name            string `json:"n"`
+	Kind            string `json:"k"`
+	Parent          string `json:"p,omitempty"`
+	ParentKind      string `json:"pk,omitempty"`
+	Signature       string `json:"s,omitempty"`
+	DeclarationHash string `json:"dh,omitempty"`
+	Exported        bool   `json:"e,omitempty"`
+	DeclarationOnly bool   `json:"d,omitempty"`
+}
+
+// compactBaselineFile 按文件路径聚合单个源码文件的语言、指纹与导出符号契约。
+type compactBaselineFile struct {
+	Language    string                  `json:"l,omitempty"`
+	ContentHash string                  `json:"ch,omitempty"`
+	FileHash    string                  `json:"fh,omitempty"`
+	Symbols     []compactBaselineSymbol `json:"sym,omitempty"`
+}
+
+type semanticBaselineDisk struct {
+	Version    int                            `json:"version"`
+	Entries    map[string]compactBaselineFile `json:"entries,omitempty"`
+	Files      []codegraph.File               `json:"files,omitempty"`
+	Nodes      []codegraph.Node               `json:"nodes,omitempty"`
+	FileHashes map[string]string              `json:"file_hashes,omitempty"`
 }
 
 func (b *semanticBaseline) toIndex() *codegraph.Index {
@@ -46,14 +75,67 @@ func loadSemanticBaseline(seedPath string) (*semanticBaseline, error) {
 		}
 		return nil, err
 	}
-	var baseline semanticBaseline
-	if err := json.Unmarshal(data, &baseline); err != nil {
+	return decodeSemanticBaseline(data)
+}
+
+func decodeSemanticBaseline(data []byte) (*semanticBaseline, error) {
+	var disk semanticBaselineDisk
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return nil, err
 	}
-	if baseline.FileHashes == nil {
-		baseline.FileHashes = make(map[string]string)
+	if len(disk.Entries) > 0 || (disk.Version >= 2 && len(disk.Files) == 0 && len(disk.Nodes) == 0 && len(disk.FileHashes) == 0) {
+		out := &semanticBaseline{
+			Version:    disk.Version,
+			FileHashes: make(map[string]string, len(disk.Entries)),
+		}
+		paths := make([]string, 0, len(disk.Entries))
+		for p := range disk.Entries {
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			entry := disk.Entries[p]
+			if entry.Language != "" || entry.ContentHash != "" || len(entry.Symbols) > 0 {
+				out.Files = append(out.Files, codegraph.File{
+					Path:     p,
+					Language: entry.Language,
+					Hash:     entry.ContentHash,
+				})
+			}
+			if entry.FileHash != "" {
+				out.FileHashes[p] = entry.FileHash
+			} else if entry.ContentHash != "" {
+				out.FileHashes[p] = entry.ContentHash
+			}
+			for _, sym := range entry.Symbols {
+				out.Nodes = append(out.Nodes, codegraph.Node{
+					Name:            sym.Name,
+					Kind:            sym.Kind,
+					Parent:          sym.Parent,
+					ParentKind:      sym.ParentKind,
+					Path:            p,
+					Signature:       sym.Signature,
+					DeclarationHash: sym.DeclarationHash,
+					Exported:        sym.Exported,
+					DeclarationOnly: sym.DeclarationOnly,
+				})
+			}
+		}
+		return out, nil
 	}
-	return &baseline, nil
+
+	out := &semanticBaseline{
+		Version:    disk.Version,
+		Files:      disk.Files,
+		Nodes:      disk.Nodes,
+		FileHashes: disk.FileHashes,
+	}
+	if out.FileHashes == nil {
+		out.FileHashes = make(map[string]string)
+	}
+	return out, nil
 }
 
 func saveSemanticBaseline(seedPath string, baseline *semanticBaseline) error {
@@ -64,11 +146,57 @@ func saveSemanticBaseline(seedPath string, baseline *semanticBaseline) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(baseline, "", "  ")
+	data, err := encodeCompactSemanticBaseline(baseline)
 	if err != nil {
 		return err
 	}
 	return fileio.WriteFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+func encodeCompactSemanticBaseline(baseline *semanticBaseline) ([]byte, error) {
+	entries := make(map[string]compactBaselineFile, len(baseline.Files)+len(baseline.FileHashes))
+	for _, f := range baseline.Files {
+		if f.Path == "" {
+			continue
+		}
+		entry := entries[f.Path]
+		entry.Language = f.Language
+		entry.ContentHash = f.Hash
+		entries[f.Path] = entry
+	}
+	for p, hash := range baseline.FileHashes {
+		if p == "" || hash == "" {
+			continue
+		}
+		entry := entries[p]
+		entry.FileHash = hash
+		if entry.FileHash == entry.ContentHash {
+			entry.FileHash = ""
+		}
+		entries[p] = entry
+	}
+	for _, n := range baseline.Nodes {
+		if n.Path == "" || (!n.Exported && n.Kind != "route") {
+			continue
+		}
+		entry := entries[n.Path]
+		entry.Symbols = append(entry.Symbols, compactBaselineSymbol{
+			Name:            n.Name,
+			Kind:            n.Kind,
+			Parent:          n.Parent,
+			ParentKind:      n.ParentKind,
+			Signature:       n.Signature,
+			DeclarationHash: n.DeclarationHash,
+			Exported:        n.Exported,
+			DeclarationOnly: n.DeclarationOnly,
+		})
+		entries[n.Path] = entry
+	}
+	disk := semanticBaselineDisk{
+		Version: semanticBaselineVersion,
+		Entries: entries,
+	}
+	return json.Marshal(disk)
 }
 
 // mergeSemanticBaseline 仅对本次语义运行中已完成（非 pending）且位于本次作用域内的文件推进基线；
@@ -181,6 +309,9 @@ func mergeSemanticBaseline(
 		}
 		if next.Nodes[i].Line != next.Nodes[j].Line {
 			return next.Nodes[i].Line < next.Nodes[j].Line
+		}
+		if next.Nodes[i].Name != next.Nodes[j].Name {
+			return next.Nodes[i].Name < next.Nodes[j].Name
 		}
 		return next.Nodes[i].ID < next.Nodes[j].ID
 	})

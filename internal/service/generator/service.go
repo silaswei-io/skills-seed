@@ -48,9 +48,9 @@ func NewGeneratorService(
 	workflowRepo domain.WorkflowRepository,
 	ruleRepo domain.RuleRepository,
 ) *GeneratorService {
-	structuralConfig := config.StructuralConfig{Provider: config.StructuralProviderAuto}
+	runtime := "embedded"
 	if configRepo != nil {
-		structuralConfig = configRepo.GetCurrentLearningConfig().Structural
+		runtime = configRepo.GetCodeGraphConfig().EffectiveRuntime()
 	}
 	return &GeneratorService{
 		patternRepo:    patternRepo,
@@ -62,7 +62,7 @@ func NewGeneratorService(
 		planBuilder:    newPlanBuilder(skillsLoader),
 		renderer:       skillgen.NewRenderer(skillsLoader),
 		configRepo:     configRepo,
-		symbolResolver: sourcecode.NewResolver(structuralConfig),
+		symbolResolver: sourcecode.NewResolver(runtime),
 	}
 }
 
@@ -207,7 +207,8 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	snapshot := verifiedKnowledgeSnapshot{RenderProfile: profile}
 	if !resourceOnly {
 		var snapshotErr error
-		snapshot, snapshotErr = s.buildVerifiedKnowledgeSnapshot(ctx, profile, rankedPatterns, projectRoot)
+		snapshotCtx := sourcecode.WithIndex(ctx, navigationIndex)
+		snapshot, snapshotErr = s.buildVerifiedKnowledgeSnapshot(snapshotCtx, profile, rankedPatterns, projectRoot)
 		if snapshotErr != nil {
 			return fmt.Errorf("build verified knowledge snapshot: %w", snapshotErr)
 		}

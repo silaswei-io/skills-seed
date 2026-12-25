@@ -373,14 +373,8 @@ other = "Failed to render rule optimization prompt"
 [AgentOptimizeRuleFailed]
 other = "Failed to optimize rule"
 
-[AgentRenderProjectAnalysisPromptFailed]
-other = "Failed to render project or workspace analysis prompt"
-
 [AgentPromptInputWriteFailed]
 other = "Failed to write prompt input file {{.Name}}"
-
-[AgentCodexProjectAnalysisFailed]
-other = "Codex project analysis failed"
 
 [AgentCodexCLIFailed]
 other = "Codex CLI call failed"
@@ -454,47 +448,14 @@ other = "Failed to read config file"
 [UtilsParseConfigFailed]
 other = "Failed to parse config file"
 
-[AnalyzerAnalyzeProjectFailed]
-other = "Project analysis failed"
-
 [AnalyzerAnalyzeCodebaseFailed]
 other = "Codebase analysis failed"
-
-[AnalyzerCollectEngineeringKnowledgeFailed]
-other = "Failed to collect engineering knowledge"
-
-[AnalyzerDroppedInvalidEngineeringRule]
-other = "Dropped invalid engineering rule"
-
-[AnalyzerMarshalProjectProfileFailed]
-other = "Failed to marshal project profile"
 
 [AnalyzerAnalyzeBatchUnknownFocus]
 other = "Analysis batch returned unknown evidence focus {{.Focus}}"
 
 [AnalyzerAnalyzeBatchOmittedFocus]
 other = "Analysis batch omitted evidence focus {{.Focus}}"
-
-[LearnCurrentAnalyzeBatchUnknownFocus]
-other = "Analysis batch returned unknown evidence focus {{.Focus}}"
-
-[LearnCurrentAnalyzeBatchMissedFocus]
-other = "Analysis batch missed evidence focus {{.Focus}}"
-
-[LearnCurrentDeltaBatchUnknownFocus]
-other = "Delta batch returned unknown evidence focus {{.Focus}}"
-
-[LearnCurrentDeltaBatchMissedFocus]
-other = "Delta batch missed evidence focus {{.Focus}}"
-
-[LearnCurrentLoadRelatedDeltaPatternsFailed]
-other = "Failed to load related delta patterns"
-
-[LearnCurrentAgendaIncomplete]
-other = "Learning agenda has incomplete focuses: {{.Focuses}}"
-
-[LearnCurrentAgendaCoverageMissing]
-other = "Learning agenda completed without covering files: {{.Paths}}"
 
 [ConfigReadFailed]
 other = "Failed to read config"
@@ -516,30 +477,6 @@ other = "Config YAML root is not a mapping"
 
 [GenerateOutputPathOutsideProjectRoot]
 other = "Skills output path {{.OutputPath}} is outside project root {{.ProjectRoot}}"
-
-[GitLogFailed]
-other = "Failed to read Git commit history"
-
-[GitShowFailed]
-other = "Failed to read Git commit details"
-
-[GitDiffCachedFailed]
-other = "Failed to read Git staged diff"
-
-[GitRevParseFailed]
-other = "Failed to read current Git branch"
-
-[GitStashFailed]
-other = "Git stash failed"
-
-[GitCreateBranchFailed]
-other = "Failed to create Git branch"
-
-[GitCheckoutFailed]
-other = "Failed to switch Git branch"
-
-[AgentClaudeProjectAnalysisFailed]
-other = "Claude project analysis failed"
 
 [AgentClaudeCLIFailed]
 other = "Claude CLI call failed"
@@ -574,64 +511,10 @@ other = "AI output is missing required field {{.Field}}"
 [AgentDiagnosticError]
 other = "Agent diagnostics: type={{.Kind}}, agent={{.Agent}}, operation={{.Operation}}, attempt={{.Attempt}}, cause={{.Cause}}, output_len={{.OutputLength}}, stderr_len={{.StderrLength}}, output_preview={{.OutputPreview}}, stderr_preview={{.StderrPreview}}, content={{.ContentPath}}, raw={{.RawPath}}, stderr={{.StderrPath}}, schema={{.SchemaPath}}, manifest={{.ManifestPath}}"
 
-[GenerateSuccess]
-other = "Skills generated successfully"
-
-[AnalyzeFile]
-other = "  - {{.File}}"
-
 # 钩子
-
-[ProgressLearnCurrentPrepareProject]
-other = "Preparing project context"
 
 [ProgressLearnCurrentDetectChanges]
 other = "Local file filtering"
-
-[ProgressLearnCurrentResumeState]
-other = "Resuming previous learning agenda"
-
-[ProgressLearnCurrentDetectRestoreState]
-other = "{{.Label}}: checking resumable plan"
-
-[ProgressLearnCurrentDetectScanFiles]
-other = "{{.Label}}: scanning file fingerprints"
-
-[ProgressLearnCurrentFileSelectionSkipRestored]
-other = "learning agenda restored"
-
-[ProgressLearnCurrentFileSelectionSkipNoCandidates]
-other = "no candidate files"
-
-[ProgressLearnCurrentAnalyzeCodebase]
-other = "Isolated source evidence analysis and independent knowledge review"
-
-[ProgressLearnCurrentPlanFocuses]
-other = "Learning agenda planning"
-
-[ProgressLearnCurrentPlanFocusesRestored]
-other = "Restoring learning agenda ({{.Focuses}} evidence batches)"
-
-[ProgressLearnCurrentAnalyzeFocus]
-other = "{{.Label}} · {{.Name}}"
-
-[ProgressLearnCurrentAnalyzePreparing]
-other = "{{.Label}} · preparing local source-analysis context"
-
-[ProgressLearnCurrentAnalyzeBatches]
-other = "{{.Label}} · evidence groups {{.Focuses}} · call batches {{.Batches}} · parallelism {{.Parallelism}}"
-
-[ProgressLearnCurrentCommitFiles]
-other = "{{.Label}} · committing {{.Count}} file states"
-
-[ProgressLearnCurrentNormalizeAndSavePatterns]
-other = "Knowledge admission and pattern storage"
-
-[ProgressLearnCurrentReviewFocus]
-other = "{{.Label}} · review {{.Name}} · candidates {{.Candidates}}"
-
-[ProgressLearnCurrentPatternStageDetail]
-other = "{{.Label}} · {{.Detail}}"
 
 [ProgressNormalizePatternsValidation]
 other = "Validating normalized patterns"
@@ -644,15 +527,6 @@ other = "AI pattern merge optimization"
 
 [ProgressNormalizePatternsReplay]
 other = "Replay saved normalization decision"
-
-[ProgressLearnCurrentExtractAuthority]
-other = "Extracting authority rules"
-
-[ProgressLearnCurrentReviewAuthority]
-other = "Independently reviewing authority rules"
-
-[ProgressLearnCurrentRefreshProjectMap]
-other = "Refreshing project map"
 
 [ProgressLearnWorkspaceProjects]
 other = "Learning workspace child projects"
@@ -671,12 +545,6 @@ other = "done · no learned changes · generation skipped"
 
 [SyncWorkspaceProjectProgressRestored]
 other = "done · no learned changes · skills restored"
-
-[LearnFailed]
-other = "Failed to learn: {{.Error}}"
-
-[LearnCompleted]
-other = "Learning completed!"
 
 [GenerateStarting]
 other = "Generating AI Agent skills..."
@@ -894,42 +762,6 @@ other = "Agent output parsed"
 
 # 日志 - 事件
 
-[LearnCurrentStart]
-other = "Starting current-code incremental learning"
-
-[LearnCurrentInfo]
-other = "Project root: {{.ProjectRoot}}\nProject name: {{.ProjectName}}\nLanguage: {{.Language}}"
-
-[LearnCurrentFocusInfo]
-other = "Focused scan paths: {{.Focus}}"
-
-[LearnCurrentFallbackFocusName]
-other = "Current code changes"
-
-[LearnCurrentArtifactsCommittedWithPendingFocuses]
-other = "Analysis artifacts are committed with {{.Count}} pending evidence focuses"
-
-[LearnCurrentIncrementalSummary]
-other = "Local filtering statistics:\n  • file scope: scanned {{.ScannedFiles}}, locally excluded {{.LocalSkippedFiles}}, learnable {{.SourceFiles}}\n  • incremental candidates: added/modified {{.Changed}}, deleted {{.Deleted}}, unchanged {{.Unchanged}}\n  • pending candidates: {{.LocalPlanInputs}}"
-
-[LearnCurrentResumeSummary]
-other = "Resuming unfinished {{.Command}} execution plan:\n  • local filtering: learnable {{.SourceFiles}}, pending {{.LocalPlanInputs}}\n  • candidate preparation: input {{.SelectionInputs}}, retained {{.SelectedFiles}}\n  • after resume: analysis files {{.PendingAnalyzeFiles}}, evidence batches {{.Focuses}}\n  • this run reuses the saved agenda and will not repeat file scanning, local filtering, or candidate preparation"
-
-[LearnCurrentGeneratedSkillsExcluded]
-other = "Excluded generated skills directories: {{.Paths}}"
-
-[LearnCurrentFileSelectionSummary]
-other = "Candidate selection result:\n  • candidate preparation: input {{.SelectionInputs}}, retained {{.SelectedFiles}}\n  • status: {{.SelectionStatus}}\n  • final analysis files: {{.PendingAnalyzeFiles}}"
-
-[LearnCurrentFileSelectionApplied]
-other = "Candidate preparation applied"
-
-[LearnCurrentFileSelectionLocalReason]
-other = "local conservative candidate preparation"
-
-[LearnCurrentFileSelectionSkipped]
-other = "skipped ({{.Reason}})"
-
 [LearnCurrentFocusOutsideRoot]
 other = "Focus path {{.Path}} is outside the project root"
 
@@ -938,12 +770,6 @@ other = "Focus path {{.Path}} is not accessible"
 
 [LearnCurrentResult]
 other = "Analysis result:\n  • candidate patterns after review: {{.PatternsCount}}"
-
-[LearnCurrentAnalyzeFocusesSummary]
-other = "Evidence groups completed: {{.Completed}}/{{.Total}}, call batches {{.Batches}}, in-project parallelism {{.Parallelism}}"
-
-[LearnCurrentPatternsSaved]
-other = "Pattern store update completed: wrote {{.Saved}} patterns, removed {{.Retired}} outdated patterns"
 
 [LearnWorkspaceStart]
 other = "Starting workspace incremental learning: {{.Projects}} projects, project parallelism {{.Parallelism}}; Agent calls share this limit and knowledge review is serial"
@@ -987,25 +813,10 @@ other = "workspace mode requires workspace.projects in .skills-seed/config.yaml"
 [ProjectModeLocked]
 other = "Initialization mode is locked and cannot change from {{.LockedMode}} to {{.ConfigMode}}. Run skills-seed reset --mode {{.ConfigMode}} to switch modes."
 
-[LearnCurrentComplete]
-other = "Current-code incremental learning completed"
-
-[LearnCurrentFailed]
-other = "Current-code incremental learning failed: {{.Error}}"
-
-[LearnCurrentAuthorityRevisionFailed]
-other = "Failed to read the authoritative project knowledge revision"
-
 # ==================== 命令错误消息 ====================
 
 [ErrNotInitialized]
 other = "skills-seed not initialized, run 'skills-seed init' first"
-
-[ErrFailedToGetCurrentDir]
-other = "Failed to get current directory: {{.Error}}"
-
-[ErrFailedToAnalyzeCodebase]
-other = "Failed to analyze codebase: {{.Error}}"
 
 [ErrInitNotGitRepo]
 other = "Not a git repository: {{.Path}}"
@@ -1039,15 +850,6 @@ other = "Skills output type to write during initialization, for example claude o
 
 [InitFlagWorkspace]
 other = "Initialize as workspace mode, equivalent to --mode workspace"
-
-[AddShort]
-other = "Add child projects to a workspace"
-
-[AddLongDesc]
-other = "Detect child projects under the workspace root, write selected projects to workspace.projects, and initialize their .skills-seed directories in project mode.\n\nUse . to add every currently detected child project. With arguments, each value may be a child project id or path. This command only works from a workspace-mode root repository."
-
-[AddExample]
-other = "  # Add and initialize every currently detected child project\n  skills-seed workspace add .\n\n  # Add only specific child projects\n  skills-seed workspace add backend frontend"
 
 [AddRequireWorkspaceMode]
 other = "workspace add can only run in a workspace-mode root repository"
@@ -1481,24 +1283,6 @@ other = "Invalid directory transaction staging path: {{.Path}}"
 [DirectoryValidateTargetFailed]
 other = "Failed to validate directory target"
 
-[CommandDocsHeading]
-other = "Generated Command Index"
-
-[CommandDocsNotice]
-other = "This section is generated from the Cobra command tree to keep commands, subcommands, and flag defaults aligned with the CLI implementation. Detailed usage notes remain in the command sections below."
-
-[CommandDocsHeaderCommand]
-other = "Command"
-
-[CommandDocsHeaderSummary]
-other = "Summary"
-
-[CommandDocsHeaderSubcommands]
-other = "Subcommands"
-
-[CommandDocsHeaderFlags]
-other = "Flags"
-
 [AgentClaudeResultError]
 other = "Claude CLI returned an error result: {{.Detail}}"
 
@@ -1531,18 +1315,6 @@ other = "Failed to validate current-code normalization"
 
 [LoggerPatternNormAIFallback]
 other = "AI pattern merge optimization failed; falling back to local deterministic normalization"
-
-[LearnCurrentDecisionCandidateChanged]
-other = "Normalization candidate set changed"
-
-[LearnCurrentDecodeDecisionFailed]
-other = "Failed to decode normalization decision"
-
-[LearnCurrentDecisionCheckpointMissing]
-other = "Normalization checkpoint is not initialized"
-
-[LearnCurrentEncodeDecisionFailed]
-other = "Failed to encode normalization decision"
 
 [PatternNormApplyPatternsFailed]
 other = "Failed to apply normalized patterns"

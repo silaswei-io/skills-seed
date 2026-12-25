@@ -29,11 +29,14 @@ func supplementPromptData(ctx context.Context, request any) (map[string]interfac
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := formatSupplementEvidence(input.Evidence)
-	if err != nil {
-		return nil, err
+	evidence := "{}"
+	if input != nil && strings.TrimSpace(input.Evidence) != "" {
+		evidence, err = formatSupplementEvidence(input.Evidence)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if len(data)+len(evidence) > agent.SupplementInputLimit {
+	if input != nil && len(data)+len(evidence) > agent.SupplementInputLimit {
 		return nil, fmt.Errorf("supplement request and evidence: %d bytes exceeds %d-byte safety limit: %w", len(data)+len(evidence), agent.SupplementInputLimit, agent.ErrSupplementUnresolved)
 	}
 	return map[string]interface{}{"Input": string(data), "Evidence": evidence}, nil

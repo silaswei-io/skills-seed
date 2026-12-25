@@ -3,8 +3,7 @@ package sourcecode
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,7 +15,9 @@ func TestCompatibleKindUsesCanonicalTagFamilies(t *testing.T) {
 	}{
 		{requested: "function", actual: "func", want: true},
 		{requested: "method", actual: "func", want: true},
+		{requested: "function", actual: "component", want: true},
 		{requested: "type", actual: "struct", want: true},
+		{requested: "type", actual: "type_alias", want: true},
 		{requested: "type", actual: "class", want: true},
 		{requested: "type", actual: "interface", want: true},
 		{requested: "type", actual: "func", want: false},
@@ -46,22 +47,17 @@ func TestSimpleSymbolNameKeepsQualifiedReceiverMethods(t *testing.T) {
 	}
 }
 
-func TestExtractSymbolsDoesNotRetainDefinitions(t *testing.T) {
-	src := []byte("package service\n\nfunc Start() error { return nil }\n")
-	entry := grammars.DetectLanguage("service.go")
-	require.NotNil(t, entry)
-	lang := entry.Language()
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(src)
-	require.NoError(t, err)
-	t.Cleanup(tree.Release)
+func TestNodesToSymbolsExtractsDeclarationSignaturesWithoutBody(t *testing.T) {
+	src := []byte("package service\n\nfunc Start(\n\tctx string,\n) error {\n\treturn nil\n}\n")
+	nodes := []codegraph.Node{
+		{Name: "service.go", Kind: "file", Path: "service.go", Line: 1, EndLine: 7},
+		{Name: "Start", Kind: "function", Path: "service.go", Line: 3, EndLine: 7, Signature: "(ctx string) error"},
+	}
 
-	symbols := ExtractSymbols(tree.RootNode(), lang, "service.go", src)
-	require.NotEmpty(t, symbols)
-	require.Empty(t, symbols[0].Signature)
-
-	parsed, err := parseSymbols("service.go", src)
-	require.NoError(t, err)
-	require.NotEmpty(t, parsed)
-	require.Equal(t, "func Start() error", parsed[0].Signature)
+	symbols := nodesToSymbols(nodes, src)
+	require.Len(t, symbols, 1)
+	require.Equal(t, "Start", symbols[0].Name)
+	require.Equal(t, "function", symbols[0].Kind)
+	require.Equal(t, 3, symbols[0].Line)
+	require.Equal(t, "func Start(ctx string) error", symbols[0].Signature)
 }

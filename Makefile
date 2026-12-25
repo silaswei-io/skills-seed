@@ -1,4 +1,4 @@
-.PHONY: bundle build test clean format lint install run-init run-learn run-check run-generate
+.PHONY: bundle build test clean format lint install run-init run-sync run-status deps deps-update help
 
 # 项目名称
 PROJECT_NAME := skills-seed
@@ -11,6 +11,8 @@ GOCLEAN := $(GOCMD) clean
 GOTEST := $(GOCMD) test
 GOGET := $(GOCMD) get
 GOMOD := $(GOCMD) mod
+GOFLAGS := -trimpath
+LDFLAGS := -s -w
 
 # 构建目录
 BUILD_DIR := build
@@ -26,13 +28,13 @@ bundle:
 # 构建
 build: bundle
 	@echo "构建 $(PROJECT_NAME)..."
-	$(GOBUILD) -o $(BINARY) ./$(CMD_DIR)
+	$(GOBUILD) $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BINARY) ./$(CMD_DIR)
 	@echo "✓ 构建完成: $(BINARY)"
 
 # 安装
 install: bundle
 	@echo "安装 $(PROJECT_NAME)..."
-	$(GOCMD) install ./$(CMD_DIR)
+	$(GOCMD) install $(GOFLAGS) -ldflags="$(LDFLAGS)" ./$(CMD_DIR)
 	@echo "✓ 安装完成"
 
 # 测试
@@ -64,22 +66,18 @@ lint:
 		echo "安装: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b \$$(go env GOPATH)/bin v1.59.1"; \
 	fi
 
-# 运行命令（用于测试）
+# 运行命令（用于本地自检）
 run-init:
 	@echo "运行 init 命令..."
 	$(BINARY) init
 
-run-learn:
-	@echo "运行 learn 命令..."
-	$(BINARY) learn history --limit=5
+run-sync:
+	@echo "运行 sync 命令..."
+	$(BINARY) sync
 
-run-check:
-	@echo "运行 check 命令..."
-	$(BINARY) check
-
-run-generate:
-	@echo "运行 generate 命令..."
-	$(BINARY) generate skills
+run-status:
+	@echo "运行 status 命令..."
+	$(BINARY) status
 
 # 依赖管理
 deps:
@@ -102,8 +100,7 @@ help:
 	@echo "  make format         - 格式化代码"
 	@echo "  make lint           - 运行 lint 检查"
 	@echo "  make run-init       - 运行 init 命令"
-	@echo "  make run-learn      - 运行 learn 命令"
-	@echo "  make run-check      - 运行 check 命令"
-	@echo "  make run-generate   - 运行 generate 命令"
+	@echo "  make run-sync       - 运行 sync 命令"
+	@echo "  make run-status     - 运行 status 命令"
 	@echo "  make deps           - 下载依赖"
 	@echo "  make deps-update    - 更新依赖"

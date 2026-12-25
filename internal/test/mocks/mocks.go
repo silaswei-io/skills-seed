@@ -10,19 +10,14 @@ import (
 
 // MockAgent 模拟 AI Agent
 type MockAgent struct {
-	NameVal                   string
-	AvailableVal              bool
-	RefreshProjectProfileFn   func(ctx context.Context, req *agent.AnalyzeProjectRequest) (*agent.AnalyzeProjectResult, error)
-	ExtractAuthorityFn        func(ctx context.Context, req *agent.ExtractAuthorityRequest) (*agent.ExtractAuthorityResult, error)
-	ReviewAuthorityFn         func(ctx context.Context, req *agent.ReviewAuthorityRequest) (*agent.ExtractAuthorityResult, error)
-	NormalizePatternsFn       func(ctx context.Context, req *agent.NormalizePatternsRequest) (*agent.NormalizePatternsResult, error)
-	AnalyzeCurrentCodebaseFn  func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseRequest) (*agent.AnalyzeCurrentCodebaseResult, error)
-	AnalyzeCurrentBatchFn     func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error)
-	AnalyzeCurrentDeltaFn     func(ctx context.Context, req *agent.AnalyzeCurrentDeltaBatchRequest) (*agent.AnalyzeCurrentDeltaBatchResult, error)
-	AnalyzeWorkspaceProfileFn func(ctx context.Context, req *agent.AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error)
-	AnalyzeWorkspaceSpecFn    func(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error)
-	OptimizeWorkflowFn        func(ctx context.Context, req *agent.OptimizeWorkflowRequest) (*agent.OptimizeContentResult, error)
-	OptimizeRuleFn            func(ctx context.Context, req *agent.OptimizeRuleRequest) (*agent.OptimizeContentResult, error)
+	NameVal                  string
+	AvailableVal             bool
+	NormalizePatternsFn      func(ctx context.Context, req *agent.NormalizePatternsRequest) (*agent.NormalizePatternsResult, error)
+	AnalyzeCurrentCodebaseFn func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseRequest) (*agent.AnalyzeCurrentCodebaseResult, error)
+	AnalyzeCurrentBatchFn    func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error)
+	AnalyzeCurrentDeltaFn    func(ctx context.Context, req *agent.AnalyzeCurrentDeltaBatchRequest) (*agent.AnalyzeCurrentDeltaBatchResult, error)
+	OptimizeWorkflowFn       func(ctx context.Context, req *agent.OptimizeWorkflowRequest) (*agent.OptimizeContentResult, error)
+	OptimizeRuleFn           func(ctx context.Context, req *agent.OptimizeRuleRequest) (*agent.OptimizeContentResult, error)
 }
 
 // OptimizeWorkflow 模拟工作流正文优化。
@@ -58,37 +53,6 @@ func (m *MockAgent) Name() string { return m.NameVal }
 
 // IsAvailable 返回模拟 Agent 是否可用
 func (m *MockAgent) IsAvailable() bool { return m.AvailableVal }
-
-// AnalyzeProject 模拟项目分析
-func (m *MockAgent) RefreshProjectProfile(ctx context.Context, req *agent.AnalyzeProjectRequest) (*agent.AnalyzeProjectResult, error) {
-	if m.RefreshProjectProfileFn != nil {
-		return m.RefreshProjectProfileFn(ctx, req)
-	}
-	return &agent.AnalyzeProjectResult{}, nil
-}
-
-// ExtractAuthority 模拟权威知识提取。
-func (m *MockAgent) ExtractAuthority(ctx context.Context, req *agent.ExtractAuthorityRequest) (*agent.ExtractAuthorityResult, error) {
-	if m.ExtractAuthorityFn != nil {
-		return m.ExtractAuthorityFn(ctx, req)
-	}
-	sections := make([]agent.AuthoritySectionResult, 0, len(req.AuthoritySections))
-	for _, section := range req.AuthoritySections {
-		sections = append(sections, agent.AuthoritySectionResult{
-			SectionID:    section.ID,
-			NoRuleReason: "The authoritative section contains no explicit project constraint.",
-		})
-	}
-	return &agent.ExtractAuthorityResult{AuthoritySections: sections}, nil
-}
-
-// ReviewAuthority 模拟独立权威规则复核，默认保留初次候选。
-func (m *MockAgent) ReviewAuthority(ctx context.Context, req *agent.ReviewAuthorityRequest) (*agent.ExtractAuthorityResult, error) {
-	if m.ReviewAuthorityFn != nil {
-		return m.ReviewAuthorityFn(ctx, req)
-	}
-	return &req.Candidate, nil
-}
 
 // AnalyzeCurrentCodebase 模拟当前代码库分析
 func (m *MockAgent) AnalyzeCurrentCodebase(ctx context.Context, req *agent.AnalyzeCurrentCodebaseRequest) (*agent.AnalyzeCurrentCodebaseResult, error) {
@@ -375,98 +339,6 @@ func mockNoChange(unit agent.AnalyzeCurrentDeltaFocus) domain.KnowledgeChange {
 	}
 }
 
-// AnalyzeWorkspaceProfile 模拟工作区画像分析
-func (m *MockAgent) AnalyzeWorkspaceProfile(ctx context.Context, req *agent.AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error) {
-	if m.AnalyzeWorkspaceProfileFn != nil {
-		return m.AnalyzeWorkspaceProfileFn(ctx, req)
-	}
-	return &domain.WorkspaceProfile{}, nil
-}
-
-// AnalyzeWorkspaceSpec 模拟工作区规范分析
-func (m *MockAgent) AnalyzeWorkspaceSpec(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error) {
-	if m.AnalyzeWorkspaceSpecFn != nil {
-		return m.AnalyzeWorkspaceSpecFn(ctx, req)
-	}
-	return &domain.WorkspaceSpec{}, nil
-}
-
-// MockGitRepository 模拟 Git 仓储
-type MockGitRepository struct {
-	CommitsFn       func(ctx context.Context, limit int, since string) ([]domain.CommitInfo, error)
-	ChangedFilesFn  func(ctx context.Context, hash string) ([]string, error)
-	StagedFilesFn   func(ctx context.Context) ([]domain.FileInfo, error)
-	CurrentBranchFn func(ctx context.Context) (string, error)
-	ProjectRootFn   func(ctx context.Context) (string, error)
-	StashFn         func(ctx context.Context, message string) error
-	CreateBranchFn  func(ctx context.Context, name string) error
-	CheckoutFn      func(ctx context.Context, name string) error
-}
-
-// GetCommits 模拟获取提交历史
-func (m *MockGitRepository) GetCommits(ctx context.Context, limit int, since string) ([]domain.CommitInfo, error) {
-	if m.CommitsFn != nil {
-		return m.CommitsFn(ctx, limit, since)
-	}
-	return []domain.CommitInfo{}, nil
-}
-
-// GetChangedFiles 模拟获取变更文件
-func (m *MockGitRepository) GetChangedFiles(ctx context.Context, hash string) ([]string, error) {
-	if m.ChangedFilesFn != nil {
-		return m.ChangedFilesFn(ctx, hash)
-	}
-	return []string{}, nil
-}
-
-// GetStagedFiles 模拟获取暂存文件
-func (m *MockGitRepository) GetStagedFiles(ctx context.Context) ([]domain.FileInfo, error) {
-	if m.StagedFilesFn != nil {
-		return m.StagedFilesFn(ctx)
-	}
-	return []domain.FileInfo{}, nil
-}
-
-// GetCurrentBranch 模拟获取当前分支
-func (m *MockGitRepository) GetCurrentBranch(ctx context.Context) (string, error) {
-	if m.CurrentBranchFn != nil {
-		return m.CurrentBranchFn(ctx)
-	}
-	return "main", nil
-}
-
-// GetProjectRoot 模拟获取项目根目录
-func (m *MockGitRepository) GetProjectRoot(ctx context.Context) (string, error) {
-	if m.ProjectRootFn != nil {
-		return m.ProjectRootFn(ctx)
-	}
-	return "/tmp/project", nil
-}
-
-// Stash 模拟保存 stash
-func (m *MockGitRepository) Stash(ctx context.Context, message string) error {
-	if m.StashFn != nil {
-		return m.StashFn(ctx, message)
-	}
-	return nil
-}
-
-// CreateBranch 模拟创建分支
-func (m *MockGitRepository) CreateBranch(ctx context.Context, name string) error {
-	if m.CreateBranchFn != nil {
-		return m.CreateBranchFn(ctx, name)
-	}
-	return nil
-}
-
-// Checkout 模拟切换分支
-func (m *MockGitRepository) Checkout(ctx context.Context, name string) error {
-	if m.CheckoutFn != nil {
-		return m.CheckoutFn(ctx, name)
-	}
-	return nil
-}
-
 // MockPatternRepository 模拟模式仓储
 type MockPatternRepository struct {
 	GetFn                  func(ctx context.Context, id string) (*domain.Pattern, error)
@@ -672,7 +544,6 @@ type MockConfigReader struct {
 	CodeGraphCfg config.CodeGraphConfig
 	SemanticCfg  config.SemanticConfig
 	LearningCfg  config.LearningConfig
-	RuntimeCfg   config.RuntimeConfig
 	SkillsCfg    config.SkillsConfig
 	LoggingCfg   config.LoggingConfig
 	ExcludeCfg   config.ExcludeConfig
@@ -696,9 +567,6 @@ func (m *MockConfigReader) GetSemanticConfig() config.SemanticConfig { return m.
 
 // GetLearningConfig 模拟获取学习配置
 func (m *MockConfigReader) GetLearningConfig() config.LearningConfig { return m.LearningCfg }
-
-// GetRuntimeConfig 模拟获取 runtime 配置。
-func (m *MockConfigReader) GetRuntimeConfig() config.RuntimeConfig { return m.RuntimeCfg }
 
 // GetCurrentLearningConfig 模拟获取 learn current 配置
 func (m *MockConfigReader) GetCurrentLearningConfig() config.CurrentLearningConfig {

@@ -17,7 +17,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
@@ -210,30 +209,23 @@ func syncCommandStateSeedPaths(cont *container.Container) ([]string, error) {
 	return seedPaths, nil
 }
 
-func clearSyncCommandStates(cont *container.Container, stateScope string) error {
+func clearSyncCommandStates(cont *container.Container, _ string) error {
 	seedPaths, err := syncCommandStateSeedPaths(cont)
 	if err != nil {
 		return err
 	}
 	for _, seedPath := range seedPaths {
-		if err := commandstate.NewRepository(seedPath, stateScope).Clear(); err != nil {
+		if err := os.Remove(filepath.Join(seedPath, "runtime", "local-supplement.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(seedPath, "cache", "commands")); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func hasResumableSyncCommandState(ctx context.Context, seedPath, stateScope string) (bool, error) {
-	state, err := commandstate.NewRepository(seedPath, stateScope).Load(ctx)
-	if err != nil {
-		if err == commandstate.ErrStateNotFound {
-			return hasPendingLocalSupplement(seedPath)
-		}
-		return false, err
-	}
-	if state != nil && len(state.Files)+len(state.Deleted) > 0 && len(state.Agenda.Focuses) > 0 {
-		return true, nil
-	}
+func hasResumableSyncCommandState(_ context.Context, seedPath, _ string) (bool, error) {
 	return hasPendingLocalSupplement(seedPath)
 }
 

@@ -373,14 +373,8 @@ other = "渲染规则优化 prompt 失败"
 [AgentOptimizeRuleFailed]
 other = "优化规则失败"
 
-[AgentRenderProjectAnalysisPromptFailed]
-other = "渲染项目或工作区分析 prompt 失败"
-
 [AgentPromptInputWriteFailed]
 other = "写入 prompt 输入文件 {{.Name}} 失败"
-
-[AgentCodexProjectAnalysisFailed]
-other = "Codex 项目分析失败"
 
 [AgentCodexCLIFailed]
 other = "Codex CLI 调用失败"
@@ -454,47 +448,14 @@ other = "读取配置文件失败"
 [UtilsParseConfigFailed]
 other = "解析配置文件失败"
 
-[AnalyzerAnalyzeProjectFailed]
-other = "项目分析失败"
-
 [AnalyzerAnalyzeCodebaseFailed]
 other = "代码库分析失败"
-
-[AnalyzerCollectEngineeringKnowledgeFailed]
-other = "收集工程知识失败"
-
-[AnalyzerDroppedInvalidEngineeringRule]
-other = "已丢弃无效工程规则"
-
-[AnalyzerMarshalProjectProfileFailed]
-other = "序列化项目画像失败"
 
 [AnalyzerAnalyzeBatchUnknownFocus]
 other = "分析批次返回了未知证据焦点 {{.Focus}}"
 
 [AnalyzerAnalyzeBatchOmittedFocus]
 other = "分析批次遗漏了证据焦点 {{.Focus}}"
-
-[LearnCurrentAnalyzeBatchUnknownFocus]
-other = "分析批次返回了未知证据焦点 {{.Focus}}"
-
-[LearnCurrentAnalyzeBatchMissedFocus]
-other = "分析批次遗漏了证据焦点 {{.Focus}}"
-
-[LearnCurrentDeltaBatchUnknownFocus]
-other = "增量分析批次返回了未知证据焦点 {{.Focus}}"
-
-[LearnCurrentDeltaBatchMissedFocus]
-other = "增量分析批次遗漏了证据焦点 {{.Focus}}"
-
-[LearnCurrentLoadRelatedDeltaPatternsFailed]
-other = "加载增量学习相关模式失败"
-
-[LearnCurrentAgendaIncomplete]
-other = "学习议程仍有未完成焦点: {{.Focuses}}"
-
-[LearnCurrentAgendaCoverageMissing]
-other = "学习议程已完成但未覆盖文件: {{.Paths}}"
 
 [ConfigReadFailed]
 other = "读取配置失败"
@@ -516,30 +477,6 @@ other = "配置 YAML 根节点不是对象"
 
 [GenerateOutputPathOutsideProjectRoot]
 other = "skills 输出路径 {{.OutputPath}} 位于项目根目录 {{.ProjectRoot}} 外"
-
-[GitLogFailed]
-other = "读取 Git 提交历史失败"
-
-[GitShowFailed]
-other = "读取 Git 提交详情失败"
-
-[GitDiffCachedFailed]
-other = "读取 Git 暂存区差异失败"
-
-[GitRevParseFailed]
-other = "读取当前 Git 分支失败"
-
-[GitStashFailed]
-other = "执行 Git stash 失败"
-
-[GitCreateBranchFailed]
-other = "创建 Git 分支失败"
-
-[GitCheckoutFailed]
-other = "切换 Git 分支失败"
-
-[AgentClaudeProjectAnalysisFailed]
-other = "Claude 项目分析失败"
 
 [AgentClaudeCLIFailed]
 other = "Claude CLI 调用失败"
@@ -574,64 +511,10 @@ other = "AI 输出缺少必填字段 {{.Field}}"
 [AgentDiagnosticError]
 other = "Agent 诊断: type={{.Kind}}, agent={{.Agent}}, operation={{.Operation}}, attempt={{.Attempt}}, cause={{.Cause}}, output_len={{.OutputLength}}, stderr_len={{.StderrLength}}, output_preview={{.OutputPreview}}, stderr_preview={{.StderrPreview}}, content={{.ContentPath}}, raw={{.RawPath}}, stderr={{.StderrPath}}, schema={{.SchemaPath}}, manifest={{.ManifestPath}}"
 
-[GenerateSuccess]
-other = "Skills 生成成功"
-
-[AnalyzeFile]
-other = "  - {{.File}}"
-
 # 钩子
-
-[ProgressLearnCurrentPrepareProject]
-other = "准备项目上下文"
 
 [ProgressLearnCurrentDetectChanges]
 other = "本地文件过滤"
-
-[ProgressLearnCurrentResumeState]
-other = "恢复上次分析计划"
-
-[ProgressLearnCurrentDetectRestoreState]
-other = "{{.Label}}：检查可恢复计划"
-
-[ProgressLearnCurrentDetectScanFiles]
-other = "{{.Label}}：扫描文件指纹"
-
-[ProgressLearnCurrentFileSelectionSkipRestored]
-other = "已恢复分析计划"
-
-[ProgressLearnCurrentFileSelectionSkipNoCandidates]
-other = "无候选文件"
-
-[ProgressLearnCurrentAnalyzeCodebase]
-other = "隔离源码证据分析与独立知识审查"
-
-[ProgressLearnCurrentPlanFocuses]
-other = "学习议程规划"
-
-[ProgressLearnCurrentPlanFocusesRestored]
-other = "恢复学习议程（{{.Focuses}} 个证据批次）"
-
-[ProgressLearnCurrentAnalyzeFocus]
-other = "{{.Label}} · {{.Name}}"
-
-[ProgressLearnCurrentAnalyzePreparing]
-other = "{{.Label}} · 准备本地源码分析上下文"
-
-[ProgressLearnCurrentAnalyzeBatches]
-other = "{{.Label}} · 证据组 {{.Focuses}} 个 · 调用批次 {{.Batches}} 个 · 并发 {{.Parallelism}}"
-
-[ProgressLearnCurrentCommitFiles]
-other = "{{.Label}} · 提交 {{.Count}} 个文件状态"
-
-[ProgressLearnCurrentNormalizeAndSavePatterns]
-other = "知识准入与模式入库"
-
-[ProgressLearnCurrentReviewFocus]
-other = "{{.Label}} · 审查 {{.Name}} · 候选 {{.Candidates}}"
-
-[ProgressLearnCurrentPatternStageDetail]
-other = "{{.Label}} · {{.Detail}}"
 
 [ProgressNormalizePatternsValidation]
 other = "校验规范化结果"
@@ -644,15 +527,6 @@ other = "AI 合并优化模式"
 
 [ProgressNormalizePatternsReplay]
 other = "重放已保存的规范化决策"
-
-[ProgressLearnCurrentExtractAuthority]
-other = "提取权威规则"
-
-[ProgressLearnCurrentReviewAuthority]
-other = "独立复核权威规则"
-
-[ProgressLearnCurrentRefreshProjectMap]
-other = "刷新项目地图"
 
 [ProgressLearnWorkspaceProjects]
 other = "学习工作区子项目"
@@ -671,12 +545,6 @@ other = "完成 · 无学习变化 · 跳过生成"
 
 [SyncWorkspaceProjectProgressRestored]
 other = "完成 · 无学习变化 · 补全 skills"
-
-[LearnFailed]
-other = "学习失败: {{.Error}}"
-
-[LearnCompleted]
-other = "学习完成！"
 
 [GenerateStarting]
 other = "生成 AI Agent skills..."
@@ -894,42 +762,6 @@ other = "Agent 输出解析完成"
 
 # 日志 - 事件
 
-[LearnCurrentStart]
-other = "开始当前代码增量学习"
-
-[LearnCurrentInfo]
-other = "项目根路径: {{.ProjectRoot}}\n项目名称: {{.ProjectName}}\n语言: {{.Language}}"
-
-[LearnCurrentFocusInfo]
-other = "指定扫描范围: {{.Focus}}"
-
-[LearnCurrentFallbackFocusName]
-other = "当前代码变更"
-
-[LearnCurrentArtifactsCommittedWithPendingFocuses]
-other = "分析产物已提交，但仍有 {{.Count}} 个证据焦点待处理"
-
-[LearnCurrentIncrementalSummary]
-other = "本地过滤统计:\n  • 文件范围: 扫描 {{.ScannedFiles}}，本地排除 {{.LocalSkippedFiles}}，可学习 {{.SourceFiles}}\n  • 增量候选: 新增/修改 {{.Changed}}，删除 {{.Deleted}}，未变化 {{.Unchanged}}\n  • 待处理候选: {{.LocalPlanInputs}}"
-
-[LearnCurrentResumeSummary]
-other = "恢复未完成的 {{.Command}} 执行计划:\n  • 本地过滤: 可学习 {{.SourceFiles}}，待处理 {{.LocalPlanInputs}}\n  • 候选准备: 输入 {{.SelectionInputs}}，保留 {{.SelectedFiles}}\n  • 恢复后: 待分析 {{.PendingAnalyzeFiles}}，证据批次 {{.Focuses}}\n  • 本次复用已保存议程，不重复执行文件扫描、本地过滤和候选准备"
-
-[LearnCurrentGeneratedSkillsExcluded]
-other = "已排除生成的 skills 目录:\n {{.Paths}}"
-
-[LearnCurrentFileSelectionSummary]
-other = "候选准备结果:\n  • 候选准备: 输入 {{.SelectionInputs}}，保留 {{.SelectedFiles}}\n  • 状态: {{.SelectionStatus}}\n  • 最终待分析: {{.PendingAnalyzeFiles}}"
-
-[LearnCurrentFileSelectionApplied]
-other = "候选准备已生效"
-
-[LearnCurrentFileSelectionLocalReason]
-other = "本地保守候选准备"
-
-[LearnCurrentFileSelectionSkipped]
-other = "已跳过（{{.Reason}}）"
-
 [LearnCurrentFocusOutsideRoot]
 other = "focus 路径 {{.Path}} 位于项目根目录之外"
 
@@ -938,12 +770,6 @@ other = "focus 路径 {{.Path}} 不可访问"
 
 [LearnCurrentResult]
 other = "分析结果:\n  • 审查后候选模式数: {{.PatternsCount}}"
-
-[LearnCurrentAnalyzeFocusesSummary]
-other = "证据组完成：{{.Completed}}/{{.Total}} 个，调用批次 {{.Batches}} 个，项目内并发 {{.Parallelism}}"
-
-[LearnCurrentPatternsSaved]
-other = "模式库变更完成: 写入 {{.Saved}} 个模式，移除 {{.Retired}} 个过期模式"
 
 [LearnWorkspaceStart]
 other = "开始工作区增量学习: 子项目 {{.Projects}} 个，子项目并发 {{.Parallelism}}；Agent 调用共享此上限，知识审查串行"
@@ -987,25 +813,10 @@ other = "workspace 模式需要在 .skills-seed/config.yaml 中配置 workspace.
 [ProjectModeLocked]
 other = "初始化模式已锁定，不能从 {{.LockedMode}} 切换为 {{.ConfigMode}}。如需切换，请运行 skills-seed reset --mode {{.ConfigMode}}"
 
-[LearnCurrentComplete]
-other = "当前代码增量学习完成"
-
-[LearnCurrentFailed]
-other = "当前代码增量学习失败: {{.Error}}"
-
-[LearnCurrentAuthorityRevisionFailed]
-other = "读取权威项目知识版本失败"
-
 # ==================== 命令错误消息 ====================
 
 [ErrNotInitialized]
 other = "skills-seed 未初始化，请先运行 'skills-seed init'"
-
-[ErrFailedToGetCurrentDir]
-other = "获取当前目录失败: {{.Error}}"
-
-[ErrFailedToAnalyzeCodebase]
-other = "分析代码库失败: {{.Error}}"
 
 [ErrInitNotGitRepo]
 other = "不是 Git 仓库: {{.Path}}"
@@ -1039,15 +850,6 @@ other = "初始化时写入的 skills 输出类型，例如 claude 或 codex"
 
 [InitFlagWorkspace]
 other = "按 workspace 模式初始化，等价于 --mode workspace"
-
-[AddShort]
-other = "向 workspace 添加子项目"
-
-[AddLongDesc]
-other = "检测 workspace 根目录下的子项目，将指定子项目写入 workspace.projects，并以 project 模式初始化它们的 .skills-seed。\n\n使用 . 表示添加当前检测到的所有子项目；指定参数时可使用子项目 id 或 path。此命令只适用于 workspace 模式根仓。"
-
-[AddExample]
-other = "  # 添加并初始化当前检测到的所有子项目\n  skills-seed workspace add .\n\n  # 只添加指定子项目\n  skills-seed workspace add backend frontend"
 
 [AddRequireWorkspaceMode]
 other = "workspace add 只能在 workspace 模式根仓中运行"
@@ -1481,24 +1283,6 @@ other = "目录事务临时路径无效: {{.Path}}"
 [DirectoryValidateTargetFailed]
 other = "校验目标目录失败"
 
-[CommandDocsHeading]
-other = "自动生成命令索引"
-
-[CommandDocsNotice]
-other = "本节由 Cobra command tree 生成，用于校验命令、子命令和参数默认值是否与 CLI 实现一致；详细场景说明仍以各命令章节为准。"
-
-[CommandDocsHeaderCommand]
-other = "命令"
-
-[CommandDocsHeaderSummary]
-other = "摘要"
-
-[CommandDocsHeaderSubcommands]
-other = "子命令"
-
-[CommandDocsHeaderFlags]
-other = "参数"
-
 [AgentClaudeResultError]
 other = "Claude CLI 返回失败结果: {{.Detail}}"
 
@@ -1531,18 +1315,6 @@ other = "校验当前代码规范化结果失败"
 
 [LoggerPatternNormAIFallback]
 other = "AI 模式合并优化失败，已降级为本地确定性规范化"
-
-[LearnCurrentDecisionCandidateChanged]
-other = "规范化候选集已变化"
-
-[LearnCurrentDecodeDecisionFailed]
-other = "解码规范化决策失败"
-
-[LearnCurrentDecisionCheckpointMissing]
-other = "规范化检查点未初始化"
-
-[LearnCurrentEncodeDecisionFailed]
-other = "编码规范化决策失败"
 
 [PatternNormApplyPatternsFailed]
 other = "写入规范模式失败"

@@ -250,3 +250,49 @@ func TestConfiguredLearnExcludesIncludesGeneratedSkillDirectories(t *testing.T) 
 	require.Contains(t, ConfiguredLearnExcludes(configRepo, root), "vendor/**")
 	require.Equal(t, []string{".agents/skills/demo"}, GeneratedSkillExcludeDirs(configRepo, root))
 }
+
+func TestPrepareCurrentChangesUsesSizeModTimeFastPathUnlessForcedOrModified(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "fast.go")
+	writeSelectionFile(t, root, "fast.go", "package demo\nvar v = 1\n")
+	scope := domain.FileAnalysisScope{ProjectID: "demo"}
+
+	first, err := fingerprintLearnFile(root, scope, "fast.go")
+	require.NoError(t, err)
+	realHash := first.Hash
+
+	// 伪造已记录的 sentinel hash，但保留一致的 Size 与 ModTime：
+	// 非 Force 模式下若命中 (Size, ModTime) 快路径，会直接复用 sentinel hash 而不重新读取文件算 MD5。
+	sentinel := first
+	sentinel.Hash = "fast-path-reused-hash"
+	tracker := &mocks.MockFileAnalysisTracker{
+		ListAnalyzedFilesFn: func(context.Context, domain.FileAnalysisScope) ([]domain.FileAnalysisRecord, error) {
+			return []domain.FileAnalysisRecord{sentinel}, nil
+		},
+	}
+
+	changes, err := PrepareCurrentChanges(context.Background(), tracker, nil, root, root, scope, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"fast.go"}, changes.Unchanged)
+	require.Empty(t, changes.AddedOrModified)
+
+	// Force 模式必须绕过快路径重读磁盘真实内容。
+	forced, err := PrepareCurrentChangesWithOptions(context.Background(), tracker, nil, root, root, scope, nil, CurrentChangeOptions{Force: true})
+	require.NoError(t, err)
+	require.Equal(t, []string{"fast.go"}, forced.AddedOrModified)
+	require.Len(t, forced.Records, 1)
+	require.Equal(t, realHash, forced.Records[0].Hash)
+
+	// 等长修改文件内容（更新 mtime）后，非 Force 模式也必须检出真实内容变更。
+	trackerReal := &mocks.MockFileAnalysisTracker{
+		ListAnalyzedFilesFn: func(context.Context, domain.FileAnalysisScope) ([]domain.FileAnalysisRecord, error) {
+			return []domain.FileAnalysisRecord{first}, nil
+		},
+	}
+	require.NoError(t, os.WriteFile(target, []byte("package demo\nvar v = 2\n"), 0o644))
+	modified, err := PrepareCurrentChanges(context.Background(), trackerReal, nil, root, root, scope, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"fast.go"}, modified.AddedOrModified)
+	require.Len(t, modified.Records, 1)
+	require.NotEqual(t, realHash, modified.Records[0].Hash)
+}

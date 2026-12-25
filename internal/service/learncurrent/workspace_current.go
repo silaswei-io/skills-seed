@@ -230,20 +230,19 @@ func (r *learnWorkspaceCurrentRun) runChild(ctx context.Context, childCont *cont
 		logPath = scopedLogPath
 		var err error
 		result, err = runLearnCurrentProjectWithOptions(scopedCtx, childCont, learnCurrentProjectOptions{
-			semantic:           r.opts.semantic,
-			localOnly:          r.opts.localOnly,
-			semanticMode:       r.opts.semanticMode,
-			showProgress:       r.showDetails,
-			showDetailedLogs:   r.showDetails,
-			onStepStart:        projectProgress.start,
-			onStepUpdate:       projectProgress.update,
-			onStepComplete:     projectProgress.completeStep,
-			userContext:        r.opts.userContext,
-			skipRuntimeCleanup: true,
-			language:           r.opts.language,
-			focusPaths:         r.opts.focusPaths,
-			stateScope:         r.opts.stateScope,
-			force:              r.opts.force,
+			semantic:         r.opts.semantic,
+			localOnly:        r.opts.localOnly,
+			semanticMode:     r.opts.semanticMode,
+			showProgress:     r.showDetails,
+			showDetailedLogs: r.showDetails,
+			onStepStart:      projectProgress.start,
+			onStepUpdate:     projectProgress.update,
+			onStepComplete:   projectProgress.completeStep,
+			userContext:      r.opts.userContext,
+			language:         r.opts.language,
+			focusPaths:       r.opts.focusPaths,
+			stateScope:       r.opts.stateScope,
+			force:            r.opts.force,
 		})
 		return err
 	}

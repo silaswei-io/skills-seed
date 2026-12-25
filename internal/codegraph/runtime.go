@@ -9,18 +9,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
 )
 
 // Version 固定官方 SDK 和运行时版本，升级时必须验证公开接口兼容性。
-const Version = "1.6.2"
+const Version = "1.6.7"
 
 // IndexDir 使用 CodeGraph 的标准本地索引目录。
 const IndexDir = ".codegraph"
@@ -28,8 +30,17 @@ const IndexDir = ".codegraph"
 //go:embed assets/* bridge.cjs
 var runtimeFiles embed.FS
 
+var (
+	// embeddedHomeMu 保护进程内解压目录缓存，避免 Workspace 并发扫描时重复读取与校验内嵌 runtime.zip。
+	embeddedHomeMu    sync.RWMutex
+	embeddedHomeCache = make(map[string]string)
+)
+
 // runtimeHome 选择官方平台包；显式环境变量仍优先于配置，供源码构建使用。
 func runtimeHome(ctx context.Context, selection string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if home := os.Getenv("SKILLS_SEED_CODEGRAPH_HOME"); home != "" {
 		absolute, err := filepath.Abs(home)
 		if err != nil {
@@ -44,16 +55,51 @@ func runtimeHome(ctx context.Context, selection string) (string, error) {
 			return "", fmt.Errorf("external CodeGraph unavailable: %w", err)
 		}
 	}
-	payload, err := runtimeFiles.ReadFile("assets/runtime.zip")
-	if err != nil {
+	return embeddedRuntimeHome(ctx)
+}
+
+// embeddedRuntimeHome 在进程生命周期内对同一用户缓存目录只完成一次解压与完整性校验；
+// 当构建期摘要已知且本地 .complete 已就绪时，零字节读取内嵌 runtime.zip。
+func embeddedRuntimeHome(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, err := fs.Stat(runtimeFiles, "assets/runtime.zip"); err != nil {
 		return "", fmt.Errorf("%w: build with make bundle or set SKILLS_SEED_CODEGRAPH_HOME to the CodeGraph %s platform package", ErrUnavailable, Version)
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+
+	embeddedHomeMu.RLock()
+	cached := embeddedHomeCache[cache]
+	embeddedHomeMu.RUnlock()
+	if cached != "" {
+		if _, err := os.Stat(filepath.Join(cached, ".complete")); err == nil {
+			return cached, nil
+		}
+	}
+
 	parent := filepath.Join(cache, "skills-seed", "codegraph", Version)
+	if digestBytes, err := runtimeFiles.ReadFile("assets/runtime.zip.sha256"); err == nil {
+		precomputed := strings.TrimSpace(string(digestBytes))
+		if len(precomputed) >= 16 {
+			fastTarget := filepath.Join(parent, runtime.GOOS+"-"+runtime.GOARCH+"-"+precomputed[:16])
+			if marker, err := os.ReadFile(filepath.Join(fastTarget, ".complete")); err == nil &&
+				strings.TrimSpace(string(marker)) == precomputed &&
+				validateRuntime(fastTarget) == nil {
+				cacheEmbeddedHome(cache, fastTarget)
+				return fastTarget, nil
+			}
+		}
+	}
+
+	payload, err := runtimeFiles.ReadFile("assets/runtime.zip")
+	if err != nil {
+		return "", fmt.Errorf("%w: build with make bundle or set SKILLS_SEED_CODEGRAPH_HOME to the CodeGraph %s platform package", ErrUnavailable, Version)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
 	target := filepath.Join(parent, runtime.GOOS+"-"+runtime.GOARCH+"-"+digest[:16])
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
@@ -68,7 +114,11 @@ func runtimeHome(ctx context.Context, selection string) (string, error) {
 	}
 	defer lock.Unlock()
 	if _, err := os.Stat(filepath.Join(target, ".complete")); err == nil {
-		return target, validateRuntime(target)
+		if err := validateRuntime(target); err != nil {
+			return "", err
+		}
+		cacheEmbeddedHome(cache, target)
+		return target, nil
 	}
 	staging, err := os.MkdirTemp(parent, ".extract-")
 	if err != nil {
@@ -84,7 +134,17 @@ func runtimeHome(ctx context.Context, selection string) (string, error) {
 	if err := os.Rename(staging, target); err != nil {
 		return "", err
 	}
-	return target, validateRuntime(target)
+	if err := validateRuntime(target); err != nil {
+		return "", err
+	}
+	cacheEmbeddedHome(cache, target)
+	return target, nil
+}
+
+func cacheEmbeddedHome(cacheDir, target string) {
+	embeddedHomeMu.Lock()
+	embeddedHomeCache[cacheDir] = target
+	embeddedHomeMu.Unlock()
 }
 
 func externalRuntimeHome() (string, error) {

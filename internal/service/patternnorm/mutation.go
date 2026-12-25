@@ -87,11 +87,3 @@ func patternForSave(pattern domain.Pattern) domain.Pattern {
 	pattern.RefreshMetrics()
 	return pattern
 }
-
-func patternsForSave(patterns []domain.Pattern) []domain.Pattern {
-	result := make([]domain.Pattern, 0, len(patterns))
-	for _, pattern := range patterns {
-		result = append(result, patternForSave(pattern))
-	}
-	return result
-}

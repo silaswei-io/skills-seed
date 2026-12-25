@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
@@ -326,7 +325,7 @@ func TestSanitizeGenerationInputsKeepsOnlyKnownNonSelfModuleRelations(t *testing
 
 func sanitizeGenerationInputsForTest(t *testing.T, profile *domain.ProjectProfile, patterns []domain.Pattern, root string) (*domain.ProjectProfile, []domain.Pattern) {
 	t.Helper()
-	resolver := sourcecode.NewResolver(config.StructuralConfig{Provider: config.StructuralProviderTreeSitter})
+	resolver := sourcecode.NewResolver("embedded")
 	sanitized, validated, err := knowledge.VerifyProjectKnowledge(context.Background(), profile, patterns, root, resolver, repositoryscopeconfig.DefaultKnowledgeScope())
 	require.NoError(t, err)
 	return sanitized, validated

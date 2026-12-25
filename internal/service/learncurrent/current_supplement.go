@@ -438,14 +438,15 @@ func supplementLocalProjectWithDetails(
 			return nil
 		}
 
-		// 纯本地提取精炼模块结构包（2~6 KB/模块，无函数体全文）。
+		// 预构建一次全仓 CodeGraph 图索引，消除模块循环内重复遍历全仓节点与调用边。
+		graphIdx := newModuleGraphIndex(index, aggregation.FileToModule)
 		packs := make([]*moduleStructuralPack, 0, len(selectedModules))
 		for _, mod := range selectedModules {
 			if err := ctx.Err(); err != nil {
 				status.LastError = err.Error()
 				break
 			}
-			pack, err := buildModuleStructuralPack(root, index, mod, aggregation.FileToModule, patterns, sigDiff)
+			pack, err := buildModuleStructuralPackWithGraph(root, graphIdx, mod, patterns, sigDiff)
 			if err != nil {
 				if errors.Is(err, agent.ErrSupplementUnresolved) {
 					status.failModules([]string{mod.ID}, "evidence", err)
@@ -484,7 +485,7 @@ func supplementLocalProjectWithDetails(
 			}))
 		}
 
-		outcomes := runModuleBatchJobs(ctx, cont, opts, root, jobs)
+		outcomes := runModuleBatchJobs(sourcecode.WithIndex(ctx, index), cont, opts, root, jobs)
 		var saveErr error
 		for range jobs {
 			outcome := <-outcomes

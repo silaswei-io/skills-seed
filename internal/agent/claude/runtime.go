@@ -34,11 +34,6 @@ func (c *ClaudeAgent) callClaudeInConversationWithOptions(ctx context.Context, o
 	return result.output, result.conversation, err
 }
 
-func (c *ClaudeAgent) callClaudeWithOptions(ctx context.Context, operation, prompt, outputContract string, opts aicontract.StructuredOutputOptions, task ...agent.RuntimeTask) (string, error) {
-	output, _, err := c.callClaudeWithArchiveWithOptions(ctx, operation, prompt, outputContract, opts, task...)
-	return output, err
-}
-
 type claudeCallResult struct {
 	output       string
 	conversation agent.Conversation

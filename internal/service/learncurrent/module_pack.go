@@ -46,6 +46,85 @@ type moduleStructuralPack struct {
 	Focus            domain.EvidenceFocus
 }
 
+// moduleGraphIndex 预构建一次全仓 CodeGraph 的节点、文件调用与文件依赖索引，
+// 供模块循环只读复用，消除 O(M × (N + C + D)) 的全仓图重复遍历。
+type moduleGraphIndex struct {
+	fileToModule map[string]string
+	nodesByFile  map[string][]codegraph.Node
+	callsByFile  map[string][]resolvedModuleCall
+	depsByFile   map[string][]resolvedModuleDep
+}
+
+type resolvedModuleCall struct {
+	seq     int
+	srcPath string
+	dstPath string
+	srcName string
+	dstName string
+}
+
+type resolvedModuleDep struct {
+	seq     int
+	srcPath string
+	dstPath string
+}
+
+func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string) *moduleGraphIndex {
+	g := &moduleGraphIndex{
+		fileToModule: fileToModule,
+		nodesByFile:  make(map[string][]codegraph.Node),
+		callsByFile:  make(map[string][]resolvedModuleCall),
+		depsByFile:   make(map[string][]resolvedModuleDep),
+	}
+	if index == nil {
+		return g
+	}
+	nodeByID := make(map[string]codegraph.Node, len(index.Nodes))
+	for _, node := range index.Nodes {
+		nodeByID[node.ID] = node
+		p := normalizeModuleRelPath(node.Path)
+		if p != "" && isMeaningfulCodeGraphKind(node.Kind) {
+			g.nodesByFile[p] = append(g.nodesByFile[p], node)
+		}
+	}
+	for seq, call := range index.Calls {
+		src, srcOK := nodeByID[call.Source]
+		dst, dstOK := nodeByID[call.Target]
+		if !srcOK || !dstOK {
+			continue
+		}
+		srcPath := normalizeModuleRelPath(src.Path)
+		dstPath := normalizeModuleRelPath(dst.Path)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		item := resolvedModuleCall{
+			seq:     seq,
+			srcPath: srcPath,
+			dstPath: dstPath,
+			srcName: src.Name,
+			dstName: dst.Name,
+		}
+		g.callsByFile[srcPath] = append(g.callsByFile[srcPath], item)
+		g.callsByFile[dstPath] = append(g.callsByFile[dstPath], item)
+	}
+	for seq, dep := range index.Dependencies {
+		srcPath := normalizeModuleRelPath(dep.Source)
+		dstPath := normalizeModuleRelPath(dep.Target)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		item := resolvedModuleDep{
+			seq:     seq,
+			srcPath: srcPath,
+			dstPath: dstPath,
+		}
+		g.depsByFile[srcPath] = append(g.depsByFile[srcPath], item)
+		g.depsByFile[dstPath] = append(g.depsByFile[dstPath], item)
+	}
+	return g
+}
+
 // buildModuleStructuralPack 为单个模块提取 2~6 KB 级精炼结构摘要包：
 // 包含模块路径与代表文件、文件/类型级文档注释、导出类型/接口/函数完整签名、入口/路由特征、
 // 跨模块出/入调用关系与增量签名变更摘要；绝不塞入函数体源码。
@@ -57,10 +136,24 @@ func buildModuleStructuralPack(
 	patterns []domain.Pattern,
 	sigDiff *codegraph.SignatureDiff,
 ) (*moduleStructuralPack, error) {
+	return buildModuleStructuralPackWithGraph(root, newModuleGraphIndex(index, fileToModule), mod, patterns, sigDiff)
+}
+
+func buildModuleStructuralPackWithGraph(
+	root string,
+	graphIdx *moduleGraphIndex,
+	mod candidateModule,
+	patterns []domain.Pattern,
+	sigDiff *codegraph.SignatureDiff,
+) (*moduleStructuralPack, error) {
 	canonicalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
+	if graphIdx == nil {
+		graphIdx = newModuleGraphIndex(nil, nil)
+	}
+	fileToModule := graphIdx.fileToModule
 
 	modFileSet := make(map[string]bool, len(mod.Files))
 	for _, f := range mod.Files {
@@ -78,18 +171,8 @@ func buildModuleStructuralPack(
 		}
 	}
 
-	// 2. 构建 CodeGraph 符号与调用索引，用于文件重要度排序和跨模块关系聚合。
-	nodeByID := make(map[string]codegraph.Node)
-	nodesByFile := make(map[string][]codegraph.Node)
-	if index != nil {
-		for _, node := range index.Nodes {
-			nodeByID[node.ID] = node
-			p := normalizeModuleRelPath(node.Path)
-			if modFileSet[p] && isMeaningfulCodeGraphKind(node.Kind) {
-				nodesByFile[p] = append(nodesByFile[p], node)
-			}
-		}
-	}
+	// 2. 直接读取预构建的模块内文件符号、跨模块调用与文件级依赖。
+	nodesByFile := graphIdx.nodesByFile
 
 	crossCallsByFile := make(map[string]int)
 	outgoingEdges := make(map[string][]string)
@@ -97,41 +180,43 @@ func buildModuleStructuralPack(
 	outgoingCounts := make(map[string]int)
 	incomingCounts := make(map[string]int)
 
-	if index != nil {
-		for _, call := range index.Calls {
-			src, srcOK := nodeByID[call.Source]
-			dst, dstOK := nodeByID[call.Target]
-			if !srcOK || !dstOK {
-				continue
+	var moduleCallEdges []resolvedModuleCall
+	for _, f := range mod.Files {
+		for _, call := range graphIdx.callsByFile[f] {
+			if modFileSet[call.srcPath] != modFileSet[call.dstPath] {
+				moduleCallEdges = append(moduleCallEdges, call)
 			}
-			srcPath := normalizeModuleRelPath(src.Path)
-			dstPath := normalizeModuleRelPath(dst.Path)
-			srcMod := fileToModule[srcPath]
-			dstMod := fileToModule[dstPath]
+		}
+	}
+	sort.Slice(moduleCallEdges, func(i, j int) bool { return moduleCallEdges[i].seq < moduleCallEdges[j].seq })
+	for _, call := range moduleCallEdges {
+		srcPath := call.srcPath
+		dstPath := call.dstPath
+		srcMod := fileToModule[srcPath]
+		dstMod := fileToModule[dstPath]
 
-			if modFileSet[srcPath] && !modFileSet[dstPath] {
-				crossCallsByFile[srcPath]++
-				targetMod := dstMod
-				if targetMod == "" {
-					targetMod = filepath.ToSlash(filepath.Dir(dstPath))
-				}
-				outgoingCounts[targetMod]++
-				edge := src.Name + " -> " + dst.Name
-				if len(outgoingEdges[targetMod]) < 4 && !containsString(outgoingEdges[targetMod], edge) {
-					outgoingEdges[targetMod] = append(outgoingEdges[targetMod], edge)
-				}
+		if modFileSet[srcPath] && !modFileSet[dstPath] {
+			crossCallsByFile[srcPath]++
+			targetMod := dstMod
+			if targetMod == "" {
+				targetMod = filepath.ToSlash(filepath.Dir(dstPath))
 			}
-			if modFileSet[dstPath] && !modFileSet[srcPath] {
-				crossCallsByFile[dstPath]++
-				sourceMod := srcMod
-				if sourceMod == "" {
-					sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
-				}
-				incomingCounts[sourceMod]++
-				edge := src.Name + " -> " + dst.Name
-				if len(incomingEdges[sourceMod]) < 4 && !containsString(incomingEdges[sourceMod], edge) {
-					incomingEdges[sourceMod] = append(incomingEdges[sourceMod], edge)
-				}
+			outgoingCounts[targetMod]++
+			edge := call.srcName + " -> " + call.dstName
+			if len(outgoingEdges[targetMod]) < 4 && !containsString(outgoingEdges[targetMod], edge) {
+				outgoingEdges[targetMod] = append(outgoingEdges[targetMod], edge)
+			}
+		}
+		if modFileSet[dstPath] && !modFileSet[srcPath] {
+			crossCallsByFile[dstPath]++
+			sourceMod := srcMod
+			if sourceMod == "" {
+				sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
+			}
+			incomingCounts[sourceMod]++
+			edge := call.srcName + " -> " + call.dstName
+			if len(incomingEdges[sourceMod]) < 4 && !containsString(incomingEdges[sourceMod], edge) {
+				incomingEdges[sourceMod] = append(incomingEdges[sourceMod], edge)
 			}
 		}
 	}
@@ -139,21 +224,19 @@ func buildModuleStructuralPack(
 	// 依赖边补充（跨模块文件级 imports）。
 	outDepCounts := make(map[string]int)
 	inDepCounts := make(map[string]int)
-	if index != nil {
-		for _, dep := range index.Dependencies {
-			srcPath := normalizeModuleRelPath(dep.Source)
-			dstPath := normalizeModuleRelPath(dep.Target)
-			if modFileSet[srcPath] && !modFileSet[dstPath] {
-				targetMod := fileToModule[dstPath]
+	for _, f := range mod.Files {
+		for _, dep := range graphIdx.depsByFile[f] {
+			if modFileSet[dep.srcPath] && !modFileSet[dep.dstPath] {
+				targetMod := fileToModule[dep.dstPath]
 				if targetMod == "" {
-					targetMod = filepath.ToSlash(filepath.Dir(dstPath))
+					targetMod = filepath.ToSlash(filepath.Dir(dep.dstPath))
 				}
 				outDepCounts[targetMod]++
 			}
-			if modFileSet[dstPath] && !modFileSet[srcPath] {
-				sourceMod := fileToModule[srcPath]
+			if modFileSet[dep.dstPath] && !modFileSet[dep.srcPath] {
+				sourceMod := fileToModule[dep.srcPath]
 				if sourceMod == "" {
-					sourceMod = filepath.ToSlash(filepath.Dir(srcPath))
+					sourceMod = filepath.ToSlash(filepath.Dir(dep.srcPath))
 				}
 				inDepCounts[sourceMod]++
 			}

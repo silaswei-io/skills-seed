@@ -94,6 +94,12 @@ func TestStatusProjectShowsCodeGraphBaselineAndPatterns(t *testing.T) {
 	text := out.String()
 	require.Contains(t, text, "demo-app")
 	require.Contains(t, text, "1")
+
+	// 验证对新版紧凑型 version=2 semantic-baseline.json 的只读解析。
+	require.NoError(t, os.WriteFile(baselinePath, []byte(`{"version":2,"entries":{"main.go":{"l":"go","ch":"abc","sym":[{"n":"Run","k":"function","e":true},{"n":"Cfg","k":"struct","e":true}]}}}`), 0o644))
+	out.Reset()
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "2")
 }
 
 func TestStatusWorkspaceListsChildProjects(t *testing.T) {

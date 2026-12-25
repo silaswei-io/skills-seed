@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/git"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
 	rulestore "github.com/silaswei-io/skills-seed/internal/infra/storage/rule"
@@ -39,7 +37,6 @@ type Container struct {
 	SeedPath              string // .skills-seed 目录的路径
 	Config                *config.Config
 	ConfigRepo            *config.Repository
-	GitRepo               *git.Repository
 	PatternRepo           patternStore
 	PatternReader         domain.PatternRepository
 	FileTracker           domain.FileAnalysisTracker
@@ -135,12 +132,7 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerI18nInitFailed"), err)
 	}
 
-	// 3. 创建 Git 仓储
-	// seedPath 是 .skills-seed 目录的路径，项目根目录是其父目录
-	projectRoot := filepath.Dir(seedPath)
-	gitRepo := git.NewRepository(projectRoot)
-
-	// 4. 创建 BoltDB 仓储
+	// 3. 创建 BoltDB 仓储
 	dbPath := layout.New(seedPath).ProjectDB()
 	patternRepo := newLazyPatternStore(dbPath)
 
@@ -165,10 +157,7 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	// 7. 创建服务
 	maintainedGuidance := maintained.New(ruleRepo, workflowRepo)
 	analyzerSvc := analyzer.NewAnalyzerService(agentImpl, configRepo, maintainedGuidance)
-	patternNormSvc := patternnorm.NewServiceWithNormalizer(patternRepo, agentImpl, patternnorm.AdmissionPolicy{
-		MinConfidence:               cfg.Learning.Current.PatternAdmission.MinConfidence,
-		MinSingleEvidenceConfidence: cfg.Learning.Current.PatternAdmission.MinSingleEvidenceConfidence,
-	}).WithMaintainedGuidance(maintainedGuidance)
+	patternNormSvc := patternnorm.NewServiceWithNormalizer(patternRepo, agentImpl).WithMaintainedGuidance(maintainedGuidance)
 
 	projectContext := agent.ProjectContext{
 		Name:     cfg.Project.Name,
@@ -185,7 +174,6 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 		SeedPath:              seedPath,
 		Config:                cfg,
 		ConfigRepo:            configRepo,
-		GitRepo:               gitRepo,
 		PatternRepo:           patternRepo,
 		PatternReader:         patternRepo,
 		FileTracker:           patternRepo,

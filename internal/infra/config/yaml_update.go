@@ -33,7 +33,8 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	removeYAMLMappingKeys(doc, []string{"semantic"}, "agent_review")
 
 	setYAMLString(doc, []string{"learning", "current", "mode"}, string(cfg.Learning.Current.Mode))
-	removeYAMLMappingKeys(doc, []string{"learning", "current"}, "local", "scope", "budget", "max_focuses_per_call", "select_relevant_files", "select_relevant_files_min_candidates", "structural")
+	removeYAMLMappingKeys(doc, []string{"learning", "current"}, "local", "scope", "budget", "max_focuses_per_call", "select_relevant_files", "select_relevant_files_min_candidates", "pattern_admission", "structural")
+	removeYAMLMappingKeys(doc, nil, "runtime")
 
 	setYAMLString(doc, []string{"agent", "engine"}, cfg.Agent.Engine)
 	setYAMLStringMap(doc, []string{"agent", "commands"}, cfg.Agent.Commands)

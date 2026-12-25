@@ -7,9 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
@@ -30,11 +31,60 @@ type Resolver interface {
 	Resolve(ctx context.Context, projectRoot string, refs []Reference) (Catalog, error)
 }
 
-type treeSitterResolver struct{}
+type indexContextKey struct{}
 
-func (treeSitterResolver) Resolve(ctx context.Context, projectRoot string, refs []Reference) (Catalog, error) {
+// WithIndex 将同轮已刷新的 CodeGraph 索引挂载到上下文，避免模式核验与生成阶段重复启动子进程扫描。
+func WithIndex(ctx context.Context, index *codegraph.Index) context.Context {
+	if ctx == nil || index == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, indexContextKey{}, index)
+}
+
+// IndexFromContext 读取上下文中挂载的当前轮 CodeGraph 索引。
+func IndexFromContext(ctx context.Context) *codegraph.Index {
+	if ctx == nil {
+		return nil
+	}
+	index, _ := ctx.Value(indexContextKey{}).(*codegraph.Index)
+	return index
+}
+
+type codeGraphResolver struct {
+	index   *codegraph.Index
+	runtime string
+}
+
+// NewResolver 创建基于内嵌 CodeGraph 的符号解析器（优先消费上下文中的已构建索引）。
+func NewResolver(runtime ...string) Resolver {
+	selected := "embedded"
+	if len(runtime) > 0 && strings.TrimSpace(runtime[0]) != "" {
+		selected = strings.TrimSpace(runtime[0])
+	}
+	return codeGraphResolver{runtime: selected}
+}
+
+// NewIndexResolver 创建绑定指定内存 CodeGraph 索引的符号解析器。
+func NewIndexResolver(index *codegraph.Index, runtime ...string) Resolver {
+	selected := "embedded"
+	if len(runtime) > 0 && strings.TrimSpace(runtime[0]) != "" {
+		selected = strings.TrimSpace(runtime[0])
+	}
+	return codeGraphResolver{index: index, runtime: selected}
+}
+
+func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs []Reference) (Catalog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	paths := referencePaths(refs)
 	catalog := make(Catalog, len(paths))
+	if len(paths) == 0 {
+		return catalog, nil
+	}
+
+	sources := make(map[string][]byte, len(paths))
+	validPaths := make([]string, 0, len(paths))
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -47,13 +97,109 @@ func (treeSitterResolver) Resolve(ctx context.Context, projectRoot string, refs 
 		if err != nil {
 			continue
 		}
-		symbols, err := parseSymbols(path, src)
-		if err != nil {
-			continue
+		sources[path] = src
+		validPaths = append(validPaths, path)
+	}
+	if len(validPaths) == 0 {
+		return catalog, nil
+	}
+
+	activeIndex := r.index
+	if activeIndex == nil {
+		activeIndex = IndexFromContext(ctx)
+	}
+
+	var missingPaths []string
+	if activeIndex != nil {
+		covered := indexedPathSet(activeIndex)
+		nodesByPath := groupNodesByPath(activeIndex)
+		for _, path := range validPaths {
+			if covered[path] {
+				if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
+					catalog[path] = symbols
+				}
+				continue
+			}
+			missingPaths = append(missingPaths, path)
 		}
-		catalog[path] = symbols
+	} else {
+		missingPaths = validPaths
+	}
+
+	if len(missingPaths) > 0 {
+		scanned, err := scanIsolatedReferences(ctx, missingPaths, sources, r.runtime)
+		if err != nil {
+			return nil, err
+		}
+		nodesByPath := groupNodesByPath(scanned)
+		for _, path := range missingPaths {
+			if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
+				catalog[path] = symbols
+			}
+		}
 	}
 	return catalog, nil
+}
+
+func indexedPathSet(index *codegraph.Index) map[string]bool {
+	set := make(map[string]bool)
+	if index == nil {
+		return set
+	}
+	for _, f := range index.Files {
+		if p := normalizeReferencePath(f.Path); p != "" {
+			set[p] = true
+		}
+	}
+	for _, p := range index.Unindexed {
+		if norm := normalizeReferencePath(p); norm != "" {
+			set[norm] = true
+		}
+	}
+	for _, n := range index.Nodes {
+		if p := normalizeReferencePath(n.Path); p != "" {
+			set[p] = true
+		}
+	}
+	return set
+}
+
+func groupNodesByPath(index *codegraph.Index) map[string][]codegraph.Node {
+	byPath := make(map[string][]codegraph.Node)
+	if index == nil {
+		return byPath
+	}
+	for _, node := range index.Nodes {
+		if p := normalizeReferencePath(node.Path); p != "" {
+			byPath[p] = append(byPath[p], node)
+		}
+	}
+	return byPath
+}
+
+// scanIsolatedReferences 在独立临时沙箱目录中扫描未命中内存索引的少量引用文件，
+// 保证只读校验不会在目标仓库根隐式创建或污染 .codegraph 目录。
+func scanIsolatedReferences(ctx context.Context, paths []string, sources map[string][]byte, runtime string) (*codegraph.Index, error) {
+	scratch, err := os.MkdirTemp("", "skills-seed-resolve-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(scratch)
+
+	for _, relPath := range paths {
+		dst := filepath.Join(scratch, filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(dst, sources[relPath], 0o600); err != nil {
+			return nil, err
+		}
+	}
+	selected := strings.TrimSpace(runtime)
+	if selected == "" {
+		selected = "embedded"
+	}
+	return codegraph.Scan(ctx, scratch, paths, selected)
 }
 
 // EvidenceReferences 返回模式证据中的符号引用。
@@ -117,9 +263,6 @@ func sortedKeys(values map[string]bool) []string {
 	sort.Strings(keys)
 	return keys
 }
-
-// NewResolver 使用本地语法树核验精确证据，结构索引统一由内嵌 CodeGraph 提供。
-func NewResolver(_ config.StructuralConfig) Resolver { return treeSitterResolver{} }
 
 // EvidenceDigest 验证路径归属后读取当前内容，供已审查证据失效判断使用。
 func EvidenceDigest(root, path string) (string, error) {

@@ -43,3 +43,4 @@ AGENTS.md
 .test/quality/runtime/
 
 /internal/codegraph/assets/runtime.zip
+/internal/codegraph/assets/runtime.zip.sha256

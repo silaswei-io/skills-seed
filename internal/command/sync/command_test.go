@@ -18,7 +18,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/commandstate"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
@@ -267,48 +266,14 @@ func initSyncWorkspaceFlowChild(t *testing.T, workspaceRoot string, project conf
 	require.NoError(t, configRepo.Update(cfg))
 }
 
-func TestHasResumableSyncCommandStateReportsUnsupportedSchemaWithoutDeletingIt(t *testing.T) {
-	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-	repo := commandstate.NewRepository(seedPath, "sync")
-	require.NoError(t, os.MkdirAll(filepath.Dir(repo.Path()), 0o755))
-	require.NoError(t, os.WriteFile(repo.Path(), []byte(`{"schema_version":3,"command":"sync"}`), 0o600))
-
-	resumable, err := hasResumableSyncCommandState(context.Background(), seedPath, "sync")
-
-	require.False(t, resumable)
-	require.ErrorIs(t, err, commandstate.ErrUnsupportedSchemaVersion)
-	require.FileExists(t, repo.Path())
-}
-
-func TestHasResumableSyncCommandStateRequiresInputsAndFocuses(t *testing.T) {
-	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-	repo := commandstate.NewRepository(seedPath, "sync")
-
-	resumable, err := hasResumableSyncCommandState(context.Background(), seedPath, "sync")
-	require.NoError(t, err)
-	require.False(t, resumable)
-
-	require.NoError(t, repo.Save(context.Background(), commandstate.NewState("sync", "demo", "go", "", nil, nil, nil)))
-	resumable, err = hasResumableSyncCommandState(context.Background(), seedPath, "sync")
-	require.NoError(t, err)
-	require.False(t, resumable)
-
-	require.NoError(t, repo.Save(context.Background(), commandstate.NewState("sync", "demo", "go", "", []domain.FileAnalysisRecord{
-		{Path: "main.go", Hash: "hash"},
-	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})))
-	resumable, err = hasResumableSyncCommandState(context.Background(), seedPath, "sync")
-	require.NoError(t, err)
-	require.True(t, resumable)
-}
-
 func TestHasResumableSyncCommandStateForTargetFindsWorkspaceChildState(t *testing.T) {
 	ctx := context.Background()
 	workspaceRoot := t.TempDir()
 	cont := newSyncWorkspaceStateTestContainer(t, workspaceRoot)
 	childSeedPath := filepath.Join(workspaceRoot, "backend", ".skills-seed")
-	require.NoError(t, commandstate.NewRepository(childSeedPath, "sync").Save(ctx, commandstate.NewState("sync", "backend", "go", "", []domain.FileAnalysisRecord{
-		{Path: "main.go", Hash: "hash"},
-	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})))
+	childStatus := filepath.Join(childSeedPath, "runtime", "local-supplement.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(childStatus), 0o700))
+	require.NoError(t, os.WriteFile(childStatus, []byte(`{"pending_modules":[{"id":"mod-a","path":"internal/a"}]}`), 0o600))
 
 	resumable, err := hasResumableSyncCommandStateForTarget(ctx, cont, "sync")
 	require.NoError(t, err)
@@ -338,23 +303,19 @@ func TestSyncResumeRecognizesPendingModulesAndLegacyPending(t *testing.T) {
 }
 
 func TestClearSyncCommandStatesClearsWorkspaceChildState(t *testing.T) {
-	ctx := context.Background()
 	workspaceRoot := t.TempDir()
 	cont := newSyncWorkspaceStateTestContainer(t, workspaceRoot)
-	rootRepo := commandstate.NewRepository(cont.SeedPath, "sync")
-	childRepo := commandstate.NewRepository(filepath.Join(workspaceRoot, "backend", ".skills-seed"), "sync")
-	state := commandstate.NewState("sync", "backend", "go", "", []domain.FileAnalysisRecord{
-		{Path: "main.go", Hash: "hash"},
-	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})
-	require.NoError(t, rootRepo.Save(ctx, state))
-	require.NoError(t, childRepo.Save(ctx, state))
+	rootStatus := filepath.Join(cont.SeedPath, "runtime", "local-supplement.json")
+	childStatus := filepath.Join(workspaceRoot, "backend", ".skills-seed", "runtime", "local-supplement.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(rootStatus), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(childStatus), 0o700))
+	require.NoError(t, os.WriteFile(rootStatus, []byte(`{"pending_modules":[{"id":"root"}]}`), 0o600))
+	require.NoError(t, os.WriteFile(childStatus, []byte(`{"pending_modules":[{"id":"child"}]}`), 0o600))
 
 	require.NoError(t, clearSyncCommandStates(cont, "sync"))
 
-	_, err := rootRepo.Load(ctx)
-	require.ErrorIs(t, err, commandstate.ErrStateNotFound)
-	_, err = childRepo.Load(ctx)
-	require.ErrorIs(t, err, commandstate.ErrStateNotFound)
+	require.NoFileExists(t, rootStatus)
+	require.NoFileExists(t, childStatus)
 }
 
 func newSyncWorkspaceStateTestContainer(t *testing.T, workspaceRoot string) *container.Container {
@@ -462,22 +423,23 @@ func TestSyncModeFromFlagsResolvesExplicitModes(t *testing.T) {
 	require.Equal(t, syncRunAuto, mode)
 }
 
-func TestSyncRestartClearsOnlySyncCommandState(t *testing.T) {
+func TestSyncRestartClearsLocalSupplementAndLegacyCommandCacheOnly(t *testing.T) {
 	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-	syncRepo := commandstate.NewRepository(seedPath, "sync")
-	learnRepo := commandstate.NewRepository(seedPath, "learn-current")
-	state := commandstate.NewState("sync", "demo", "go", "", []domain.FileAnalysisRecord{
-		{Path: "main.go", Hash: "hash"},
-	}, nil, []domain.EvidenceFocus{{ID: "main", EntryPaths: []string{"main.go"}}})
-	require.NoError(t, syncRepo.Save(context.Background(), state))
-	require.NoError(t, learnRepo.Save(context.Background(), state))
+	supplementPath := filepath.Join(seedPath, "runtime", "local-supplement.json")
+	legacyCmdPath := filepath.Join(seedPath, "cache", "commands", "sync", "state.json")
+	manifestPath := skilloutput.RuntimeManifestPath(seedPath, "codex")
+	require.NoError(t, os.MkdirAll(filepath.Dir(supplementPath), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacyCmdPath), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0o700))
+	require.NoError(t, os.WriteFile(supplementPath, []byte(`{"pending_modules":[{"id":"m1"}]}`), 0o600))
+	require.NoError(t, os.WriteFile(legacyCmdPath, []byte(`{}`), 0o600))
+	require.NoError(t, os.WriteFile(manifestPath, []byte(`{}`), 0o600))
 
-	require.NoError(t, commandstate.NewRepository(seedPath, "sync").Clear())
+	require.NoError(t, clearSyncCommandStates(&container.Container{SeedPath: seedPath}, "sync"))
 
-	_, err := syncRepo.Load(context.Background())
-	require.ErrorIs(t, err, commandstate.ErrStateNotFound)
-	_, err = learnRepo.Load(context.Background())
-	require.NoError(t, err)
+	require.NoFileExists(t, supplementPath)
+	require.NoFileExists(t, legacyCmdPath)
+	require.FileExists(t, manifestPath)
 }
 
 func TestLocalScanCannotConsumePendingGeneration(t *testing.T) {

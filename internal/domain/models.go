@@ -4,15 +4,10 @@
 //   - Pattern: 代码模式聚合根
 //   - Category: 模式分类
 //   - Source: 模式来源
-//   - CommitInfo: Git 提交信息
 //   - FileInfo: 文件信息
 //
 // 领域对象以稳定数据结构和基础行为为主，应用层策略和默认值不放在这里
 package domain
-
-import (
-	"time"
-)
 
 const (
 	// ModeProject 表示把初始化根目录作为单个项目处理
@@ -21,105 +16,9 @@ const (
 	ModeWorkspace = "workspace"
 )
 
-// ==================== 问题 ====================
-
-// Severity 问题严重程度
-type Severity string
-
-const (
-	SeverityError   Severity = "error"
-	SeverityWarning Severity = "warning"
-	SeverityInfo    Severity = "info"
-)
-
-// Issue 问题实体
-type Issue struct {
-	File       string   // 文件路径
-	Line       int      // 行号
-	Column     int      // 列号（可选）
-	Severity   Severity // 严重程度
-	Message    string   // 问题描述
-	Suggestion string   // 修复建议
-	PatternID  string   // 关联的模式ID
-	Confidence float64  // 置信度（0.0-1.0）
-}
-
 // PatternStats 表示模式质量指标聚合视图。
 type PatternStats struct {
 	Pattern Pattern
-}
-
-// NewIssue 创建新问题
-func NewIssue(file string, line int, severity Severity, message string) *Issue {
-	return &Issue{
-		File:     file,
-		Line:     line,
-		Severity: severity,
-		Message:  message,
-	}
-}
-
-// IsError 是否是错误级别
-func (i *Issue) IsError() bool {
-	return i.Severity == SeverityError
-}
-
-// IsWarning 是否是警告级别
-func (i *Issue) IsWarning() bool {
-	return i.Severity == SeverityWarning
-}
-
-// SetSuggestion 设置修复建议
-func (i *Issue) SetSuggestion(suggestion string) {
-	i.Suggestion = suggestion
-}
-
-// SetPatternID 设置关联的模式ID
-func (i *Issue) SetPatternID(patternID string) {
-	i.PatternID = patternID
-}
-
-// ==================== 提交 ====================
-
-// CommitInfo 提交值对象
-type CommitInfo struct {
-	Hash    string    // 提交哈希
-	Author  string    // 作者
-	Date    time.Time // 提交时间
-	Message string    // 提交消息
-}
-
-// NewCommitInfo 创建提交信息
-func NewCommitInfo(hash, author, message string, date time.Time) CommitInfo {
-	return CommitInfo{
-		Hash:    hash,
-		Author:  author,
-		Date:    date,
-		Message: message,
-	}
-}
-
-// IsEmpty 是否为空
-func (c CommitInfo) IsEmpty() bool {
-	return c.Hash == ""
-}
-
-// ShortHash 获取短哈希（前7位）
-func (c CommitInfo) ShortHash() string {
-	if len(c.Hash) <= 7 {
-		return c.Hash
-	}
-	return c.Hash[:7]
-}
-
-// Summary 获取提交摘要（第一行消息）
-func (c CommitInfo) Summary() string {
-	for i, ch := range c.Message {
-		if ch == '\n' {
-			return c.Message[:i]
-		}
-	}
-	return c.Message
 }
 
 // ==================== 文件 ====================

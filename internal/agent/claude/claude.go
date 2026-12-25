@@ -10,11 +10,9 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/agent/aicontract"
 	"github.com/silaswei-io/skills-seed/internal/agent/parser"
-	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	promptloader "github.com/silaswei-io/skills-seed/internal/prompts"
-	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 )
 
 // ClaudeAgent 实现模型代理
@@ -82,76 +80,5 @@ func (c *ClaudeAgent) optimizeContent(ctx context.Context, operation, promptName
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentParseResultFailed"), err)
 	}
-	return result, nil
-}
-
-// AnalyzeWorkspaceProfile 分析工作区结构和跨项目关系
-func (c *ClaudeAgent) AnalyzeWorkspaceProfile(ctx context.Context, req *agent.AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error) {
-	data := agent.WorkspacePromptData(agent.WorkspacePromptDataRequest{
-		WorkspaceName:      req.WorkspaceName,
-		WorkspaceRoot:      req.WorkspaceRoot,
-		WorkspaceInputPath: req.WorkspaceInputPath,
-		UserContextPath:    req.UserContextPath,
-		ProjectIDs:         req.ProjectIDs,
-	})
-	prompt, err := c.promptLoader.Render("core-workspace-profile", data)
-	if err != nil || prompt == "" {
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New(i18n.Get("AgentRenderProjectAnalysisPromptFailed"))
-	}
-
-	output, err := c.callClaudeWithOptions(ctx, "AnalyzeWorkspaceProfile", prompt, aicontract.ContractWorkspaceProfile, aicontract.StructuredOutputOptions{ProjectIDs: req.ProjectIDs})
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentClaudeProjectAnalysisFailed"), err)
-	}
-
-	result, err := parser.ParseWorkspaceProfile(output)
-	if err != nil {
-		return nil, err
-	}
-	logger.Diagnostic(i18n.Get("LoggerDiagnosticAgentParseComplete"),
-		"agent", c.Name(),
-		"operation", "AnalyzeWorkspaceProfile",
-		"projects_count", len(result.Projects),
-		"impact_routes_count", len(result.ImpactRoutes),
-	)
-	return result, nil
-}
-
-// AnalyzeWorkspaceSpec 生成工作区级开发规范
-func (c *ClaudeAgent) AnalyzeWorkspaceSpec(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error) {
-	data := agent.WorkspacePromptData(agent.WorkspacePromptDataRequest{
-		WorkspaceName:        req.WorkspaceName,
-		WorkspaceRoot:        req.WorkspaceRoot,
-		WorkspaceInputPath:   req.WorkspaceInputPath,
-		WorkspaceProfilePath: req.WorkspaceProfilePath,
-		UserContextPath:      req.UserContextPath,
-		ProjectIDs:           req.ProjectIDs,
-	})
-	prompt, err := c.promptLoader.Render("core-workspace-spec", data)
-	if err != nil || prompt == "" {
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New(i18n.Get("AgentRenderProjectAnalysisPromptFailed"))
-	}
-
-	output, err := c.callClaudeWithOptions(ctx, "AnalyzeWorkspaceSpec", prompt, aicontract.ContractWorkspaceSpec, aicontract.StructuredOutputOptions{ProjectIDs: req.ProjectIDs})
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.Get("AgentClaudeProjectAnalysisFailed"), err)
-	}
-
-	result, err := parser.ParseWorkspaceSpec(output)
-	if err != nil {
-		return nil, err
-	}
-	logger.Diagnostic(i18n.Get("LoggerDiagnosticAgentParseComplete"),
-		"agent", c.Name(),
-		"operation", "AnalyzeWorkspaceSpec",
-		"routing_count", len(result.Routing),
-		"rules_count", len(result.Rules),
-	)
 	return result, nil
 }

@@ -247,17 +247,6 @@ func TestGenerateWorkspaceSkillsUsesPersistedWorkspaceArtifacts(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "backend"), 0755))
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "shared"), 0755))
 
-	_ = &mocks.MockAgent{
-		NameVal: "claude", AvailableVal: true,
-		AnalyzeWorkspaceProfileFn: func(ctx context.Context, req *agent.AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error) {
-			require.Fail(t, "persisted workspace profile should be used before AI analysis")
-			return nil, nil
-		},
-		AnalyzeWorkspaceSpecFn: func(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error) {
-			require.Fail(t, "persisted workspace spec should be used before AI analysis")
-			return nil, nil
-		},
-	}
 	profileRepo := &memoryWorkspaceProfileRepo{profile: &domain.WorkspaceProfile{
 		Name:     "demo",
 		RootPath: projectRoot,
@@ -446,19 +435,6 @@ func TestGenerateWorkspaceSkills_DoesNotCallWorkspaceAIInGenerate(t *testing.T) 
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "hsmwebapi"), 0755))
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "kmip-go"), 0755))
 
-	calledProfile := false
-	calledSpec := false
-	_ = &mocks.MockAgent{
-		NameVal: "claude", AvailableVal: true,
-		AnalyzeWorkspaceProfileFn: func(ctx context.Context, req *agent.AnalyzeWorkspaceProfileRequest) (*domain.WorkspaceProfile, error) {
-			calledProfile = true
-			return nil, errors.New("workspace profile AI should not be called during generate")
-		},
-		AnalyzeWorkspaceSpecFn: func(ctx context.Context, req *agent.AnalyzeWorkspaceSpecRequest) (*domain.WorkspaceSpec, error) {
-			calledSpec = true
-			return nil, errors.New("workspace spec AI should not be called during generate")
-		},
-	}
 	loader := skills.NewLoaderForAgent("claude", "zh-CN")
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "hsm-workspace", Mode: domain.ModeWorkspace, RootPath: projectRoot, Language: "go"},
@@ -474,9 +450,6 @@ func TestGenerateWorkspaceSkills_DoesNotCallWorkspaceAIInGenerate(t *testing.T) 
 	ctx := runtimecontext.WithUserContext(context.Background(), "hsmwebapi 为主后端，它调用 kmip-go 实现 KMIP 的能力。")
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
-
-	require.False(t, calledProfile)
-	require.False(t, calledSpec)
 
 	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
 	require.Contains(t, overview, "hsmwebapi")

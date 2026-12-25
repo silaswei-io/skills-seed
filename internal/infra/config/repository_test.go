@@ -131,10 +131,7 @@ func TestRepository_Get(t *testing.T) {
 	assert.Equal(t, 1800, cfg.Agent.Timeout)
 	assert.False(t, cfg.Agent.AllowUserPlugins)
 	assert.Empty(t, cfg.Agent.Model)
-	assert.True(t, cfg.Learning.Current.Structural.Enabled)
-	assert.Equal(t, 30, cfg.Learning.Current.Structural.MaxSymbols)
-	assert.Equal(t, 512, cfg.Learning.Current.Structural.MaxFileSize)
-	assert.True(t, cfg.Runtime.CleanupBeforeReanalysis)
+	assert.Equal(t, LearningModeNormal, cfg.Learning.Current.Mode)
 	assert.Equal(t, "claude", cfg.Skills.Target)
 	assert.Equal(t, "en-US", cfg.Skills.Locale)
 	assert.Equal(t, ".claude/skills/skills-seed-skills", cfg.Skills.Paths["claude"])
@@ -317,8 +314,7 @@ func TestRepository_RenderWorkspaceConfigPreservesTemplateStyle(t *testing.T) {
 	require.NotContains(t, content, "structural:")
 	require.Contains(t, content, "semantic:")
 	require.Contains(t, content, "min_exported_delta: 1")
-	require.Contains(t, content, "# 运行时\n# 控制可重建运行时数据的清理策略")
-	require.Contains(t, content, "# 在重新分析前清理 runtime；默认开启，resume 流程不会触发\n  cleanup_before_reanalysis: true")
+	require.NotContains(t, content, "cleanup_before_reanalysis:")
 	require.Contains(t, content, "# 全局排除\n# 控制学习、预览、结构化分析等命令共享的文件边界")
 	require.Contains(t, content, "# 是否排除 Git ignore 命中的文件\n  gitignore: true")
 	require.Contains(t, content, "# 项目名称，init 时自动填充\n  name: \"demo-workspace\"")
@@ -450,7 +446,6 @@ exclude:
 	cfg.Workspace.Projects = []WorkspaceProjectConfig{
 		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 	}
-	cfg.Learning.Current.Structural.Enabled = false
 	cfg.Exclude.GitIgnore = false
 	cfg.Exclude.Paths = []string{".*", "dist/**"}
 	require.NoError(t, repo.Update(cfg))
@@ -627,62 +622,41 @@ exclude:
 	repo, err := NewRepository(seedPath, "zh-CN")
 	require.NoError(t, err)
 
-	cfg := repo.GetCurrentLearningConfig().Structural
 	require.Equal(t, LearningModeNormal, repo.GetCurrentLearningConfig().Mode)
-	require.Equal(t, 0.75, repo.GetCurrentLearningConfig().PatternAdmission.MinConfidence)
-	require.Equal(t, 0.85, repo.GetCurrentLearningConfig().PatternAdmission.MinSingleEvidenceConfidence)
-	require.True(t, cfg.Enabled)
-	require.Equal(t, 30, cfg.MaxSymbols)
-	require.Equal(t, 512, cfg.MaxFileSize)
-	require.True(t, repo.GetRuntimeConfig().CleanupBeforeReanalysis)
 }
 
-func TestRepository_PreservesPatternAdmissionThresholds(t *testing.T) {
-	seedPath := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
-profile:
-  language: "go"
-  locale: "zh-CN"
-agent:
-  engine: "claude"
-learning:
-  current:
-    pattern_admission:
-      min_confidence: 0.62
-      min_single_evidence_confidence: 0.79
-skills:
-  paths: {}
-logging:
-  level: "DEBUG"
-exclude:
-  paths: []
-`), 0644))
-
-	repo, err := NewRepository(seedPath, "zh-CN")
-	require.NoError(t, err)
-	admission := repo.GetCurrentLearningConfig().PatternAdmission
-	require.Equal(t, 0.62, admission.MinConfidence)
-	require.Equal(t, 0.79, admission.MinSingleEvidenceConfidence)
-}
-
-func TestRepository_PreservesExplicitStructuralDisabled(t *testing.T) {
+func TestRepository_IgnoresLegacyDeprecatedYAMLKeysWithoutError(t *testing.T) {
 	seedPath := t.TempDir()
 	configPath := filepath.Join(seedPath, "config.yaml")
 	require.NoError(t, os.MkdirAll(seedPath, 0755))
+	// 覆盖现有工作区/子仓 config.yaml 遗留的旧键，确保反序列化与二次保存 100% 向后兼容不报错。
 	require.NoError(t, os.WriteFile(configPath, []byte(`
 profile:
+  name: "ca-workspace"
+  mode: "workspace"
   language: "go"
   locale: "zh-CN"
+semantic:
+  mode: "off"
+  min_exported_delta: 1
+  agent_review: true
 agent:
   engine: "claude"
 learning:
   current:
+    mode: "deep"
     select_relevant_files: false
     select_relevant_files_min_candidates: 50
+    pattern_admission:
+      min_confidence: 0.62
+      min_single_evidence_confidence: 0.79
     structural:
       enabled: false
+      provider: "treesitter"
       max_symbols: 12
       max_file_size: 256
+runtime:
+  cleanup_before_reanalysis: true
 skills:
   paths: {}
 logging:
@@ -693,12 +667,18 @@ exclude:
 
 	repo, err := NewRepository(seedPath, "zh-CN")
 	require.NoError(t, err)
+	require.Equal(t, LearningModeDeep, repo.GetCurrentLearningConfig().Mode)
+	require.Equal(t, SemanticModeOff, repo.GetSemanticConfig().EffectiveMode())
 
-	cfg := repo.GetCurrentLearningConfig().Structural
-	require.Equal(t, LearningModeNormal, repo.GetCurrentLearningConfig().Mode)
-	require.False(t, cfg.Enabled)
-	require.Equal(t, 12, cfg.MaxSymbols)
-	require.Equal(t, 256, cfg.MaxFileSize)
+	// 更新配置时能平滑清理废弃键且不报错。
+	require.NoError(t, repo.Update(repo.Get()))
+	saved, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	text := string(saved)
+	require.NotContains(t, text, "agent_review:")
+	require.NotContains(t, text, "pattern_admission:")
+	require.NotContains(t, text, "structural:")
+	require.NotContains(t, text, "cleanup_before_reanalysis:")
 }
 
 func TestRepository_NormalizesCurrentLearningMode(t *testing.T) {
@@ -779,7 +759,7 @@ func TestRepository_GetLearningConfig(t *testing.T) {
 	repo := setupTestConfig(t)
 	learningCfg := repo.GetLearningConfig()
 
-	assert.True(t, learningCfg.Current.Structural.Enabled)
+	assert.Equal(t, LearningModeNormal, learningCfg.Current.Mode)
 	assert.Equal(t, learningCfg.Current, repo.GetCurrentLearningConfig())
 }
 

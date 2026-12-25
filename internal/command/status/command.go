@@ -286,12 +286,28 @@ func inspectSemanticBaseline(seedPath string) semanticBaselineStatus {
 		return semanticBaselineStatus{}
 	}
 	var baseline struct {
+		Version int `json:"version"`
+		Entries map[string]struct {
+			Symbols []json.RawMessage `json:"sym"`
+		} `json:"entries"`
 		Files      []json.RawMessage `json:"files"`
 		Nodes      []json.RawMessage `json:"nodes"`
 		FileHashes map[string]string `json:"file_hashes"`
 	}
 	if err := json.Unmarshal(data, &baseline); err != nil {
 		return semanticBaselineStatus{}
+	}
+	if len(baseline.Entries) > 0 || (baseline.Version >= 2 && len(baseline.Files) == 0 && len(baseline.Nodes) == 0 && len(baseline.FileHashes) == 0) {
+		nodes := 0
+		for _, entry := range baseline.Entries {
+			nodes += len(entry.Symbols)
+		}
+		return semanticBaselineStatus{
+			Ready:     true,
+			Files:     len(baseline.Entries),
+			Nodes:     nodes,
+			UpdatedAt: info.ModTime().Format(time.RFC3339),
+		}
 	}
 	files := len(baseline.Files)
 	if len(baseline.FileHashes) > files {

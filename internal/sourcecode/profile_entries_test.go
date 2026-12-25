@@ -1,6 +1,7 @@
 package sourcecode
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,16 +118,14 @@ func newTestVerifier(t *testing.T, root string) *Verifier {
 	t.Helper()
 	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
-	catalog := Catalog{}
+	refs := make([]Reference, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		src, err := os.ReadFile(filepath.Join(root, entry.Name()))
-		require.NoError(t, err)
-		symbols, err := parseSymbols(entry.Name(), src)
-		require.NoError(t, err)
-		catalog[entry.Name()] = symbols
+		refs = append(refs, Reference{Path: entry.Name(), Name: "probe"})
 	}
+	catalog, err := NewResolver("embedded").Resolve(context.Background(), root, refs)
+	require.NoError(t, err)
 	return NewVerifier(catalog)
 }

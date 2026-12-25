@@ -34,15 +34,3 @@ func (c *ClaudeAgent) AnalyzeCurrentCodebaseBatch(ctx context.Context, req *agen
 func (c *ClaudeAgent) AnalyzeCurrentDeltaBatch(ctx context.Context, req *agent.AnalyzeCurrentDeltaBatchRequest) (*agent.AnalyzeCurrentDeltaBatchResult, error) {
 	return learning.AnalyzeCurrentDeltaBatch(ctx, c, req)
 }
-
-func (c *ClaudeAgent) RefreshProjectProfile(ctx context.Context, req *agent.AnalyzeProjectRequest) (*agent.AnalyzeProjectResult, error) {
-	return learning.RefreshProjectProfile(ctx, c, req)
-}
-
-func (c *ClaudeAgent) ExtractAuthority(ctx context.Context, req *agent.ExtractAuthorityRequest) (*agent.ExtractAuthorityResult, error) {
-	return learning.ExtractAuthority(ctx, c, req)
-}
-
-func (c *ClaudeAgent) ReviewAuthority(ctx context.Context, req *agent.ReviewAuthorityRequest) (*agent.ExtractAuthorityResult, error) {
-	return learning.ReviewAuthority(ctx, c, req)
-}

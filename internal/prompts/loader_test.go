@@ -13,43 +13,31 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/agent/aicontract"
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/stretchr/testify/require"
 )
 
+func sampleLearningSupplementData() map[string]interface{} {
+	return map[string]interface{}{
+		"Input":    `{"request":{"focus":"business"}}`,
+		"Evidence": "func fallback() string { return key }",
+	}
+}
+
 func TestLoaderRendersCurrentPromptSet(t *testing.T) {
 	loader := New("codex", "en-US", "")
-	for name, data := range currentPromptData(t) {
-		t.Run(name, func(t *testing.T) {
-			prompt, err := loader.Render(name, data)
-
-			require.NoError(t, err)
-			require.NotEmpty(t, prompt)
-			require.Contains(t, prompt, "additionalProperties")
-		})
-	}
+	prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
+	require.NoError(t, err)
+	require.NotEmpty(t, prompt)
 }
 
 func TestLearningSupplementDistinguishesReusableCapabilitiesFromGenericHelpers(t *testing.T) {
 	loader := New("claude", "en-US", "")
-	prompt, err := loader.Render("learning-supplement", map[string]interface{}{
-		"Input":    `{"request":{"focus":"business"}}`,
-		"Evidence": "func fallback() string { return key }",
-	})
+	prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
 	require.NoError(t, err)
 	require.Contains(t, prompt, "For a substantial reusable callable")
 	require.Contains(t, prompt, "verified domain-neutral capability with concrete reuse value")
 	require.Contains(t, prompt, "A forwarding wrapper, generic logging/error helper")
-}
-
-func TestWorkspacePromptUsesRuntimeProjectIDConstraints(t *testing.T) {
-	loader := New("claude", "en-US", "")
-	prompt, err := loader.Render("core-workspace-profile", sampleWorkspaceData())
-
-	require.NoError(t, err)
-	require.Regexp(t, `"enum": \[\s+"backend",\s+"worker"`, prompt)
-	require.NotContains(t, prompt, `"$schema"`)
 }
 
 func TestPromptLanguageGuardMatchesSkillsLocale(t *testing.T) {
@@ -73,7 +61,7 @@ func TestPromptLanguageGuardMatchesSkillsLocale(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			loader := New("codex", tt.locale, "")
-			prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
+			prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
 
 			require.NoError(t, err)
 			require.Contains(t, prompt, tt.mustContain)
@@ -123,6 +111,14 @@ func TestLoaderRejectsRemovedPrompts(t *testing.T) {
 		"core-user-pattern",
 		"learning-semantic-screen",
 		"learning-knowledge-review",
+		"learning-pack-analyze",
+		"learning-delta-pack-analyze",
+		"learning-pattern-normalize",
+		"learning-profile-refresh",
+		"learning-authority-extract",
+		"learning-authority-review",
+		"core-workspace-profile",
+		"core-workspace-spec",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loader.Render(name, map[string]interface{}{})
@@ -136,14 +132,14 @@ func TestLoaderStoresRuntimePromptWithCoreSlug(t *testing.T) {
 	seedPath := t.TempDir()
 	loader := New("claude", "en-US", seedPath)
 
-	_, err := loader.RenderForRuntimeTask("learning-pack-analyze", sampleCurrentBatchData(), RuntimeTask{
+	_, err := loader.RenderForRuntimeTask("learning-supplement", sampleLearningSupplementData(), RuntimeTask{
 		ID:   "20260727-150000",
-		Slug: "learning-pack-analyze",
+		Slug: "learning-supplement",
 	})
 
 	require.NoError(t, err)
-	archive := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-pack-analyze.md")
-	manifestPath := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-pack-analyze.manifest.json")
+	archive := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-supplement.md")
+	manifestPath := layout.New(seedPath).Runtime("rendered-prompts", "20260727-150000-learning-supplement.manifest.json")
 	require.FileExists(t, archive)
 	require.FileExists(t, manifestPath)
 
@@ -154,8 +150,8 @@ func TestLoaderStoresRuntimePromptWithCoreSlug(t *testing.T) {
 	data, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &manifest))
-	require.Equal(t, "learning-pack-analyze", manifest.Template)
-	require.Equal(t, "learning-pack-analyze", manifest.Slug)
+	require.Equal(t, "learning-supplement", manifest.Template)
+	require.Equal(t, "learning-supplement", manifest.Slug)
 }
 
 func TestLoaderDoesNotArchiveEmptyRenderedPrompt(t *testing.T) {
@@ -173,7 +169,7 @@ func TestLoaderDoesNotTreatDeprecatedConstraintsContextAsAuthority(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "context", "constraints.md"), []byte("Use i18n for user-visible text."), 0o644))
 	loader := New("codex", "en-US", seedPath)
 
-	prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
+	prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
 
 	require.NoError(t, err)
 	require.NotContains(t, prompt, "Use i18n for user-visible text.")
@@ -185,7 +181,7 @@ func TestLoaderFramesPersistentContextAsBackground(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "context", "background.md"), []byte("The payment gateway rotates keys monthly."), 0o644))
 	loader := New("codex", "en-US", seedPath)
 
-	prompt, err := loader.Render("learning-pack-analyze", sampleCurrentBatchData())
+	prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
 
 	require.NoError(t, err)
 	require.Contains(t, prompt, "## Persistent Project Background (Non-Authoritative)")
@@ -230,175 +226,10 @@ func TestResourceOptimizationPromptsPreserveUserIntentAndProjectBoundary(t *test
 
 func TestKnowledgePromptsStartWithSharedGoalContract(t *testing.T) {
 	loader := New("codex", "en-US", "")
-
-	for name, data := range currentPromptData(t) {
-		t.Run(name, func(t *testing.T) {
-			prompt, err := loader.Render(name, data)
-
-			require.NoError(t, err)
-			require.True(t, strings.HasPrefix(prompt, "# Skills Seed Knowledge Objective"))
-			require.Contains(t, prompt, "Explicit project instructions and user-maintained Rule resources are authoritative rules.")
-			require.Contains(t, prompt, "Source-backed behavior is reusable knowledge or a navigation boundary, not authority.")
-			if name == "core-workspace-spec" {
-				require.Contains(t, prompt, "Do not use `user_context` as a rule source")
-			}
-			require.Less(t, strings.Index(prompt, "# Skills Seed Knowledge Objective"), strings.Index(prompt, "# Mandatory Final Output Rules"))
-		})
-	}
-}
-
-func currentPromptData(t *testing.T) map[string]interface{} {
-	return map[string]interface{}{
-		"learning-pack-analyze":       sampleCurrentBatchData(),
-		"learning-delta-pack-analyze": sampleCurrentDeltaData(),
-		"learning-profile-refresh":    sampleProjectProfileData(t),
-		"learning-authority-extract":  sampleAuthorityExtractionData(t),
-		"learning-authority-review":   sampleAuthorityReviewData(t),
-		"core-workspace-profile":      sampleWorkspaceData(),
-		"core-workspace-spec":         sampleWorkspaceData(),
-	}
-}
-
-func sampleAuthorityExtractionData(t *testing.T) map[string]interface{} {
-	session := newPromptInputSessionForTest(t)
-	data, err := agent.ExtractAuthorityPromptData(session, &agent.ExtractAuthorityRequest{
-		ProjectName:          "demo",
-		RootPath:             "/repo",
-		EngineeringKnowledge: []string{"AGENTS.md"},
-		AuthoritySections: []agent.AuthoritySection{
-			{ID: "authority-project", Source: "AGENTS.md", Section: "Constraints"},
-		},
-	})
+	prompt, err := loader.Render("learning-supplement", sampleLearningSupplementData())
 	require.NoError(t, err)
-	return data
-}
-
-func sampleAuthorityReviewData(t *testing.T) map[string]interface{} {
-	session := newPromptInputSessionForTest(t)
-	data, err := agent.ReviewAuthorityPromptData(session, &agent.ReviewAuthorityRequest{
-		ExtractAuthorityRequest: agent.ExtractAuthorityRequest{
-			ProjectName:          "demo",
-			RootPath:             "/repo",
-			EngineeringKnowledge: []string{"AGENTS.md"},
-			AuthoritySections: []agent.AuthoritySection{
-				{ID: "authority-project", Source: "AGENTS.md", Section: "Constraints"},
-			},
-		},
-		Candidate: agent.ExtractAuthorityResult{AuthoritySections: []agent.AuthoritySectionResult{{
-			SectionID:    "authority-project",
-			NoRuleReason: "The first pass found no explicit constraint.",
-		}}},
-	})
-	require.NoError(t, err)
-	return data
-}
-
-func sampleCurrentBatchData() map[string]interface{} {
-	return map[string]interface{}{
-		"ProjectName":           "demo",
-		"RootPath":              "/repo",
-		"Language":              "go",
-		"RuntimeLabel":          "current",
-		"SharedContextPath":     "/tmp/shared-context.md",
-		"Focuses":               []agent.AnalyzeCurrentEvidenceFocus{sampleEvidenceFocus()},
-		"FocusIDs":              []string{"user-flow"},
-		"StructurePath":         "/tmp/project-structure.txt",
-		"StructuralContextPath": "/tmp/structural-context.md",
-		"MainFiles":             []string{"cmd/demo/main.go"},
-		"UserContextPath":       "",
-		"AllowedCategories":     domain.AllowedPatternCategoriesText(),
-		"LearningMode":          config.LearningModeNormal,
-		"ChangeProfile":         "normal",
-	}
-}
-
-func sampleCurrentDeltaData() map[string]interface{} {
-	return map[string]interface{}{
-		"ProjectName":           "demo",
-		"RootPath":              "/repo",
-		"Language":              "go",
-		"RuntimeLabel":          "delta",
-		"SharedContextPath":     "/tmp/shared-context.md",
-		"Focuses":               []agent.AnalyzeCurrentDeltaFocus{sampleDeltaFocus()},
-		"FocusIDs":              []string{"user-flow"},
-		"StructurePath":         "/tmp/focused-structure.txt",
-		"StructuralContextPath": "/tmp/structural-context.md",
-		"UserContextPath":       "",
-		"AllowedCategories":     domain.AllowedPatternCategoriesText(),
-		"LearningMode":          config.LearningModeNormal,
-		"ChangeProfile":         "diff",
-	}
-}
-
-func sampleEvidenceFocus() agent.AnalyzeCurrentEvidenceFocus {
-	return agent.AnalyzeCurrentEvidenceFocus{
-		EvidenceFocus: domain.EvidenceFocus{
-			ID:           "user-flow",
-			Name:         "User Flow",
-			RouteTerms:   []string{"user", "create"},
-			EntryPaths:   []string{"internal/service/user.go"},
-			RelatedPaths: []string{"internal/repo/user.go"},
-			ScopeReason:  "user creation flow",
-		},
-		FocusPaths:  []string{"internal/service/user.go"},
-		SampleFiles: []agent.SampleFile{{Path: "internal/service/user.go"}},
-	}
-}
-
-func sampleDeltaFocus() agent.AnalyzeCurrentDeltaFocus {
-	pattern := *samplePattern("existing-user-flow", "Existing User Flow")
-	return agent.AnalyzeCurrentDeltaFocus{
-		EvidenceFocus: domain.EvidenceFocus{ID: "user-flow", Name: "User Flow", RouteTerms: []string{"user"}},
-		FocusPaths:    []string{"internal/service/user.go"},
-		ContextFiles:  []agent.SampleFile{{Path: "internal/repo/user.go"}},
-		RelatedPatterns: []domain.Pattern{
-			pattern,
-		},
-	}
-}
-
-func sampleProjectProfileData(t *testing.T) map[string]interface{} {
-	session := newPromptInputSessionForTest(t)
-	data, err := agent.AnalyzeProjectPromptData(session, &agent.AnalyzeProjectRequest{
-		ProjectName:       "demo",
-		RootPath:          "/repo",
-		Language:          "go",
-		Structure:         "cmd/demo/main.go\ninternal/service/user.go",
-		StructuralContext: "main calls user service",
-		ReadmePath:        "README.md",
-		MainFiles:         []string{"cmd/demo/main.go"},
-		FocusPaths:        []string{"internal/service/user.go"},
-	})
-	require.NoError(t, err)
-	return data
-}
-
-func sampleWorkspaceData() map[string]interface{} {
-	return agent.WorkspacePromptData(agent.WorkspacePromptDataRequest{
-		WorkspaceName:        "demo-workspace",
-		WorkspaceRoot:        "/repo",
-		WorkspaceInputPath:   "/tmp/workspace-input.json",
-		WorkspaceProfilePath: "/tmp/workspace-profile.json",
-		ProjectIDs:           []string{"backend", "worker"},
-	})
-}
-
-func samplePattern(id, name string) *domain.Pattern {
-	pattern := domain.NewPattern(id, name, domain.CategoryBusiness)
-	pattern.Description = "Source-backed user workflow behavior."
-	pattern.Rule = "When changing user creation, inspect the existing service boundary first."
-	pattern.Confidence = 0.88
-	pattern.Frequency = 1
-	pattern.EvidenceLocations = []domain.PatternEvidenceLocation{
-		{Path: "internal/service/user.go", Line: 12, Symbol: "CreateUser", Kind: "function", Description: "user creation entry", Confidence: 0.9},
-	}
-	return pattern
-}
-
-func newPromptInputSessionForTest(t *testing.T) *agent.PromptInputSession {
-	t.Helper()
-	session, err := agent.NewPromptInputSession("prompt-test")
-	require.NoError(t, err)
-	t.Cleanup(session.Cleanup)
-	return session
+	require.True(t, strings.HasPrefix(prompt, "# Skills Seed Knowledge Objective"))
+	require.Contains(t, prompt, "Explicit project instructions and user-maintained Rule resources are authoritative rules.")
+	require.Contains(t, prompt, "Source-backed behavior is reusable knowledge or a navigation boundary, not authority.")
+	require.Less(t, strings.Index(prompt, "# Skills Seed Knowledge Objective"), strings.Index(prompt, "# Mandatory Final Output Rules"))
 }

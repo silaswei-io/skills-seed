@@ -23,7 +23,6 @@ type Config struct {
 	CodeGraph CodeGraphConfig `yaml:"codegraph"`
 	Semantic  SemanticConfig  `yaml:"semantic"`
 	Learning  LearningConfig  `yaml:"learning"`
-	Runtime   RuntimeConfig   `yaml:"runtime"`
 	Skills    SkillsConfig    `yaml:"skills"`
 	Logging   LoggingConfig   `yaml:"logging"`
 	Exclude   ExcludeConfig   `yaml:"exclude"` // 全局排除配置
@@ -172,58 +171,6 @@ func (c *ExcludeConfig) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
-type StructuralProvider string
-
-const (
-	StructuralProviderAuto       StructuralProvider = "auto"       // 优先使用 CodeGraph，不可用时回退内嵌 tree-sitter
-	StructuralProviderCodeGraph  StructuralProvider = "codegraph"  // 仅使用 CodeGraph，并自动维护项目索引
-	StructuralProviderTreeSitter StructuralProvider = "treesitter" // 仅使用内嵌 tree-sitter
-)
-
-// NormalizeStructuralProvider 把结构化上下文 provider 归一化为受支持取值。
-func NormalizeStructuralProvider(provider string) StructuralProvider {
-	switch StructuralProvider(strings.ToLower(strings.TrimSpace(provider))) {
-	case StructuralProviderCodeGraph:
-		return StructuralProviderCodeGraph
-	case StructuralProviderTreeSitter:
-		return StructuralProviderTreeSitter
-	default:
-		return StructuralProviderAuto
-	}
-}
-
-// StructuralConfig 结构化分析配置。
-type StructuralConfig struct {
-	Enabled     bool               `yaml:"enabled"`       // 是否启用结构化分析
-	Provider    StructuralProvider `yaml:"provider"`      // 结构化上下文与符号校验来源：auto、codegraph、treesitter
-	MaxSymbols  int                `yaml:"max_symbols"`   // context 最大符号数
-	MaxFileSize int                `yaml:"max_file_size"` // 跳过超过此大小的文件（KB），默认 512
-
-	defaultsApplied bool `yaml:"-"`
-}
-
-func defaultStructuralConfig() StructuralConfig {
-	return StructuralConfig{
-		Enabled:         true,
-		Provider:        StructuralProviderAuto,
-		MaxSymbols:      30,
-		MaxFileSize:     512,
-		defaultsApplied: true,
-	}
-}
-
-// UnmarshalYAML 在应用默认值的同时保留显式设置的 false 值。
-func (c *StructuralConfig) UnmarshalYAML(value *yaml.Node) error {
-	type rawStructuralConfig StructuralConfig
-	defaults := rawStructuralConfig(defaultStructuralConfig())
-	if err := value.Decode(&defaults); err != nil {
-		return err
-	}
-	*c = StructuralConfig(defaults)
-	c.defaultsApplied = true
-	return nil
-}
-
 // AgentConfig 控制调用外部 Agent CLI 的引擎、命令、超时、模型和并发策略。
 type AgentConfig struct {
 	Engine           string            `yaml:"engine"`             // Agent 引擎
@@ -351,29 +298,16 @@ func NormalizeLearningMode(mode string) LearningMode {
 	}
 }
 
-// CurrentLearningConfig 控制 learn current 的文件选择和结构化上下文。
+// CurrentLearningConfig 控制语义学习策略；对旧版遗留 YAML 字段保持宽容反序列化兼容。
 type CurrentLearningConfig struct {
-	Mode             LearningMode           `yaml:"mode"`              // 学习模式：fast、normal、deep
-	PatternAdmission PatternAdmissionConfig `yaml:"pattern_admission"` // 模式候选入库阈值
-	Structural       StructuralConfig       `yaml:"structural"`        // 结构化上下文配置
+	Mode LearningMode `yaml:"mode"` // 学习模式：fast、normal、deep
 
 	defaultsApplied bool `yaml:"-"`
 }
 
-// PatternAdmissionConfig 控制当前代码候选模式进入模式库的最低置信度。
-type PatternAdmissionConfig struct {
-	MinConfidence               float64 `yaml:"min_confidence"`                 // 多文件证据候选最低置信度，取值 (0, 1]
-	MinSingleEvidenceConfidence float64 `yaml:"min_single_evidence_confidence"` // 单文件证据候选最低置信度，取值 (0, 1]
-}
-
 func defaultCurrentLearningConfig() CurrentLearningConfig {
 	return CurrentLearningConfig{
-		Mode: LearningModeNormal,
-		PatternAdmission: PatternAdmissionConfig{
-			MinConfidence:               0.75,
-			MinSingleEvidenceConfidence: 0.85,
-		},
-		Structural:      defaultStructuralConfig(),
+		Mode:            LearningModeNormal,
 		defaultsApplied: true,
 	}
 }
@@ -404,32 +338,6 @@ type SkillsConfig struct {
 	Target string            `yaml:"target"` // 目标 Agent Skills 类型
 	Locale string            `yaml:"locale"` // AI 输出、沉淀内容和生成 Skills 的语言：zh-CN, en-US
 	Paths  map[string]string `yaml:"paths"`  // target -> Skills 输出路径
-}
-
-// RuntimeConfig 控制 runtime 目录的清理策略。
-type RuntimeConfig struct {
-	CleanupBeforeReanalysis bool `yaml:"cleanup_before_reanalysis"` // 是否在重新分析前清理 runtime
-
-	defaultsApplied bool `yaml:"-"`
-}
-
-func defaultRuntimeConfig() RuntimeConfig {
-	return RuntimeConfig{
-		CleanupBeforeReanalysis: true,
-		defaultsApplied:         true,
-	}
-}
-
-// UnmarshalYAML 在应用默认值的同时保留显式设置的 false 值。
-func (c *RuntimeConfig) UnmarshalYAML(value *yaml.Node) error {
-	type rawRuntimeConfig RuntimeConfig
-	defaults := rawRuntimeConfig(defaultRuntimeConfig())
-	if err := value.Decode(&defaults); err != nil {
-		return err
-	}
-	*c = RuntimeConfig(defaults)
-	c.defaultsApplied = true
-	return nil
 }
 
 func EffectiveSkillsTarget(agent AgentConfig, skills SkillsConfig) string {
@@ -701,33 +609,8 @@ func normalizeLearningConfig(cfg *Config) {
 	if !cfg.Learning.Current.defaultsApplied {
 		cfg.Learning.Current = defaultCurrentLearningConfig()
 	}
-	if !cfg.Learning.Current.Structural.defaultsApplied {
-		cfg.Learning.Current.Structural = defaultStructuralConfig()
-	}
 	cfg.Learning.Current.Mode = NormalizeLearningMode(string(cfg.Learning.Current.Mode))
-	cfg.Learning.Current.PatternAdmission = normalizePatternAdmissionConfig(cfg.Learning.Current.PatternAdmission)
-	if cfg.Learning.Current.Structural.MaxSymbols <= 0 {
-		cfg.Learning.Current.Structural.MaxSymbols = 30
-	}
-	if cfg.Learning.Current.Structural.MaxFileSize <= 0 {
-		cfg.Learning.Current.Structural.MaxFileSize = 512
-	}
-	cfg.Learning.Current.Structural.Provider = NormalizeStructuralProvider(string(cfg.Learning.Current.Structural.Provider))
 	cfg.Learning.Current.defaultsApplied = true
-	if !cfg.Runtime.defaultsApplied {
-		cfg.Runtime = defaultRuntimeConfig()
-	}
-}
-
-func normalizePatternAdmissionConfig(admission PatternAdmissionConfig) PatternAdmissionConfig {
-	defaults := defaultCurrentLearningConfig().PatternAdmission
-	if admission.MinConfidence <= 0 || admission.MinConfidence > 1 {
-		admission.MinConfidence = defaults.MinConfidence
-	}
-	if admission.MinSingleEvidenceConfidence <= 0 || admission.MinSingleEvidenceConfidence > 1 {
-		admission.MinSingleEvidenceConfidence = defaults.MinSingleEvidenceConfidence
-	}
-	return admission
 }
 
 func normalizeAgentConfig(cfg *Config) {
@@ -819,7 +702,6 @@ func (r *Repository) fallbackDefaultConfig(locale string) *Config {
 		CodeGraph: CodeGraphConfig{Runtime: "auto"},
 		Semantic:  defaultSemanticConfig(),
 		Learning:  defaultLearningConfig(),
-		Runtime:   defaultRuntimeConfig(),
 		Skills: SkillsConfig{
 			Target: "agent",
 			Locale: DefaultSkillsLocale,
@@ -845,7 +727,6 @@ type Reader interface {
 	GetCodeGraphConfig() CodeGraphConfig
 	GetSemanticConfig() SemanticConfig
 	GetLearningConfig() LearningConfig
-	GetRuntimeConfig() RuntimeConfig
 	GetCurrentLearningConfig() CurrentLearningConfig
 	GetSkillsConfig() SkillsConfig
 	GetLoggingConfig() LoggingConfig
@@ -888,11 +769,6 @@ func (r *Repository) GetSemanticConfig() SemanticConfig {
 // GetLearningConfig 获取学习配置
 func (r *Repository) GetLearningConfig() LearningConfig {
 	return r.config.Learning
-}
-
-// GetRuntimeConfig 获取 runtime 配置。
-func (r *Repository) GetRuntimeConfig() RuntimeConfig {
-	return r.config.Runtime
 }
 
 // GetCurrentLearningConfig 获取 learn current 配置。

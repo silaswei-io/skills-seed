@@ -75,6 +75,18 @@ func cleanEngineeringKnowledgePaths(paths []string) ([]string, error) {
 	return out, nil
 }
 
+func projectRelativePath(path string) (string, bool) {
+	path = strings.TrimSpace(filepath.ToSlash(path))
+	if path == "" || strings.HasPrefix(path, "/") || filepath.IsAbs(filepath.FromSlash(path)) {
+		return "", false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return clean, true
+}
+
 // EngineeringKnowledgePaths 返回必须直接读取的权威来源，不由 AI 重写规则。
 func EngineeringKnowledgePaths(projectRoot string) ([]string, error) {
 	return EngineeringKnowledgePathsWithExcludes(projectRoot, nil)

@@ -256,3 +256,46 @@ func IsUserRuleAuthority(path string) bool {
 	parts := strings.Split(strings.ToLower(strings.Trim(filepath.ToSlash(path), "/")), "/")
 	return len(parts) == 4 && parts[0] == ".skills-seed" && parts[1] == "rules" && parts[3] == "rule.md"
 }
+
+// DeterministicExcludeReason 对通用生成产物、测试文件、夹具目录与 mock/stub 源码执行确定性排除判定。
+// 返回非空原因时，既不送入 CodeGraph 解析建库，也不参与模块级语义聚合。
+func DeterministicExcludeReason(path string) string {
+	slash := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./"))
+	if slash == "" {
+		return "empty path"
+	}
+	base := filepath.Base(slash)
+
+	for _, segment := range strings.Split(slash, "/") {
+		switch segment {
+		case "testdata", "fixtures", "fixture", "__tests__", "__mocks__", "mocks", "stubs":
+			return "test or mock fixture directory"
+		}
+	}
+
+	for _, suffix := range []string{
+		"_gen.go", ".pb.go", ".pb.gw.go", "_string.go", "wire_gen.go",
+		"_generated.go", ".generated.go", ".generated.ts", ".generated.js",
+		"_generated.ts", "_generated.js", ".gen.go", ".gen.ts", ".gen.js", ".d.ts",
+	} {
+		if strings.HasSuffix(base, suffix) {
+			return "generated source artifact"
+		}
+	}
+	if strings.HasPrefix(base, "zz_generated.") {
+		return "generated source artifact"
+	}
+
+	if isTestSourceFile(base) {
+		return "test or mock source file"
+	}
+	for _, suffix := range []string{"_mock.go", ".mock.ts", ".mock.js"} {
+		if strings.HasSuffix(base, suffix) {
+			return "test or mock source file"
+		}
+	}
+	if strings.HasPrefix(base, "mock_") && strings.HasSuffix(base, ".go") {
+		return "mock source file"
+	}
+	return ""
+}

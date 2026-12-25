@@ -16,6 +16,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
 
 // snapshot 同时绑定权威输入版本，避免仅因源码未变而继续投影旧约束。
@@ -53,7 +54,8 @@ func RefreshWithDetails(ctx context.Context, cfg config.Reader, root string) (*R
 	if err != nil {
 		return nil, err
 	}
-	index, err := codegraph.Scan(ctx, root, selection.Paths(), cfg.GetCodeGraphConfig().EffectiveRuntime())
+	scanPaths := filterCodeGraphScanPaths(selection.Paths())
+	index, err := codegraph.Scan(ctx, root, scanPaths, cfg.GetCodeGraphConfig().EffectiveRuntime())
 	if err != nil {
 		return nil, err
 	}
@@ -105,4 +107,19 @@ func Hash(root string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+// filterCodeGraphScanPaths 在送入 CodeGraph 解析前前置剔除生成文件、测试与夹具源码，
+// 与下游模块聚合规则保持一致，避免无效符号和无解引用膨胀 .codegraph。
+func filterCodeGraphScanPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	filtered := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if sourcecode.DeterministicExcludeReason(path) == "" {
+			filtered = append(filtered, path)
+		}
+	}
+	return filtered
 }
