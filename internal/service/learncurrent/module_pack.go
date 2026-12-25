@@ -632,6 +632,7 @@ func readModuleFileHead(canonicalRoot, relPath string) (hash string, totalLines 
 		capSize = 0
 	}
 	prefix = make([]byte, 0, capSize)
+	truncatedPrefix := false
 	for {
 		n, readErr := file.Read(buf)
 		if n > 0 {
@@ -648,7 +649,10 @@ func readModuleFileHead(canonicalRoot, relPath string) (hash string, totalLines 
 					prefix = append(prefix, chunk...)
 				} else {
 					prefix = append(prefix, chunk[:remain]...)
+					truncatedPrefix = true
 				}
+			} else {
+				truncatedPrefix = true
 			}
 		}
 		if readErr == io.EOF {
@@ -658,7 +662,26 @@ func readModuleFileHead(canonicalRoot, relPath string) (hash string, totalLines 
 			return "", 0, nil, readErr
 		}
 	}
+	if truncatedPrefix {
+		prefix = trimIncompleteUTF8Tail(prefix)
+	}
 	return fmt.Sprintf("%x", hasher.Sum(nil)), lines, prefix, nil
+}
+
+// trimIncompleteUTF8Tail 回退裁剪流式字节上限截断处可能残留的 1~3 个不完整多字节 UTF-8 尾字节。
+func trimIncompleteUTF8Tail(b []byte) []byte {
+	n := len(b)
+	if n == 0 {
+		return b
+	}
+	start := n - 1
+	for start >= 0 && n-start < utf8.UTFMax && !utf8.RuneStart(b[start]) {
+		start--
+	}
+	if start >= 0 && n-start < utf8.UTFMax && utf8.RuneStart(b[start]) && !utf8.FullRune(b[start:]) {
+		return b[:start]
+	}
+	return b
 }
 
 func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int) []codegraph.Node {

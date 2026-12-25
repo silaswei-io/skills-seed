@@ -663,6 +663,7 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 
 func buildVerifiedDependencySets(deps []codegraph.Dependency) (fileDeps map[string]map[string]bool, dirDeps map[string]map[string]bool) {
 	fileDeps = make(map[string]map[string]bool, len(deps))
+	directDirDeps := make(map[string]map[string]bool, len(deps))
 	dirDeps = make(map[string]map[string]bool, len(deps))
 	for _, dep := range deps {
 		srcPath := normalizeModuleRelPath(dep.Source)
@@ -677,10 +678,33 @@ func buildVerifiedDependencySets(deps []codegraph.Dependency) (fileDeps map[stri
 
 		srcDir := filepath.ToSlash(filepath.Dir(srcPath))
 		dstDir := filepath.ToSlash(filepath.Dir(dstPath))
+		if srcDir == dstDir {
+			continue
+		}
+		if directDirDeps[srcDir] == nil {
+			directDirDeps[srcDir] = make(map[string]bool)
+		}
+		directDirDeps[srcDir][dstDir] = true
 		if dirDeps[srcDir] == nil {
 			dirDeps[srcDir] = make(map[string]bool)
 		}
 		dirDeps[srcDir][dstDir] = true
+	}
+
+	// 计算目录级 2-hop 有向传递依赖闭包：兼容工厂/服务层返回跨包类型后的链式方法调用（如 A -> B -> C），
+	// 同时严格阻断无声明依赖链支撑的同名方法与鸭子类型 interface-impl 跨包误连假边。
+	for srcDir, mids := range directDirDeps {
+		for midDir := range mids {
+			for dstDir := range directDirDeps[midDir] {
+				if dstDir == srcDir {
+					continue
+				}
+				if dirDeps[srcDir] == nil {
+					dirDeps[srcDir] = make(map[string]bool)
+				}
+				dirDeps[srcDir][dstDir] = true
+			}
+		}
 	}
 	return fileDeps, dirDeps
 }

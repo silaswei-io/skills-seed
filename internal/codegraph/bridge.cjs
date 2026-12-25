@@ -4,7 +4,111 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { CodeGraph, setLogger, silentLogger } = require(path.join(process.argv[2], 'lib/dist/index.js'));
 const { CURRENT_SCHEMA_VERSION } = require(path.join(process.argv[2], 'lib/dist/db/migrations.js'));
+const { loadGoModule, findGoModuleForImport, goModulePackageDir } = require(path.join(process.argv[2], 'lib/dist/resolution/go-module.js'));
 setLogger(silentLogger);
+
+function posixDirOf(filePath) {
+  const dir = path.posix.dirname(String(filePath || '').replace(/\\/g, '/'));
+  return dir === '.' || dir === '/' ? '' : dir;
+}
+
+function collectDeclaredDependencies(root, graph, files, nodes, indexed, callEdges) {
+  const pairs = new Map();
+  const addPair = (source, target) => {
+    if (!source || !target || source === target) return;
+    if (!indexed.has(source) || !indexed.has(target)) return;
+    pairs.set(`${source}\0${target}`, { source, target });
+  };
+
+  // 1. 原生显式 imports 边（覆盖 TS/JS/Vue/Svelte/Astro 相对路径与 tsconfig @/ 别名、Python、Rust、C/C++、Java 单类导入等）。
+  for (const pair of graph.getFileImportPairs()) {
+    addPair(pair.source, pair.target);
+  }
+
+  // 2. 框架路由导航与框架解析边（覆盖 Vue Router / 文件路由 navigates 及 resolvedBy='framework'）。
+  const fileByNodeId = new Map();
+  const allNodeIds = [];
+  for (const node of nodes) {
+    if (node.id && node.filePath) {
+      fileByNodeId.set(node.id, node.filePath);
+      allNodeIds.push(node.id);
+    }
+  }
+  if (allNodeIds.length > 0) {
+    for (const edge of graph.getOutgoingEdgesFrom(allNodeIds, ['navigates'])) {
+      addPair(fileByNodeId.get(edge.source), fileByNodeId.get(edge.target));
+    }
+  }
+  for (const edge of callEdges) {
+    if (edge.metadata?.resolvedBy === 'framework') {
+      addPair(fileByNodeId.get(edge.source), fileByNodeId.get(edge.target));
+    }
+  }
+
+  // 3. Go 语言包级 import 节点解析（CodeGraph 不为 Go 写 e.kind='imports' 边，仅在 nodes 中保存 kind='import'）。
+  //    向上探测所有已索引 .go 文件所属的根或子目录 go.mod，兼容单体、全栈子目录（如 backend/go.mod）与多模块仓库。
+  const goFilesByDir = new Map();
+  for (const file of files) {
+    if (!file.path.endsWith('.go')) continue;
+    const dir = posixDirOf(file.path);
+    let bucket = goFilesByDir.get(dir);
+    if (!bucket) {
+      bucket = [];
+      goFilesByDir.set(dir, bucket);
+    }
+    bucket.push(file.path);
+  }
+  if (goFilesByDir.size > 0) {
+    const goModuleByDir = new Map();
+    const nearestGoModule = (startDir) => {
+      if (goModuleByDir.has(startDir)) return goModuleByDir.get(startDir);
+      const walked = [];
+      let cur = startDir;
+      let found = null;
+      for (;;) {
+        if (goModuleByDir.has(cur)) {
+          found = goModuleByDir.get(cur);
+          break;
+        }
+        walked.push(cur);
+        found = loadGoModule(cur ? path.join(root, cur) : root);
+        if (found || cur === '') break;
+        cur = posixDirOf(cur);
+      }
+      for (const d of walked) {
+        goModuleByDir.set(d, found);
+      }
+      return found;
+    };
+    const moduleSet = new Set();
+    const rootMod = nearestGoModule('');
+    if (rootMod) moduleSet.add(rootMod);
+    for (const dir of goFilesByDir.keys()) {
+      const mod = nearestGoModule(dir);
+      if (mod) moduleSet.add(mod);
+    }
+    const goModules = [...moduleSet];
+    if (goModules.length > 0) {
+      for (const node of nodes) {
+        if (node.kind !== 'import' || !node.filePath || !node.filePath.endsWith('.go')) continue;
+        const importPath = String(node.name || '').trim().replace(/^["'`]|["'`]$/g, '');
+        if (!importPath) continue;
+        const own = nearestGoModule(posixDirOf(node.filePath));
+        const mod = findGoModuleForImport(importPath, goModules, own);
+        if (!mod) continue;
+        const rawPkgDir = goModulePackageDir(importPath, mod, root).replace(/\\/g, '/').replace(/\/+$/, '');
+        const pkgDir = rawPkgDir === '.' ? '' : rawPkgDir;
+        const targets = goFilesByDir.get(pkgDir);
+        if (!targets) continue;
+        for (const targetFile of targets) {
+          addPair(node.filePath, targetFile);
+        }
+      }
+    }
+  }
+
+  return [...pairs.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
+}
 
 function inspectSchema(root) {
   const database = path.join(root, '.codegraph', 'codegraph.db');
@@ -110,12 +214,14 @@ async function main() {
       // 完成父边关联后过滤 Go 端完全不消费的 import / file 节点，缩减跨进程 JSON 与 navigation.json 体积。
       const exportedNodes = nodes.filter(node => node.kind !== 'import' && node.kind !== 'file');
       const exportedNodeIds = new Set(exportedNodes.map(node => node.id));
+      const rawCallEdges = graph.getOutgoingEdgesFrom(callable.map(node => node.id), ['calls']);
       const calls = new Map();
-      for (const edge of graph.getOutgoingEdgesFrom(callable.map(node => node.id), ['calls'])) {
+      for (const edge of rawCallEdges) {
         if (exportedNodeIds.has(edge.source) && exportedNodeIds.has(edge.target)) {
           calls.set(`${edge.source}\0${edge.target}`, { source: edge.source, target: edge.target });
         }
       }
+      const declaredDependencies = collectDeclaredDependencies(root, graph, files, nodes, indexed, rawCallEdges);
       const response = {
         files: files.map(({ path, language, contentHash }) => ({ path, language, contentHash })).sort((a, b) => a.path.localeCompare(b.path)),
         nodes: exportedNodes.map(({ id, name, kind, filePath, startLine, endLine, signature, visibility, isExported, isAbstract }) => {
@@ -135,7 +241,7 @@ async function main() {
           };
         }).sort((a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine || a.id.localeCompare(b.id)),
         calls: [...calls.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
-        dependencies: graph.getFileDependencyPairs().filter(pair => indexed.has(pair.source) && indexed.has(pair.target)).sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),
+        dependencies: declaredDependencies,
         unindexed: paths.filter(file => !indexed.has(file)).sort()
       };
       graph.close();

@@ -2,12 +2,15 @@ package learncurrent
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -24,7 +27,11 @@ func TestRealScanVueSFCAndCrossPackageSameNameBuildFakeEdgeFiltering(t *testing.
 	root := t.TempDir()
 	writeLearnFile(t, root, "go.mod", "module example.com/platform\n\ngo 1.22\n")
 
-	// 1. 构造真实跨包同名 .Build() 场景：orders 只 import query，从未 import uri。
+	// 1. 构造 100% 走真实 codegraph.Scan（绝不手工 append index.Calls）的跨包真边 + 2-hop 链式真边 + 同名/鸭子接口假边场景：
+	//    - orders 仅直接 import facade（facade 再 import query 返回 *query.Chain，覆盖 2-hop 链式调用 .Build()）；
+	//    - orders 定义本地接口 EventPublisher{ Publish(msg string) error } 与 SpecBuilder{ Build() []string }；
+	//    - 未被 orders（及 facade/query）import 的 bus 与 uri 包分别实现同名 Publish / Build 方法，
+	//      真实 CodeGraph 会自动在 SQLite edges 表合成跨包 interface-impl calls 边，必须被纯声明依赖图精准拦截！
 	writeLearnFile(t, root, "internal/query/chain.go", `package query
 
 type Chain struct {
@@ -42,23 +49,46 @@ func (c *Chain) Build() []string {
 	return c.clauses
 }
 `)
+	writeLearnFile(t, root, "internal/facade/store.go", `package facade
+
+import "example.com/platform/internal/query"
+
+func NewOrderQuery(tenant string) *query.Chain {
+	return query.NewChain().Where(tenant)
+}
+`)
+	writeLearnFile(t, root, "internal/bus/bus.go", `package bus
+
+type EventBus struct{}
+
+func (b *EventBus) Publish(msg string) error {
+	return nil
+}
+`)
 	writeLearnFile(t, root, "internal/uri/builder.go", `package uri
 
-type EndpointOptions struct {
+type EndpointBuilder struct {
 	Host string
-	Port int
 }
 
-func Build(opts EndpointOptions) string {
-	return opts.Host
+func (b *EndpointBuilder) Build() []string {
+	return []string{b.Host}
 }
 `)
 	writeLearnFile(t, root, "internal/orders/service.go", `package orders
 
 import (
 	"errors"
-	"example.com/platform/internal/query"
+	"example.com/platform/internal/facade"
 )
+
+type EventPublisher interface {
+	Publish(msg string) error
+}
+
+type SpecBuilder interface {
+	Build() []string
+}
 
 // OrderFilter defines query constraints for order listing.
 type OrderFilter struct {
@@ -69,9 +99,11 @@ type OrderFilter struct {
 
 type OrderService struct {
 	regionFlag bool
+	pub        EventPublisher
+	spec       SpecBuilder
 }
 
-// ListOrders enforces tenant feature gate and builds query conditions.
+// ListOrders enforces tenant feature gate, chains query build, and emits domain notification.
 func (s *OrderService) ListOrders(filter OrderFilter) ([]string, error) {
 	if !s.regionFlag {
 		return nil, errors.New("region feature disabled")
@@ -79,7 +111,13 @@ func (s *OrderService) ListOrders(filter OrderFilter) ([]string, error) {
 	if filter.TenantID == "" {
 		return nil, errors.New("tenant required")
 	}
-	conds := query.NewChain().Where(filter.TenantID).Build()
+	conds := facade.NewOrderQuery(filter.TenantID).Build()
+	if s.spec != nil {
+		_ = s.spec.Build()
+	}
+	if s.pub != nil {
+		_ = s.pub.Publish(filter.TenantID)
+	}
 	return conds, nil
 }
 
@@ -153,20 +191,44 @@ type {{.ServiceName}} struct {
 	require.NoError(t, err)
 	index := refresh.Index
 
-	// 注入一条人工跨包同名 .Build() 假调用边（模拟 tree-sitter 将链式 .Build() 误连到未 import 的 internal/uri.Build）。
-	var listOrdersID, uriBuildID string
+	// 校验真实 CodeGraph 确实在原始 index.Calls 中合成了指向未 import 包（bus.Publish / uri.Build）的跨包假边，
+	// 而 bridge.cjs 构建的纯声明 index.Dependencies 绝不包含这些假调用派生依赖对！
+	nodeByID := make(map[string]codegraph.Node, len(index.Nodes))
 	for _, n := range index.Nodes {
 		require.NotEqual(t, "internal/orders/routes_compact.go", n.Path, "DO NOT EDIT header file must never enter CodeGraph index")
-		if n.Path == "internal/orders/service.go" && n.Name == "ListOrders" {
-			listOrdersID = n.ID
+		nodeByID[n.ID] = n
+	}
+	sawRawFakeBusPublish := false
+	sawRawFakeURIBuild := false
+	for _, c := range index.Calls {
+		src := nodeByID[c.Source]
+		dst := nodeByID[c.Target]
+		if src.Path == "internal/orders/service.go" && dst.Path == "internal/bus/bus.go" && dst.Name == "Publish" {
+			sawRawFakeBusPublish = true
 		}
-		if n.Path == "internal/uri/builder.go" && n.Name == "Build" {
-			uriBuildID = n.ID
+		if src.Path == "internal/orders/service.go" && dst.Path == "internal/uri/builder.go" && dst.Name == "Build" {
+			sawRawFakeURIBuild = true
 		}
 	}
-	require.NotEmpty(t, listOrdersID)
-	require.NotEmpty(t, uriBuildID)
-	index.Calls = append(index.Calls, codegraph.Call{Source: listOrdersID, Target: uriBuildID})
+	require.True(t, sawRawFakeBusPublish, "real CodeGraph scan must synthesize unimported cross-package Publish call edge to prove filter effectiveness")
+	require.True(t, sawRawFakeURIBuild, "real CodeGraph scan must synthesize unimported cross-package Build call edge to prove filter effectiveness")
+
+	require.Contains(t, index.Dependencies, codegraph.Dependency{
+		Source: "internal/orders/service.go",
+		Target: "internal/facade/store.go",
+	})
+	require.Contains(t, index.Dependencies, codegraph.Dependency{
+		Source: "internal/facade/store.go",
+		Target: "internal/query/chain.go",
+	})
+	require.NotContains(t, index.Dependencies, codegraph.Dependency{
+		Source: "internal/orders/service.go",
+		Target: "internal/bus/bus.go",
+	}, "pure declared dependencies must never be polluted by cross-file calls edges")
+	require.NotContains(t, index.Dependencies, codegraph.Dependency{
+		Source: "internal/orders/service.go",
+		Target: "internal/uri/builder.go",
+	}, "pure declared dependencies must never be polluted by cross-file calls edges")
 
 	agg := aggregateCodeModulesWithRoot(root, index, nil)
 	require.NotContains(t, agg.FileToModule, "internal/orders/routes_compact.go")
@@ -175,10 +237,12 @@ type {{.ServiceName}} struct {
 	require.Contains(t, agg.FileToModule, "contracts/order.api", ".api contract must be aggregated into semantic modules")
 	require.Contains(t, agg.FileToModule, "templates/service.go.tpl", ".tpl template must be aggregated into semantic modules")
 
-	// 强制为各目录建立清晰模块映射，核验结构包输出细节。
+	// 为各目录建立清晰模块映射，核验结构包输出细节。
 	fileToMod := map[string]string{
 		"internal/orders/service.go":     "internal/orders",
+		"internal/facade/store.go":       "internal/facade",
 		"internal/query/chain.go":        "internal/query",
+		"internal/bus/bus.go":            "internal/bus",
 		"internal/uri/builder.go":        "internal/uri",
 		"web/src/views/OrderConsole.vue": "web/src/views",
 		"web/src/api/orders.ts":          "web/src/api",
@@ -189,8 +253,8 @@ type {{.ServiceName}} struct {
 	graphIdx := newModuleGraphIndex(index, fileToMod)
 
 	// A. 核验 internal/orders 模块结构包：
-	//    1) 真实依赖的 internal/query 调用边保留且带包名/接收者上下文；
-	//    2) 未 import 的 internal/uri 同名 .Build() 假边被彻底剔除；
+	//    1) 1-hop 直接依赖 internal/facade 与 2-hop 链式返回类型依赖 internal/query 的真实调用边均被保留；
+	//    2) 未 import 的 internal/bus (Publish) 与 internal/uri (Build) 真实 CodeGraph 假边被彻底剔除；
 	//    3) struct 字段未在 '{' 处截断；
 	//    4) Top-5 入口附带关键函数体门控与调用摘要；
 	//    5) 未导出方法 unexportedHelper 被严格拦截出包摘要与 verifiedSymbols。
@@ -201,9 +265,11 @@ type {{.ServiceName}} struct {
 		ExportedCount: 2,
 	}, nil, nil)
 	require.NoError(t, err)
-	require.Contains(t, ordersPack.Summary, "calls -> `internal/query`")
+	require.Contains(t, ordersPack.Summary, "calls -> `internal/facade`")
+	require.Contains(t, ordersPack.Summary, "calls -> `internal/query`", "2-hop chained return-type call (orders -> facade -> query.Chain.Build) must be preserved")
 	require.Contains(t, ordersPack.Summary, "OrderService.ListOrders ->")
-	require.NotContains(t, ordersPack.Summary, "internal/uri", "cross-package same-name .Build() edge without import dependency must be filtered out")
+	require.NotContains(t, ordersPack.Summary, "internal/bus", "unimported cross-package Publish interface-impl fake edge must be filtered out")
+	require.NotContains(t, ordersPack.Summary, "internal/uri", "unimported cross-package Build fake edge must be filtered out")
 	require.Contains(t, ordersPack.Summary, "TenantID string", "struct field declarations must not be truncated at '{'")
 	require.Contains(t, ordersPack.Summary, "Status   string")
 	require.Contains(t, ordersPack.Summary, "body L", "top module entrypoint must include bounded body digest")
@@ -383,4 +449,160 @@ func TestWorkspaceLearnInjectsScopedRootRulesOnlyIntoMatchingChildProjects(t *te
 	require.NoError(t, err)
 	require.Equal(t, []string{"billing-storage-boundary"}, rulesByProject["billing-svc"])
 	require.Equal(t, []string{"frontend-i18n-policy"}, rulesByProject["web-portal"])
+}
+
+func TestRealScanSubdirectoryGoModAndTSPathAliasPreservesDeclaredEdges(t *testing.T) {
+	root := t.TempDir()
+
+	// 全栈单仓布局：根下无 go.mod，Go 模块位于子目录 backend/go.mod，前端带 tsconfig @/ 路径别名。
+	writeLearnFile(t, root, "backend/go.mod", "module example.com/fullstack/backend\n\ngo 1.22\n")
+	writeLearnFile(t, root, "backend/internal/pricing/calc.go", `package pricing
+
+func ComputeTotal(cents int) int {
+	return cents
+}
+`)
+	writeLearnFile(t, root, "backend/internal/audit/sink.go", `package audit
+
+type AuditLogger struct{}
+
+func (a *AuditLogger) Publish(event string) error {
+	return nil
+}
+`)
+	writeLearnFile(t, root, "backend/internal/checkout/handler.go", `package checkout
+
+import "example.com/fullstack/backend/internal/pricing"
+
+type Notifier interface {
+	Publish(event string) error
+}
+
+func SubmitCheckout(amount int, n Notifier) int {
+	total := pricing.ComputeTotal(amount)
+	if n != nil {
+		_ = n.Publish("submitted")
+	}
+	return total
+}
+`)
+	writeLearnFile(t, root, "frontend/tsconfig.json", `{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
+  }
+}`)
+	writeLearnFile(t, root, "frontend/src/api/checkout.ts", `export async function postCheckout(total: number): Promise<boolean> {
+  return total > 0;
+}
+`)
+	writeLearnFile(t, root, "frontend/src/views/CheckoutPage.vue", `<template>
+  <button @click="submit">Pay</button>
+</template>
+<script setup lang="ts">
+import { postCheckout } from '@/api/checkout';
+
+async function submit() {
+  return await postCheckout(100);
+}
+</script>
+`)
+
+	cfgRepo, err := config.NewRepository(filepath.Join(root, ".skills-seed"), "zh-CN")
+	require.NoError(t, err)
+	refresh, err := navigation.RefreshWithDetails(context.Background(), cfgRepo, root)
+	require.NoError(t, err)
+	index := refresh.Index
+
+	require.Contains(t, index.Dependencies, codegraph.Dependency{
+		Source: "backend/internal/checkout/handler.go",
+		Target: "backend/internal/pricing/calc.go",
+	}, "subdirectory backend/go.mod package import must be resolved into declared dependencies")
+	require.NotContains(t, index.Dependencies, codegraph.Dependency{
+		Source: "backend/internal/checkout/handler.go",
+		Target: "backend/internal/audit/sink.go",
+	}, "unimported sibling package in backend/go.mod must not enter declared dependencies")
+	require.Contains(t, index.Dependencies, codegraph.Dependency{
+		Source: "frontend/src/views/CheckoutPage.vue",
+		Target: "frontend/src/api/checkout.ts",
+	}, "Vue <script setup> @/ tsconfig alias import must be preserved in declared dependencies")
+
+	fileToMod := map[string]string{
+		"backend/internal/checkout/handler.go": "backend/internal/checkout",
+		"backend/internal/pricing/calc.go":     "backend/internal/pricing",
+		"backend/internal/audit/sink.go":       "backend/internal/audit",
+		"frontend/src/views/CheckoutPage.vue":  "frontend/src/views",
+		"frontend/src/api/checkout.ts":         "frontend/src/api",
+	}
+	graphIdx := newModuleGraphIndex(index, fileToMod)
+
+	checkoutPack, err := buildModuleStructuralPackWithGraph(root, graphIdx, candidateModule{
+		ID:            "mod-backend-checkout",
+		Path:          "backend/internal/checkout",
+		Files:         []string{"backend/internal/checkout/handler.go"},
+		ExportedCount: 2,
+	}, nil, nil)
+	require.NoError(t, err)
+	require.Contains(t, checkoutPack.Summary, "calls -> `backend/internal/pricing`")
+	require.NotContains(t, checkoutPack.Summary, "backend/internal/audit")
+
+	frontendPack, err := buildModuleStructuralPackWithGraph(root, graphIdx, candidateModule{
+		ID:            "mod-frontend-views",
+		Path:          "frontend/src/views",
+		Files:         []string{"frontend/src/views/CheckoutPage.vue"},
+		ExportedCount: 2,
+	}, nil, nil)
+	require.NoError(t, err)
+	require.Contains(t, frontendPack.Summary, "calls -> `frontend/src/api`")
+}
+
+func TestReadModuleFileHeadAlignsIncompleteTrailingUTF8RuneAt512KBBoundary(t *testing.T) {
+	root := t.TempDir()
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+
+	// 分别测试 512KB 截断点落在 3 字节中文字符的第 1、第 2 字节以及 4 字节 emoji 中间。
+	for _, cutIntoRune := range []int{1, 2, 3} {
+		multiByteRune := "中" // 3 bytes: E4 B8 AD
+		if cutIntoRune == 3 {
+			multiByteRune = "🚀" // 4 bytes: F0 9F 9A 80 (cut after 3rd byte)
+		}
+		header := "package large\n// 头部说明\nfunc ExportedEntry() {}\n"
+		padLen := modulePackReadPrefixLimit - len(header) - cutIntoRune
+		require.Greater(t, padLen, 0)
+
+		// 使用每行 80 字节的注释填充，确保 512KB 边界所在最后一行短于 truncateSummaryLine 上限。
+		var body strings.Builder
+		body.Grow(modulePackReadPrefixLimit + 256)
+		body.WriteString(header)
+		lineChunk := "// " + strings.Repeat("a", 76) + "\n" // 80 bytes
+		for body.Len()+len(lineChunk) <= len(header)+padLen {
+			body.WriteString(lineChunk)
+		}
+		rem := (len(header) + padLen) - body.Len()
+		if rem >= 4 {
+			body.WriteString("// ")
+			body.WriteString(strings.Repeat("b", rem-3))
+		} else {
+			body.WriteString(strings.Repeat("b", rem))
+		}
+		require.Equal(t, modulePackReadPrefixLimit-cutIntoRune, body.Len())
+		body.WriteString(multiByteRune)
+		body.WriteString("后续多字节内容\n")
+
+		relPath := fmt.Sprintf("large_%d.go", cutIntoRune)
+		fullBytes := []byte(body.String())
+		writeLearnFile(t, root, relPath, body.String())
+
+		gotHash, totalLines, prefix, readErr := readModuleFileHead(canonicalRoot, relPath)
+		require.NoError(t, readErr)
+		wantSum := sha256.Sum256(fullBytes)
+		require.Equal(t, fmt.Sprintf("%x", wantSum), gotHash, "full-file SHA-256 must cover bytes beyond 512KB prefix")
+		require.Greater(t, totalLines, 100)
+		require.Less(t, len(prefix), modulePackReadPrefixLimit)
+		require.Equal(t, modulePackReadPrefixLimit-cutIntoRune, len(prefix))
+		require.True(t, utf8.Valid(prefix), "truncated prefix at 512KB boundary must always be valid UTF-8 (cut=%d)", cutIntoRune)
+	}
 }
