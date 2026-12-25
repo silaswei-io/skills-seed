@@ -167,3 +167,105 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	require.Contains(t, byID, "en-contrast-warning", "English prohibition + contrast allowed dir must not be false-killed")
 	require.Contains(t, byID, "ts-main-ev", "TS export function main() must remain allowed")
 }
+
+func TestParseRuleForbiddenPathsSkipsBareContainerDirsAndLeadInColonsWhileKeepingSpecificRules(t *testing.T) {
+	md := `
+# 插件与生成目录边界
+
+以下外置插件/共享组件在各宿主子仓中为**只读同步副本**，**严禁在宿主 ` + "`plugins/`" + ` 副本内直接修改提交**：
+
+- 禁止只在单个宿主 ` + "`plugins/`" + ` 副本中私改。
+- 严禁直接在 ` + "`src/`" + `、` + "`internal/`" + `、` + "`pkg/`" + `、` + "`app/`" + `、` + "`cmd/`" + `、` + "`modules/`" + `、` + "`services/`" + ` 或 ` + "`plugins/*`" + ` 下随意提交。
+- 严禁未经测试直接修改 ` + "`*.go`" + ` 或 ` + "`.jzero.env.yaml`" + ` 或 ` + "`os.WriteFile`" + `。
+
+严禁在 ` + "`plugins/`" + ` 副本中修改以下具体外置目录：
+- ` + "`plugins/vendor_readonly/`" + `
+
+目标文件位于 ` + "`internal/model/`" + `、` + "`internal/types/**/types.go`" + `、` + "`routes.go`" + `、` + "`*_gen.go`" + ` 时，严禁手改。
+`
+	rules := parseRuleForbiddenPaths(md)
+	got := make([]string, 0, len(rules))
+	for _, r := range rules {
+		got = append(got, r.prefix)
+	}
+	require.Equal(t, []string{
+		"*_gen.go",
+		"internal/model",
+		"internal/types",
+		"plugins/vendor_readonly",
+		"routes.go",
+	}, got)
+}
+
+func TestRulePathGuardDoesNotFalseKillPluginSubpathsWhileBlockingModelRoutesAndGenGlob(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	}
+
+	write("plugins/app_core/internal/service/foo.go", "package service\nfunc RunFoo() error { return nil }\n")
+	write("plugins/app_core/internal/model/user/user.go", "package user\nfunc FindUser() error { return nil }\n")
+	write("plugins/app_core/internal/handler/routes.go", "package handler\nfunc RegisterRoutes() {}\n")
+	write("plugins/app_core/internal/types/user/types.go", "package user\ntype Req struct{}\n")
+	write("plugins/app_core/internal/dao/custom_gen.go", "package dao\nfunc BuildQuery() string { return \"\" }\n")
+
+	ctx := maintained.WithScopedRules(context.Background(), []domain.Rule{
+		{
+			ID:   "ws-plugin-and-gen-boundary",
+			Name: "Plugin & Generated Code Boundary",
+			Content: "以下外置插件/共享组件在各宿主子仓中为**只读同步副本**，**严禁在宿主 `plugins/` 副本内直接修改提交**：\n\n" +
+				"禁止只在单个宿主 `plugins/` 副本中私改。\n" +
+				"目标文件位于 `internal/model/`、`internal/types/**/types.go`、`routes.go`、`*_gen.go` 时，严禁手改。\n",
+		},
+	})
+
+	allowedPluginService := domain.NewPattern("plugin-service-foo", "Core Plugin Service Flow", domain.CategoryBusiness)
+	allowedPluginService.Rule = "Implement core domain orchestration in plugins/app_core/internal/service/foo.go via RunFoo."
+	allowedPluginService.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "plugins/app_core/internal/service/foo.go", Line: 2, Symbol: "RunFoo", Kind: "function"}}
+
+	blockedModel := domain.NewPattern("blocked-model", "Plugin Model Extension", domain.CategoryBusiness)
+	blockedModel.Rule = "Extend FindUser in plugins/app_core/internal/model/user/user.go."
+	blockedModel.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "plugins/app_core/internal/model/user/user.go", Line: 2, Symbol: "FindUser", Kind: "function"}}
+
+	blockedRoutes := domain.NewPattern("blocked-routes", "Routes Direct Edit", domain.CategoryBusiness)
+	blockedRoutes.Rule = "Edit routes.go directly to register custom handlers."
+	blockedRoutes.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "plugins/app_core/internal/handler/routes.go", Line: 2, Symbol: "RegisterRoutes", Kind: "function"}}
+
+	blockedTypes := domain.NewPattern("blocked-types", "Generated Types Edit", domain.CategoryBusiness)
+	blockedTypes.Rule = "Add fields in plugins/app_core/internal/types/user/types.go."
+	blockedTypes.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "plugins/app_core/internal/types/user/types.go", Line: 2, Symbol: "Req", Kind: "type"}}
+
+	blockedGenGlob := domain.NewPattern("blocked-gen-glob", "Generated Suffix Edit", domain.CategoryBusiness)
+	blockedGenGlob.Rule = "Customize BuildQuery in plugins/app_core/internal/dao/custom_gen.go."
+	blockedGenGlob.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "plugins/app_core/internal/dao/custom_gen.go", Line: 2, Symbol: "BuildQuery", Kind: "function"}}
+
+	all := []domain.Pattern{*allowedPluginService, *blockedModel, *blockedRoutes, *blockedTypes, *blockedGenGlob}
+
+	// 直接验证 FilterPatternsAgainstRuleProhibitions（不依赖 sourcecode.GeneratedFileExcludeReason，精准检验规则守卫本身）。
+	filtered := FilterPatternsAgainstRuleProhibitions(ctx, root, all)
+	filteredByID := make(map[string]domain.Pattern, len(filtered))
+	for _, p := range filtered {
+		filteredByID[p.ID] = p
+	}
+	require.Contains(t, filteredByID, "plugin-service-foo", "bare single-segment plugins/ must NOT false-kill plugins/app_core/internal/service/foo.go")
+	require.NotContains(t, filteredByID, "blocked-model", "internal/model/ must remain strictly blocked")
+	require.NotContains(t, filteredByID, "blocked-routes", "routes.go must remain strictly blocked")
+	require.NotContains(t, filteredByID, "blocked-types", "internal/types/**/types.go must remain strictly blocked")
+	require.NotContains(t, filteredByID, "blocked-gen-glob", "*_gen.go must remain strictly blocked")
+
+	// 同时端到端验证 currentPatternValidator 链路。
+	validator, err := newCurrentPatternValidator(ctx, root, all, sourcecode.NewResolver("embedded"))
+	require.NoError(t, err)
+	validated := validator.validatePatterns(all)
+	validatedByID := make(map[string]domain.Pattern, len(validated))
+	for _, p := range validated {
+		validatedByID[p.ID] = p
+	}
+	require.Contains(t, validatedByID, "plugin-service-foo", "end-to-end validator must preserve plugins/app_core/internal/service/foo.go")
+	require.NotContains(t, validatedByID, "blocked-model")
+	require.NotContains(t, validatedByID, "blocked-routes")
+	require.NotContains(t, validatedByID, "blocked-types")
+	require.NotContains(t, validatedByID, "blocked-gen-glob")
+}

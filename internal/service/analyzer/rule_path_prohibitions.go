@@ -3,6 +3,7 @@ package analyzer
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,8 +21,10 @@ type rulePathGuard struct {
 }
 
 type forbiddenPathRule struct {
-	prefix     string // 规范化小写相对路径（无前导 ./ 或尾随 /）
+	prefix     string // 规范化小写相对路径（无前导 ./ 或尾随 /），或单段具体文件名/通配模式（如 routes.go、*_gen.go）
 	multiSeg   bool   // 是否包含至少两级路径段（如 internal/gen），允许段边界子路径匹配
+	baseMatch  bool   // 是否为单段具体文件名或文件名通配模式（按 basename 匹配）
+	hasGlob    bool   // baseMatch 为 true 时是否包含通配符（* 或 ?）
 	rawDisplay string
 }
 
@@ -136,12 +139,17 @@ func parseRuleForbiddenPaths(markdown string) []forbiddenPathRule {
 	lines := strings.Split(normalized, "\n")
 
 	seen := make(map[string]forbiddenPathRule)
-	addRule := func(raw string) {
+	addRule := func(raw string, leadInColon bool) bool {
+		if leadInColon && isBroadContainerDirToken(raw) {
+			return false
+		}
 		if r, ok := normalizeForbiddenPathToken(raw); ok {
 			if _, exists := seen[r.prefix]; !exists {
 				seen[r.prefix] = r
 			}
+			return true
 		}
+		return false
 	}
 
 	inFence := false
@@ -162,11 +170,12 @@ func parseRuleForbiddenPaths(markdown string) []forbiddenPathRule {
 
 		isHeading := strings.HasPrefix(trimmed, "#")
 		isBullet := strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "• ")
+		leadInColon := isIntroductoryColonLine(trimmed)
 		if isHeading {
 			inProhibitionSection = hasProhibitionCue(trimmed) && !hasAllowContrastCue(trimmed)
 			if inProhibitionSection {
 				for _, tok := range extractProhibitedBackticksFromClause(trimmed) {
-					addRule(tok)
+					addRule(tok, leadInColon)
 				}
 			}
 			continue
@@ -182,14 +191,16 @@ func parseRuleForbiddenPaths(markdown string) []forbiddenPathRule {
 			}
 			lineMatchedProhibition = true
 			for _, tok := range extractProhibitedBackticksFromClause(clause) {
-				addRule(tok)
-				lineExtractedAny = true
+				if addRule(tok, leadInColon) {
+					lineExtractedAny = true
+				}
 			}
 		}
 
 		if lineMatchedProhibition {
-			// 若禁令行以冒号结尾且本行未列具体路径（如 `严禁手改以下目录：`），将禁令作用域延续到紧邻列表项。
-			if !lineExtractedAny && (strings.HasSuffix(trimmed, ":") || strings.HasSuffix(trimmed, "：")) {
+			// 若禁令行以冒号结尾且本行未列具体路径（如 `严禁手改以下目录：` 或仅含宽泛容器目录的引言领起句），
+			// 将禁令作用域延续到紧邻列表项。
+			if !lineExtractedAny && leadInColon {
 				inProhibitionSection = true
 			}
 			continue
@@ -197,7 +208,7 @@ func parseRuleForbiddenPaths(markdown string) []forbiddenPathRule {
 
 		if inProhibitionSection && isBullet && !hasAllowContrastCue(trimmed) {
 			for _, tok := range extractBacktickTokens(trimmed) {
-				addRule(tok)
+				addRule(tok, false)
 			}
 		} else if !isBullet {
 			inProhibitionSection = false
@@ -245,7 +256,8 @@ func splitRuleClauses(line string) []string {
 			}
 			if r == '，' || r == ',' {
 				rest := strings.TrimSpace(string(runes[i+1:]))
-				if startsWithAllowContrast(rest) || hasProhibitionCuePrefix(rest) {
+				if startsWithAllowContrast(rest) ||
+					(hasProhibitionCuePrefix(rest) && (hasAllowContrastCue(cur.String()) || hasBacktickBeforeNextClauseBreak(rest))) {
 					if s := strings.TrimSpace(cur.String()); s != "" {
 						clauses = append(clauses, s)
 					}
@@ -260,6 +272,23 @@ func splitRuleClauses(line string) []string {
 		clauses = append(clauses, s)
 	}
 	return clauses
+}
+
+func hasBacktickBeforeNextClauseBreak(text string) bool {
+	inBacktick := false
+	for _, r := range text {
+		if r == '`' {
+			if inBacktick {
+				return true
+			}
+			inBacktick = true
+			continue
+		}
+		if !inBacktick && (r == '，' || r == ',' || r == '。' || r == '；' || r == ';') {
+			return false
+		}
+	}
+	return false
 }
 
 func extractProhibitedBackticksFromClause(clause string) []string {
@@ -296,6 +325,34 @@ func extractBacktickTokens(text string) []string {
 	return tokens
 }
 
+func isIntroductoryColonLine(trimmed string) bool {
+	s := strings.TrimRight(strings.TrimSpace(trimmed), "*_ ")
+	return strings.HasSuffix(s, ":") || strings.HasSuffix(s, "：")
+}
+
+// isBroadContainerDirToken 判断 token 是否为裸单段无扩展名容器目录（如 `plugins/`、`src/`、`internal/*`）。
+// 这类泛指容器目录在规则引言句中极常出现，绝不可注册为全局禁改目录以免误杀子目录正常业务代码。
+func isBroadContainerDirToken(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return false
+	}
+	slash := filepath.ToSlash(trimmed)
+	if !strings.Contains(slash, "/") {
+		return false
+	}
+	cleaned := strings.TrimPrefix(slash, "./")
+	if star := strings.IndexByte(cleaned, '*'); star >= 0 {
+		cleaned = strings.TrimRight(cleaned[:star], "/")
+	}
+	cleaned = strings.Trim(cleaned, "/")
+	cleaned = filepath.ToSlash(filepath.Clean(cleaned))
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.Contains(cleaned, "/") {
+		return false
+	}
+	return !isSpecificFilenameOrGlob(cleaned)
+}
+
 func normalizeForbiddenPathToken(raw string) (forbiddenPathRule, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
@@ -308,25 +365,92 @@ func normalizeForbiddenPathToken(raw string) (forbiddenPathRule, bool) {
 		return forbiddenPathRule{}, false
 	}
 	slash := filepath.ToSlash(trimmed)
-	// 必须显式包含 `/`（目录路径如 `generated/` 或多段路径如 `internal/gen/models`），防止把普通命令或标识符误判为路径。
-	if !strings.Contains(slash, "/") {
-		return forbiddenPathRule{}, false
-	}
+	trailingSlash := strings.HasSuffix(slash, "/")
 	cleaned := strings.TrimPrefix(slash, "./")
-	if star := strings.IndexByte(cleaned, '*'); star >= 0 {
-		cleaned = strings.TrimRight(cleaned[:star], "/")
+
+	// 1. 含路径分隔符的条目：仅允许规范化后仍为多段路径（如 `internal/model/`、`internal/types/**/types.go`），
+	// 严禁把无扩展名、无具体文件名的裸单段顶层容器目录（如 `plugins/`、`src/`、`internal/`、`cmd/`、`plugins/*`）注册为全局禁改目录。
+	if strings.Contains(cleaned, "/") {
+		if star := strings.IndexByte(cleaned, '*'); star >= 0 {
+			cleaned = strings.TrimRight(cleaned[:star], "/")
+		}
+		cleaned = strings.Trim(cleaned, "/")
+		cleaned = filepath.ToSlash(filepath.Clean(cleaned))
+		if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+			return forbiddenPathRule{}, false
+		}
+		if !strings.Contains(cleaned, "/") {
+			return forbiddenPathRule{}, false
+		}
+		lower := strings.ToLower(cleaned)
+		return forbiddenPathRule{
+			prefix:     lower,
+			multiSeg:   true,
+			rawDisplay: cleaned,
+		}, true
 	}
-	cleaned = strings.Trim(cleaned, "/")
-	cleaned = filepath.ToSlash(filepath.Clean(cleaned))
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+
+	// 2. 单段条目：仅接受不带尾随 `/` 的具体代码文件名或文件名通配符（如 `routes.go`、`*_gen.go`），
+	// 严禁把裸单段目录名、命令、版本号、点配置文件或纯扩展名通配（如 `*.go`）注册为全局禁改规则。
+	if trailingSlash || !isSpecificFilenameOrGlob(cleaned) {
 		return forbiddenPathRule{}, false
 	}
 	lower := strings.ToLower(cleaned)
+	hasGlob := strings.ContainsAny(lower, "*?")
+	if hasGlob {
+		if _, err := path.Match(lower, "sample"); err != nil {
+			return forbiddenPathRule{}, false
+		}
+	}
 	return forbiddenPathRule{
 		prefix:     lower,
-		multiSeg:   strings.Contains(lower, "/"),
+		baseMatch:  true,
+		hasGlob:    hasGlob,
 		rawDisplay: cleaned,
 	}, true
+}
+
+// isSpecificFilenameOrGlob 判断单段 token 是否为具体的代码/契约/模板文件名或带字面量前缀/后缀的文件名通配符
+// （如 `routes.go`、`*_gen.go`、`*.pb.go`），排除无扩展名目录、点文件、纯后缀通配（`*.go`）、版本号与 `pkg.Func` 标识符。
+func isSpecificFilenameOrGlob(token string) bool {
+	if token == "" || token == "." || token == ".." || strings.HasPrefix(token, ".") || strings.Contains(token, "/") {
+		return false
+	}
+	dot := strings.LastIndexByte(token, '.')
+	if dot <= 0 || dot >= len(token)-1 {
+		return false
+	}
+	stem := token[:dot]
+	ext := token[dot+1:]
+	if !isAllowedForbiddenFilenameExt(ext) {
+		return false
+	}
+	for _, r := range stem {
+		if !((r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '.' || r == '_' || r == '-' || r == '*' || r == '?') {
+			return false
+		}
+	}
+	// 拒绝 `*.go` 等不含任何字面量区分字符的宽泛扩展名通配，避免误禁整个语言后缀。
+	if strings.Trim(stem, "*?") == "" {
+		return false
+	}
+	return true
+}
+
+func isAllowedForbiddenFilenameExt(ext string) bool {
+	switch ext {
+	case "go", "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts",
+		"py", "pyi", "java", "kt", "kts", "rs", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx",
+		"cs", "rb", "php", "swift", "scala", "dart", "vue", "svelte", "astro",
+		"sql", "proto", "graphql", "gql", "thrift", "api", "tpl", "tmpl",
+		"css", "scss", "sass", "less", "html", "htm", "xml":
+		return true
+	default:
+		return false
+	}
 }
 
 func hasProhibitionCue(text string) bool {
@@ -408,7 +532,18 @@ func (g *rulePathGuard) matchesForbiddenPath(rawPath string) bool {
 		return false
 	}
 	padded := "/" + cleaned + "/"
+	base := path.Base(cleaned)
 	for _, fp := range g.forbiddenPaths {
+		if fp.baseMatch {
+			if fp.hasGlob {
+				if matched, err := path.Match(fp.prefix, base); err == nil && matched {
+					return true
+				}
+			} else if base == fp.prefix {
+				return true
+			}
+			continue
+		}
 		if cleaned == fp.prefix || strings.HasPrefix(cleaned, fp.prefix+"/") {
 			return true
 		}
@@ -425,7 +560,36 @@ func (g *rulePathGuard) textMentionsForbiddenPath(text string) bool {
 	}
 	lower := strings.ToLower(filepath.ToSlash(text))
 	for _, fp := range g.forbiddenPaths {
+		if fp.baseMatch {
+			if textMentionsForbiddenBaseRule(lower, fp) {
+				return true
+			}
+			continue
+		}
 		if strings.Contains(lower, fp.prefix+"/") || strings.Contains(lower, "`"+fp.prefix+"`") {
+			return true
+		}
+	}
+	return false
+}
+
+func textMentionsForbiddenBaseRule(lower string, fp forbiddenPathRule) bool {
+	if strings.Contains(lower, "`"+fp.prefix+"`") {
+		return true
+	}
+	for _, field := range strings.FieldsFunc(lower, func(r rune) bool {
+		return !isASCIIPathCandidateRune(r) && r != '*' && r != '?'
+	}) {
+		tok := strings.Trim(field, "`'\"()[]{}.,;:!?。，；：")
+		if tok == "" || strings.Contains(tok, "://") {
+			continue
+		}
+		base := path.Base(tok)
+		if fp.hasGlob {
+			if matched, err := path.Match(fp.prefix, base); err == nil && matched {
+				return true
+			}
+		} else if base == fp.prefix {
 			return true
 		}
 	}
@@ -570,7 +734,10 @@ func extractClausePathCandidates(clause string) []string {
 	var out []string
 	add := func(raw string) {
 		trimmed := strings.Trim(strings.TrimSpace(raw), "`'\"()[]{}.,;:!?。，；：")
-		if trimmed == "" || !strings.Contains(trimmed, "/") || strings.Contains(trimmed, "://") {
+		if trimmed == "" || strings.Contains(trimmed, "://") {
+			return
+		}
+		if !strings.Contains(trimmed, "/") && !isSpecificFilenameOrGlob(trimmed) {
 			return
 		}
 		norm := strings.ToLower(filepath.ToSlash(trimmed))
