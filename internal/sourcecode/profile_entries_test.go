@@ -114,7 +114,7 @@ func Publish() {}
 	}, locations[0])
 }
 
-func TestVerifierEnforcesGoExportedGateWithMainRouteAndComponentExceptions(t *testing.T) {
+func TestVerifierEnforcesGoExportedGateAndExcludesProcessEntrypoints(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "repo.go"), []byte(`package repo
 
@@ -173,11 +173,10 @@ const title = 'Order'
 		},
 	})
 
-	require.Len(t, methods, 3)
+	require.Len(t, methods, 2)
 	require.Equal(t, "SaveOrder", methods[0].Name)
-	require.Equal(t, "main", methods[1].Name)
-	require.Equal(t, "OrderCard", methods[2].Name)
-	require.Equal(t, "component OrderCard", methods[2].Function)
+	require.Equal(t, "OrderCard", methods[1].Name)
+	require.Equal(t, "component OrderCard", methods[1].Function)
 }
 
 func newTestVerifier(t *testing.T, root string) *Verifier {

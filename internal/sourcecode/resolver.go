@@ -117,6 +117,12 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 			if covered[path] {
 				if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
 					catalog[path] = symbols
+					continue
+				}
+				if _, contractNodes, ok := codegraph.ParseContractFile(path, sources[path]); ok && len(contractNodes) > 0 {
+					if symbols := nodesToSymbols(contractNodes, sources[path]); len(symbols) > 0 {
+						catalog[path] = symbols
+					}
 				}
 				continue
 			}
@@ -127,14 +133,27 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 	}
 
 	if len(missingPaths) > 0 {
-		scanned, err := scanIsolatedReferences(ctx, missingPaths, sources, r.runtime)
-		if err != nil {
-			return nil, err
-		}
-		nodesByPath := groupNodesByPath(scanned)
+		// 优先使用纯 Go 轻量解析器处理通用 IDL 契约文件，避免无意义的 Node 子进程开销。
+		var scanPaths []string
 		for _, path := range missingPaths {
-			if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
-				catalog[path] = symbols
+			if _, contractNodes, ok := codegraph.ParseContractFile(path, sources[path]); ok && len(contractNodes) > 0 {
+				if symbols := nodesToSymbols(contractNodes, sources[path]); len(symbols) > 0 {
+					catalog[path] = symbols
+				}
+				continue
+			}
+			scanPaths = append(scanPaths, path)
+		}
+		if len(scanPaths) > 0 {
+			scanned, err := scanIsolatedReferences(ctx, scanPaths, sources, r.runtime)
+			if err != nil {
+				return nil, err
+			}
+			nodesByPath := groupNodesByPath(scanned)
+			for _, path := range scanPaths {
+				if symbols := nodesToSymbols(nodesByPath[path], sources[path]); len(symbols) > 0 {
+					catalog[path] = symbols
+				}
 			}
 		}
 	}
@@ -199,7 +218,12 @@ func scanIsolatedReferences(ctx context.Context, paths []string, sources map[str
 	if selected == "" {
 		selected = codegraph.DefaultRuntime
 	}
-	return codegraph.Scan(ctx, scratch, paths, selected)
+	scanned, err := codegraph.Scan(ctx, scratch, paths, selected)
+	if err != nil {
+		return nil, err
+	}
+	codegraph.MergeContractIndex(scratch, scanned)
+	return scanned, nil
 }
 
 // EvidenceReferences 返回模式证据中的符号引用。

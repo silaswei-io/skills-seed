@@ -117,3 +117,71 @@ func TestRefreshRecoversFromCorruptedSnapshotAndExcludesWorkspaceChildAuthoritie
 	require.Nil(t, res.Previous)
 	require.Equal(t, []string{"CLAUDE.md"}, res.Index.AuthorityPaths)
 }
+
+func TestRefreshWithDetailsPromotesIDLContractsOutOfUnindexed(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	}
+
+	write("service.go", "package demo\nfunc Run() {}\n")
+	write("contracts/orders.proto", "syntax = \"proto3\";\npackage acme.orders.v1;\nservice OrderRPC {\n  rpc CreateOrder(CreateOrderReq) returns (CreateOrderResp);\n}\nmessage CreateOrderReq { string id = 1; }\nenum OrderKind { ORDER_KIND_UNSPECIFIED = 0; }\n")
+	write("contracts/catalog.graphql", "type Item { id: ID! }\ninput CreateItemInput { name: String! }\ninterface Entity { id: ID! }\nenum ItemState { ACTIVE }\nunion SearchHit = Item\nscalar UUID\n")
+	write("contracts/schema.gql", "type Tag { key: String! }\n")
+	write("contracts/openapi.yaml", "openapi: 3.0.3\npaths:\n  /v1/orders:\n    get:\n      operationId: listOrders\ncomponents:\n  schemas:\n    OrderDTO:\n      type: object\n")
+	write("contracts/swagger.json", `{"swagger":"2.0","paths":{"/v1/ping":{"get":{"operationId":"ping"}}},"definitions":{"PingResp":{"type":"object"}}}`)
+	write("etc/config.yaml", "server:\n  port: 8080\n")
+
+	cfgRepo, err := config.NewRepository(filepath.Join(root, ".skills-seed"), "zh-CN")
+	require.NoError(t, err)
+
+	res, err := RefreshWithDetails(context.Background(), cfgRepo, root)
+	require.NoError(t, err)
+
+	fileLang := make(map[string]string, len(res.Index.Files))
+	for _, f := range res.Index.Files {
+		fileLang[f.Path] = f.Language
+	}
+	require.Equal(t, "protobuf", fileLang["contracts/orders.proto"])
+	require.Equal(t, "graphql", fileLang["contracts/catalog.graphql"])
+	require.Equal(t, "graphql", fileLang["contracts/schema.gql"])
+	require.Equal(t, "openapi", fileLang["contracts/openapi.yaml"])
+	require.Equal(t, "openapi", fileLang["contracts/swagger.json"])
+	require.NotEqual(t, "openapi", fileLang["etc/config.yaml"], "ordinary config yaml must not be promoted as OpenAPI")
+	for _, n := range res.Index.Nodes {
+		require.NotEqual(t, "etc/config.yaml", n.Path, "ordinary config yaml must not emit OpenAPI nodes")
+	}
+
+	for _, promotedPath := range []string{
+		"contracts/orders.proto",
+		"contracts/catalog.graphql",
+		"contracts/schema.gql",
+		"contracts/openapi.yaml",
+		"contracts/swagger.json",
+	} {
+		require.NotContains(t, res.Index.Unindexed, promotedPath)
+	}
+
+	symbols := make(map[string]bool, len(res.Index.Nodes))
+	for _, n := range res.Index.Nodes {
+		symbols[n.Path+"::"+n.Name] = true
+	}
+	require.True(t, symbols["contracts/orders.proto::acme.orders.v1"])
+	require.True(t, symbols["contracts/orders.proto::OrderRPC"])
+	require.True(t, symbols["contracts/orders.proto::CreateOrder"])
+	require.True(t, symbols["contracts/orders.proto::CreateOrderReq"])
+	require.True(t, symbols["contracts/orders.proto::OrderKind"])
+	require.True(t, symbols["contracts/catalog.graphql::Item"])
+	require.True(t, symbols["contracts/catalog.graphql::CreateItemInput"])
+	require.True(t, symbols["contracts/catalog.graphql::Entity"])
+	require.True(t, symbols["contracts/catalog.graphql::ItemState"])
+	require.True(t, symbols["contracts/catalog.graphql::SearchHit"])
+	require.True(t, symbols["contracts/catalog.graphql::UUID"])
+	require.True(t, symbols["contracts/schema.gql::Tag"])
+	require.True(t, symbols["contracts/openapi.yaml::listOrders"])
+	require.True(t, symbols["contracts/openapi.yaml::OrderDTO"])
+	require.True(t, symbols["contracts/swagger.json::ping"])
+	require.True(t, symbols["contracts/swagger.json::PingResp"])
+}

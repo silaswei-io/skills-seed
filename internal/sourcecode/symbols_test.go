@@ -1,6 +1,9 @@
 package sourcecode
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
@@ -60,4 +63,68 @@ func TestNodesToSymbolsExtractsDeclarationSignaturesWithoutBody(t *testing.T) {
 	require.Equal(t, "function", symbols[0].Kind)
 	require.Equal(t, 3, symbols[0].Line)
 	require.Equal(t, "func Start(ctx string) error", symbols[0].Signature)
+}
+
+func TestIsEligibleBusinessMethodSymbolExcludesCrossLanguageProcessEntrypoints(t *testing.T) {
+	tests := []struct {
+		name   string
+		path   string
+		symbol Symbol
+		want   bool
+	}{
+		{name: "go main excluded", path: "cmd/app/main.go", symbol: Symbol{Name: "main", Kind: "function", Exported: false}, want: false},
+		{name: "go init excluded", path: "internal/boot/init.go", symbol: Symbol{Name: "init", Kind: "function", Exported: false}, want: false},
+		{name: "go exported business func allowed", path: "internal/orders/service.go", symbol: Symbol{Name: "CreateOrder", Kind: "function", Exported: true}, want: true},
+		{name: "c main excluded", path: "src/main.c", symbol: Symbol{Name: "main", Kind: "function", Exported: true}, want: false},
+		{name: "cpp WinMain excluded", path: "src/app.cpp", symbol: Symbol{Name: "WinMain", Kind: "function", Exported: true}, want: false},
+		{name: "rust main excluded", path: "src/main.rs", symbol: Symbol{Name: "main", Kind: "function", Exported: false}, want: false},
+		{name: "rust pub business fn allowed", path: "src/orders.rs", symbol: Symbol{Name: "process_order", Kind: "function", Exported: true}, want: true},
+		{name: "java static main excluded", path: "src/App.java", symbol: Symbol{Name: "main", Kind: "method", Signature: "public static void main(String[] args)", Exported: true}, want: false},
+		{name: "java business method allowed", path: "src/OrderService.java", symbol: Symbol{Name: "submitOrder", Kind: "method", Exported: true}, want: true},
+		{name: "kotlin main excluded", path: "src/Main.kt", symbol: Symbol{Name: "main", Kind: "function", Exported: true}, want: false},
+		{name: "csharp Main excluded", path: "src/Program.cs", symbol: Symbol{Name: "Main", Kind: "method", Exported: true}, want: false},
+		{name: "python def main excluded", path: "cli/runner.py", symbol: Symbol{Name: "main", Kind: "function", Exported: true}, want: false},
+		{name: "python __main__ guard excluded", path: "cli/runner.py", symbol: Symbol{Name: "__main__", Kind: "function", Signature: `if __name__ == "__main__":`, Exported: true}, want: false},
+		{name: "python business func allowed", path: "services/billing.py", symbol: Symbol{Name: "charge_invoice", Kind: "function", Exported: true}, want: true},
+		{name: "ts exported handler allowed", path: "web/src/api/orders.ts", symbol: Symbol{Name: "fetchOrders", Kind: "function", Exported: true}, want: true},
+		{name: "vue component allowed", path: "web/src/views/Orders.vue", symbol: Symbol{Name: "Orders", Kind: "component", Exported: true}, want: true},
+		{name: "route always allowed", path: "contracts/openapi.yaml", symbol: Symbol{Name: "listOrders", Kind: "route", Exported: true}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, IsEligibleBusinessMethodSymbol(tt.path, tt.symbol))
+		})
+	}
+}
+
+func TestResolverParsesProtoGraphQLAndOpenAPIContractSymbolsDirectly(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+	write("contracts/order.proto", "syntax = \"proto3\";\npackage acme.v1;\nservice OrderService {\n  rpc Submit(SubmitReq) returns (SubmitResp);\n}\nmessage SubmitReq { string id = 1; }\n")
+	write("contracts/order.graphql", "type Order { id: ID! }\ninput OrderInput { amount: Int! }\n")
+	write("contracts/openapi.yaml", "openapi: 3.0.3\npaths:\n  /v1/orders:\n    post:\n      operationId: createOrder\ncomponents:\n  schemas:\n    OrderPayload:\n      type: object\n")
+
+	catalog, err := NewResolver("embedded").Resolve(context.Background(), root, []Reference{
+		{Path: "contracts/order.proto", Name: "Submit", Kind: "rpc", Line: 4},
+		{Path: "contracts/order.graphql", Name: "OrderInput", Kind: "input", Line: 2},
+		{Path: "contracts/openapi.yaml", Name: "createOrder", Kind: "route", Line: 4},
+	})
+	require.NoError(t, err)
+
+	submitSym, ok := FindSymbol(catalog["contracts/order.proto"], "Submit", "rpc", 4)
+	require.True(t, ok)
+	require.Equal(t, "rpc Submit(SubmitReq) returns (SubmitResp)", submitSym.Signature)
+
+	inputSym, ok := FindSymbol(catalog["contracts/order.graphql"], "OrderInput", "input", 2)
+	require.True(t, ok)
+	require.Equal(t, "struct", inputSym.Kind)
+
+	routeSym, ok := FindSymbol(catalog["contracts/openapi.yaml"], "createOrder", "route", 4)
+	require.True(t, ok)
+	require.Equal(t, "POST /v1/orders (createOrder)", routeSym.Signature)
 }

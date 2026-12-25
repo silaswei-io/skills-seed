@@ -18,8 +18,10 @@ import (
 const (
 	// moduleAggregationMinTarget 控制大中型项目模块聚合的下限目标。
 	moduleAggregationMinTarget = 6
-	// moduleAggregationMaxTarget 控制多业务子域项目的模块聚合上限（放宽至 30 以避免多子域折叠坍缩）。
-	moduleAggregationMaxTarget = 30
+	// moduleAggregationBaseMaxTarget 控制中大型多业务子域项目的基础模块聚合上限。
+	moduleAggregationBaseMaxTarget = 30
+	// moduleAggregationAdaptiveHardCap 控制超大型多子域项目与纯模板仓自适应扩展后的模块硬上限，保持总批次数紧凑可控。
+	moduleAggregationAdaptiveHardCap = 48
 	// moduleDominancePercent 单子目录占比达到该阈值时直接下钻透传，不消耗模块配额。
 	moduleDominancePercent = 85
 	// moduleFlatSplitMinFiles 扁平仓库触发放宽阈值二次拆分的最小文件数。
@@ -27,13 +29,19 @@ const (
 	// moduleSmallRepoThreshold 小型仓库的文件数判定阈值。
 	moduleSmallRepoThreshold = 20
 	// moduleSmallRepoMaxBuckets 小型仓库的最大模块桶数。
-	moduleSmallRepoMaxBuckets = 6
+	moduleSmallRepoMaxBuckets = 8
 	// moduleMaxSlugLen 模块稳定 ID 的最大 slug 字节长度。
 	moduleMaxSlugLen = 56
 	// moduleUniformMicroLeafMinSiblings 识别同构细碎叶子目录群（如每表独立小目录）的最小兄弟目录数。
 	moduleUniformMicroLeafMinSiblings = 15
 	// moduleUniformMicroLeafMaxFiles 同构细碎叶子目录的单目录最大文件数阈值。
 	moduleUniformMicroLeafMaxFiles = 3
+	// moduleDeclarativeDominantPercent 判定仓库或子树属于纯模板/声明式契约主导的最小声明式文件占比。
+	moduleDeclarativeDominantPercent = 70
+	// moduleSubdomainMaxSiblings 非同构细碎叶子场景下允许按 2 文件粒度独立拆分的业务子域最大兄弟数。
+	moduleSubdomainMaxSiblings = 24
+	// moduleTemplateSubdirSplitMinFiles 已拆分模板域内部继续按子目录细分的最小文件数阈值，避免小模板域过度碎片化。
+	moduleTemplateSubdirSplitMinFiles = 12
 )
 
 // candidateModule 表示由本地 CodeGraph 与目录结构聚合出的稳定模块单元。
@@ -99,19 +107,22 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 			continue
 		}
 		stat := fileStats[path]
+		if sourcecode.IsDeclarativeContractOrTemplate(path) || isContractIndexLanguage(file.Language) {
+			stat.isDeclarative = true
+			if stat.exportedSymbols == 0 {
+				stat.exportedSymbols = 1
+			}
+			fileStats[path] = stat
+		}
 		if stat.meaningfulSymbols == 0 {
-			if sourcecode.IsDeclarativeContractOrTemplate(path) {
-				st := stat
-				st.isDeclarative = true
-				st.exportedSymbols = 1
-				fileStats[path] = st
+			if stat.isDeclarative {
 				candidates = append(candidates, path)
 				continue
 			}
 			res.FilteredReason[path] = "no meaningful code symbols in CodeGraph"
 			continue
 		}
-		if !stat.hasRoute && !stat.hasComponent && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
+		if !stat.isDeclarative && !stat.hasRoute && !stat.hasComponent && !stat.hasType && !stat.hasCrossFileCall && !stat.hasNonTrivialCallable {
 			res.FilteredReason[path] = "trivial accessor symbols without cross-file behavior"
 			continue
 		}
@@ -244,6 +255,7 @@ type dirPartitionBucket struct {
 	path         string
 	files        []string
 	splittableAt string
+	splitDepth   int
 }
 
 // partitionDirectoryTreeWithStats 结合目录树扇出度、符号/路由/组件密度与跨文件调用内聚度执行通用自适应模块划分：
@@ -335,7 +347,13 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		metricsByDir[dir] = m
 	}
 
-	// isUniformMicroLeafFanout 检测大量同构微型叶子目录（如 20~30 个每表 3 文件模型目录），防止碎片化爆炸。
+	isDeclarativeDominantSubtree := func(dir string) bool {
+		m := metricsByDir[dir]
+		return m.files > 0 && m.declaratives*100 >= m.files*moduleDeclarativeDominantPercent
+	}
+
+	// isUniformMicroLeafFanout 检测大量同构微型代码叶子目录（如 20~30 个每表 3 文件模型目录），防止碎片化爆炸；
+	// 声明式/模板目录树（如纯 .tpl/.tmpl 模板仓）每个子目录承载独立模板域职责，绝不作为同构代码实体叶子折叠。
 	isUniformMicroLeafFanout := func(chList []string) bool {
 		if len(chList) < moduleUniformMicroLeafMinSiblings {
 			return false
@@ -343,24 +361,32 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		microLeaves := 0
 		for _, ch := range chList {
 			m := metricsByDir[ch]
-			if len(children[ch]) == 0 && m.files <= moduleUniformMicroLeafMaxFiles && m.routes == 0 && m.components == 0 {
+			if len(children[ch]) == 0 && m.files <= moduleUniformMicroLeafMaxFiles && m.routes == 0 && m.components == 0 && m.declaratives == 0 {
 				microLeaves++
 			}
 		}
 		return microLeaves*100 >= len(chList)*80
 	}
 
-	// childQualifiesAsSubdomain 判断子目录是否构成值得独立成模块的业务/功能子域。
-	childQualifiesAsSubdomain := func(ch string, siblingCount, minChildThreshold int) bool {
+	// childQualifiesAsSubdomain 判断子目录是否构成值得独立成模块的业务/模板/契约子域。
+	childQualifiesAsSubdomain := func(parentDir, ch string, siblingCount, minChildThreshold int, isRootSplit bool) bool {
 		m := metricsByDir[ch]
 		if m.files >= minChildThreshold {
 			return true
 		}
 		if m.routes > 0 || m.components > 0 {
-			return m.files >= 1 && siblingCount <= 24
+			return m.files >= 1 && siblingCount <= moduleSubdomainMaxSiblings
 		}
-		// 适度扇出（2~14 个兄弟子目录）且具备真实可调用行为或契约的子域，允许以 2 文件粒度独立拆分。
-		if siblingCount >= 2 && siblingCount <= 14 {
+		// 纯模板或声明式契约子树：在顶层目录树（含单主目录透传后的模板根）按自然子目录独立分域；
+		// 已划分出的模板域内部仅当规模较大时才继续下钻，兼顾覆盖深度与域内聚。
+		if isDeclarativeDominantSubtree(ch) {
+			if isRootSplit {
+				return m.files >= 1
+			}
+			return metricsByDir[parentDir].files >= moduleTemplateSubdirSplitMinFiles && m.files >= 2
+		}
+		// 非同构微叶的业务子域（2~24 个兄弟子目录）且具备真实可调用行为或契约时，允许以 2 文件粒度独立拆分。
+		if siblingCount >= 2 && siblingCount <= moduleSubdomainMaxSiblings {
 			if m.files >= 2 && (m.exportedCallables > 0 || m.declaratives > 0 || len(fileStats) == 0) {
 				return true
 			}
@@ -382,12 +408,13 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 	}
 
 	total := len(candidates)
-	maxModules, minChild := modulePartitionTargets(total, len(direct))
+	maxModules, minChild := modulePartitionTargets(total, len(direct), isDeclarativeDominantSubtree("."))
 
 	buckets := []dirPartitionBucket{{
 		path:         ".",
 		files:        append([]string(nil), subtreeFiles["."]...),
 		splittableAt: ".",
+		splitDepth:   0,
 	}}
 
 	splitLoop := func(minChildThreshold int) {
@@ -430,7 +457,7 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 
 				major := make([]string, 0, len(chList))
 				for _, ch := range chList {
-					if childQualifiesAsSubdomain(ch, len(chList), minChildThreshold) {
+					if childQualifiesAsSubdomain(sd, ch, len(chList), minChildThreshold, b.splitDepth == 0) {
 						major = append(major, ch)
 					}
 				}
@@ -492,6 +519,7 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 					path:         largestCh,
 					files:        merged,
 					splittableAt: largestCh,
+					splitDepth:   b.splitDepth,
 				})
 				continue
 			}
@@ -499,7 +527,7 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 			major := make([]string, 0, len(chList))
 			majorSet := make(map[string]struct{}, len(chList))
 			for _, ch := range chList {
-				if childQualifiesAsSubdomain(ch, len(chList), minChildThreshold) {
+				if childQualifiesAsSubdomain(sd, ch, len(chList), minChildThreshold, b.splitDepth == 0) {
 					major = append(major, ch)
 					majorSet[ch] = struct{}{}
 				}
@@ -545,6 +573,7 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 					path:         ch,
 					files:        append([]string(nil), subtreeFiles[ch]...),
 					splittableAt: ch,
+					splitDepth:   b.splitDepth + 1,
 				})
 			}
 			if len(minorFiles) > 0 {
@@ -552,6 +581,7 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 					path:         sd,
 					files:        minorFiles,
 					splittableAt: "",
+					splitDepth:   b.splitDepth + 1,
 				})
 			}
 		}
@@ -565,17 +595,43 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 	return buckets
 }
 
-func modulePartitionTargets(totalFiles, distinctDirs int) (maxModules, minChild int) {
+func isContractIndexLanguage(lang string) bool {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "protobuf", "graphql", "openapi":
+		return true
+	default:
+		return false
+	}
+}
+
+// modulePartitionTargets 按仓库文件规模、目录多样性与声明式/模板占比自适应计算候选模块覆盖预算与最小子目录阈值。
+func modulePartitionTargets(totalFiles, distinctDirs int, isDeclarativeDominant bool) (maxModules, minChild int) {
+	if isDeclarativeDominant {
+		// 纯模板/声明式契约仓按目录树自然分域，避免被小型仓 8 桶或固定 30 桶压扁。
+		maxModules = max(1, min(moduleAggregationAdaptiveHardCap, max(distinctDirs, moduleSmallRepoMaxBuckets)))
+		return maxModules, 1
+	}
 	if totalFiles <= moduleSmallRepoThreshold {
 		maxModules = max(1, min(moduleSmallRepoMaxBuckets, distinctDirs))
 		return maxModules, 1
 	}
-	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.15))
+	computed := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.2))
 	if distinctDirs > computed {
-		dirDriven := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.4))
+		dirDriven := int(math.Round(math.Sqrt(float64(totalFiles)) * 1.6))
 		computed = min(distinctDirs, max(computed, dirDriven))
 	}
-	maxModules = max(moduleAggregationMinTarget, min(moduleAggregationMaxTarget, computed))
+	adaptiveCap := moduleAggregationBaseMaxTarget
+	if totalFiles > 300 {
+		extra := (totalFiles - 300 + 39) / 40
+		adaptiveCap = min(moduleAggregationAdaptiveHardCap, moduleAggregationBaseMaxTarget+extra)
+	}
+	if distinctDirs > adaptiveCap && totalFiles >= 120 {
+		dirBoost := min(moduleAggregationAdaptiveHardCap, moduleAggregationBaseMaxTarget+(distinctDirs-moduleAggregationBaseMaxTarget)/2)
+		if dirBoost > adaptiveCap {
+			adaptiveCap = dirBoost
+		}
+	}
+	maxModules = max(moduleAggregationMinTarget, min(adaptiveCap, computed))
 	minChild = max(3, min(6, totalFiles/(maxModules*3)))
 	return maxModules, minChild
 }

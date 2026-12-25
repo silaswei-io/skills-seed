@@ -209,7 +209,7 @@ func IsProcedureSource(path string) bool {
 		return true
 	}
 	base := parts[len(parts)-1]
-	if operationRootSegments[parts[0]] && !isDeclarativeConfig(base) {
+	if operationRootSegments[parts[0]] && !isDeclarativeConfig(base) && !IsTemplateSource(base) {
 		return true
 	}
 	if procedureFileNames[base] || isTestSourceFile(base) {

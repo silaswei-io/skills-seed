@@ -18,19 +18,65 @@ type Symbol struct {
 }
 
 // IsEligibleBusinessMethodSymbol 判断符号是否满足跨模块可复用能力入口（BusinessMethod）的可见性门控。
-// Go 语言要求符号必须导出（Exported==true），仅 main 入口函数、显式 route 节点与前端/SFC component 节点例外。
+// 跨语言统一排除 OS/运行时进程入口（如 Go/C/C++/Rust/Java/Kotlin/C#/Dart/Swift/Scala/Zig 的 main/Main、
+// Python 的 main/__main__/if __name__ == "__main__" 等不可被跨模块调用复用的进程启动函数）；
+// Go 语言同时要求符号必须导出（Exported==true），显式 route 与前端/SFC component 节点不受导出性限制。
 func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 	kind := canonicalKind(symbol.Kind)
 	if kind == "route" || kind == "component" {
 		return true
 	}
+	if IsProcessEntrypointSymbol(path, symbol) {
+		return false
+	}
 	if strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
-		if kind == "function" && strings.TrimSpace(symbol.Name) == "main" {
-			return true
-		}
 		return symbol.Exported
 	}
 	return true
+}
+
+// IsProcessEntrypointSymbol 判断符号是否为跨语言通用的 OS/运行时进程入口点。
+// 这类入口只能由运行时启动，不应作为可复用业务能力出现在 business-methods 索引中，但仍保留于模块结构描述。
+func IsProcessEntrypointSymbol(path string, symbol Symbol) bool {
+	kind := canonicalKind(symbol.Kind)
+	if kind != "function" && kind != "method" {
+		return false
+	}
+	name := strings.TrimSpace(symbol.Name)
+	sig := strings.TrimSpace(symbol.Signature)
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))))
+
+	switch ext {
+	case ".go":
+		return kind == "function" && (name == "main" || name == "init")
+	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx":
+		if kind != "function" {
+			return false
+		}
+		switch name {
+		case "main", "wmain", "WinMain", "wWinMain":
+			return true
+		}
+	case ".rs":
+		return kind == "function" && name == "main"
+	case ".java", ".kt", ".kts", ".scala":
+		return name == "main"
+	case ".cs":
+		return name == "Main" || name == "main"
+	case ".py", ".pyi":
+		if name == "__main__" || (kind == "function" && name == "main") {
+			return true
+		}
+		if strings.Contains(sig, "__name__") && strings.Contains(sig, "__main__") {
+			return true
+		}
+	case ".dart", ".swift", ".zig":
+		return kind == "function" && name == "main"
+	default:
+		// 未知扩展名或空路径兜底：顶层 main 函数同样视为进程入口。
+		return kind == "function" && name == "main"
+	}
+	return false
 }
 
 // FindSymbol 按名称、统一类型和期望行号匹配最接近的真实符号。
@@ -80,11 +126,16 @@ func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
 
 // extractNodeDeclaration 从源码声明起始行提取不含函数体的真实声明头，回退到 CodeGraph 提取的签名。
 func extractNodeDeclaration(lines []string, node codegraph.Node) string {
-	if canonicalKind(node.Kind) == "component" {
+	kind := canonicalKind(node.Kind)
+	if kind == "component" {
 		if sig := strings.TrimSpace(node.Signature); sig != "" {
 			return sig
 		}
 		return "component " + strings.TrimSpace(node.Name)
+	}
+	// IDL 契约节点（.proto/.graphql/OpenAPI）与显式 route 节点优先保留解析器生成的规范签名。
+	if (strings.HasPrefix(node.ID, "idl:") || kind == "route") && strings.TrimSpace(node.Signature) != "" {
+		return strings.TrimSpace(node.Signature)
 	}
 	if len(lines) > 0 && node.Line >= 1 && node.Line <= len(lines) {
 		endLimit := node.Line + 11
@@ -209,6 +260,16 @@ func canonicalKind(kind string) string {
 	switch kind {
 	case "func":
 		return "function"
+	case "rpc":
+		return "method"
+	case "service":
+		return "interface"
+	case "message", "input", "schema":
+		return "struct"
+	case "scalar":
+		return "type_alias"
+	case "package":
+		return "namespace"
 	case "const":
 		return "constant"
 	case "var":

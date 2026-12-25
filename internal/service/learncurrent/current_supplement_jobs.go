@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，适配 12 KB 模块结构包上限）。
-	defaultModuleBatchByteLimit = 44 * 1024
+	// defaultModuleBatchByteLimit 控制单批模块结构包的总字节上限（每批 2~4 个模块，适配 14 KB 模块结构包上限并防止单批膨胀）。
+	defaultModuleBatchByteLimit = 52 * 1024
 	// defaultModuleBatchTargetSize 控制冷启动每批打包的默认目标模块数（每批 2~4 个模块，16 模块收敛为 5~6 批）。
 	defaultModuleBatchTargetSize = 3
 	// maxModuleBatchSize 单批最多包含的模块数上限。
@@ -233,7 +233,7 @@ func buildModuleBatchSupplement(packs []*moduleStructuralPack) (*agent.LearningS
 		Modules:  questions,
 		Sources:  sources,
 		Calls:    calls,
-		Boundary: "Module-level structural packs extracted locally from CodeGraph, file/symbol doc comments, exported signatures, struct/interface declarations, bounded top-entrypoint body digests, and declarative contract/template outlines. Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and dependency-verified call relationships.",
+		Boundary: "Module-level structural packs extracted locally from CodeGraph, parsed IDL contracts (.proto/.graphql/OpenAPI), file/symbol doc comments, exported signatures, struct/interface declarations, bounded full-function control-flow and call skeletons for top entrypoints, and declarative template outlines. Synthesize each module's business responsibilities, core call flows, key constraints, and canonical reusable capabilities strictly from the provided paths, line numbers, symbols, and dependency-verified call relationships.",
 	})
 	if err != nil {
 		return nil, err

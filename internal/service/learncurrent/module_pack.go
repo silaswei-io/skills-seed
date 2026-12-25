@@ -17,16 +17,20 @@ import (
 )
 
 const (
-	// modulePackMaxBytes 控制单个模块结构包的硬上限（适度放宽至 12 KB 以容纳类型字段声明、Top-5 核心入口轻量体摘要及契约大纲）。
-	modulePackMaxBytes = 12 * 1024
+	// modulePackMaxBytes 控制单个模块结构包的硬上限（适度放宽至 14 KB 以容纳类型字段声明、Top-K 核心入口全函数控制流与调用骨架摘要及契约大纲）。
+	modulePackMaxBytes = 14 * 1024
 	// modulePackReservedGraphBytes 为跨模块调用与依赖关系预留字节预算。
 	modulePackReservedGraphBytes = 1800
 	// modulePackReadPrefixLimit 流式读取超大源码文件提取头注释、声明与入口摘要时的最大内存读取量。
 	modulePackReadPrefixLimit = 512 * 1024
-	// modulePackMaxRepresentativeFiles 每个模块展示的代表性文件上限。
+	// modulePackMaxRepresentativeFiles 每个模块展示的代表性文件基础上限。
 	modulePackMaxRepresentativeFiles = 24
-	// modulePackMaxDetailedFiles 每个模块提取详细符号签名与注释的文件上限。
+	// modulePackMaxRepresentativeFilesCap 超大模块自适应放宽后的代表性文件硬上限。
+	modulePackMaxRepresentativeFilesCap = 32
+	// modulePackMaxDetailedFiles 每个模块提取详细符号签名与注释的文件基础上限。
 	modulePackMaxDetailedFiles = 18
+	// modulePackMaxDetailedFilesCap 超大模块自适应放宽后的详细符号文件硬上限。
+	modulePackMaxDetailedFilesCap = 24
 	// modulePackMaxSymbolsPerFile 单个文件最多提取的关键导出符号数。
 	modulePackMaxSymbolsPerFile = 16
 	// modulePackMaxDocCommentLines 单个符号最多提取的文档注释行数。
@@ -35,12 +39,14 @@ const (
 	modulePackMaxCrossModuleEdges = 10
 	// modulePackMaxTypeMemberLines 单个 struct/interface 类型最多保留的成员字段或方法签名行数。
 	modulePackMaxTypeMemberLines = 12
-	// modulePackTopEntryBodyCount 每个模块附带轻量函数体关键语句摘要的核心入口上限。
+	// modulePackTopEntryBodyCount 每个模块附带全函数控制流与调用骨架摘要的核心入口上限。
 	modulePackTopEntryBodyCount = 5
-	// modulePackMaxEntryBodyScanLines 单个核心入口函数体向下扫描的最大行数。
-	modulePackMaxEntryBodyScanLines = 25
-	// modulePackMaxEntryBodyDigestLines 单个核心入口最多提取的关键分支/调用/返回摘要行数。
-	modulePackMaxEntryBodyDigestLines = 8
+	// modulePackMaxEntryBodyScanLines 单个核心入口函数体全量扫描的最大行数保护阈值（超长函数自动采用头尾分段扫描）。
+	modulePackMaxEntryBodyScanLines = 1200
+	// modulePackMaxEntryBodyDigestLines 单个核心入口最多保留的高信噪比控制流与调用骨架行数。
+	modulePackMaxEntryBodyDigestLines = 36
+	// modulePackMaxEntryBodyBytes 单个核心入口骨架摘要的最大字节预算，防止单函数挤爆模块包。
+	modulePackMaxEntryBodyBytes = 3800
 )
 
 // moduleStructuralPack 是纯本地从 CodeGraph 与源码头提取的精炼模块结构包（无函数体全文）。
@@ -332,17 +338,20 @@ func buildModuleStructuralPackWithGraph(
 		}
 		return rankedFiles[i] < rankedFiles[j]
 	})
+	rankedFiles = interleaveTiedSubdirFiles(rankedFiles, fileScores)
 
 	// 4. 读取代表性文件元数据（校验路径归属项目根、计算 SHA-256 与总行数、仅提取头部与声明行）。
 	hashes := make(map[string]string)
 	ranges := make(map[string][]agent.SourceRange)
 	verifiedSymbols := make(map[string][]agent.SupplementSymbol)
-	entryPaths := make([]string, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
+	repCap := adaptiveRepresentativeFileLimit(len(rankedFiles))
+	detailCap := adaptiveDetailedFileLimit(len(rankedFiles))
+	entryPaths := make([]string, 0, min(len(rankedFiles), repCap))
 
 	type inspectedFile = inspectedModuleFile
-	inspected := make([]inspectedFile, 0, min(len(rankedFiles), modulePackMaxRepresentativeFiles))
+	inspected := make([]inspectedFile, 0, min(len(rankedFiles), repCap))
 
-	repLimit := min(len(rankedFiles), modulePackMaxRepresentativeFiles)
+	repLimit := min(len(rankedFiles), repCap)
 	// 确保所有含既有模式或发生签名变更的文件都被纳入代表文件集合（避免漏掉增量锚点）。
 	selectedSet := make(map[string]bool, repLimit+len(existingFileSet))
 	orderedInspect := make([]string, 0, repLimit+len(existingFileSet))
@@ -444,13 +453,20 @@ func buildModuleStructuralPackWithGraph(
 		}
 	}
 
-	// 导出类型/接口/路由/组件/函数签名、类型字段声明、Top-5 核心入口轻量体摘要与契约大纲。
+	// 导出类型/接口/路由/组件/函数签名、类型字段声明、Top-K 核心入口全函数控制流与调用骨架摘要及契约大纲。
 	bodyBudget := modulePackMaxBytes - modulePackReservedGraphBytes
-	topEntryIDs := selectTopModuleEntryNodeIDs(inspected, nodesByFile, graphIdx, modulePackTopEntryBodyCount)
+	topEntryIDs := selectTopModuleEntryNodeIDs(inspected, nodesByFile, graphIdx, detailCap, modulePackTopEntryBodyCount)
+	perEntryByteCap := modulePackMaxEntryBodyBytes
+	if len(topEntryIDs) > 1 {
+		fairShare := (bodyBudget * 2 / 3) / len(topEntryIDs)
+		if fairShare < perEntryByteCap {
+			perEntryByteCap = max(1400, fairShare)
+		}
+	}
 	out.WriteString("\n### Key Exported Types, Entries & Signatures\n")
 	detailedCount := 0
 	for _, info := range inspected {
-		if detailedCount >= modulePackMaxDetailedFiles || out.Len() >= bodyBudget {
+		if detailedCount >= detailCap || out.Len() >= bodyBudget {
 			break
 		}
 		fileNodes := selectKeyModuleNodesForFile(info.path, nodesByFile[info.path], modulePackMaxSymbolsPerFile)
@@ -510,14 +526,17 @@ func buildModuleStructuralPackWithGraph(
 				}
 			}
 			if topEntryIDs[node.ID] && out.Len() < bodyBudget {
-				for _, stmt := range extractEntryBodyDigest(info.lines, node, modulePackMaxEntryBodyScanLines, modulePackMaxEntryBodyDigestLines) {
-					if out.Len()+len(stmt)+12 >= bodyBudget {
+				writtenEntryBytes := 0
+				for _, stmt := range extractEntryBodySkeleton(info.path, info.lines, node, modulePackMaxEntryBodyScanLines, modulePackMaxEntryBodyDigestLines) {
+					lineBytes := len(stmt) + 8
+					if out.Len()+lineBytes >= bodyBudget || writtenEntryBytes+lineBytes > perEntryByteCap {
 						break
 					}
 					fmt.Fprintf(&out, "  - %s\n", stmt)
+					writtenEntryBytes += lineBytes
 				}
 			}
-			if isEligibleBusinessMethodNode(info.path, node) {
+			if isEligibleBusinessMethodNode(info.path, node, fullSig) {
 				verifiedSymbols[info.path] = append(verifiedSymbols[info.path], agent.SupplementSymbol{
 					Name:      node.Name,
 					Line:      node.Line,
@@ -730,15 +749,16 @@ func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int)
 	return ranked
 }
 
-func isEligibleBusinessMethodNode(path string, node codegraph.Node) bool {
+func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig string) bool {
 	if node.DeclarationOnly || node.Line < 1 || !isCallableCodeGraphKind(node.Kind) {
 		return false
 	}
 	return sourcecode.IsEligibleBusinessMethodSymbol(path, sourcecode.Symbol{
-		Name:     node.Name,
-		Kind:     node.Kind,
-		Line:     node.Line,
-		Exported: node.Exported,
+		Name:      node.Name,
+		Kind:      node.Kind,
+		Line:      node.Line,
+		Signature: fullSig,
+		Exported:  node.Exported,
 	})
 }
 
@@ -770,6 +790,10 @@ func extractNodeDeclarationSignature(lines []string, node codegraph.Node) string
 			return truncateSummaryLine(sig, 220)
 		}
 		return "component " + strings.TrimSpace(node.Name)
+	}
+	// IDL 契约节点（.proto/.graphql/OpenAPI）与显式 route 节点优先保留解析器生成的规范签名。
+	if (strings.HasPrefix(node.ID, "idl:") || node.Kind == "route") && strings.TrimSpace(node.Signature) != "" {
+		return truncateSummaryLine(strings.TrimSpace(node.Signature), 220)
 	}
 	if node.Line >= 1 && node.Line <= len(lines) {
 		var parts []string
@@ -895,11 +919,15 @@ func selectTopModuleEntryNodeIDs(
 	inspected []inspectedModuleFile,
 	nodesByFile map[string][]codegraph.Node,
 	graphIdx *moduleGraphIndex,
+	detailedLimit int,
 	limit int,
 ) map[string]bool {
 	selected := make(map[string]bool)
 	if limit <= 0 || len(inspected) == 0 {
 		return selected
+	}
+	if detailedLimit <= 0 {
+		detailedLimit = modulePackMaxDetailedFiles
 	}
 	type candidate struct {
 		id    string
@@ -907,7 +935,7 @@ func selectTopModuleEntryNodeIDs(
 		line  int
 	}
 	var pool []candidate
-	detailed := min(len(inspected), modulePackMaxDetailedFiles)
+	detailed := min(len(inspected), detailedLimit)
 	for i := 0; i < detailed; i++ {
 		info := inspected[i]
 		nodes := selectKeyModuleNodesForFile(info.path, nodesByFile[info.path], modulePackMaxSymbolsPerFile)
@@ -928,8 +956,15 @@ func selectTopModuleEntryNodeIDs(
 			if !strings.HasPrefix(n.Name, "New") {
 				score += 10
 			}
-			if n.EndLine-n.Line >= 3 {
+			span := n.EndLine - n.Line
+			if span >= 3 {
 				score += 3
+			}
+			if span >= 40 {
+				score += 6
+			}
+			if span >= 120 {
+				score += 6
 			}
 			pool = append(pool, candidate{id: n.ID, score: score, line: n.Line})
 		}
@@ -950,6 +985,75 @@ func selectTopModuleEntryNodeIDs(
 		selected[c.id] = true
 	}
 	return selected
+}
+
+func adaptiveRepresentativeFileLimit(totalModFiles int) int {
+	if totalModFiles <= modulePackMaxRepresentativeFiles {
+		return modulePackMaxRepresentativeFiles
+	}
+	if totalModFiles >= 60 {
+		return modulePackMaxRepresentativeFilesCap
+	}
+	return min(modulePackMaxRepresentativeFilesCap, modulePackMaxRepresentativeFiles+(totalModFiles-modulePackMaxRepresentativeFiles)/4)
+}
+
+func adaptiveDetailedFileLimit(totalModFiles int) int {
+	if totalModFiles <= modulePackMaxDetailedFiles {
+		return modulePackMaxDetailedFiles
+	}
+	if totalModFiles >= 60 {
+		return modulePackMaxDetailedFilesCap
+	}
+	return min(modulePackMaxDetailedFilesCap, modulePackMaxDetailedFiles+(totalModFiles-modulePackMaxDetailedFiles)/6)
+}
+
+// interleaveTiedSubdirFiles 在文件重要度得分相同时按子目录轮询交错排列，
+// 避免包含多个同分模板或子目录的模块仅暴露按字母序排在最前的单个子目录。
+func interleaveTiedSubdirFiles(ranked []string, scores map[string]int) []string {
+	if len(ranked) <= 2 {
+		return ranked
+	}
+	out := make([]string, 0, len(ranked))
+	for i := 0; i < len(ranked); {
+		j := i + 1
+		for j < len(ranked) && scores[ranked[j]] == scores[ranked[i]] {
+			j++
+		}
+		group := ranked[i:j]
+		if len(group) <= 2 {
+			out = append(out, group...)
+			i = j
+			continue
+		}
+		byDir := make(map[string][]string)
+		var dirs []string
+		for _, f := range group {
+			dir := filepath.ToSlash(filepath.Dir(f))
+			if _, exists := byDir[dir]; !exists {
+				dirs = append(dirs, dir)
+			}
+			byDir[dir] = append(byDir[dir], f)
+		}
+		if len(dirs) <= 1 {
+			out = append(out, group...)
+			i = j
+			continue
+		}
+		sort.Strings(dirs)
+		remaining := len(group)
+		for remaining > 0 {
+			for _, d := range dirs {
+				if len(byDir[d]) == 0 {
+					continue
+				}
+				out = append(out, byDir[d][0])
+				byDir[d] = byDir[d][1:]
+				remaining--
+			}
+		}
+		i = j
+	}
+	return out
 }
 
 func shouldExtractTypeMemberOutline(kind string) bool {
@@ -1017,55 +1121,694 @@ func extractTypeMemberOutline(lines []string, node codegraph.Node, maxLines int)
 	return members
 }
 
-// extractEntryBodyDigest 为模块核心入口提取函数体前 scanLines 行内的关键门控分支、外部调用与返回值语句摘要。
-func extractEntryBodyDigest(lines []string, node codegraph.Node, scanLines, maxOut int) []string {
+type skeletonCandidate struct {
+	lineIdx     int
+	text        string
+	normKey     string
+	priority    int
+	isDecorator bool
+	isExit      bool
+}
+
+// extractEntryBodySkeleton 跨语言扫描完整核心函数体（原生兼顾花括号语言与 Python/Ruby 缩进语言），
+// 保留控制流守卫、分支调度、跨包/对象方法调用、错误处理与返回、关键状态变更及装饰器，
+// 跳过纯局部变量声明与普通日志样板；超长函数按全函数区间分层压缩，确保头/中/尾核心主干均不丢失。
+func extractEntryBodySkeleton(path string, lines []string, node codegraph.Node, scanLines, maxOut int) []string {
 	if scanLines <= 0 || maxOut <= 0 || len(lines) == 0 || node.Line < 1 || node.Line > len(lines) || node.EndLine <= node.Line {
 		return nil
 	}
-	endLine := node.EndLine
-	if endLine > len(lines) {
-		endLine = len(lines)
+	endLine := min(node.EndLine, len(lines))
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))))
+	if ext == "" {
+		ext = strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(node.Path))))
 	}
-	bodyStart := node.Line
-	for idx := node.Line - 1; idx < endLine && idx < node.Line+4; idx++ {
-		trimmed := strings.TrimSpace(lines[idx])
-		if strings.Contains(trimmed, "{") || strings.HasSuffix(trimmed, ":") {
-			bodyStart = idx + 1
-			break
-		}
-	}
+	bodyStart, decorators := findEntryBodyStartAndDecorators(lines, node, endLine, ext)
 	if bodyStart >= endLine {
 		return nil
 	}
-	scanEnd := min(endLine, bodyStart+scanLines)
-	var digest []string
-	for idx := bodyStart; idx < scanEnd && len(digest) < maxOut; idx++ {
-		trimmed := strings.TrimSpace(lines[idx])
-		if !isKeyEntryBodyStatement(trimmed, len(digest) > 0) {
-			continue
+
+	// 超大函数（> scanLines）自动采用前 2/3 + 后 1/3 分段扫描，兼顾内存/性能保护与末尾主干覆盖。
+	type lineWindow struct{ start, end int }
+	var windows []lineWindow
+	totalSpan := endLine - bodyStart
+	if totalSpan <= scanLines {
+		windows = []lineWindow{{start: bodyStart, end: endLine}}
+	} else {
+		headLen := (scanLines * 2) / 3
+		tailLen := scanLines - headLen
+		windows = []lineWindow{
+			{start: bodyStart, end: bodyStart + headLen},
+			{start: endLine - tailLen, end: endLine},
 		}
-		digest = append(digest, fmt.Sprintf("body L%d: `%s`", idx+1, truncateSummaryLine(trimmed, 140)))
+	}
+
+	isPython := ext == ".py" || ext == ".pyi"
+	isRuby := ext == ".rb"
+
+	cands := make([]skeletonCandidate, 0, min(totalSpan, maxOut*3)+len(decorators))
+	cands = append(cands, decorators...)
+
+	for _, win := range windows {
+		inBlockComment := false
+		pyTripleQuote := ""
+		inRubyBlockDoc := false
+
+		for idx := win.start; idx < win.end; idx++ {
+			raw := lines[idx]
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+
+			// 过滤跨行块注释与 Python 三引号 docstring / Ruby =begin...=end 文档块。
+			if isPython {
+				if pyTripleQuote != "" {
+					if strings.Contains(trimmed, pyTripleQuote) {
+						pyTripleQuote = ""
+					}
+					continue
+				}
+				if strings.HasPrefix(trimmed, `"""`) || strings.HasPrefix(trimmed, `'''`) {
+					q := trimmed[:3]
+					if !strings.Contains(trimmed[3:], q) {
+						pyTripleQuote = q
+					}
+					continue
+				}
+			} else if isRuby {
+				if inRubyBlockDoc {
+					if strings.HasPrefix(trimmed, "=end") {
+						inRubyBlockDoc = false
+					}
+					continue
+				}
+				if strings.HasPrefix(trimmed, "=begin") {
+					inRubyBlockDoc = true
+					continue
+				}
+			} else {
+				if inBlockComment {
+					if strings.Contains(trimmed, "*/") {
+						inBlockComment = false
+					}
+					continue
+				}
+				if strings.HasPrefix(trimmed, "/*") {
+					if !strings.Contains(trimmed, "*/") {
+						inBlockComment = true
+					}
+					continue
+				}
+			}
+
+			codePart := stripSkeletonInlineComment(trimmed, isPython || isRuby)
+			if codePart == "" {
+				continue
+			}
+			priority, isDec, isExit, ok := classifySkeletonStatement(codePart, ext)
+			if !ok {
+				continue
+			}
+			cands = append(cands, skeletonCandidate{
+				lineIdx:     idx,
+				text:        truncateSummaryLine(trimmed, 150),
+				normKey:     normalizeSkeletonKey(codePart),
+				priority:    priority,
+				isDecorator: isDec,
+				isExit:      isExit,
+			})
+		}
+	}
+
+	if len(cands) == 0 {
+		return nil
+	}
+	selected := selectStratifiedSkeleton(cands, bodyStart, endLine, maxOut)
+	digest := make([]string, 0, len(selected))
+	for _, item := range selected {
+		digest = append(digest, fmt.Sprintf("body L%d: `%s`", item.lineIdx+1, item.text))
 	}
 	return digest
 }
 
-func isKeyEntryBodyStatement(trimmed string, hasPrior bool) bool {
-	if trimmed == "" || trimmed == "{" || trimmed == "}" || trimmed == "});" || trimmed == "else {" || isSummaryCommentLine(trimmed) {
-		return false
+func findEntryBodyStartAndDecorators(lines []string, node codegraph.Node, endLine int, ext string) (int, []skeletonCandidate) {
+	isPython := ext == ".py" || ext == ".pyi"
+	isRuby := ext == ".rb"
+
+	var decorators []skeletonCandidate
+	seenDecLine := make(map[int]bool)
+	addDecorator := func(idx int, trimmed string) {
+		if seenDecLine[idx] || len(decorators) >= 2 {
+			return
+		}
+		seenDecLine[idx] = true
+		decorators = append(decorators, skeletonCandidate{
+			lineIdx:     idx,
+			text:        truncateSummaryLine(trimmed, 150),
+			normKey:     normalizeSkeletonKey(trimmed),
+			priority:    5,
+			isDecorator: true,
+		})
 	}
-	if trimmed == "return" || trimmed == "return nil" {
-		return false
+
+	// 向上回溯紧邻函数声明的装饰器/注解（Python @router.post / Java @Transactional / Rust #[...]）。
+	for i := node.Line - 2; i >= 0 && i >= node.Line-4; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			break
+		}
+		if isSkeletonDecoratorLine(t) {
+			addDecorator(i, t)
+			continue
+		}
+		break
+	}
+	for i, j := 0, len(decorators)-1; i < j; i, j = i+1, j-1 {
+		decorators[i], decorators[j] = decorators[j], decorators[i]
+	}
+
+	headerLimit := min(endLine, node.Line+16)
+	parenDepth := 0
+	sawDef := !isPython && !isRuby
+	for idx := node.Line - 1; idx < headerLimit; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" {
+			continue
+		}
+		if isSkeletonDecoratorLine(trimmed) && !sawDef {
+			addDecorator(idx, trimmed)
+			continue
+		}
+		code := stripSkeletonInlineComment(trimmed, isPython || isRuby)
+		if code == "" {
+			continue
+		}
+		if (isPython || isRuby) && (strings.HasPrefix(code, "def ") || strings.HasPrefix(code, "async def ")) {
+			sawDef = true
+		}
+		for i := 0; i < len(code); i++ {
+			switch code[i] {
+			case '(':
+				parenDepth++
+			case ')':
+				if parenDepth > 0 {
+					parenDepth--
+				}
+			}
+		}
+		if isPython {
+			if sawDef && parenDepth == 0 && strings.HasSuffix(code, ":") {
+				return idx + 1, decorators
+			}
+			continue
+		}
+		if isRuby {
+			if sawDef && parenDepth == 0 {
+				return idx + 1, decorators
+			}
+			continue
+		}
+		if parenDepth == 0 && strings.Contains(code, "{") {
+			return idx + 1, decorators
+		}
+	}
+	return node.Line, decorators
+}
+
+func isSkeletonDecoratorLine(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "@") && len(trimmed) > 1 {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "#[") && strings.HasSuffix(trimmed, "]") {
+		return true
+	}
+	return false
+}
+
+func stripSkeletonInlineComment(trimmed string, hashLang bool) string {
+	if hashLang {
+		if strings.HasPrefix(trimmed, "#") {
+			return ""
+		}
+	} else {
+		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "*/") {
+			return ""
+		}
+	}
+	inSingle := false
+	inDouble := false
+	inBacktick := false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if inBacktick {
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < len(trimmed) {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inSingle {
+			if ch == '\\' && i+1 < len(trimmed) {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		switch ch {
+		case '`':
+			inBacktick = true
+		case '"':
+			inDouble = true
+		case '\'':
+			inSingle = true
+		case '/':
+			if !hashLang && i+1 < len(trimmed) && trimmed[i+1] == '/' {
+				return strings.TrimSpace(trimmed[:i])
+			}
+		case '#':
+			if hashLang && (i == 0 || trimmed[i-1] == ' ' || trimmed[i-1] == '\t') {
+				return strings.TrimSpace(trimmed[:i])
+			}
+		}
+	}
+	return trimmed
+}
+
+func classifySkeletonStatement(code string, ext string) (priority int, isDec bool, isExit bool, ok bool) {
+	// 1. 跳过纯结构标点、空块、无实质载荷的跳转与裸返回。
+	switch code {
+	case "{", "}", "};", "});", ");", "),", "],", "},", "end", "pass", "...",
+		"else {", "else{", "else:", "try {", "try{", "try:", "do {", "begin",
+		"break", "break;", "continue", "continue;",
+		"return", "return;", "return nil", "return nil;", "return null", "return null;",
+		"return None", "return undefined", "return undefined;", "return ()", "return ();":
+		return 0, false, false, false
+	}
+	if strings.HasPrefix(code, "} else {") || strings.HasPrefix(code, "}else{") {
+		return 0, false, false, false
+	}
+
+	// 2. 装饰器 / 注解（Python/TS/Java/Rust）。
+	if isSkeletonDecoratorLine(code) {
+		return 4, true, false, true
+	}
+
+	// 3. 识别异常抛出 / 错误终止 / 关键返回。
+	for _, kw := range []string{"throw ", "raise ", "panic(", "bail!("} {
+		if strings.HasPrefix(code, kw) {
+			return 5, false, true, true
+		}
+	}
+	if code == "raise" {
+		return 5, false, true, true
+	}
+	if strings.HasPrefix(code, "return ") || strings.HasPrefix(code, "return(") {
+		if isErrorBearingReturn(code) {
+			return 5, false, true, true
+		}
+		return 4, false, true, true
+	}
+	if code == "yield" || strings.HasPrefix(code, "yield ") || strings.HasPrefix(code, "yield(") {
+		return 4, false, false, true
+	}
+
+	// 4. 识别跨语言控制流守卫与分支调度（花括号语言 + Python/Ruby 缩进语言）。
+	if isBareErrorIfCheck(code) {
+		return 2, false, false, true
 	}
 	for _, kw := range []string{
-		"if ", "if(", "else if ", "switch ", "case ", "select {", "for ",
-		"defer ", "go ", "return ", "throw ", "raise ", "await ",
+		"if ", "if(", "} else if ", "} else if(", "else if ", "else if(",
+		"elif ", "elif(", "elsif ", "unless ",
+		"switch ", "switch(", "match ", "case ", "when ", "default:",
+		"select {", "select{",
+		"for ", "for(", "async for ", "while ", "while(", "loop {",
+		"catch ", "catch(", "} catch ", "} catch(",
+		"except ", "except:", "rescue ", "rescue",
+		"finally:", "finally {", "ensure",
+		"with ", "async with ",
+		"defer ", "go ",
 	} {
-		if strings.HasPrefix(trimmed, kw) {
+		if strings.HasPrefix(code, kw) {
+			return 5, false, false, true
+		}
+	}
+	// Rust / C# / Scala 模式匹配分支（如 `Action::Sign => ...`、`Some(v) => {`）。
+	if (ext == ".rs" || ext == ".cs" || ext == ".scala") && strings.Contains(code, "=>") && !strings.HasPrefix(code, "let ") && !strings.HasPrefix(code, "var ") {
+		return 5, false, false, true
+	}
+	if strings.HasPrefix(code, "await ") || strings.Contains(code, " await ") || strings.Contains(code, ".await") || strings.Contains(code, "<-") {
+		if isLoggingBoilerplate(code) {
+			return 0, false, false, false
+		}
+		return 4, false, false, true
+	}
+
+	// 5. 跳过普通日志与调试输出样板，避免挤占核心逻辑预算。
+	if isLoggingBoilerplate(code) {
+		return 0, false, false, false
+	}
+
+	// 6. 优先保留外部/跨包/对象方法调用行（排除纯格式化或容器构造内置调用）。
+	if hasQualifiedCallInvocation(code) {
+		if isTrivialUtilityCallOnly(code) {
+			return 0, false, false, false
+		}
+		return 4, false, false, true
+	}
+
+	// 7. 保留关键对象字段/协议/状态变更赋值行，跳过纯局部变量声明与简单常量初始化。
+	if isKeyStateOrProtocolMutation(code, ext) {
+		return 3, false, false, true
+	}
+
+	// 8. 保留非平凡直接函数调用（排除 len/make/append/int/str 等内置样板）。
+	if hasCallInvocation(code) && !isTrivialUtilityCallOnly(code) {
+		return 2, false, false, true
+	}
+
+	return 0, false, false, false
+}
+
+func isBareErrorIfCheck(code string) bool {
+	compact := strings.Join(strings.Fields(code), " ")
+	switch compact {
+	case "if err != nil {", "if err != nil{", "if err != nil":
+		return true
+	default:
+		return false
+	}
+}
+
+func isErrorBearingReturn(code string) bool {
+	lower := strings.ToLower(code)
+	for _, marker := range []string{"err", "error", "fmt.errorf", "errors.new", "err(", "status."} {
+		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
-	_ = hasPrior
-	return hasCallInvocation(trimmed) || strings.Contains(trimmed, "<-")
+	return false
+}
+
+func isLoggingBoilerplate(code string) bool {
+	lower := strings.ToLower(strings.TrimSpace(code))
+	// 去除 Go/Rust/Python 忽略返回值前缀如 `_ = fmt.Println(...)`。
+	if strings.HasPrefix(lower, "_ = ") {
+		lower = strings.TrimSpace(lower[4:])
+	}
+	for _, prefix := range []string{
+		"fmt.print", "log.print", "log.debug", "log.info", "log.warn",
+		"logger.debug", "logger.info", "logger.warn", "logger.trace",
+		"slog.debug", "slog.info", "slog.warn",
+		"logx.debug", "logx.info", "logx.slow",
+		"klog.info", "klog.v(",
+		"logrus.debug", "logrus.info", "logrus.warn",
+		"console.log(", "console.debug(", "console.info(", "console.warn(", "console.trace(", "console.dir(",
+		"print(", "logging.debug(", "logging.info(", "logging.warning(",
+		"system.out.print", "system.err.print",
+		"console.writeline(", "_logger.logdebug(", "_logger.loginformation(", "_logger.logtrace(",
+		"println!(", "eprintln!(", "dbg!(", "debug!(", "info!(", "trace!(",
+		"log::debug!(", "log::info!(", "log::trace!(",
+		"tracing::debug!(", "tracing::info!(", "tracing::trace!(",
+		"printf(", "std::cout", "spdlog_debug(", "spdlog_info(", "log(info)",
+		"puts ", "p ", "rails.logger.debug", "rails.logger.info",
+		"error_log(", "var_dump(", "echo ",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	// 匹配对象日志调用如 s.logger.Debug(...), l.Logger.Infof(...), this.logger.info(...), self.log.debug(...).
+	for _, sub := range []string{
+		".logger.debug", ".logger.info", ".logger.trace", ".logger.warn",
+		".log.debug", ".log.info", ".log.trace",
+		".debugf(", ".infof(", ".tracef(",
+		"zap.l().debug", "zap.l().info", "zap.s().debug", "zap.s().info",
+	} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasQualifiedCallInvocation 检测跨包、对象方法或命名空间限定调用（如 pkg.Fn(、obj.Method(、ns::fn(、ptr->call(）。
+func hasQualifiedCallInvocation(line string) bool {
+	for i := 1; i < len(line); i++ {
+		if line[i] != '(' {
+			continue
+		}
+		// 向前扫描方法名标识符，确认其前紧邻 '.', '::' 或 '->'。
+		end := i
+		start := end
+		for start > 0 && isSkeletonIdentChar(line[start-1]) {
+			start--
+		}
+		if start == end || start == 0 {
+			continue
+		}
+		if line[start-1] == '.' {
+			return true
+		}
+		if start >= 2 && (line[start-2:start] == "::" || line[start-2:start] == "->") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSkeletonIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '!'
+}
+
+// isTrivialUtilityCallOnly 过滤纯容器初始化、简单类型转换或字符串格式化等低信噪比赋值语句。
+func isTrivialUtilityCallOnly(code string) bool {
+	rhs := code
+	for _, op := range []string{":=", "="} {
+		if idx := strings.Index(rhs, op); idx >= 0 {
+			if op == "=" && idx > 0 && (rhs[idx-1] == '=' || rhs[idx-1] == '!' || rhs[idx-1] == '<' || rhs[idx-1] == '>') {
+				continue
+			}
+			if op == "=" && idx+1 < len(rhs) && rhs[idx+1] == '=' {
+				continue
+			}
+			rhs = strings.TrimSpace(rhs[idx+len(op):])
+			break
+		}
+	}
+	// 若语句包含多个链式调用或复杂嵌套，保守保留。
+	if strings.Count(rhs, "(") > 1 {
+		return false
+	}
+	paren := strings.IndexByte(rhs, '(')
+	if paren <= 0 {
+		return false
+	}
+	callee := strings.TrimSpace(rhs[:paren])
+	callee = strings.TrimLeft(callee, "*&!~")
+	switch callee {
+	case "len", "cap", "make", "new", "append", "delete", "copy", "close", "min", "max", "abs",
+		"int", "int8", "int16", "int32", "int64", "uint", "uint32", "uint64", "float32", "float64", "string", "byte", "rune", "bool", "[]byte",
+		"str", "list", "dict", "set", "tuple", "range", "enumerate", "isinstance", "type", "getattr", "setattr",
+		"Number", "String", "Boolean", "Array", "parseInt", "parseFloat", "sizeof",
+		"fmt.Sprintf", "strings.TrimSpace", "strings.ToLower", "strings.ToUpper", "strconv.Itoa",
+		"Vec::new", "String::new", "String::from", "HashMap::new":
+		return true
+	}
+	return false
+}
+
+// isKeyStateOrProtocolMutation 识别接收者/对象字段、映射/请求头或状态常量赋值，
+// 严格排除普通局部变量声明（如 secretBodyToken := 1、var tmp string、const n = 0、count = 0）。
+func isKeyStateOrProtocolMutation(code string, ext string) bool {
+	_ = ext
+	// 排除显式局部变量声明前缀。
+	for _, declPrefix := range []string{"var ", "let ", "const ", "val ", "local ", "int ", "long ", "float ", "double ", "bool ", "boolean ", "char ", "auto ", "String "} {
+		if strings.HasPrefix(code, declPrefix) {
+			return false
+		}
+	}
+	// Go 短变量声明 `x := ...` 属于局部变量初始化，不作为对象状态变更（若含调用已由调用规则捕获）。
+	if strings.Contains(code, ":=") {
+		return false
+	}
+	eqIdx := findSimpleAssignmentIndex(code)
+	if eqIdx <= 0 {
+		return false
+	}
+	lhs := strings.TrimSpace(code[:eqIdx])
+	rhs := strings.TrimSpace(code[eqIdx+1:])
+	if lhs == "" || rhs == "" || lhs == "_" {
+		return false
+	}
+	// 对象字段 / 接收者属性 / 映射或头字段赋值（如 s.state = ..., this.status = ..., self.phase = ..., headers["X-Role"] = ...）。
+	if strings.ContainsAny(lhs, ".[") || strings.Contains(lhs, "->") {
+		return true
+	}
+	// 局部状态变量被赋予协议/状态常量（如 status = StatusApproved 或 phase = PHASE_COMMITTED）。
+	if isConstantLikeExpr(rhs) && isStateLikeIdent(lhs) {
+		return true
+	}
+	return false
+}
+
+func findSimpleAssignmentIndex(code string) int {
+	for i := 0; i < len(code); i++ {
+		if code[i] != '=' {
+			continue
+		}
+		if i+1 < len(code) && code[i+1] == '=' {
+			i++
+			continue
+		}
+		if i > 0 {
+			prev := code[i-1]
+			if prev == '!' || prev == '<' || prev == '>' || prev == ':' || prev == '=' {
+				continue
+			}
+		}
+		return i
+	}
+	return -1
+}
+
+func isConstantLikeExpr(rhs string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(rhs), ";,")
+	if strings.Contains(trimmed, ".") || strings.Contains(trimmed, "::") {
+		return true
+	}
+	upperCount := 0
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] >= 'A' && trimmed[i] <= 'Z' {
+			upperCount++
+		}
+	}
+	return upperCount >= 3 && strings.Contains(trimmed, "_")
+}
+
+func isStateLikeIdent(lhs string) bool {
+	lower := strings.ToLower(lhs)
+	for _, token := range []string{"state", "status", "phase", "mode", "stage", "code", "role", "action", "op", "result", "err"} {
+		if lower == token || strings.HasSuffix(lower, "_"+token) || strings.HasSuffix(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeSkeletonKey(code string) string {
+	return strings.Join(strings.Fields(code), " ")
+}
+
+// selectStratifiedSkeleton 在超长核心函数候选语句超过 maxOut 时，
+// 先抑制重复样板语句，再沿函数头/中/尾区间分层按优先级采样并锚定末尾返回，保证全函数主干完整可见。
+func selectStratifiedSkeleton(cands []skeletonCandidate, bodyStart, endLine, maxOut int) []skeletonCandidate {
+	if len(cands) <= maxOut {
+		return cands
+	}
+
+	// 1. 去重高频完全相同语句（如重复的 `if err != nil {` 或 `return nil, err`），保留首尾最多 2 次。
+	counts := make(map[string]int, len(cands))
+	lastIdxByKey := make(map[string]int, len(cands))
+	for i, c := range cands {
+		counts[c.normKey]++
+		lastIdxByKey[c.normKey] = i
+	}
+	seen := make(map[string]int, len(cands))
+	deduped := make([]skeletonCandidate, 0, len(cands))
+	for i, c := range cands {
+		seen[c.normKey]++
+		if counts[c.normKey] <= 2 || seen[c.normKey] == 1 || i == lastIdxByKey[c.normKey] {
+			deduped = append(deduped, c)
+		}
+	}
+	if len(deduped) <= maxOut {
+		return deduped
+	}
+
+	// 2. 固定保留函数装饰器（最多 2 条）与末尾最后一条有意义的退出/返回语句。
+	pinned := make(map[int]bool)
+	pinnedCount := 0
+	for i, c := range deduped {
+		if c.isDecorator && pinnedCount < 2 {
+			pinned[i] = true
+			pinnedCount++
+		}
+	}
+	for i := len(deduped) - 1; i >= 0; i-- {
+		if deduped[i].isExit && !pinned[i] {
+			pinned[i] = true
+			pinnedCount++
+			break
+		}
+	}
+
+	// 3. 按函数行区间均分 S 段，确保头/中/尾各段均获得配额，不因前半段密集检查饿死后半段主干。
+	span := max(1, endLine-bodyStart)
+	numSegs := min(6, max(3, span/70))
+	buckets := make([][]int, numSegs)
+	for i, c := range deduped {
+		if pinned[i] {
+			continue
+		}
+		seg := 0
+		if c.lineIdx >= bodyStart {
+			seg = (c.lineIdx - bodyStart) * numSegs / span
+			if seg >= numSegs {
+				seg = numSegs - 1
+			}
+		}
+		buckets[seg] = append(buckets[seg], i)
+	}
+
+	for seg := range buckets {
+		sort.Slice(buckets[seg], func(a, b int) bool {
+			ca, cb := deduped[buckets[seg][a]], deduped[buckets[seg][b]]
+			if ca.priority != cb.priority {
+				return ca.priority > cb.priority
+			}
+			return ca.lineIdx < cb.lineIdx
+		})
+	}
+
+	remainBudget := maxOut - pinnedCount
+	chosen := make([]skeletonCandidate, 0, maxOut)
+	for idx := range pinned {
+		chosen = append(chosen, deduped[idx])
+	}
+
+	// 轮询从每个非空段按优先级取最高信噪比语句，天然保证全函数区间均衡覆盖。
+	cursors := make([]int, numSegs)
+	for remainBudget > 0 {
+		progressed := false
+		for seg := 0; seg < numSegs && remainBudget > 0; seg++ {
+			if cursors[seg] < len(buckets[seg]) {
+				chosen = append(chosen, deduped[buckets[seg][cursors[seg]]])
+				cursors[seg]++
+				remainBudget--
+				progressed = true
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+
+	sort.Slice(chosen, func(i, j int) bool {
+		return chosen[i].lineIdx < chosen[j].lineIdx
+	})
+	return chosen
 }
 
 func hasCallInvocation(line string) bool {
@@ -1074,7 +1817,7 @@ func hasCallInvocation(line string) bool {
 			continue
 		}
 		prev := line[i-1]
-		if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == ']' {
+		if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == ']' || prev == '!' {
 			return true
 		}
 	}

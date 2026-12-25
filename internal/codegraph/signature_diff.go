@@ -298,14 +298,18 @@ func indexStructuralSignatures(index *Index) map[string]map[string]structuralSym
 			displayName = parent + "." + node.Name
 		}
 		sig := canonicalSignature(node.Signature)
+		declHash := strings.TrimSpace(node.DeclarationHash)
 		hasExplicitSig := sig != ""
 		if sig == "" {
-			if declHash := strings.TrimSpace(node.DeclarationHash); declHash != "" {
+			if declHash != "" {
 				sig = "decl:" + declHash
 				hasExplicitSig = true
 			} else {
 				sig = displayName
 			}
+		} else if declHash != "" {
+			// IDL 契约等同时携带可读声明签名与结构块哈希的节点，将二者组合以便感知字段级结构变更。
+			sig = sig + "|decl:" + declHash
 		}
 		item := structuralSymbolItem{
 			Signature:      sig,

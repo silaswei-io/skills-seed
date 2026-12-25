@@ -182,7 +182,7 @@ func isPropagatedMemberKind(kind, parentKind string) bool {
 // hasNativeTopLevelExportExtractor 标识 CodeGraph 1.6.7 已原生提供顶层 isExported 语义的语言。
 func hasNativeTopLevelExportExtractor(lang string) bool {
 	switch lang {
-	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "astro", "erlang", "luau", "nix", "pascal", "terraform", "razor":
+	case "go", "typescript", "tsx", "javascript", "jsx", "vue", "svelte", "astro", "erlang", "luau", "nix", "pascal", "terraform", "razor", "protobuf", "graphql", "openapi":
 		return true
 	default:
 		return false
@@ -269,6 +269,10 @@ func inferLanguageFromPath(path string) string {
 		return "astro"
 	case ".razor", ".cshtml":
 		return "razor"
+	case ".proto":
+		return "protobuf"
+	case ".graphql", ".gql":
+		return "graphql"
 	default:
 		return ""
 	}
