@@ -10,16 +10,19 @@ import (
 
 // Symbol 是源码结构核验使用的统一符号定义。
 type Symbol struct {
-	Name      string
-	Kind      string
-	Line      int
-	Signature string
-	Exported  bool
+	Name                string
+	Kind                string
+	Line                int
+	Signature           string
+	Exported            bool
+	TopLevelSelfInvoked bool
+	CrossFileInDegree   int
 }
 
 // IsEligibleBusinessMethodSymbol 判断符号是否满足跨模块可复用能力入口（BusinessMethod）的可见性门控。
 // 跨语言统一排除 OS/运行时进程入口（如 Go/C/C++/Rust/Java/Kotlin/C#/Dart/Swift/Scala/Zig 的 main/Main、
-// Python 的 main/__main__/if __name__ == "__main__" 等不可被跨模块调用复用的进程启动函数）；
+// Python 的 main/__main__/if __name__ == "__main__" 等不可被跨模块调用复用的进程启动函数），
+// 以及非 Go 语言中“未导出 + 0 跨文件入度 + 顶层自调用”的独立脚本入口；
 // Go 语言同时要求符号必须导出（Exported==true），显式 route 与前端/SFC component 节点不受导出性限制。
 func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 	kind := canonicalKind(symbol.Kind)
@@ -32,7 +35,23 @@ func IsEligibleBusinessMethodSymbol(path string, symbol Symbol) bool {
 	if strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
 		return symbol.Exported
 	}
+	if IsStandaloneScriptEntrypointSymbol(path, symbol) {
+		return false
+	}
 	return true
+}
+
+// IsStandaloneScriptEntrypointSymbol 判断非 Go 语言的可调用符号是否为
+// “未导出 + 0 跨文件入度 + 顶层自调用”的独立脚本入口，避免把一次性执行脚本误收为可复用能力卡片。
+func IsStandaloneScriptEntrypointSymbol(path string, symbol Symbol) bool {
+	kind := canonicalKind(symbol.Kind)
+	if kind != "function" && kind != "method" {
+		return false
+	}
+	if strings.EqualFold(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))), ".go") {
+		return false
+	}
+	return !symbol.Exported && symbol.CrossFileInDegree == 0 && symbol.TopLevelSelfInvoked
 }
 
 // IsProcessEntrypointSymbol 判断符号是否为跨语言通用的 OS/运行时进程入口点。
@@ -239,11 +258,13 @@ func nodesToSymbols(nodes []codegraph.Node, src []byte) []Symbol {
 		}
 		kind := canonicalKind(node.Kind)
 		symbols = append(symbols, Symbol{
-			Name:      strings.TrimSpace(node.Name),
-			Kind:      kind,
-			Line:      node.Line,
-			Signature: extractNodeDeclaration(lines, node),
-			Exported:  node.Exported || kind == "route" || kind == "component",
+			Name:                strings.TrimSpace(node.Name),
+			Kind:                kind,
+			Line:                node.Line,
+			Signature:           extractNodeDeclaration(lines, node),
+			Exported:            node.Exported || kind == "route" || kind == "component",
+			TopLevelSelfInvoked: node.TopLevelSelfInvoked,
+			CrossFileInDegree:   node.CrossFileInDegree,
 		})
 	}
 	return symbols

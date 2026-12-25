@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -366,10 +367,47 @@ func (p Pattern) IsActive() bool {
 	return NormalizePatternStatus(p.Status) == PatternStatusActive
 }
 
-// IsSemanticKnowledge 判断源码学习结果是否值得投影为业务判断或可复用能力。
-// 非业务分类必须有经审查的能力入口，避免通用实现细节进入 Skill。
+// IsSemanticKnowledge 判断源码学习结果是否值得投影为业务判断、声明式/模板/IDL 契约、高置信架构契约或可复用能力。
+// 放行 business 分类、经审查的能力入口、声明式/模板/IDL 文件证据，以及高置信度的非 business 架构契约与高风险运维规则；
+// 仍拦截无能力入口且非契约类的低价值通用实现细节（如普通 error/naming/utils 样板）。
 func (p Pattern) IsSemanticKnowledge() bool {
-	return p.Category == CategoryBusiness || p.BusinessMethod != nil && IsRouteableBusinessMethod(*p.BusinessMethod)
+	if p.Category == CategoryBusiness {
+		return true
+	}
+	if p.BusinessMethod != nil && IsRouteableBusinessMethod(*p.BusinessMethod) {
+		return true
+	}
+	if strings.TrimSpace(p.Rule) == "" || len(p.EvidenceLocations) == 0 {
+		return false
+	}
+	if hasDeclarativeOrContractEvidence(p.EvidenceLocations) {
+		return true
+	}
+	if p.Confidence >= 0.8 && (isContractPatternCategory(p.Category) || p.HighRiskOperational()) {
+		return true
+	}
+	return false
+}
+
+func isContractPatternCategory(category Category) bool {
+	switch NormalizePatternCategory(category) {
+	case CategoryAPI, CategoryDatabase, CategoryStructure, CategoryConfig, CategoryMiddleware, CategoryConcurrency:
+		return true
+	default:
+		return false
+	}
+}
+
+func hasDeclarativeOrContractEvidence(locations []PatternEvidenceLocation) bool {
+	for _, loc := range locations {
+		ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(loc.Path))))
+		switch ext {
+		case ".tpl", ".tmpl", ".proto", ".api", ".graphql", ".gql", ".sql",
+			".yaml", ".yml", ".json", ".toml", ".xml", ".avsc", ".thrift", ".fbs", ".wsdl", ".xsd":
+			return true
+		}
+	}
+	return false
 }
 
 // CanBeRetiredFromCurrentLearning 判断模式是否允许由当前代码增量学习自动删除。

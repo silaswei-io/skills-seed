@@ -63,6 +63,30 @@ func TestIsRouteableBusinessMethodRejectsMissingEvidenceAdmissionsAndConstructor
 				m.Prerequisites = "持有实例（已通过 New() 构造）"
 			},
 		},
+		{
+			name: "structural pack not provided admission",
+			mutate: func(m *BusinessMethod) {
+				m.Description = "校验配额并返回结果，具体规则结构包未提供。"
+			},
+		},
+		{
+			name: "no return value evidence admission",
+			mutate: func(m *BusinessMethod) {
+				m.Returns = "无返回值证据，仅保留签名。"
+			},
+		},
+		{
+			name: "refer to source code admission",
+			mutate: func(m *BusinessMethod) {
+				m.Prerequisites = "具体前置校验以源码为准。"
+			},
+		},
+		{
+			name: "refer to function body admission",
+			mutate: func(m *BusinessMethod) {
+				m.Returns = "错误码语义以函数体为准。"
+			},
+		},
 	}
 
 	for _, tc := range badSamples {

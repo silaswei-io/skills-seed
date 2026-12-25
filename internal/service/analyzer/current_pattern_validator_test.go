@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -147,6 +148,75 @@ func TestCurrentPatternValidatorRejectsSymlinkEvidenceOutsideRoot(t *testing.T) 
 	pattern.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "linked.go", Symbol: "Secret", Kind: "function"}}
 
 	require.Empty(t, validateCurrentPatternsForTest(t, root, []domain.Pattern{*pattern}))
+}
+
+func TestCurrentPatternValidatorDegradesZeroSymbolFilesToLineWindowTokenMatch(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "codegen"), 0o755))
+	tplSrc := strings.Join([]string{
+		"// header",
+		"// line 2",
+		"// line 3",
+		"// line 4",
+		`{{- define "RenderHandler" -}}`,
+		"func (h *{{.HandlerName}}) Serve() {}",
+		"{{- end -}}",
+		"// footer",
+	}, "\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "codegen", "handler.tpl"), []byte(tplSrc), 0o644))
+
+	sqlSrc := strings.Join([]string{
+		"-- schema migration",
+		"BEGIN;",
+		"CREATE TABLE ledger_entries (",
+		"  id BIGINT PRIMARY KEY,",
+		"  tenant_id VARCHAR(64) NOT NULL",
+		");",
+		"COMMIT;",
+	}, "\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "codegen", "schema.sql"), []byte(sqlSrc), 0o644))
+
+	// 1. 0 符号模板文件在 line±3 内词元命中，保留真实对齐行号与符号锚点。
+	tplPattern := domain.NewPattern("tpl-handler", "Handler Template", domain.CategoryStructure)
+	tplPattern.Rule = "Preserve RenderHandler template entry."
+	tplPattern.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/handler.tpl", Line: 7, Symbol: "RenderHandler", Kind: "template"},
+	}
+
+	// 2. 0 符号 SQL 文件多词声明在 line±3 内词元命中，保留行号证据。
+	sqlPattern := domain.NewPattern("sql-ledger", "Ledger Table", domain.CategoryDatabase)
+	sqlPattern.Rule = "Keep tenant_id non-null in ledger_entries."
+	sqlPattern.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/schema.sql", Line: 4, Symbol: "CREATE TABLE ledger_entries", Kind: "table"},
+	}
+
+	// 3. 超出 line±3 距离（第 1 行声明但第 5 行才出现）或幻觉符号必须被拒绝。
+	tooFar := domain.NewPattern("tpl-far", "Far Template", domain.CategoryStructure)
+	tooFar.Rule = "Should be rejected when outside ±3 window."
+	tooFar.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/handler.tpl", Line: 1, Symbol: "RenderHandler", Kind: "template"},
+	}
+	hallucinated := domain.NewPattern("sql-fake", "Fake Table", domain.CategoryDatabase)
+	hallucinated.Rule = "Should be rejected when token does not exist."
+	hallucinated.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "codegen/schema.sql", Line: 3, Symbol: "ghost_table", Kind: "table"},
+	}
+
+	validated := validateCurrentPatternsForTest(t, root, []domain.Pattern{*tplPattern, *sqlPattern, *tooFar, *hallucinated})
+	require.Len(t, validated, 2)
+
+	byID := map[string]domain.Pattern{}
+	for _, p := range validated {
+		byID[p.ID] = p
+	}
+	require.Contains(t, byID, "tpl-handler")
+	require.Equal(t, 5, byID["tpl-handler"].EvidenceLocations[0].Line)
+	require.Equal(t, "RenderHandler", byID["tpl-handler"].EvidenceLocations[0].Symbol)
+	require.Equal(t, "template", byID["tpl-handler"].EvidenceLocations[0].Kind)
+
+	require.Contains(t, byID, "sql-ledger")
+	require.Equal(t, 3, byID["sql-ledger"].EvidenceLocations[0].Line)
+	require.Equal(t, "CREATE TABLE ledger_entries", byID["sql-ledger"].EvidenceLocations[0].Symbol)
 }
 
 func validateCurrentPatternsForTest(t *testing.T, root string, patterns []domain.Pattern) []domain.Pattern {

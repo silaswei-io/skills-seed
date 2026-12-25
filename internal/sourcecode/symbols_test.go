@@ -161,3 +161,61 @@ components:
 	require.Equal(t, "struct", schemaSym.Kind)
 	require.Equal(t, "schema OrderPayload", schemaSym.Signature)
 }
+
+func TestIsEligibleBusinessMethodSymbolInterceptsNonGoStandaloneScriptsAndGoMain(t *testing.T) {
+	tests := []struct {
+		name   string
+		path   string
+		symbol Symbol
+		want   bool
+	}{
+		{
+			name:   "go top-level main blocked",
+			path:   "cmd/worker/main.go",
+			symbol: Symbol{Name: "main", Kind: "function", Signature: "func main()", Exported: false},
+			want:   false,
+		},
+		{
+			name:   "js unexported top-level self-invoked 0-indegree script blocked",
+			path:   "scripts/sync.js",
+			symbol: Symbol{Name: "runSync", Kind: "function", Exported: false, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
+			want:   false,
+		},
+		{
+			name:   "ts unexported top-level self-invoked 0-indegree script blocked",
+			path:   "scripts/migrate.ts",
+			symbol: Symbol{Name: "migrate", Kind: "function", Exported: false, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
+			want:   false,
+		},
+		{
+			name:   "python unexported top-level self-invoked 0-indegree script blocked",
+			path:   "tools/seed.py",
+			symbol: Symbol{Name: "_seed_db", Kind: "function", Exported: false, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
+			want:   false,
+		},
+		{
+			name:   "ts exported self-invoked function still allowed",
+			path:   "src/boot.ts",
+			symbol: Symbol{Name: "bootstrap", Kind: "function", Exported: true, TopLevelSelfInvoked: true, CrossFileInDegree: 0},
+			want:   true,
+		},
+		{
+			name:   "js unexported self-invoked function with cross-file callers allowed",
+			path:   "src/runner.js",
+			symbol: Symbol{Name: "execute", Kind: "function", Exported: false, TopLevelSelfInvoked: true, CrossFileInDegree: 2},
+			want:   true,
+		},
+		{
+			name:   "js non-self-invoked function allowed",
+			path:   "src/helper.js",
+			symbol: Symbol{Name: "formatAmount", Kind: "function", Exported: false, TopLevelSelfInvoked: false, CrossFileInDegree: 0},
+			want:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, IsEligibleBusinessMethodSymbol(tt.path, tt.symbol))
+		})
+	}
+}

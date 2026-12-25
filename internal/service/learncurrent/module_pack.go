@@ -70,6 +70,7 @@ type moduleGraphIndex struct {
 	depsByFile     map[string][]resolvedModuleDep
 	inCallsByNode  map[string]int
 	outCallsByNode map[string]int
+	reach          *repoGraphReachability
 }
 
 type resolvedModuleCall struct {
@@ -96,6 +97,7 @@ func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string)
 		depsByFile:     make(map[string][]resolvedModuleDep),
 		inCallsByNode:  make(map[string]int),
 		outCallsByNode: make(map[string]int),
+		reach:          computeRepoGraphReachability(index),
 	}
 	if index == nil {
 		return g
@@ -106,6 +108,9 @@ func newModuleGraphIndex(index *codegraph.Index, fileToModule map[string]string)
 		p := normalizeModuleRelPath(node.Path)
 		if p != "" && isMeaningfulCodeGraphKind(node.Kind) {
 			g.nodesByFile[p] = append(g.nodesByFile[p], node)
+		}
+		if node.CrossFileInDegree > g.inCallsByNode[node.ID] {
+			g.inCallsByNode[node.ID] = node.CrossFileInDegree
 		}
 	}
 
@@ -302,17 +307,21 @@ func buildModuleStructuralPackWithGraph(
 		}
 	}
 
-	// 3. 按结构重要度对模块内文件排序（入口/路由 > 跨模块调用 > 导出符号 > 既有模式/增量变更）。
+	// 3. 按结构重要度对模块内文件排序（入口可达性与入度 > 路由/组件 > 跨模块调用 > 导出符号 > 既有模式/增量变更），
+	// 同时降权 0 入度且入口不可达的孤立文件。
 	rankedFiles := append([]string(nil), mod.Files...)
 	fileScores := make(map[string]int, len(rankedFiles))
 	for _, f := range rankedFiles {
 		score := crossCallsByFile[f] * 3
+		hasRouteOrComponent := false
 		for _, node := range nodesByFile[f] {
 			switch {
 			case node.Kind == "route":
 				score += 20
+				hasRouteOrComponent = true
 			case node.Kind == "component":
 				score += 12
+				hasRouteOrComponent = true
 			case node.Exported && isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name):
 				score += 3
 			case node.Exported && isTypeCodeGraphKind(node.Kind):
@@ -321,7 +330,8 @@ func buildModuleStructuralPackWithGraph(
 				score += 1
 			}
 		}
-		if sourcecode.IsDeclarativeContractOrTemplate(f) {
+		isDecl := sourcecode.IsDeclarativeContractOrTemplate(f)
+		if isDecl {
 			score += 8
 		}
 		if existingFileSet[f] {
@@ -329,6 +339,22 @@ func buildModuleStructuralPackWithGraph(
 		}
 		if sigDiff != nil && sigDiff.HasBaseline && sigDiff.HasStructuralChange(f) {
 			score += 15
+		}
+		if graphIdx.reach != nil {
+			if graphIdx.reach.entryReachable[f] {
+				score += 24
+				if graphIdx.reach.entryDistance[f] <= 2 {
+					score += 10
+				}
+			}
+			score += min(graphIdx.reach.fileInDegree[f], 12) * 6
+			score += min(graphIdx.reach.maxNodeInDegree[f], 10) * 4
+			if graphIdx.reach.connectedDirs >= 2 &&
+				!graphIdx.reach.entryReachable[f] &&
+				graphIdx.reach.fileInDegree[f] == 0 &&
+				!isDecl && !existingFileSet[f] && !hasRouteOrComponent {
+				score = max(0, score-15)
+			}
 		}
 		fileScores[f] = score
 	}
@@ -536,7 +562,7 @@ func buildModuleStructuralPackWithGraph(
 					writtenEntryBytes += lineBytes
 				}
 			}
-			if isEligibleBusinessMethodNode(info.path, node, fullSig) {
+			if isEligibleBusinessMethodNode(info.path, node, fullSig, graphIdx.inCallsByNode[node.ID]) {
 				verifiedSymbols[info.path] = append(verifiedSymbols[info.path], agent.SupplementSymbol{
 					Name:      node.Name,
 					Line:      node.Line,
@@ -749,16 +775,28 @@ func selectKeyModuleNodesForFile(path string, nodes []codegraph.Node, limit int)
 	return ranked
 }
 
-func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig string) bool {
+func isEligibleBusinessMethodNode(path string, node codegraph.Node, fullSig string, graphInDegree int) bool {
 	if node.DeclarationOnly || node.Line < 1 || !isCallableCodeGraphKind(node.Kind) {
 		return false
 	}
+	crossIn := max(node.CrossFileInDegree, graphInDegree)
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(path))))
+	name := strings.TrimSpace(node.Name)
+	if ext == ".go" && node.Kind == "function" && (name == "main" || name == "init") {
+		return false
+	}
+	if ext != ".go" && node.Kind != "route" && node.Kind != "component" &&
+		!node.Exported && crossIn == 0 && node.TopLevelSelfInvoked {
+		return false
+	}
 	return sourcecode.IsEligibleBusinessMethodSymbol(path, sourcecode.Symbol{
-		Name:      node.Name,
-		Kind:      node.Kind,
-		Line:      node.Line,
-		Signature: fullSig,
-		Exported:  node.Exported,
+		Name:                node.Name,
+		Kind:                node.Kind,
+		Line:                node.Line,
+		Signature:           fullSig,
+		Exported:            node.Exported || node.Kind == "route" || node.Kind == "component",
+		TopLevelSelfInvoked: node.TopLevelSelfInvoked,
+		CrossFileInDegree:   crossIn,
 	})
 }
 
@@ -951,7 +989,15 @@ func selectTopModuleEntryNodeIDs(
 				score += 30
 			}
 			if graphIdx != nil {
-				score += graphIdx.inCallsByNode[n.ID]*8 + graphIdx.outCallsByNode[n.ID]*4
+				crossIn := max(n.CrossFileInDegree, graphIdx.inCallsByNode[n.ID])
+				score += crossIn*8 + graphIdx.outCallsByNode[n.ID]*4
+				if graphIdx.reach != nil && graphIdx.reach.entryReachable[info.path] {
+					score += 15
+				}
+				if !n.Exported && crossIn == 0 && n.TopLevelSelfInvoked &&
+					!strings.EqualFold(filepath.Ext(info.path), ".go") {
+					score -= 20
+				}
 			}
 			if !strings.HasPrefix(n.Name, "New") {
 				score += 10

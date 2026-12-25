@@ -133,13 +133,16 @@ func (r codeGraphResolver) Resolve(ctx context.Context, projectRoot string, refs
 	}
 
 	if len(missingPaths) > 0 {
-		// 优先使用纯 Go 轻量解析器处理通用 IDL 契约文件，避免无意义的 Node 子进程开销。
+		// 优先使用纯 Go 轻量解析器处理通用 IDL 契约文件，跳过确定无 AST 符号的模板/声明式文件，避免无意义的 Node 子进程开销。
 		var scanPaths []string
 		for _, path := range missingPaths {
 			if _, contractNodes, ok := codegraph.ParseContractFile(path, sources[path]); ok && len(contractNodes) > 0 {
 				if symbols := nodesToSymbols(contractNodes, sources[path]); len(symbols) > 0 {
 					catalog[path] = symbols
 				}
+				continue
+			}
+			if !shouldResolveBareFileSymbols(path) {
 				continue
 			}
 			scanPaths = append(scanPaths, path)

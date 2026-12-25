@@ -25,19 +25,21 @@ type File struct {
 
 // Node 保留能力检索和源码定位需要的公开字段。
 type Node struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Kind            string `json:"kind"`
-	Parent          string `json:"parentName,omitempty"`
-	ParentKind      string `json:"parentKind,omitempty"`
-	Path            string `json:"filePath"`
-	Line            int    `json:"startLine"`
-	EndLine         int    `json:"endLine"`
-	Signature       string `json:"signature"`
-	Visibility      string `json:"visibility,omitempty"`
-	DeclarationHash string `json:"declarationHash,omitempty"`
-	Exported        bool   `json:"isExported,omitempty"`
-	DeclarationOnly bool   `json:"declarationOnly,omitempty"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Kind                string `json:"kind"`
+	Parent              string `json:"parentName,omitempty"`
+	ParentKind          string `json:"parentKind,omitempty"`
+	Path                string `json:"filePath"`
+	Line                int    `json:"startLine"`
+	EndLine             int    `json:"endLine"`
+	Signature           string `json:"signature"`
+	Visibility          string `json:"visibility,omitempty"`
+	DeclarationHash     string `json:"declarationHash,omitempty"`
+	Exported            bool   `json:"isExported,omitempty"`
+	DeclarationOnly     bool   `json:"declarationOnly,omitempty"`
+	TopLevelSelfInvoked bool   `json:"topLevelSelfInvoked,omitempty"`
+	CrossFileInDegree   int    `json:"crossFileInDegree,omitempty"`
 }
 
 // Call 是 CodeGraph 已解析的符号调用，不将普通文件引用误认为行为调用。

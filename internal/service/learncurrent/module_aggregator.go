@@ -20,8 +20,10 @@ const (
 	moduleAggregationMinTarget = 6
 	// moduleAggregationBaseMaxTarget 控制中大型多业务子域项目的基础模块聚合上限。
 	moduleAggregationBaseMaxTarget = 30
-	// moduleAggregationAdaptiveHardCap 控制超大型多子域项目与纯模板仓自适应扩展后的模块硬上限，保持总批次数紧凑可控。
+	// moduleAggregationAdaptiveHardCap 控制超大型多子域项目自适应扩展后的模块硬上限，保持总批次数紧凑可控。
 	moduleAggregationAdaptiveHardCap = 48
+	// moduleDeclarativeMaxTarget 控制纯模板/声明式契约仓的紧凑模块上限，避免细碎子目录拆成 48 个微模块导致 12 批爆炸。
+	moduleDeclarativeMaxTarget = 32
 	// moduleDominancePercent 单子目录占比达到该阈值时直接下钻透传，不消耗模块配额。
 	moduleDominancePercent = 85
 	// moduleFlatSplitMinFiles 扁平仓库触发放宽阈值二次拆分的最小文件数。
@@ -40,8 +42,8 @@ const (
 	moduleDeclarativeDominantPercent = 70
 	// moduleSubdomainMaxSiblings 非同构细碎叶子场景下允许按 2 文件粒度独立拆分的业务子域最大兄弟数。
 	moduleSubdomainMaxSiblings = 24
-	// moduleTemplateSubdirSplitMinFiles 已拆分模板域内部继续按子目录细分的最小文件数阈值，避免小模板域过度碎片化。
-	moduleTemplateSubdirSplitMinFiles = 12
+	// moduleTemplateSubdirSplitMinFiles 已拆分模板域内部继续按子目录细分的最小文件数阈值，避免模板域过度碎片化。
+	moduleTemplateSubdirSplitMinFiles = 20
 )
 
 // candidateModule 表示由本地 CodeGraph 与目录结构聚合出的稳定模块单元。
@@ -80,7 +82,8 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 	}
 
 	existingPaths := existingSemanticPatternPaths(existingPatterns)
-	fileStats := collectFileSymbolStats(index)
+	reach := computeRepoGraphReachability(index)
+	fileStats := collectFileSymbolStatsWithReachability(index, reach)
 
 	seenFiles := make(map[string]struct{}, len(index.Files)+len(index.Unindexed))
 	candidates := make([]string, 0, len(index.Files)+len(index.Unindexed))
@@ -194,6 +197,7 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 		candidates = append(candidates, path)
 	}
 
+	candidates = filterIsolatedDeadDirectories(candidates, fileStats, existingPaths, reach, res.FilteredReason)
 	sort.Strings(candidates)
 	if len(candidates) == 0 {
 		return res
@@ -327,6 +331,15 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		components        int
 		crossCalls        int
 		declaratives      int
+		reachableFiles    int
+		inDegree          int
+	}
+	hasConnectedGraph := false
+	for _, st := range fileStats {
+		if st.fileInDegree > 0 || st.entryReachable {
+			hasConnectedGraph = true
+			break
+		}
 	}
 	metricsByDir := make(map[string]subtreeMetrics, len(subtreeFiles))
 	for dir, files := range subtreeFiles {
@@ -343,6 +356,10 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 			if st.isDeclarative {
 				m.declaratives++
 			}
+			if st.entryReachable {
+				m.reachableFiles++
+			}
+			m.inDegree += st.fileInDegree
 		}
 		metricsByDir[dir] = m
 	}
@@ -397,11 +414,14 @@ func partitionDirectoryTreeWithStats(candidates []string, fileStats map[string]f
 		return false
 	}
 
-	// subtreeDomainScore 评估子树的领域重要度：优先保留有路由/组件/跨包调用连接的核心业务域，孤立零调用叶子自然排后。
+	// subtreeDomainScore 评估子树的领域重要度：优先保留入口可达、高入度、有路由/组件/跨包调用连接的核心业务域，
+	// 对 0 入度且入口不可达的孤立叶子强降权，防止死代码挤占核心领域配额。
 	subtreeDomainScore := func(ch string) int {
 		m := metricsByDir[ch]
-		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3
-		if len(fileStats) > 0 && m.crossCalls == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.files <= 3 {
+		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3 + m.reachableFiles*10 + min(m.inDegree, 24)*4
+		if hasConnectedGraph && m.inDegree == 0 && m.reachableFiles == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 {
+			score /= 4
+		} else if len(fileStats) > 0 && m.crossCalls == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.files <= 3 {
 			score /= 3
 		}
 		return score
@@ -607,8 +627,8 @@ func isContractIndexLanguage(lang string) bool {
 // modulePartitionTargets 按仓库文件规模、目录多样性与声明式/模板占比自适应计算候选模块覆盖预算与最小子目录阈值。
 func modulePartitionTargets(totalFiles, distinctDirs int, isDeclarativeDominant bool) (maxModules, minChild int) {
 	if isDeclarativeDominant {
-		// 纯模板/声明式契约仓按目录树自然分域，避免被小型仓 8 桶或固定 30 桶压扁。
-		maxModules = max(1, min(moduleAggregationAdaptiveHardCap, max(distinctDirs, moduleSmallRepoMaxBuckets)))
+		// 纯模板/声明式契约仓按目录树自然分域，同时控制在紧凑上限内，避免过度拆分造成过多 LLM 批次。
+		maxModules = max(1, min(moduleDeclarativeMaxTarget, max(distinctDirs, moduleSmallRepoMaxBuckets)))
 		return maxModules, 1
 	}
 	if totalFiles <= moduleSmallRepoThreshold {
@@ -647,10 +667,300 @@ type fileSymbolStats struct {
 	hasType               bool
 	hasCrossFileCall      bool
 	hasNonTrivialCallable bool
+	hasProcessEntrypoint  bool
+	standaloneScriptOnly  bool
 	isDeclarative         bool
+	fileInDegree          int
+	entryReachable        bool
+	entryDistance         int
 }
 
-func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
+type graphFileEdge struct {
+	src string
+	dst string
+}
+
+// repoGraphReachability 汇总全仓 CodeGraph 的文件级入度、符号最大入度与入口可达性（BFS 跳数）。
+type repoGraphReachability struct {
+	connectedDirs   int
+	fileInDegree    map[string]int
+	fileOutDegree   map[string]int
+	maxNodeInDegree map[string]int
+	nodeInDegree    map[string]int
+	entryReachable  map[string]bool
+	entryDistance   map[string]int
+	fileEdges       []graphFileEdge
+}
+
+func computeRepoGraphReachability(index *codegraph.Index) *repoGraphReachability {
+	r := &repoGraphReachability{
+		fileInDegree:    make(map[string]int),
+		fileOutDegree:   make(map[string]int),
+		maxNodeInDegree: make(map[string]int),
+		nodeInDegree:    make(map[string]int),
+		entryReachable:  make(map[string]bool),
+		entryDistance:   make(map[string]int),
+	}
+	if index == nil {
+		return r
+	}
+
+	nodeByID := make(map[string]codegraph.Node, len(index.Nodes))
+	for _, node := range index.Nodes {
+		if node.ID != "" {
+			nodeByID[node.ID] = node
+		}
+		if node.CrossFileInDegree > 0 {
+			r.nodeInDegree[node.ID] = node.CrossFileInDegree
+		}
+	}
+
+	outAdj := make(map[string]map[string]bool)
+	seenEdge := make(map[string]bool)
+	connectedDirSet := make(map[string]bool)
+	addFileEdge := func(srcPath, dstPath string) {
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			return
+		}
+		key := srcPath + "\x00" + dstPath
+		if seenEdge[key] {
+			return
+		}
+		seenEdge[key] = true
+		if outAdj[srcPath] == nil {
+			outAdj[srcPath] = make(map[string]bool)
+		}
+		outAdj[srcPath][dstPath] = true
+		r.fileOutDegree[srcPath]++
+		r.fileInDegree[dstPath]++
+		r.fileEdges = append(r.fileEdges, graphFileEdge{src: srcPath, dst: dstPath})
+
+		srcDir := filepath.ToSlash(filepath.Dir(srcPath))
+		dstDir := filepath.ToSlash(filepath.Dir(dstPath))
+		if srcDir != dstDir {
+			connectedDirSet[srcDir] = true
+			connectedDirSet[dstDir] = true
+		}
+	}
+
+	enforceDepFilter := index.Dependencies != nil
+	fileDeps, dirDeps := buildVerifiedDependencySets(index.Dependencies)
+	for _, dep := range index.Dependencies {
+		addFileEdge(normalizeModuleRelPath(dep.Source), normalizeModuleRelPath(dep.Target))
+	}
+
+	computedNodeIn := make(map[string]int)
+	seenCall := make(map[string]bool, len(index.Calls))
+	for _, call := range index.Calls {
+		key := call.Source + "\x00" + call.Target
+		if seenCall[key] {
+			continue
+		}
+		seenCall[key] = true
+		src, srcOK := nodeByID[call.Source]
+		dst, dstOK := nodeByID[call.Target]
+		if !srcOK || !dstOK {
+			continue
+		}
+		srcPath := normalizeModuleRelPath(src.Path)
+		dstPath := normalizeModuleRelPath(dst.Path)
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		if enforceDepFilter && !isDependencyBackedCall(srcPath, dstPath, fileDeps, dirDeps) {
+			continue
+		}
+		computedNodeIn[dst.ID]++
+		addFileEdge(srcPath, dstPath)
+	}
+	for id, deg := range computedNodeIn {
+		if deg > r.nodeInDegree[id] {
+			r.nodeInDegree[id] = deg
+		}
+	}
+	for _, node := range index.Nodes {
+		p := normalizeModuleRelPath(node.Path)
+		if p == "" {
+			continue
+		}
+		if deg := r.nodeInDegree[node.ID]; deg > r.maxNodeInDegree[p] {
+			r.maxNodeInDegree[p] = deg
+		}
+	}
+
+	r.connectedDirs = len(connectedDirSet)
+
+	// 入口种子：路由、前端组件，以及跨语言进程入口（如 Go/Rust/C/C++/Java/Kotlin/C#/Python 的 main）。
+	seedSet := make(map[string]bool)
+	for _, node := range index.Nodes {
+		p := normalizeModuleRelPath(node.Path)
+		if p == "" {
+			continue
+		}
+		if node.Kind == "route" || node.Kind == "component" {
+			seedSet[p] = true
+			continue
+		}
+		if isCallableCodeGraphKind(node.Kind) && sourcecode.IsProcessEntrypointSymbol(p, sourcecode.Symbol{
+			Name:      node.Name,
+			Kind:      node.Kind,
+			Line:      node.Line,
+			Signature: node.Signature,
+			Exported:  node.Exported,
+		}) {
+			seedSet[p] = true
+		}
+	}
+
+	if len(seedSet) == 0 {
+		return r
+	}
+	queue := make([]string, 0, len(seedSet))
+	for seed := range seedSet {
+		queue = append(queue, seed)
+	}
+	sort.Strings(queue)
+	for _, seed := range queue {
+		r.entryReachable[seed] = true
+		r.entryDistance[seed] = 0
+	}
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		nextDist := r.entryDistance[cur] + 1
+		nexts := make([]string, 0, len(outAdj[cur]))
+		for dst := range outAdj[cur] {
+			if !r.entryReachable[dst] {
+				nexts = append(nexts, dst)
+			}
+		}
+		sort.Strings(nexts)
+		for _, dst := range nexts {
+			r.entryReachable[dst] = true
+			r.entryDistance[dst] = nextDist
+			queue = append(queue, dst)
+		}
+	}
+	return r
+}
+
+// filterIsolatedDeadDirectories 在存在真实跨目录图边的仓库中，跳过 0 入度、入口不可达且孤立/无导出能力的死目录，
+// 避免废弃目录与独立一次性脚本挤占核心模块预算和 LLM 批次。
+func filterIsolatedDeadDirectories(
+	candidates []string,
+	fileStats map[string]fileSymbolStats,
+	existingPaths map[string]bool,
+	reach *repoGraphReachability,
+	filteredReasons map[string]string,
+) []string {
+	if len(candidates) == 0 || reach == nil || reach.connectedDirs < 2 {
+		return candidates
+	}
+
+	dirFiles := make(map[string][]string)
+	for _, f := range candidates {
+		dir := filepath.ToSlash(filepath.Dir(f))
+		if dir == "" || dir == "." {
+			continue
+		}
+		cur := dir
+		for cur != "" && cur != "." {
+			dirFiles[cur] = append(dirFiles[cur], f)
+			parent := filepath.ToSlash(filepath.Dir(cur))
+			if parent == "" || parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	if len(dirFiles) == 0 {
+		return candidates
+	}
+
+	dirs := make([]string, 0, len(dirFiles))
+	for d := range dirFiles {
+		dirs = append(dirs, d)
+	}
+	// 先检查高层子树，再检查嵌套子目录，确保活跃父目录下的死子目录也能被精准剔除。
+	sort.Slice(dirs, func(i, j int) bool {
+		di := strings.Count(dirs[i], "/")
+		dj := strings.Count(dirs[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		return dirs[i] < dirs[j]
+	})
+
+	deadFiles := make(map[string]bool)
+	for _, dir := range dirs {
+		files := dirFiles[dir]
+		if len(files) == 0 {
+			continue
+		}
+		allAlreadyDead := true
+		protected := false
+		hasExportedCallable := false
+		allStandaloneScripts := true
+		for _, f := range files {
+			if !deadFiles[f] {
+				allAlreadyDead = false
+			}
+			st := fileStats[f]
+			if existingPaths[f] || st.isDeclarative || st.hasRoute || st.hasComponent || st.hasProcessEntrypoint || reach.entryReachable[f] {
+				protected = true
+				break
+			}
+			if st.exportedCallables > 0 {
+				hasExportedCallable = true
+			}
+			if !st.standaloneScriptOnly {
+				allStandaloneScripts = false
+			}
+		}
+		if allAlreadyDead || protected {
+			continue
+		}
+
+		prefix := dir + "/"
+		inSubtree := func(p string) bool {
+			return p == dir || strings.HasPrefix(p, prefix)
+		}
+		extIn := 0
+		extOut := 0
+		for _, e := range reach.fileEdges {
+			srcIn := inSubtree(e.src)
+			dstIn := inSubtree(e.dst)
+			if !srcIn && dstIn {
+				extIn++
+			} else if srcIn && !dstIn {
+				extOut++
+			}
+		}
+		if extIn > 0 {
+			continue
+		}
+		if extOut == 0 || !hasExportedCallable || allStandaloneScripts {
+			for _, f := range files {
+				deadFiles[f] = true
+				if filteredReasons != nil {
+					filteredReasons[f] = "isolated 0-in-degree unreachable directory"
+				}
+			}
+		}
+	}
+
+	if len(deadFiles) == 0 {
+		return candidates
+	}
+	kept := make([]string, 0, len(candidates)-len(deadFiles))
+	for _, f := range candidates {
+		if !deadFiles[f] {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+func collectFileSymbolStatsWithReachability(index *codegraph.Index, reach *repoGraphReachability) map[string]fileSymbolStats {
 	stats := make(map[string]fileSymbolStats)
 	if index == nil {
 		return stats
@@ -679,6 +989,14 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 		crossFileFiles[srcPath] = true
 		crossFileFiles[dstPath] = true
 	}
+
+	type scriptTrack struct {
+		callables         int
+		standaloneScripts int
+		exportedTypes     int
+	}
+	tracks := make(map[string]scriptTrack)
+
 	for _, node := range index.Nodes {
 		path := normalizeModuleRelPath(node.Path)
 		if path == "" {
@@ -688,6 +1006,7 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 			continue
 		}
 		st := stats[path]
+		tr := tracks[path]
 		st.meaningfulSymbols++
 		if node.Exported || node.Kind == "route" || node.Kind == "component" {
 			st.exportedSymbols++
@@ -702,17 +1021,55 @@ func collectFileSymbolStats(index *codegraph.Index) map[string]fileSymbolStats {
 		}
 		if isTypeCodeGraphKind(node.Kind) {
 			st.hasType = true
+			if node.Exported {
+				tr.exportedTypes++
+			}
 		}
-		if isCallableCodeGraphKind(node.Kind) && !isTrivialAccessorSymbol(node.Name) {
-			st.hasNonTrivialCallable = true
-			if node.Exported || node.Kind == "route" || node.Kind == "component" {
-				st.exportedCallables++
+		if isCallableCodeGraphKind(node.Kind) {
+			tr.callables++
+			crossIn := node.CrossFileInDegree
+			if reach != nil && reach.nodeInDegree[node.ID] > crossIn {
+				crossIn = reach.nodeInDegree[node.ID]
+			}
+			sym := sourcecode.Symbol{
+				Name:                node.Name,
+				Kind:                node.Kind,
+				Line:                node.Line,
+				Signature:           node.Signature,
+				Exported:            node.Exported || node.Kind == "route" || node.Kind == "component",
+				TopLevelSelfInvoked: node.TopLevelSelfInvoked,
+				CrossFileInDegree:   crossIn,
+			}
+			if sourcecode.IsProcessEntrypointSymbol(path, sym) {
+				st.hasProcessEntrypoint = true
+			}
+			if sourcecode.IsStandaloneScriptEntrypointSymbol(path, sym) {
+				tr.standaloneScripts++
+			}
+			if !isTrivialAccessorSymbol(node.Name) {
+				st.hasNonTrivialCallable = true
+				if node.Exported || node.Kind == "route" || node.Kind == "component" {
+					st.exportedCallables++
+				}
 			}
 		}
 		if crossFileFiles[path] {
 			st.hasCrossFileCall = true
 		}
+		if reach != nil {
+			st.fileInDegree = reach.fileInDegree[path]
+			st.entryReachable = reach.entryReachable[path]
+			st.entryDistance = reach.entryDistance[path]
+		}
 		stats[path] = st
+		tracks[path] = tr
+	}
+	for path, tr := range tracks {
+		st := stats[path]
+		if tr.callables > 0 && tr.callables == tr.standaloneScripts && tr.exportedTypes == 0 && st.exportedCallables == 0 && !st.hasRoute && !st.hasComponent {
+			st.standaloneScriptOnly = true
+			stats[path] = st
+		}
 	}
 	return stats
 }

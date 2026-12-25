@@ -152,6 +152,91 @@ func normalizeIndex(root string, index *Index) {
 			break
 		}
 	}
+
+	// Pass 3: 为未直接携带 CrossFileInDegree 的内存或历史索引快照按依赖背书的跨文件调用边回填入度。
+	populateCrossFileInDegree(index)
+}
+
+func populateCrossFileInDegree(index *Index) {
+	if index == nil || len(index.Nodes) == 0 || len(index.Calls) == 0 {
+		return
+	}
+	nodePathByID := make(map[string]string, len(index.Nodes))
+	for _, n := range index.Nodes {
+		if n.ID != "" && n.Path != "" {
+			nodePathByID[n.ID] = filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(n.Path)), "./"))
+		}
+	}
+	enforceDepFilter := index.Dependencies != nil
+	fileDeps := make(map[string]map[string]bool)
+	directDirDeps := make(map[string]map[string]bool)
+	dirDeps := make(map[string]map[string]bool)
+	for _, dep := range index.Dependencies {
+		src := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(dep.Source)), "./"))
+		dst := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(dep.Target)), "./"))
+		if src == "" || dst == "" || src == dst {
+			continue
+		}
+		if fileDeps[src] == nil {
+			fileDeps[src] = make(map[string]bool)
+		}
+		fileDeps[src][dst] = true
+		srcDir := filepath.ToSlash(filepath.Dir(src))
+		dstDir := filepath.ToSlash(filepath.Dir(dst))
+		if srcDir != dstDir {
+			if directDirDeps[srcDir] == nil {
+				directDirDeps[srcDir] = make(map[string]bool)
+			}
+			directDirDeps[srcDir][dstDir] = true
+			if dirDeps[srcDir] == nil {
+				dirDeps[srcDir] = make(map[string]bool)
+			}
+			dirDeps[srcDir][dstDir] = true
+		}
+	}
+	for srcDir, mids := range directDirDeps {
+		for midDir := range mids {
+			for dstDir := range directDirDeps[midDir] {
+				if dstDir == srcDir {
+					continue
+				}
+				if dirDeps[srcDir] == nil {
+					dirDeps[srcDir] = make(map[string]bool)
+				}
+				dirDeps[srcDir][dstDir] = true
+			}
+		}
+	}
+
+	inDegree := make(map[string]int)
+	seen := make(map[string]struct{}, len(index.Calls))
+	for _, call := range index.Calls {
+		key := call.Source + "\x00" + call.Target
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		srcPath := nodePathByID[call.Source]
+		dstPath := nodePathByID[call.Target]
+		if srcPath == "" || dstPath == "" || srcPath == dstPath {
+			continue
+		}
+		if enforceDepFilter {
+			srcDir := filepath.ToSlash(filepath.Dir(srcPath))
+			dstDir := filepath.ToSlash(filepath.Dir(dstPath))
+			if srcDir != dstDir && !fileDeps[srcPath][dstPath] && !dirDeps[srcDir][dstDir] {
+				continue
+			}
+		}
+		inDegree[call.Target]++
+	}
+	for i := range index.Nodes {
+		if index.Nodes[i].CrossFileInDegree == 0 {
+			if deg := inDegree[index.Nodes[i].ID]; deg > 0 {
+				index.Nodes[i].CrossFileInDegree = deg
+			}
+		}
+	}
 }
 
 func isTopLevelNode(node Node) bool {

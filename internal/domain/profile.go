@@ -100,12 +100,17 @@ var missingEvidenceMarkers = []string{
 	"具体校验未知",
 	"失败行为未知",
 	"错误语义未知",
+	"结构包未提供",
+	"无返回值证据",
+	"以源码为准",
+	"以函数体为准",
 	"function body not provided",
 	"function body is not provided",
 	"body is not provided",
 	"not provided in the structural",
 	"not shown in structural evidence",
 	"not specified in structural evidence",
+	"no return value evidence",
 	"failure behavior is unknown",
 }
 

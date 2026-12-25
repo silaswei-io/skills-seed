@@ -461,3 +461,72 @@ func TestLegacySchemaUpgradeCorruptRebuildAndUnresolvedCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rebuilt.Files, 1)
 }
+
+func TestScanExportsTopLevelSelfInvokedAndCrossFileInDegreeAcrossLanguages(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0755))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0600))
+	}
+	write("go.mod", "module example.com/graphmeta\n\ngo 1.22\n")
+	write("scripts/task.js", "function helper() { return 1; }\nfunction runTask() { return helper(); }\nrunTask();\n")
+	write("scripts/tool.ts", "function execTool() { return 2; }\nexecTool();\n")
+	write("scripts/job.py", "def run_job():\n    return 3\nrun_job()\n")
+	write("lib/calc.js", "export function computeTotal(x) { return x + 1; }\n")
+	write("app/consumer.js", "import { computeTotal } from '../lib/calc.js';\nexport function checkout(x) { return computeTotal(x); }\n")
+	write("pkg/core/core.go", "package core\nfunc Serve() {}\n")
+	write("cmd/app/main.go", "package main\nimport \"example.com/graphmeta/pkg/core\"\nfunc main() { core.Serve() }\n")
+
+	paths := []string{
+		"scripts/task.js",
+		"scripts/tool.ts",
+		"scripts/job.py",
+		"lib/calc.js",
+		"app/consumer.js",
+		"pkg/core/core.go",
+		"cmd/app/main.go",
+	}
+	index, err := Scan(context.Background(), root, paths, "embedded")
+	require.NoError(t, err)
+
+	findNode := func(filePath, name string) (Node, bool) {
+		for _, n := range index.Nodes {
+			if n.Path == filePath && n.Name == name {
+				return n, true
+			}
+		}
+		return Node{}, false
+	}
+
+	jsRun, ok := findNode("scripts/task.js", "runTask")
+	require.True(t, ok)
+	require.True(t, jsRun.TopLevelSelfInvoked)
+	require.False(t, jsRun.Exported)
+	require.Zero(t, jsRun.CrossFileInDegree)
+
+	tsExec, ok := findNode("scripts/tool.ts", "execTool")
+	require.True(t, ok)
+	require.True(t, tsExec.TopLevelSelfInvoked)
+	require.False(t, tsExec.Exported)
+	require.Zero(t, tsExec.CrossFileInDegree)
+
+	pyJob, ok := findNode("scripts/job.py", "run_job")
+	require.True(t, ok)
+	require.True(t, pyJob.TopLevelSelfInvoked)
+	require.Zero(t, pyJob.CrossFileInDegree)
+
+	jsUtil, ok := findNode("lib/calc.js", "computeTotal")
+	require.True(t, ok)
+	require.True(t, jsUtil.Exported)
+	require.False(t, jsUtil.TopLevelSelfInvoked)
+	require.GreaterOrEqual(t, jsUtil.CrossFileInDegree, 1)
+
+	goServe, ok := findNode("pkg/core/core.go", "Serve")
+	require.True(t, ok)
+	require.True(t, goServe.Exported)
+	require.GreaterOrEqual(t, goServe.CrossFileInDegree, 1)
+}

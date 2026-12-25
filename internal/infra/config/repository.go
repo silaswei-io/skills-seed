@@ -569,6 +569,9 @@ func (r *Repository) defaultConfig(locale string) *Config {
 		return r.fallbackDefaultConfig(locale)
 	}
 
+	// 以代码侧收紧后的默认排除规则为准，避免内嵌模板中的宽泛 ".*" 误伤嵌套源码模板目录。
+	cfg.Exclude.Paths = DefaultExcludePatterns()
+
 	// 确保语言设置正确
 	if cfg.Project.Locale == "" {
 		cfg.Project.Locale = locale

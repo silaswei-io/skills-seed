@@ -1,9 +1,12 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/repositoryscope"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,4 +49,43 @@ func TestLearnExcludePatterns(t *testing.T) {
 	require.Contains(t, excludes, ".agents/**")
 	require.Contains(t, excludes, "vendor/**")
 	require.Contains(t, excludes, ".agents/skills/demo/**")
+}
+
+func TestDefaultExcludePatternsPreservesNestedTemplateDirsAndBlocksHiddenToolDirs(t *testing.T) {
+	patterns := DefaultExcludePatterns()
+	require.NotContains(t, patterns, ".*")
+
+	scope := repositoryscope.New(patterns)
+	for _, allowed := range []string{
+		"internal/.template/handler.tpl",
+		"services/api/.templates/route.tmpl",
+		"pkg/.specs/schema.sql",
+		".github/workflows/ci.yml",
+	} {
+		require.Equal(t, repositoryscope.PathClassProject, scope.Classify(allowed), "nested source/template path %s must not be excluded by default", allowed)
+	}
+
+	for _, blocked := range []string{
+		".test/quality/cache/go-mod/dependency/service.go",
+		".git/config",
+		"subproj/.git/HEAD",
+		".idea/workspace.xml",
+		"subproj/.idea/misc.xml",
+		".vscode/settings.json",
+		".cache/build/meta.json",
+		"web/.next/static/chunk.js",
+		"py/.venv/lib/site.py",
+		".env",
+		".env.local",
+		".DS_Store",
+	} {
+		require.Equal(t, repositoryscope.PathClassExcluded, scope.Classify(blocked), "hidden tool/cache/env path %s must remain excluded by default", blocked)
+	}
+
+	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0755))
+	repo, err := NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	require.NotContains(t, repo.GetExclude(), ".*")
+	require.Equal(t, patterns, repo.GetExclude())
 }

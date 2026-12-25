@@ -139,7 +139,9 @@ func TestConfiguredLearnExcludesSeparatesBuiltinsFromConfigDefaults(t *testing.T
 	require.Contains(t, excludes, ".skills-seed/**")
 	require.Contains(t, excludes, ".claude/**")
 	require.Contains(t, excludes, ".agents/**")
-	require.Contains(t, excludes, ".*")
+	require.NotContains(t, excludes, ".*")
+	require.Contains(t, excludes, "**/.idea/**")
+	require.Contains(t, excludes, "**/.test/**")
 	require.Contains(t, excludes, "vendor/**")
 	require.Contains(t, excludes, "node_modules/**")
 }

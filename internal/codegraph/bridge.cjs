@@ -212,9 +212,15 @@ async function main() {
         }
       }
       // 完成父边关联后过滤 Go 端完全不消费的 import / file 节点，缩减跨进程 JSON 与 navigation.json 体积。
+      const nodeById = new Map();
+      for (const node of nodes) {
+        if (node.id) nodeById.set(node.id, node);
+      }
+      const fileNodes = nodes.filter(node => node.kind === 'file');
       const exportedNodes = nodes.filter(node => node.kind !== 'import' && node.kind !== 'file');
       const exportedNodeIds = new Set(exportedNodes.map(node => node.id));
       const rawCallEdges = graph.getOutgoingEdgesFrom(callable.map(node => node.id), ['calls']);
+      const fileCallEdges = fileNodes.length > 0 ? graph.getOutgoingEdgesFrom(fileNodes.map(node => node.id), ['calls']) : [];
       const calls = new Map();
       for (const edge of rawCallEdges) {
         if (exportedNodeIds.has(edge.source) && exportedNodeIds.has(edge.target)) {
@@ -222,10 +228,71 @@ async function main() {
         }
       }
       const declaredDependencies = collectDeclaredDependencies(root, graph, files, nodes, indexed, rawCallEdges);
+
+      // 计算同文件顶层自调用标记（file -> same-file callable）与依赖图背书的跨文件入度。
+      const topLevelSelfInvoked = new Set();
+      for (const edge of fileCallEdges) {
+        const src = nodeById.get(edge.source);
+        const dst = nodeById.get(edge.target);
+        if (src && dst && src.kind === 'file' && exportedNodeIds.has(dst.id) && src.filePath && src.filePath === dst.filePath) {
+          topLevelSelfInvoked.add(dst.id);
+        }
+      }
+      const fileDepSet = new Set();
+      const directDirDeps = new Map();
+      const dirDeps = new Map();
+      const addDirDep = (map, fromDir, toDir) => {
+        let bucket = map.get(fromDir);
+        if (!bucket) {
+          bucket = new Set();
+          map.set(fromDir, bucket);
+        }
+        bucket.add(toDir);
+      };
+      for (const dep of declaredDependencies) {
+        fileDepSet.add(`${dep.source}\0${dep.target}`);
+        const srcDir = posixDirOf(dep.source);
+        const dstDir = posixDirOf(dep.target);
+        if (srcDir !== dstDir) {
+          addDirDep(directDirDeps, srcDir, dstDir);
+          addDirDep(dirDeps, srcDir, dstDir);
+        }
+      }
+      for (const [srcDir, mids] of directDirDeps.entries()) {
+        for (const midDir of mids) {
+          const nexts = directDirDeps.get(midDir);
+          if (!nexts) continue;
+          for (const dstDir of nexts) {
+            if (dstDir !== srcDir) addDirDep(dirDeps, srcDir, dstDir);
+          }
+        }
+      }
+      const isDependencyBacked = (srcPath, dstPath) => {
+        const srcDir = posixDirOf(srcPath);
+        const dstDir = posixDirOf(dstPath);
+        if (srcDir === dstDir) return true;
+        if (fileDepSet.has(`${srcPath}\0${dstPath}`)) return true;
+        return Boolean(dirDeps.get(srcDir)?.has(dstDir));
+      };
+      const crossFileInDegree = new Map();
+      const seenIncomingEdges = new Set();
+      for (const edge of [...rawCallEdges, ...fileCallEdges]) {
+        const key = `${edge.source}\0${edge.target}`;
+        if (seenIncomingEdges.has(key)) continue;
+        seenIncomingEdges.add(key);
+        const src = nodeById.get(edge.source);
+        const dst = nodeById.get(edge.target);
+        if (!src || !dst || !exportedNodeIds.has(dst.id)) continue;
+        if (!src.filePath || !dst.filePath || src.filePath === dst.filePath) continue;
+        if (!isDependencyBacked(src.filePath, dst.filePath)) continue;
+        crossFileInDegree.set(dst.id, (crossFileInDegree.get(dst.id) || 0) + 1);
+      }
+
       const response = {
         files: files.map(({ path, language, contentHash }) => ({ path, language, contentHash })).sort((a, b) => a.path.localeCompare(b.path)),
         nodes: exportedNodes.map(({ id, name, kind, filePath, startLine, endLine, signature, visibility, isExported, isAbstract }) => {
           const parent = parentByTarget.get(id);
+          const inDegree = crossFileInDegree.get(id) || 0;
           return {
             id,
             name,
@@ -237,7 +304,9 @@ async function main() {
             signature,
             ...(visibility ? { visibility } : {}),
             isExported,
-            declarationOnly: isAbstract || declarations.has(id)
+            declarationOnly: isAbstract || declarations.has(id),
+            ...(topLevelSelfInvoked.has(id) ? { topLevelSelfInvoked: true } : {}),
+            ...(inDegree > 0 ? { crossFileInDegree: inDegree } : {})
           };
         }).sort((a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine || a.id.localeCompare(b.id)),
         calls: [...calls.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target)),

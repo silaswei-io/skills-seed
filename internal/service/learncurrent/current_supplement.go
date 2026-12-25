@@ -479,7 +479,8 @@ func supplementLocalProjectWithDetails(
 			return save()
 		}
 
-		jobs, err := packModuleBatches(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize)
+		repoDigest := buildRepoContextDigest(root, index, aggregation.FilteredReason)
+		jobs, err := packModuleBatchesWithContext(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize, repoDigest)
 		if err != nil {
 			return err
 		}
