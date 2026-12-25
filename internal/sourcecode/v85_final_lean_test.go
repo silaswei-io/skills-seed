@@ -123,6 +123,57 @@ func TestExtractNodeDeclarationHandlesMultiLineSignaturesAcrossLanguages(t *test
 			want: `def compute_score(items: list[dict[str, int]], default: dict[str, int] = {"a": 1}) -> tuple[int, str]`,
 		},
 		{
+			name: "TS generic arrow after = with constraint object",
+			src:  `export const wrap = <T extends { id: string }>(x: T): T => { return x; };`,
+			node: codegraph.Node{Name: "wrap", Kind: "function", Path: "web/generic.ts", Line: 1, EndLine: 1},
+			want: "export const wrap = <T extends { id: string }>(x: T): T",
+		},
+		{
+			name: "TS async generic arrow with multi-line constraint object",
+			src: `export const fetchTyped = async <
+  T extends { id: string; status: string },
+>(
+  item: T,
+): Promise<T> => {
+  return item;
+};`,
+			node: codegraph.Node{Name: "fetchTyped", Kind: "function", Path: "web/generic.ts", Line: 1, EndLine: 7},
+			want: "export const fetchTyped = async < T extends { id: string; status: string }>(item: T): Promise<T>",
+		},
+		{
+			name: "TS higher-order arrow returning function type does not stop at return type arrow",
+			src: `export const makeArrowHandler = (
+  prefix: string,
+): (req: Request) => Response => {
+  return (req) => new Response(prefix);
+};`,
+			node: codegraph.Node{Name: "makeArrowHandler", Kind: "function", Path: "web/ho.ts", Line: 1, EndLine: 5},
+			want: "export const makeArrowHandler = (prefix: string): (req: Request) => Response",
+		},
+		{
+			name: "TS export default expression arrow stops at body arrow",
+			src:  `export default (id: string, opts = { retry: true }): Promise<Result> => fetchItem(id, opts);`,
+			node: codegraph.Node{Name: "default", Kind: "function", Path: "web/default.ts", Line: 1, EndLine: 1},
+			want: "export default (id: string, opts = { retry: true }): Promise<Result>",
+		},
+		{
+			name: "TS export default generic expression arrow",
+			src:  `export default <T extends { id: string }>(item: T) => item.id;`,
+			node: codegraph.Node{Name: "default", Kind: "function", Path: "web/default_gen.ts", Line: 1, EndLine: 1},
+			want: "export default <T extends { id: string }>(item: T)",
+		},
+		{
+			name: "TS multi-line custom return type after ): newline",
+			src: `export function loadUser(
+  id: string,
+):
+  UserResponse {
+  return { id };
+}`,
+			node: codegraph.Node{Name: "loadUser", Kind: "function", Path: "web/user.ts", Line: 1, EndLine: 6},
+			want: "export function loadUser(id: string): UserResponse",
+		},
+		{
 			name: "Rust multi-line generic function with where clause",
 			src: `pub async fn process_batch<T: Send>(
     items: Vec<T>,

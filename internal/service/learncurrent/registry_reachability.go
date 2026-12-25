@@ -139,8 +139,9 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 	}
 
 	// 3. 对含 >=10 个兄弟子目录的父目录执行通用入口/配置注册表可达性去死模块。
-	//    必须具备真实仓库根以剥离注释并读取入口/路由/配置源码，避免无磁盘源码时误杀动态导入或声明式接线模块。
-	if strings.TrimSpace(root) == "" {
+	//    必须具备真实仓库根以剥离注释并读取入口/路由/配置源码，且仓库必须具备应用级入口/路由/前端组件特征，
+	//    绝不允许纯公共库 barrel（如 `src/index.ts` / `mylib/__init__.py`）在无应用入口时触发误杀。
+	if strings.TrimSpace(root) == "" || !repoHasApplicationEntryOrRoutingSignals(index, fileStats, reach) {
 		largeParents = nil
 	}
 	for _, parent := range largeParents {
@@ -245,7 +246,9 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 	return kept
 }
 
-// hasBackupOrCopyDirName 识别含空格或明显备份/副本后缀的目录名（绝不误杀常规业务词如 copyright/deepcopy）。
+// hasBackupOrCopyDirName 仅识别含空格目录名或带分隔符前缀的明显备份/副本后缀目录
+// （如 `orders copy`、`orders_copy`、`billing_before`、`users-old`、`data_backup`），
+// 绝不整词拦截合法业务目录 `backup`、`copy`、`bak`，也绝不误杀 `copyright`/`deepcopy` 等常规词。
 func hasBackupOrCopyDirName(name string) bool {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -256,11 +259,8 @@ func hasBackupOrCopyDirName(name string) bool {
 		return true
 	}
 	lower := strings.ToLower(trimmed)
-	// 去除尾随数字后检查分隔符+备份后缀（兼容 `orders_copy2`, `views-old1`, `module_bak3`）。
+	// 去除尾随数字后检查带分隔符前缀的备份后缀（兼容 `orders_copy2`, `views-old1`, `module_bak3`）。
 	baseNoDigits := strings.TrimRightFunc(lower, unicode.IsDigit)
-	if baseNoDigits == "copy" || baseNoDigits == "backup" || baseNoDigits == "bak" {
-		return true
-	}
 	for _, suffix := range []string{
 		"_copy", "-copy", ".copy",
 		"_before", "-before", ".before",
@@ -269,7 +269,73 @@ func hasBackupOrCopyDirName(name string) bool {
 		"_backup", "-backup", ".backup",
 		"_orig", "-orig", ".orig",
 	} {
-		if strings.HasSuffix(baseNoDigits, suffix) {
+		if len(baseNoDigits) > len(suffix) && strings.HasSuffix(baseNoDigits, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// repoHasApplicationEntryOrRoutingSignals 判断仓库是否具备应用级入口、路由或前端组件特征。
+// 纯公共库（仅含 `src/index.ts`、`mylib/__init__.py`、`pkg/*` 等导出 barrel 与库包）返回 false，
+// 防止纯公共库在子路径导出场景下被 barrel 接线误杀未集中 re-export 的合法子包。
+func repoHasApplicationEntryOrRoutingSignals(index *codegraph.Index, fileStats map[string]fileSymbolStats, reach *repoGraphReachability) bool {
+	if reach != nil && reach.entrySeedCount > 0 {
+		return true
+	}
+	for _, st := range fileStats {
+		if st.hasProcessEntrypoint || st.hasRoute || st.hasComponent {
+			return true
+		}
+	}
+	if index == nil {
+		return false
+	}
+	checkPath := func(raw string) bool {
+		p := normalizeModuleRelPath(raw)
+		if p == "" || sourcecode.IsProcedureSource(p) || sourcecode.IsDocument(p) || sourcecode.DeterministicExcludeReason(p) != "" {
+			return false
+		}
+		ext := strings.ToLower(filepath.Ext(p))
+		switch ext {
+		case ".vue", ".svelte", ".astro":
+			return true
+		}
+		base := strings.ToLower(filepath.Base(p))
+		stem := strings.TrimSuffix(base, ext)
+		// 仅识别明确应用启动/路由文件名（排除纯公共库 barrel 如 index / lib / mod / __init__）。
+		switch stem {
+		case "main", "app", "server", "bootstrap", "startup", "entrypoint", "program",
+			"router", "route", "routes", "routing", "menu", "menus", "navigation":
+			return true
+		}
+		for _, tok := range strings.FieldsFunc(stem, func(r rune) bool {
+			return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+		}) {
+			switch tok {
+			case "router", "routes", "routing", "bootstrap", "startup", "entrypoint", "server":
+				return true
+			}
+		}
+		dir := strings.ToLower(filepath.ToSlash(filepath.Dir(p)))
+		if dir != "" && dir != "." {
+			for _, seg := range strings.Split(dir, "/") {
+				switch seg {
+				case "cmd", "boot", "bootstrap", "startup", "entrypoint", "entrypoints",
+					"router", "routers", "routes", "routing", "pages", "views", "screens", "menu", "menus", "navigation":
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, f := range index.Files {
+		if checkPath(f.Path) {
+			return true
+		}
+	}
+	for _, raw := range index.Unindexed {
+		if checkPath(raw) {
 			return true
 		}
 	}
@@ -592,15 +658,18 @@ func strippedSourceHasBareRegistryToken(stripped, childName string) bool {
 	}
 }
 
-// stripSourceComments 剥离多语言单行与块注释，同时完整保护引号字符串字面量内容不被误伤。
+// stripSourceComments 剥离多语言单行与块注释，同时完整保护字符串字面量、JS/TS 模板字符串转义与正则字面量（含 `[...]` 字符类与 `\.` 转义）。
 func stripSourceComments(src, ext string) string {
 	hashLang := ext == ".py" || ext == ".pyi" || ext == ".rb" || ext == ".yaml" || ext == ".yml" || ext == ".toml" || ext == ".sh"
 	htmlCommentLang := ext == ".vue" || ext == ".svelte" || ext == ".astro" || ext == ".html" || ext == ".xml"
+	jsRegexLang := ext == ".js" || ext == ".jsx" || ext == ".ts" || ext == ".tsx" || ext == ".mjs" || ext == ".cjs" || ext == ".vue" || ext == ".svelte" || ext == ".astro"
+	goRawBacktick := ext == ".go"
 
 	var out strings.Builder
 	out.Grow(len(src))
 	inStr := byte(0)
 	escaped := false
+	regexAllowed := true
 
 	for i := 0; i < len(src); {
 		ch := src[i]
@@ -611,13 +680,15 @@ func stripSourceComments(src, ext string) string {
 				i++
 				continue
 			}
-			if ch == '\\' && inStr != '`' {
+			// 仅 Go 原始反引号字符串禁用反斜杠转义；JS/TS 模板字符串及常规引号均支持 `\` 转义（如 `` \` ``）。
+			if ch == '\\' && !(inStr == '`' && goRawBacktick) {
 				escaped = true
 				i++
 				continue
 			}
 			if ch == inStr {
 				inStr = 0
+				regexAllowed = false
 			}
 			i++
 			continue
@@ -646,6 +717,7 @@ func stripSourceComments(src, ext string) string {
 			}
 			out.WriteString(src[i : i+end+3])
 			i += end + 3
+			regexAllowed = false
 			continue
 		}
 
@@ -660,9 +732,9 @@ func stripSourceComments(src, ext string) string {
 			continue
 		}
 
-		// C/JS/TS/Go/Java/Rust 单行与块注释。
-		if !hashLang && ch == '/' && i+1 < len(src) {
-			if src[i+1] == '/' {
+		// C/JS/TS/Go/Java/Rust 单行与块注释及 JS/TS 正则字面量扫描。
+		if !hashLang && ch == '/' {
+			if i+1 < len(src) && src[i+1] == '/' {
 				nl := strings.IndexByte(src[i:], '\n')
 				if nl < 0 {
 					break
@@ -671,7 +743,7 @@ func stripSourceComments(src, ext string) string {
 				i += nl + 1
 				continue
 			}
-			if src[i+1] == '*' {
+			if i+1 < len(src) && src[i+1] == '*' {
 				end := strings.Index(src[i+2:], "*/")
 				if end < 0 {
 					break
@@ -680,13 +752,140 @@ func stripSourceComments(src, ext string) string {
 				i += 2 + end + 2
 				continue
 			}
+			if jsRegexLang && regexAllowed {
+				if endIdx, ok := scanJSRegexLiteral(src, i); ok {
+					out.WriteString(src[i:endIdx])
+					i = endIdx
+					regexAllowed = false
+					continue
+				}
+			}
+			out.WriteByte(ch)
+			i++
+			regexAllowed = true
+			continue
 		}
 
 		if ch == '"' || ch == '\'' || ch == '`' {
 			inStr = ch
+			out.WriteByte(ch)
+			i++
+			continue
 		}
+
+		if jsRegexLang {
+			if isASCIIWhitespace(ch) {
+				out.WriteByte(ch)
+				i++
+				continue
+			}
+			if isJSIdentStart(ch) {
+				j := i + 1
+				for j < len(src) && isJSIdentPart(src[j]) {
+					j++
+				}
+				word := src[i:j]
+				out.WriteString(word)
+				regexAllowed = isJSKeywordAllowingRegex(word)
+				i = j
+				continue
+			}
+			if ch >= '0' && ch <= '9' {
+				j := i + 1
+				for j < len(src) && (isJSIdentPart(src[j]) || src[j] == '.') {
+					j++
+				}
+				out.WriteString(src[i:j])
+				regexAllowed = false
+				i = j
+				continue
+			}
+			switch ch {
+			case ')', ']':
+				regexAllowed = false
+			case '+', '-':
+				// 区分自增/自减 `++`/`--` 与二元/一元 `+`/`-`。
+				if i+1 < len(src) && src[i+1] == ch {
+					out.WriteByte(ch)
+					out.WriteByte(ch)
+					i += 2
+					continue
+				}
+				regexAllowed = true
+			default:
+				regexAllowed = true
+			}
+		}
+
 		out.WriteByte(ch)
 		i++
 	}
 	return out.String()
+}
+
+// scanJSRegexLiteral 从 `src[start] == '/'` 起扫描 JS/TS 正则字面量（支持 `[...]` 字符类与 `\` 转义及尾部标志位），
+// 若同行无法合法闭合则返回 ok=false，避免把除法运算符误判为跨行正则。
+func scanJSRegexLiteral(src string, start int) (int, bool) {
+	if start >= len(src) || src[start] != '/' {
+		return start, false
+	}
+	if start+1 >= len(src) || src[start+1] == '/' || src[start+1] == '*' {
+		return start, false
+	}
+	inCharClass := false
+	escaped := false
+	for i := start + 1; i < len(src); i++ {
+		ch := src[i]
+		if ch == '\n' || ch == '\r' {
+			return start, false
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if inCharClass {
+			if ch == ']' {
+				inCharClass = false
+			}
+			continue
+		}
+		if ch == '[' {
+			inCharClass = true
+			continue
+		}
+		if ch == '/' {
+			end := i + 1
+			for end < len(src) && ((src[end] >= 'a' && src[end] <= 'z') || (src[end] >= 'A' && src[end] <= 'Z')) {
+				end++
+			}
+			return end, true
+		}
+	}
+	return start, false
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+}
+
+func isJSIdentStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$'
+}
+
+func isJSIdentPart(b byte) bool {
+	return isJSIdentStart(b) || (b >= '0' && b <= '9')
+}
+
+func isJSKeywordAllowingRegex(word string) bool {
+	switch word {
+	case "return", "case", "throw", "in", "of", "instanceof", "typeof",
+		"void", "delete", "new", "yield", "await", "else", "do", "export", "default":
+		return true
+	default:
+		return false
+	}
 }

@@ -332,12 +332,13 @@ func normalizeForbiddenPathToken(raw string) (forbiddenPathRule, bool) {
 func hasProhibitionCue(text string) bool {
 	lower := strings.ToLower(text)
 	for _, cue := range []string{
-		"严禁", "禁止", "切勿", "不得", "不可手", "不可直接", "不可修改", "不可编辑",
-		"不要手", "不要修改", "不要编辑", "勿手改", "勿修改", "勿编辑",
-		"do not edit", "don't edit", "do not modify", "don't modify",
+		"严禁", "禁止", "切勿", "不得", "禁用", "不可手", "不可直接", "不可修改", "不可编辑",
+		"不要手", "不要修改", "不要编辑", "不要使用", "勿手改", "勿修改", "勿编辑",
+		"do not edit", "don't edit", "do not modify", "don't modify", "do not use", "don't use",
 		"do not manually edit", "do not manually modify",
-		"never edit", "never modify", "never manually edit", "never manually modify",
-		"must not edit", "must not modify", "forbidden to edit", "prohibited from edit",
+		"never edit", "never modify", "never manually edit", "never manually modify", "never use",
+		"must not edit", "must not modify", "must not use", "avoid using",
+		"forbidden to edit", "prohibited from edit",
 		"forbidden", "prohibited",
 	} {
 		if strings.Contains(lower, cue) {
@@ -377,7 +378,8 @@ func startsWithAllowContrast(text string) bool {
 var allowContrastCues = []string{
 	"请放在", "请写在", "请改在", "请改用", "请改为", "请在", "应放在", "应写在", "应在",
 	"业务扩展请", "扩展请", "自定义请", "手写扩展请", "仅允许在", "仅可在", "允许在", "改为在", "改在", "而是", "而应",
-	"instead ", "instead,", "place custom", "put custom", "write custom", "extend in ", "edit in ", "allowed in ", "only in ", "use ",
+	"instead use ", "rather use ", "please use ",
+	"instead ", "instead,", "place custom", "put custom", "write custom", "extend in ", "edit in ", "allowed in ", "only in ",
 }
 
 func findAllowContrastCutIndex(text string) int {
@@ -459,13 +461,11 @@ func (g *rulePathGuard) sanitizePattern(pattern domain.Pattern) (domain.Pattern,
 	}
 
 	prohibitionFramed := isProhibitionWarningPatternText(corpus)
-	promotesEditOrExt := promotesForbiddenExtensionOrEdit(corpus)
+	hasForbiddenAnchor := hadForbiddenBM || forbiddenEvCount > 0 || scopeForbidden
+	promotesEditOrExt := g.promotesForbiddenExtensionOrEdit(corpus, hasForbiddenAnchor)
 
-	// 1. 明确将受禁目录推为可复用手写扩展点或建议手工编辑/新增代码，直接拦截。
-	if promotesEditOrExt && !prohibitionFramed {
-		return domain.Pattern{}, false
-	}
-	if promotesEditOrExt && (hadForbiddenBM || forbiddenEvCount > 0 || scopeForbidden) {
+	// 1. 明确将受禁目录推为可复用手写扩展点或建议手工编辑/新增代码，直接拦截（已按子句排除前置否定警示与转折允许目录）。
+	if promotesEditOrExt {
 		return domain.Pattern{}, false
 	}
 
@@ -498,8 +498,9 @@ func (g *rulePathGuard) sanitizePattern(pattern domain.Pattern) (domain.Pattern,
 func isProhibitionWarningPatternText(text string) bool {
 	lower := strings.ToLower(text)
 	for _, cue := range []string{
-		"严禁", "禁止", "不得修改", "不可修改", "不要手改", "不要修改", "只读", "自动生成", "请勿修改", "由生成器",
-		"do not edit", "don't edit", "do not modify", "never edit", "never modify", "must not edit",
+		"严禁", "禁止", "不得", "不可修改", "不可编辑", "不可手", "不要手改", "不要修改", "不要编辑", "只读", "自动生成", "请勿修改", "由生成器", "切勿",
+		"do not edit", "don't edit", "do not modify", "don't modify", "do not use", "don't use",
+		"never edit", "never modify", "never manually", "never use", "must not edit", "must not modify", "must not use",
 		"read-only", "readonly", "auto-generated", "regenerate", "code generated",
 	} {
 		if strings.Contains(lower, cue) {
@@ -509,16 +510,87 @@ func isProhibitionWarningPatternText(text string) bool {
 	return false
 }
 
-func promotesForbiddenExtensionOrEdit(text string) bool {
-	lower := strings.ToLower(text)
+// promotesForbiddenExtensionOrEdit 按子句精确判定模式文本是否真正把受禁目录推为“可复用手写扩展点”或建议手工编辑。
+// 带有前置否定/禁令提示词的警示子句（如「严禁手工修改 X」）或仅指向非受禁允许目录的转折子句（如「手写扩展请放在 Y」）绝不误判。
+func (g *rulePathGuard) promotesForbiddenExtensionOrEdit(text string, hasForbiddenAnchor bool) bool {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	for _, line := range strings.Split(normalized, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		for _, clause := range splitRuleClauses(trimmed) {
+			if clause == "" {
+				continue
+			}
+			// 含否定/禁令/只读警示语境的子句（如「严禁手工修改 X」「Do not edit X directly」）绝不视为推广编辑。
+			if hasProhibitionCue(clause) || isProhibitionWarningPatternText(clause) {
+				continue
+			}
+			if !hasPromotionActionCue(clause) {
+				continue
+			}
+			// 若该子句显式提及了路径：仅当提及路径命中受禁目录时才算冲突；若仅指向允许目录（如 `internal/custom/`）则放行。
+			mentionedPaths := extractClausePathCandidates(clause)
+			if len(mentionedPaths) > 0 {
+				for _, p := range mentionedPaths {
+					if g.matchesForbiddenPath(p) {
+						return true
+					}
+				}
+				continue
+			}
+			// 子句未直接写路径时，仅当整条模式锚定在受禁目录且该子句并非转折指向其他允许位置的引导句时拦截。
+			if hasForbiddenAnchor && !hasAllowContrastCue(clause) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasPromotionActionCue(clause string) bool {
+	lower := strings.ToLower(clause)
 	for _, cue := range []string{
 		"扩展点", "手写扩展", "手动修改", "手工修改", "手写实现", "直接修改", "直接编辑", "在此目录新增", "在此添加", "自定义实现", "可复用扩展",
 		"extension point", "hand-written extension", "handwritten extension", "manual edit", "edit directly",
 		"modify directly", "add custom", "implement custom", "extend directly", "customize in", "reusable extension",
+		"extend ",
 	} {
 		if strings.Contains(lower, cue) {
 			return true
 		}
 	}
 	return false
+}
+
+// extractClausePathCandidates 从子句中提取反引号路径与裸斜杠路径片段（如 `internal/custom/` 或 `internal/dao_gen/user.go`）。
+func extractClausePathCandidates(clause string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(raw string) {
+		trimmed := strings.Trim(strings.TrimSpace(raw), "`'\"()[]{}.,;:!?。，；：")
+		if trimmed == "" || !strings.Contains(trimmed, "/") || strings.Contains(trimmed, "://") {
+			return
+		}
+		norm := strings.ToLower(filepath.ToSlash(trimmed))
+		if !seen[norm] {
+			seen[norm] = true
+			out = append(out, trimmed)
+		}
+	}
+	for _, tok := range extractBacktickTokens(clause) {
+		add(tok)
+	}
+	for _, field := range strings.FieldsFunc(clause, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '`', '\'', '"', '(', ')', '[', ']', '{', '}', ',', ';', '，', '。', '；', '、':
+			return true
+		default:
+			return false
+		}
+	}) {
+		add(field)
+	}
+	return out
 }

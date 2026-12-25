@@ -413,12 +413,28 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 		return m.files > 0 && m.declaratives*100 >= m.files*moduleDeclarativeDominantPercent
 	}
 	repoIsDeclarative := isDeclarativeDominantSubtree(".")
+	hasEntrySeeds := reach != nil && reach.entrySeedCount > 0 && len(reach.entryReachable) > 0 && reach.connectedDirs >= 2
+
+	// isUnreachableDeadSubtree 仅在存在真实入口种子与跨目录连接图的应用仓中，
+	// 识别 0 外部入边、0 入口可达、无路由/组件/入口种子/声明式契约的孤立死子树，
+	// 防止其凭借庞大死文件数在拆分优先级与配额竞争中挤占路由可达活跃服务。
+	isUnreachableDeadSubtree := func(dir string) bool {
+		if !hasEntrySeeds {
+			return false
+		}
+		m := metricsByDir[dir]
+		if m.files == 0 {
+			return false
+		}
+		return m.reachableFiles == 0 && m.inDegree == 0 && m.extImporterDirs == 0 &&
+			m.routes == 0 && m.components == 0 && m.entrySeeds == 0 && m.declaratives == 0
+	}
 
 	// isCoreArchitecturalDir 通用识别应用启动、路由、中间件与高入度公共底座目录（零特定业务或框架路径硬编码），
 	// 在配额竞争时强制为其预留前排模块槽位，避免核心架构层被大量业务叶子挤出。
 	isCoreArchitecturalDir := func(dir string) bool {
 		m := metricsByDir[dir]
-		if m.files == 0 {
+		if m.files == 0 || isUnreachableDeadSubtree(dir) {
 			return false
 		}
 		if m.routes > 0 || m.entrySeeds > 0 {
@@ -457,6 +473,13 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 		if isCoreArchitecturalDir(ch) {
 			return m.files >= 1
 		}
+		// 应用仓存在入口种子时，0 入度入口不可达死子树不再继续下钻细分，且仅在无可达竞争压力时才保留单桶。
+		if isUnreachableDeadSubtree(parentDir) {
+			return false
+		}
+		if isUnreachableDeadSubtree(ch) {
+			return m.files >= max(minChildThreshold*2, 8)
+		}
 		if m.files >= minChildThreshold {
 			return true
 		}
@@ -484,12 +507,15 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 	}
 
 	// subtreeDomainScore 评估子树的领域重要度：优先保留应用启动/路由/中间件/公共底座、入口可达与高入度核心业务域，
-	// 对 0 入度且入口不可达的孤立叶子强降权，防止死代码挤占核心领域配额。
+	// 对 0 入度且入口不可达的孤立死子树强降权封顶，防止死代码凭借文件数量挤占核心领域配额。
 	subtreeDomainScore := func(ch string) int {
 		m := metricsByDir[ch]
 		score := m.files*2 + m.exportedCallables*4 + m.routes*14 + m.components*10 + m.crossCalls*6 + m.declaratives*3 + m.reachableFiles*10 + min(m.inDegree, 24)*4 + m.entrySeeds*16 + min(m.extImporterDirs, 8)*10
 		if isCoreArchitecturalDir(ch) {
 			score += 40
+		}
+		if isUnreachableDeadSubtree(ch) {
+			return max(1, min(score/10, 8))
 		}
 		if hasConnectedGraph && m.inDegree == 0 && m.reachableFiles == 0 && m.routes == 0 && m.components == 0 && m.declaratives == 0 && m.entrySeeds == 0 {
 			score /= 4
@@ -546,18 +572,33 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 				if isUniformMicroLeafFanout(chList) {
 					continue
 				}
+				// 应用仓存在入口种子时，0 入度入口不可达死子树不再继续下钻消耗模块配额。
+				if isUnreachableDeadSubtree(sd) {
+					continue
+				}
 
 				major := make([]string, 0, len(chList))
 				coreCount := 0
+				liveMajorCount := 0
+				liveFiles := 0
+				reachableFiles := 0
 				for _, ch := range chList {
 					if childQualifiesAsSubdomain(sd, ch, len(chList), minChildThreshold, b.splitDepth == 0) {
 						major = append(major, ch)
 						if isCoreArchitecturalDir(ch) {
 							coreCount++
 						}
+						if !isUnreachableDeadSubtree(ch) {
+							liveMajorCount++
+							liveFiles += len(subtreeFiles[ch])
+							reachableFiles += metricsByDir[ch].reachableFiles
+						}
 					}
 				}
-				splitPriority := len(major)*12 + len(b.files) + coreCount*20
+				splitPriority := liveMajorCount*16 + liveFiles + reachableFiles*6 + coreCount*24
+				if liveMajorCount == 0 {
+					splitPriority = len(major)*2 + min(len(b.files), 10)
+				}
 				// 模板/声明式仓严格按广度优先（浅层优先）拆分，确保根脚手架与顶层子树必先占满前排配额，防止单一深子树吃光配额。
 				if repoIsDeclarative {
 					depthBonus := max(0, (4-b.splitDepth)*1000)
@@ -609,10 +650,43 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 				}
 				minorFiles := append([]string(nil), direct[sd]...)
 				minorFiles = append(minorFiles, extraFiles...)
+				// 透传保护：同级应用启动/路由/中间件/公共底座目录（如根 `cmd/` 与 >=85% 的 `internal/` 并列）
+				// 在配额允许时单独保留为独立核心槽位，绝不被大主目录透传吞并。
+				var protectedSiblings []string
 				for _, ch := range chList {
-					if ch != largestCh {
-						minorFiles = append(minorFiles, subtreeFiles[ch]...)
+					if ch == largestCh {
+						continue
 					}
+					if isCoreArchitecturalDir(ch) {
+						protectedSiblings = append(protectedSiblings, ch)
+						continue
+					}
+					minorFiles = append(minorFiles, subtreeFiles[ch]...)
+				}
+				availSlots := maxModules - len(buckets) - 1 // 预留 1 个槽位给 largestCh 本身
+				if availSlots < 0 {
+					availSlots = 0
+				}
+				if len(protectedSiblings) > availSlots {
+					sort.Slice(protectedSiblings, func(i, j int) bool {
+						si, sj := subtreeDomainScore(protectedSiblings[i]), subtreeDomainScore(protectedSiblings[j])
+						if si != sj {
+							return si > sj
+						}
+						return protectedSiblings[i] < protectedSiblings[j]
+					})
+					for _, dropped := range protectedSiblings[availSlots:] {
+						minorFiles = append(minorFiles, subtreeFiles[dropped]...)
+					}
+					protectedSiblings = protectedSiblings[:availSlots]
+				}
+				for _, ch := range protectedSiblings {
+					buckets = append(buckets, dirPartitionBucket{
+						path:         ch,
+						files:        append([]string(nil), subtreeFiles[ch]...),
+						splittableAt: ch,
+						splitDepth:   b.splitDepth + 1,
+					})
 				}
 				merged := append([]string(nil), subtreeFiles[largestCh]...)
 				merged = append(merged, minorFiles...)
@@ -664,29 +738,34 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 						return items[i] < items[j]
 					})
 				}
-				// 强制为应用启动/路由/中间件/公共底座目录预留前排槽位，余下槽位分配给高分业务域。
-				var coreMajor, regularMajor []string
+				// 三层配额优先级：1) 应用启动/路由/中间件/公共底座目录预留前排槽位；2) 入口可达/高入度活跃业务域；
+				// 3) 仅当仍有剩余空槽时才分配给 0 入度入口不可达死子树，杜绝死子树挤占活跃服务槽位。
+				var coreMajor, liveMajor, deadMajor []string
 				for _, ch := range major {
-					if isCoreArchitecturalDir(ch) {
+					switch {
+					case isCoreArchitecturalDir(ch):
 						coreMajor = append(coreMajor, ch)
-					} else {
-						regularMajor = append(regularMajor, ch)
+					case isUnreachableDeadSubtree(ch):
+						deadMajor = append(deadMajor, ch)
+					default:
+						liveMajor = append(liveMajor, ch)
 					}
 				}
 				sortMajor(coreMajor)
-				sortMajor(regularMajor)
+				sortMajor(liveMajor)
+				sortMajor(deadMajor)
 
 				coreReserveCap := max(1, (keepN+1)/2)
-				if len(regularMajor) < keepN-coreReserveCap {
-					coreReserveCap = keepN - len(regularMajor)
+				if len(liveMajor) < keepN-coreReserveCap {
+					coreReserveCap = keepN - len(liveMajor)
 				}
 				takeCore := min(len(coreMajor), coreReserveCap)
 				selected := make([]string, 0, keepN)
 				selected = append(selected, coreMajor[:takeCore]...)
 
 				remain := keepN - len(selected)
-				takeRegular := min(len(regularMajor), remain)
-				selected = append(selected, regularMajor[:takeRegular]...)
+				takeLive := min(len(liveMajor), remain)
+				selected = append(selected, liveMajor[:takeLive]...)
 
 				if len(selected) < keepN && takeCore < len(coreMajor) {
 					extraCore := min(len(coreMajor)-takeCore, keepN-len(selected))
@@ -694,10 +773,19 @@ func partitionDirectoryTreeWithStatsAndReach(candidates []string, fileStats map[
 					takeCore += extraCore
 				}
 
+				takeDead := 0
+				if len(selected) < keepN && len(deadMajor) > 0 {
+					takeDead = min(len(deadMajor), keepN-len(selected))
+					selected = append(selected, deadMajor[:takeDead]...)
+				}
+
 				for _, ch := range coreMajor[takeCore:] {
 					minorFiles = append(minorFiles, subtreeFiles[ch]...)
 				}
-				for _, ch := range regularMajor[takeRegular:] {
+				for _, ch := range liveMajor[takeLive:] {
+					minorFiles = append(minorFiles, subtreeFiles[ch]...)
+				}
+				for _, ch := range deadMajor[takeDead:] {
 					minorFiles = append(minorFiles, subtreeFiles[ch]...)
 				}
 				major = selected
@@ -780,7 +868,7 @@ func isArchitecturalRoleDirName(lowerBase string) bool {
 		"app", "server", "router", "routers", "routes", "route", "routing",
 		"middleware", "middlewares", "interceptor", "interceptors", "filter", "filters", "guard", "guards",
 		"pkg", "core", "common", "shared", "base", "foundation", "infra", "infrastructure",
-		"framework", "runtime", "platform", "kernel", "svc", "svcctx", "config", "configs",
+		"framework", "runtime", "platform", "kernel", "svc", "config", "configs",
 		"store", "stores", "composables":
 		return true
 	default:

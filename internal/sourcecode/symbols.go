@@ -367,7 +367,14 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filepath.ToSlash(node.Path))))
 	hashCommentLang := ext == ".py" || ext == ".pyi" || ext == ".rb" || ext == ".sh"
+	goRawBacktick := ext == ".go"
 	isCallable := kind == "function" || kind == "method" || kind == "constructor"
+
+	firstLineTrimmed := strings.TrimSpace(lines[startIdx])
+	isExportDefaultArrow := isCallable &&
+		strings.HasPrefix(firstLineTrimmed, "export default") &&
+		!strings.Contains(firstLineTrimmed, "function") &&
+		!strings.Contains(firstLineTrimmed, "class ")
 
 	var parts []string
 	parenDepth := 0
@@ -377,11 +384,12 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 	seenOpenParen := false
 	closedParamParen := false
 	seenAssignEq := false
+	inReturnTypeAnnotation := false
 	inBlockComment := false
 
 	for idx := startIdx; idx <= endLimit; idx++ {
 		rawLine := lines[idx]
-		codeLine, nextInBlock := stripDeclarationLineComments(rawLine, hashCommentLang, inBlockComment)
+		codeLine, nextInBlock := stripDeclarationLineComments(rawLine, hashCommentLang, goRawBacktick, inBlockComment)
 		inBlockComment = nextInBlock
 		line := strings.TrimSpace(codeLine)
 		if line == "" {
@@ -405,7 +413,7 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 					escaped = false
 					continue
 				}
-				if ch == '\\' && inStr != '`' {
+				if ch == '\\' && !(inStr == '`' && goRawBacktick) {
 					escaped = true
 					continue
 				}
@@ -461,12 +469,25 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 				}
 				seg.WriteByte(ch)
 				continue
+			case ':':
+				if isCallable && closedParamParen && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+					inReturnTypeAnnotation = true
+				}
+				seg.WriteByte(ch)
+				continue
 			case '=':
-				// 检查 TS/JS 箭头函数 `=>`：仅当已越过顶层赋值 `=`（如 `const fn = (...) => {`）或无 `function` 关键字的导出默认箭头时才作为函数体边界，
-				// 避免截断高阶函数声明的返回函数类型（如 `export function makeHandler(a: string): (req: Req) => Resp {`）。
+				// 检查 TS/JS 箭头函数 `=>`：
+				// 1) 仅当已越过顶层赋值 `=`（`const fn = (...) => ...`）或 `export default (...) => ...` 才作为函数体边界；
+				// 2) 若当前处于返回函数类型标注中且后续仍有顶层 `=>`（如 `): (req: Req) => Resp => {`），跳过返回类型 `=>` 并继续到函数体 `=>`。
 				if i+1 < len(line) && line[i+1] == '>' {
-					if isCallable && seenAssignEq && closedParamParen && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
+					if isCallable && (seenAssignEq || isExportDefaultArrow) && closedParamParen && parenDepth == 0 && bracketDepth == 0 && angleDepth == 0 && inlineBraceDepth == 0 {
 						restAfterArrow := strings.TrimSpace(line[i+2:])
+						if inReturnTypeAnnotation && hasTopLevelArrowAfter(restAfterArrow, lines, idx+1, endLimit) {
+							inReturnTypeAnnotation = false
+							seg.WriteString("=>")
+							i++
+							continue
+						}
 						if !hasTopLevelAssignAfter(restAfterArrow) {
 							stopped = true
 							break charLoop
@@ -487,9 +508,10 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 					}
 					if prev != '!' && prev != '=' && prev != '<' && prev != '>' && next != '=' {
 						seenAssignEq = true
-						// 越过变量类型标注与赋值 `=` 后重置参数闭合标记，正确匹配右侧实际参数列表（如 `const f: (x: number) => void = (x) => {`）。
+						// 越过变量类型标注与赋值 `=` 后重置参数闭合与返回类型标记，正确匹配右侧实际参数列表（如 `const f: (x: number) => void = (x) => {`）。
 						closedParamParen = false
 						seenOpenParen = false
+						inReturnTypeAnnotation = false
 					}
 				}
 				seg.WriteByte(ch)
@@ -564,12 +586,13 @@ func extractBalancedDeclarationHeader(lines []string, node codegraph.Node, kind 
 			}
 			break
 		}
-		// 已闭合参数 `)`：若处于 where 子句或下一行承接返回类型 / where / throws / `=>` / `{` 则继续扫描，否则结束（如接口方法声明）。
+		// 已闭合参数 `)`：若处于 where 子句、冒号换行返回类型或下一行承接返回类型 / where / throws / `=>` / `{` 则继续扫描，否则结束（如接口方法声明）。
 		if closedParamParen {
 			lowerChunk := strings.ToLower(chunk)
 			inWhereContinuation := lowerChunk == "where" || strings.HasSuffix(lowerChunk, " where") ||
 				(strings.HasSuffix(chunk, ",") && hasWhereClausePrefix(parts))
-			if !inWhereContinuation && !nextLineContinuesCallableHeader(lines, idx+1, endLimit) {
+			inReturnTypeContinuation := !hashCommentLang && strings.HasSuffix(chunk, ":") && nextLineContinuesReturnType(lines, idx+1, endLimit)
+			if !inWhereContinuation && !inReturnTypeContinuation && !nextLineContinuesCallableHeader(lines, idx+1, endLimit) {
 				break
 			}
 		}
@@ -588,7 +611,7 @@ func hasWhereClausePrefix(parts []string) bool {
 	return false
 }
 
-func stripDeclarationLineComments(line string, hashCommentLang bool, inBlock bool) (string, bool) {
+func stripDeclarationLineComments(line string, hashCommentLang, goRawBacktick, inBlock bool) (string, bool) {
 	var out strings.Builder
 	out.Grow(len(line))
 	inStr := byte(0)
@@ -609,7 +632,7 @@ func stripDeclarationLineComments(line string, hashCommentLang bool, inBlock boo
 				escaped = false
 				continue
 			}
-			if ch == '\\' && inStr != '`' {
+			if ch == '\\' && !(inStr == '`' && goRawBacktick) {
 				escaped = true
 				continue
 			}
@@ -641,14 +664,122 @@ func stripDeclarationLineComments(line string, hashCommentLang bool, inBlock boo
 	return out.String(), inBlock
 }
 
+// isLikelyGenericAngleOpen 识别紧邻标识符或 `=`/`async`/`return`/`default`/`(`/`,` 后接空格的泛型起始 `<Identifier`（含行尾换行写法 `async <\n T extends ...>`），
+// 既覆盖 `= <T extends {...}>`、`async <T extends ...>`、`export default <T>`，又避免误判比较运算 `a < b` 或 `x < 10`。
 func isLikelyGenericAngleOpen(line string, idx int) bool {
-	if idx+1 < len(line) && (line[idx+1] == '=' || line[idx+1] == '<' || line[idx+1] == ' ') {
-		return false
+	if idx+1 < len(line) {
+		next := line[idx+1]
+		if next == '=' || next == '<' || next == ' ' || next == '\t' {
+			return false
+		}
+		if !((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || next == '_' || next == '$' || next == '{' || next == '[') {
+			return false
+		}
 	}
-	if idx > 0 {
-		prev := line[idx-1]
-		if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == ')' || prev == ']' || prev == ':' {
+	prevIdx := idx - 1
+	for prevIdx >= 0 && (line[prevIdx] == ' ' || line[prevIdx] == '\t') {
+		prevIdx--
+	}
+	if prevIdx < 0 {
+		return true
+	}
+	prev := line[prevIdx]
+	switch prev {
+	case '=', '(', ',', ':', '[', '{', '&', '|', '?', ')':
+		return true
+	}
+	if isDeclIdentChar(prev) {
+		// 紧邻标识符（无空格），如 `Promise<T>`、`process_batch<T>`、`Array<string>`。
+		if prevIdx == idx-1 {
 			return true
+		}
+		// 存在空格时仅在允许引出泛型表达式/声明的关键字之后放行（如 `async <T>`、`return <T>`、`default <T>`）。
+		wordStart := prevIdx
+		for wordStart > 0 && isDeclIdentChar(line[wordStart-1]) {
+			wordStart--
+		}
+		switch line[wordStart : prevIdx+1] {
+		case "async", "return", "default", "export", "new", "typeof", "extends", "implements", "function", "class", "interface", "type":
+			return true
+		}
+	}
+	return false
+}
+
+func isDeclIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
+}
+
+// hasTopLevelArrowAfter 检查当前 `=>` 之后（同行或紧邻后续声明行，遇顶层 `{`/`;` 前）是否还存在另一个顶层 `=>`，
+// 用于区分高阶箭头函数的返回函数类型 `): (req: Req) => Resp => {` 与真正函数体分隔 `=>`。
+func hasTopLevelArrowAfter(restOnLine string, lines []string, nextIdx, endLimit int) bool {
+	scan := func(s string) (found bool, stop bool) {
+		paren, bracket, brace := 0, 0, 0
+		inStr := byte(0)
+		escaped := false
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if inStr != 0 {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
+				if ch == inStr {
+					inStr = 0
+				}
+				continue
+			}
+			switch ch {
+			case '"', '\'', '`':
+				inStr = ch
+			case '(':
+				paren++
+			case ')':
+				if paren > 0 {
+					paren--
+				}
+			case '[':
+				bracket++
+			case ']':
+				if bracket > 0 {
+					bracket--
+				}
+			case '{':
+				if paren == 0 && bracket == 0 && brace == 0 {
+					return false, true
+				}
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+				}
+			case ';':
+				if paren == 0 && bracket == 0 && brace == 0 {
+					return false, true
+				}
+			case '=':
+				if paren == 0 && bracket == 0 && brace == 0 && i+1 < len(s) && s[i+1] == '>' {
+					return true, true
+				}
+			}
+		}
+		return false, false
+	}
+
+	if found, stop := scan(restOnLine); stop {
+		return found
+	}
+	for idx := nextIdx; idx <= endLimit && idx <= nextIdx+4; idx++ {
+		trimmed := strings.TrimSpace(lines[idx])
+		if trimmed == "" {
+			continue
+		}
+		if found, stop := scan(trimmed); stop {
+			return found
 		}
 	}
 	return false
@@ -738,7 +869,25 @@ func nextLineContinuesReturnType(lines []string, nextIdx, endLimit int) bool {
 		if trimmed == "" {
 			continue
 		}
-		return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "Promise") || strings.HasPrefix(trimmed, "Array") || strings.HasPrefix(trimmed, "Record") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&")
+		first := trimmed[0]
+		switch first {
+		case '{', '|', '&', '(', '[', '\'', '"':
+			return true
+		}
+		if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == '$' {
+			wordEnd := 1
+			for wordEnd < len(trimmed) && isDeclIdentChar(trimmed[wordEnd]) {
+				wordEnd++
+			}
+			switch trimmed[:wordEnd] {
+			case "return", "if", "for", "while", "switch", "try", "const", "let", "var",
+				"throw", "break", "continue", "pass", "raise", "def", "class", "import", "from", "with", "assert", "yield", "del":
+				return false
+			default:
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }
@@ -783,6 +932,8 @@ func normalizeDeclarationSpacing(raw string) string {
 	joined = strings.ReplaceAll(joined, ", )", ")")
 	joined = strings.ReplaceAll(joined, " )", ")")
 	joined = strings.ReplaceAll(joined, ",)", ")")
+	joined = strings.ReplaceAll(joined, ", >", ">")
+	joined = strings.ReplaceAll(joined, ",>", ">")
 	joined = strings.ReplaceAll(joined, ", }", " }")
 	joined = strings.ReplaceAll(joined, "; }", " }")
 	joined = strings.ReplaceAll(joined, " ,", ",")

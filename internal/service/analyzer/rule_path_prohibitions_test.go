@@ -17,8 +17,9 @@ func TestParseRuleForbiddenPathsRespectsClausesAndMarkdownLists(t *testing.T) {
 # 代码边界规范
 
 1. 严禁手工修改 ` + "`internal/dao_gen/`" + ` 或 ` + "`pkg/proto_gen/**/*.go`" + `，业务扩展请放在 ` + "`internal/custom/`" + `。
-2. Do not edit ` + "`generated/client/`" + ` manually; instead place custom logic in ` + "`src/adapters/`" + `.
-3. 禁止直接运行 ` + "`go test ./...`" + ` 跳过校验。
+2. Do not edit ` + "`generated/client/`" + ` manually; instead use ` + "`src/adapters/`" + `.
+3. Never use ` + "`internal/legacy_gen/`" + ` for new business features.
+4. 禁止直接运行 ` + "`go test ./...`" + ` 跳过校验。
 
 ### 禁止手动修改的目录
 - ` + "`api/v1/auto/`" + `
@@ -37,6 +38,7 @@ func TestParseRuleForbiddenPathsRespectsClausesAndMarkdownLists(t *testing.T) {
 		"api/v1/auto",
 		"generated/client",
 		"internal/dao_gen",
+		"internal/legacy_gen",
 		"pkg/proto_gen",
 		"vendor_gen/bindings",
 	}, got)
@@ -91,10 +93,31 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 		Function:     "func QueryUser(id string) error",
 	}
 
-	// 4. 警示条目：重申受禁目录只读、严禁手工修改（无 BusinessMethod）-> 放行。
+	// 4. 警示条目（中英文 + 转折允许目录）：含前置否定词或把扩展指向允许目录时必须完整保留，绝不误杀。
 	warningKeep := domain.NewPattern("readonly-warning", "Generated DAO Read-Only Boundary", domain.CategoryStructure)
 	warningKeep.Rule = "Never manually edit auto-generated files under internal/dao_gen/; regenerate via codegen."
 	warningKeep.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	zhWarningKeep := domain.NewPattern("zh-readonly-warning", "生成目录只读约束", domain.CategoryStructure)
+	zhWarningKeep.Rule = "严禁手工修改 internal/dao_gen/ 下的生成代码。"
+	zhWarningKeep.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	zhContrastKeep := domain.NewPattern("zh-contrast-warning", "扩展落点指引", domain.CategoryStructure)
+	zhContrastKeep.Rule = "禁止直接修改 internal/dao_gen/，手写扩展请放在 internal/custom/。"
+	zhContrastKeep.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	enContrastKeep := domain.NewPattern("en-contrast-warning", "Extension Placement Rule", domain.CategoryStructure)
+	enContrastKeep.Rule = "Do not edit internal/dao_gen/ directly; add custom extensions in internal/custom/."
+	enContrastKeep.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	// 4b. 表面带免责前半句但后半句明确推广修改受禁目录的违规条目，必须按子句精准拦截。
+	sneakyConflict := domain.NewPattern("sneaky-conflict", "Hook Override", domain.CategoryBusiness)
+	sneakyConflict.Rule = "Never edit internal/dao_gen/ by hand; however, edit internal/dao_gen/user_model.go directly to add custom hooks."
+	sneakyConflict.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
+
+	zhPromoteConflict := domain.NewPattern("zh-promote-conflict", "受禁目录推广冲突", domain.CategoryBusiness)
+	zhPromoteConflict.Rule = "可直接修改 internal/dao_gen/user_model.go 作为可复用扩展点。"
+	zhPromoteConflict.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "internal/dao_gen/user_model.go", Line: 2, Symbol: "QueryUser", Kind: "function"}}
 
 	// 5. Go func main() 证据符号必须被拦截，TS export function main() 必须放行。
 	goMainPattern := domain.NewPattern("go-main-ev", "Go Main Entry", domain.CategoryBusiness)
@@ -105,7 +128,12 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	tsMainPattern.Rule = "Process frontend payload through exported main handler."
 	tsMainPattern.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "web/entry.ts", Line: 1, Symbol: "main", Kind: "function"}}
 
-	all := []domain.Pattern{*conflictExt, *wsConflict, *mixedAllowed, *warningKeep, *goMainPattern, *tsMainPattern}
+	all := []domain.Pattern{
+		*conflictExt, *wsConflict, *mixedAllowed,
+		*warningKeep, *zhWarningKeep, *zhContrastKeep, *enContrastKeep,
+		*sneakyConflict, *zhPromoteConflict,
+		*goMainPattern, *tsMainPattern,
+	}
 	validator, err := newCurrentPatternValidator(ctx, root, all, sourcecode.NewResolver("embedded"))
 	require.NoError(t, err)
 	validated := validator.validatePatterns(all)
@@ -116,10 +144,15 @@ func TestCurrentPatternValidatorEnforcesRulePathProhibitionsAndBlocksGoMain(t *t
 	}
 	require.NotContains(t, byID, "conflict-ext", "promoting forbidden directory as extension point must be blocked")
 	require.NotContains(t, byID, "ws-conflict", "workspace-scoped forbidden directory must be blocked")
+	require.NotContains(t, byID, "sneaky-conflict", "mixed disclaimer + promotion of forbidden file must be blocked")
+	require.NotContains(t, byID, "zh-promote-conflict", "Chinese direct promotion of forbidden directory must be blocked")
 	require.NotContains(t, byID, "go-main-ev", "Go func main() must be excluded from pattern evidence symbols")
 
 	require.Contains(t, byID, "custom-enrich", "allowed directory pattern must survive")
 	require.Nil(t, byID["custom-enrich"].BusinessMethod, "forbidden BusinessMethod must be stripped")
 	require.Contains(t, byID, "readonly-warning", "prohibition-framed read-only warning must be preserved")
+	require.Contains(t, byID, "zh-readonly-warning", "Chinese prohibition warning containing 手工修改 must not be false-killed")
+	require.Contains(t, byID, "zh-contrast-warning", "Chinese prohibition + contrast allowed dir must not be false-killed")
+	require.Contains(t, byID, "en-contrast-warning", "English prohibition + contrast allowed dir must not be false-killed")
 	require.Contains(t, byID, "ts-main-ev", "TS export function main() must remain allowed")
 }

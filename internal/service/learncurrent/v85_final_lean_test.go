@@ -486,3 +486,215 @@ func TestDeclarativeTemplateEndToEndZeroLossThroughKnowledgeVerification(t *test
 		"tpl-bare-file",
 	}, gotIDs, "100%% of valid declarative/template patterns must survive VerifyProjectKnowledge without high-loss pruning")
 }
+
+func TestStripSourceCommentsHandlesJSRegexLiteralsAndTemplateEscapes(t *testing.T) {
+	// 1. 正则字面量 `/^\/*/` 绝不可把 `/*` 误判为块注释起始从而吞噬后续活跃路由。
+	srcSlashStar := "const re = /^\\/*/;\nconst activeRoute = () => import('@/modules/orders/Page.vue');\n"
+	stripped1 := stripSourceComments(srcSlashStar, ".ts")
+	require.Contains(t, stripped1, "@/modules/orders/Page.vue", "regex /^\\/*/ must not swallow subsequent active routes")
+
+	// 2. 正则字面量 `/'/g` 绝不可误进入单引号字符串态导致后续死模块注释逃逸。
+	srcQuoteRegex := "const clean = s.replace(/'/g, '');\n// import('@/modules/dead_after_regex/Page.vue');\nconst live = import('@/modules/billing/Page.vue');\n"
+	stripped2 := stripSourceComments(srcQuoteRegex, ".ts")
+	require.NotContains(t, stripped2, "dead_after_regex", "regex /'/g must not enter string state and leak commented dead import")
+	require.Contains(t, stripped2, "@/modules/billing/Page.vue")
+
+	// 3. JS/TS 模板字符串内转义反引号 `` \` `` 必须保持在模板字符串内，后续行注释正常剥离。
+	srcTplEscape := "const label = `prefix \\` still template`;\n// import('@/modules/dead_after_tpl/Page.vue');\nconst live = import('@/modules/users/Page.vue');\n"
+	stripped3 := stripSourceComments(srcTplEscape, ".ts")
+	require.NotContains(t, stripped3, "dead_after_tpl", "escaped backtick in JS/TS template literal must not prematurely close string")
+	require.Contains(t, stripped3, "@/modules/users/Page.vue")
+
+	// 4. 字符类内含 `/`、`*`、`'` 的正则 `/[/*']/g` 与 Go 原始反引号字符串均保持准确。
+	srcCharClass := "const re = /[/*']/g;\n// dead_char_class\nconst ok = true;\n"
+	stripped4 := stripSourceComments(srcCharClass, ".ts")
+	require.NotContains(t, stripped4, "dead_char_class")
+	require.Contains(t, stripped4, "const ok = true;")
+
+	goRaw := "const s = `raw \\`\n// dead_go_comment\nconst live = 1\n"
+	strippedGo := stripSourceComments(goRaw, ".go")
+	require.NotContains(t, strippedGo, "dead_go_comment", "Go raw backtick string must not treat backslash as escape")
+	require.Contains(t, strippedGo, "const live = 1")
+}
+
+func TestRegistryReachabilityZeroFalseKillOnPublicLibraryBarrelsAndBusinessBackupCopyDirs(t *testing.T) {
+	t.Run("pure TS public library with src/index.ts barrel keeps all 12 subpath packages", func(t *testing.T) {
+		root := t.TempDir()
+		writeLearnFile(t, root, "src/index.ts", `
+export * from './sub_00/index';
+export * from './sub_01/index';
+export * from './sub_02/index';
+`)
+		index := &codegraph.Index{
+			Files: []codegraph.File{{Path: "src/index.ts", Language: "typescript"}},
+			Nodes: []codegraph.Node{{ID: "idx", Path: "src/index.ts", Name: "reexport", Kind: "function", Exported: true, Line: 1, EndLine: 4}},
+		}
+		for i := 0; i < 12; i++ {
+			p := fmt.Sprintf("src/sub_%02d/index.ts", i)
+			writeLearnFile(t, root, p, fmt.Sprintf("export function fn%02d() { return %d; }\n", i, i))
+			index.Files = append(index.Files, codegraph.File{Path: p, Language: "typescript"})
+			index.Nodes = append(index.Nodes, codegraph.Node{
+				ID:       fmt.Sprintf("sub-%02d", i),
+				Path:     p,
+				Name:     fmt.Sprintf("fn%02d", i),
+				Kind:     "function",
+				Exported: true,
+				Line:     1,
+				EndLine:  1,
+			})
+			if i < 3 {
+				index.Dependencies = append(index.Dependencies, codegraph.Dependency{Source: "src/index.ts", Target: p})
+			}
+		}
+
+		agg := aggregateCodeModulesWithRoot(root, index, nil)
+		require.Empty(t, agg.FilteredReason, "pure TS library barrel must never kill subpath-exported packages")
+		for i := 0; i < 12; i++ {
+			p := fmt.Sprintf("src/sub_%02d/index.ts", i)
+			require.Contains(t, agg.FileToModule, p)
+		}
+	})
+
+	t.Run("pure Python public library with __init__.py barrel keeps all 12 subpackages", func(t *testing.T) {
+		root := t.TempDir()
+		writeLearnFile(t, root, "mylib/__init__.py", "from .mod_00 import run\nfrom .mod_01 import run\nfrom .mod_02 import run\n")
+		index := &codegraph.Index{
+			Files: []codegraph.File{{Path: "mylib/__init__.py", Language: "python"}},
+			Nodes: []codegraph.Node{{ID: "init", Path: "mylib/__init__.py", Name: "version", Kind: "function", Exported: true, Line: 1, EndLine: 3}},
+		}
+		for i := 0; i < 12; i++ {
+			p := fmt.Sprintf("mylib/mod_%02d/core.py", i)
+			writeLearnFile(t, root, p, "def run():\n    return True\n")
+			index.Files = append(index.Files, codegraph.File{Path: p, Language: "python"})
+			index.Nodes = append(index.Nodes, codegraph.Node{
+				ID:       fmt.Sprintf("py-%02d", i),
+				Path:     p,
+				Name:     "run",
+				Kind:     "function",
+				Exported: true,
+				Line:     1,
+				EndLine:  2,
+			})
+			if i < 3 {
+				index.Dependencies = append(index.Dependencies, codegraph.Dependency{Source: "mylib/__init__.py", Target: p})
+			}
+		}
+
+		agg := aggregateCodeModulesWithRoot(root, index, nil)
+		require.Empty(t, agg.FilteredReason, "pure Python library __init__.py barrel must never kill subpackages")
+		for i := 0; i < 12; i++ {
+			p := fmt.Sprintf("mylib/mod_%02d/core.py", i)
+			require.Contains(t, agg.FileToModule, p)
+		}
+	})
+
+	t.Run("legitimate business dirs internal/backup and pkg/copy are never false-killed while suffixed backup dirs are filtered", func(t *testing.T) {
+		root := t.TempDir()
+		files := []string{
+			"internal/backup/service.go",
+			"pkg/copy/engine.go",
+			"internal/orders_backup/legacy.go",
+			"internal/orders copy/legacy.go",
+			"pkg/users-old/legacy.go",
+		}
+		index := &codegraph.Index{}
+		for _, p := range files {
+			writeLearnFile(t, root, p, "package demo\nfunc Run() error { return nil }\n")
+			index.Files = append(index.Files, codegraph.File{Path: p, Language: "go"})
+			index.Nodes = append(index.Nodes, codegraph.Node{
+				ID:       "fn:" + p,
+				Path:     p,
+				Name:     "Run",
+				Kind:     "function",
+				Exported: true,
+				Line:     2,
+				EndLine:  2,
+			})
+		}
+
+		agg := aggregateCodeModulesWithRoot(root, index, nil)
+		require.Contains(t, agg.FileToModule, "internal/backup/service.go", "business directory internal/backup must not be false-killed")
+		require.Contains(t, agg.FileToModule, "pkg/copy/engine.go", "business directory pkg/copy must not be false-killed")
+		require.NotContains(t, agg.FileToModule, "internal/orders_backup/legacy.go")
+		require.NotContains(t, agg.FileToModule, "internal/orders copy/legacy.go")
+		require.NotContains(t, agg.FileToModule, "pkg/users-old/legacy.go")
+	})
+}
+
+func TestDescendProtectsCmdAndDeadRootSubtreeDoesNotStealSlotsFromReachableServices(t *testing.T) {
+	// 1. 根 cmd/ 与占比 >=95% 的 internal/ 并列时，descend 透传绝不可吞并 cmd/。
+	descIdx := &codegraph.Index{}
+	addGo := func(idx *codegraph.Index, path, name, kind string, exported bool) {
+		idx.Files = append(idx.Files, codegraph.File{Path: path, Language: "go"})
+		idx.Nodes = append(idx.Nodes, codegraph.Node{
+			ID:       "fn:" + path,
+			Path:     path,
+			Name:     name,
+			Kind:     kind,
+			Exported: exported,
+			Line:     2,
+			EndLine:  20,
+		})
+	}
+	addGo(descIdx, "cmd/server/main.go", "main", "function", false)
+	addGo(descIdx, "cmd/server/boot.go", "Boot", "function", true)
+	for d := 0; d < 8; d++ {
+		for f := 0; f < 10; f++ {
+			addGo(descIdx, fmt.Sprintf("internal/dom_%02d/svc_%02d.go", d, f), fmt.Sprintf("Run%d", f), "function", true)
+		}
+	}
+	descIdx.Dependencies = append(descIdx.Dependencies,
+		codegraph.Dependency{Source: "cmd/server/main.go", Target: "internal/dom_00/svc_00.go"},
+	)
+
+	descAgg := aggregateCodeModules(descIdx, nil)
+	cmdModFound := false
+	for _, m := range descAgg.Modules {
+		if m.Path == "cmd" || m.Path == "cmd/server" {
+			cmdModFound = true
+		}
+	}
+	require.True(t, cmdModFound, "root cmd/ must stay protected and never be swallowed by >=85%% internal/ descend")
+
+	// 2. 应用仓存在入口种子与路由可达活跃服务，同时存在 100 文件 10 子目录的 0 入度不可达死根子树：
+	// 死根子树不得继续拆分或抢占路由可达活跃服务的模块槽位。
+	slotIdx := &codegraph.Index{}
+	addGo(slotIdx, "cmd/app/main.go", "main", "function", false)
+	addGo(slotIdx, "router/routes.go", "MountRoutes", "route", true)
+	slotIdx.Dependencies = append(slotIdx.Dependencies,
+		codegraph.Dependency{Source: "cmd/app/main.go", Target: "router/routes.go"},
+	)
+	for s := 0; s < 14; s++ {
+		for f := 0; f < 6; f++ {
+			p := fmt.Sprintf("services/active_%02d/handler_%02d.go", s, f)
+			addGo(slotIdx, p, fmt.Sprintf("Handle%d", f), "function", true)
+			if f == 0 {
+				slotIdx.Dependencies = append(slotIdx.Dependencies, codegraph.Dependency{
+					Source: "router/routes.go",
+					Target: p,
+				})
+			}
+		}
+	}
+	// 庞大 0 入度不可达死根子树（10 个子目录 × 10 文件 = 100 死文件）。
+	for d := 0; d < 10; d++ {
+		for f := 0; f < 10; f++ {
+			p := fmt.Sprintf("services/dead_monolith/sub_%02d/dead_%02d.go", d, f)
+			addGo(slotIdx, p, fmt.Sprintf("DeadOp%d", f), "function", true)
+		}
+	}
+
+	slotAgg := aggregateCodeModules(slotIdx, nil)
+	activeMods := 0
+	deadSubMods := 0
+	for _, m := range slotAgg.Modules {
+		if strings.HasPrefix(m.Path, "services/active_") {
+			activeMods++
+		}
+		if strings.HasPrefix(m.Path, "services/dead_monolith/") {
+			deadSubMods++
+		}
+	}
+	require.Equal(t, 14, activeMods, "all 14 entry-reachable active services must receive dedicated module slots ahead of dead root subtree")
+	require.Zero(t, deadSubMods, "unreachable 0-in-degree dead root subtree must not split into sub-modules and steal quota")
+}
