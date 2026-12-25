@@ -1,10 +1,14 @@
 package learncurrent
 
 import (
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
@@ -52,6 +56,10 @@ type semanticBaselineDisk struct {
 }
 
 func (b *semanticBaseline) toIndex() *codegraph.Index {
+	return b.toIndexForDiff("", nil)
+}
+
+func (b *semanticBaseline) toIndexForDiff(root string, unchangedPaths map[string]bool) *codegraph.Index {
 	if b == nil {
 		return nil
 	}
@@ -60,7 +68,78 @@ func (b *semanticBaseline) toIndex() *codegraph.Index {
 		Nodes: append([]codegraph.Node(nil), b.Nodes...),
 	}
 	codegraph.NormalizeIndex(index)
+	// 对旧版 v1 基线中字节未变的磁盘文件，回填结构性类型声明哈希以实现平滑零误判升级。
+	if b.Version < semanticBaselineVersion && strings.TrimSpace(root) != "" && len(unchangedPaths) > 0 {
+		codegraph.PopulateStructuralSignaturesForPaths(root, index, unchangedPaths)
+	}
 	return index
+}
+
+// unchangedFileSet 返回相对于持久化语义基线字节完全未变（且非 force/restart、非删除、非挂起重试）的文件集合。
+func (b *semanticBaseline) unchangedFileSet(
+	root string,
+	currentHashes map[string]string,
+	deletedSet map[string]bool,
+	pendingFiles map[string]bool,
+	force bool,
+) map[string]bool {
+	out := make(map[string]bool)
+	if b == nil || force || len(b.FileHashes) == 0 {
+		return out
+	}
+	for rawPath, prevHash := range b.FileHashes {
+		path := normalizeModuleRelPath(rawPath)
+		if path == "" || prevHash == "" || deletedSet[path] || pendingFiles[path] {
+			continue
+		}
+		currHash := currentHashes[path]
+		if currHash != "" && len(currHash) == len(prevHash) {
+			if currHash == prevHash {
+				out[path] = true
+			}
+			continue
+		}
+		if matchesDiskHash(root, path, prevHash) {
+			out[path] = true
+		}
+	}
+	return out
+}
+
+func matchesDiskHash(root, relPath, expected string) bool {
+	if strings.TrimSpace(root) == "" || relPath == "" || expected == "" {
+		return false
+	}
+	fullPath := filepath.Join(root, filepath.FromSlash(relPath))
+	switch len(expected) {
+	case 32:
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return false
+		}
+		sum := md5.Sum(data)
+		return strings.EqualFold(hex.EncodeToString(sum[:]), expected)
+	case 64:
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return false
+		}
+		sum := sha256.Sum256(data)
+		return strings.EqualFold(hex.EncodeToString(sum[:]), expected)
+	default:
+		return false
+	}
+}
+
+func suppressUnchangedSignatureDiffs(sigDiff *codegraph.SignatureDiff, unchangedPaths map[string]bool) {
+	if sigDiff == nil || !sigDiff.HasBaseline || len(unchangedPaths) == 0 {
+		return
+	}
+	for path := range unchangedPaths {
+		if entry, exists := sigDiff.Files[path]; exists && entry.StructurallyChanged {
+			sigDiff.Files[path] = codegraph.FileSignatureDiff{Path: path}
+		}
+	}
 }
 
 func loadSemanticBaseline(seedPath string) (*semanticBaseline, error) {

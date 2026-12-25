@@ -155,21 +155,13 @@ func supplementLocalProjectWithDetails(
 	effectiveMode := resolveEffectiveSemanticMode(cont, opts)
 
 	var persistedBaseline *semanticBaseline
-	var baselineIndex *codegraph.Index
 	if effectiveMode != config.SemanticModeOff {
 		var err error
 		persistedBaseline, err = loadSemanticBaseline(cont.SeedPath)
 		if err != nil {
 			return nil, fmt.Errorf("load semantic baseline: %w", err)
 		}
-		if persistedBaseline != nil {
-			baselineIndex = persistedBaseline.toIndex()
-		} else if previousIndex != nil {
-			// 允许单测直接注入显式 previousIndex 作为内存基线。
-			baselineIndex = previousIndex
-		}
 	}
-	sigDiff := codegraph.DiffExportedSignatures(baselineIndex, index)
 
 	var changes *fileanalysis.FileChanges
 	var patterns []domain.Pattern
@@ -229,6 +221,26 @@ func supplementLocalProjectWithDetails(
 		}
 	}
 
+	deletedSet := make(map[string]bool, len(changes.Deleted))
+	for _, p := range changes.Deleted {
+		if norm := normalizeModuleRelPath(p); norm != "" {
+			deletedSet[norm] = true
+		}
+	}
+	var baselineIndex *codegraph.Index
+	var unchangedBaselinePaths map[string]bool
+	if effectiveMode != config.SemanticModeOff {
+		if persistedBaseline != nil {
+			unchangedBaselinePaths = persistedBaseline.unchangedFileSet(root, currentHashes, deletedSet, prevPendingFiles, opts.force)
+			baselineIndex = persistedBaseline.toIndexForDiff(root, unchangedBaselinePaths)
+		} else if previousIndex != nil {
+			// 允许单测直接注入显式 previousIndex 作为内存基线。
+			baselineIndex = previousIndex
+		}
+	}
+	sigDiff := codegraph.DiffExportedSignatures(baselineIndex, index)
+	suppressUnchangedSignatureDiffs(sigDiff, unchangedBaselinePaths)
+
 	var status supplementStatus
 	var aggregation moduleAggregationResult
 	var selectedModules []candidateModule
@@ -270,6 +282,9 @@ func supplementLocalProjectWithDetails(
 					}
 				}
 			} else if persistedBaseline != nil {
+				for path := range unchangedBaselinePaths {
+					delete(changed, path)
+				}
 				candidatePaths := make(map[string]struct{}, len(currentHashes))
 				for path := range currentHashes {
 					candidatePaths[path] = struct{}{}
@@ -282,6 +297,9 @@ func supplementLocalProjectWithDetails(
 					}
 				}
 				for path := range candidatePaths {
+					if deletedSet[path] || unchangedBaselinePaths[path] {
+						continue
+					}
 					if sigDiff.HasStructuralChange(path) {
 						changed[path] = true
 						continue
@@ -334,6 +352,7 @@ func supplementLocalProjectWithDetails(
 			Index:            index,
 			Aggregation:      aggregation,
 			ChangedPaths:     changed,
+			UnchangedPaths:   unchangedBaselinePaths,
 			DeletedPaths:     changes.Deleted,
 			PendingModules:   prevPendingModules,
 			PendingFilePaths: prevPendingFiles,

@@ -55,9 +55,9 @@ type codeGraphResolver struct {
 	runtime string
 }
 
-// NewResolver 创建基于内嵌 CodeGraph 的符号解析器（优先消费上下文中的已构建索引）。
+// NewResolver 创建基于配置的 CodeGraph 符号解析器（默认遵循 auto 运行时策略，优先消费上下文中的已构建索引）。
 func NewResolver(runtime ...string) Resolver {
-	selected := "embedded"
+	selected := codegraph.DefaultRuntime
 	if len(runtime) > 0 && strings.TrimSpace(runtime[0]) != "" {
 		selected = strings.TrimSpace(runtime[0])
 	}
@@ -66,7 +66,7 @@ func NewResolver(runtime ...string) Resolver {
 
 // NewIndexResolver 创建绑定指定内存 CodeGraph 索引的符号解析器。
 func NewIndexResolver(index *codegraph.Index, runtime ...string) Resolver {
-	selected := "embedded"
+	selected := codegraph.DefaultRuntime
 	if len(runtime) > 0 && strings.TrimSpace(runtime[0]) != "" {
 		selected = strings.TrimSpace(runtime[0])
 	}
@@ -197,7 +197,7 @@ func scanIsolatedReferences(ctx context.Context, paths []string, sources map[str
 	}
 	selected := strings.TrimSpace(runtime)
 	if selected == "" {
-		selected = "embedded"
+		selected = codegraph.DefaultRuntime
 	}
 	return codegraph.Scan(ctx, scratch, paths, selected)
 }

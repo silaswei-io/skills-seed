@@ -244,3 +244,274 @@ func (g *GammaSvc) Execute(id string) error { return nil }
 	require.Contains(t, fd.RemovedSymbols, "BetaSvc.Execute")
 	require.Contains(t, fd.AddedSymbols, "GammaSvc.Execute")
 }
+
+func TestRealScanTypeScriptExportedClassMethodEvolution(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+	tsV1 := `export class OrderClient {
+  readonly endpoint: string = '/v1';
+
+  submit(orderId: string): boolean {
+    const normalize = (raw: string) => raw.trim();
+    return normalize(orderId).length > 0;
+  }
+
+  private sign(payload: string): string {
+    return payload;
+  }
+
+  protected buildHeaders(): Record<string, string> {
+    return { 'x-version': '1' };
+  }
+
+  #secretToken(): string {
+    return 'k1';
+  }
+}
+
+class LocalAuditHelper {
+  record(msg: string): void {}
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "order_client.ts"), []byte(tsV1), 0o600))
+	idxV1, err := Scan(context.Background(), root, []string{"order_client.ts"}, "embedded")
+	require.NoError(t, err)
+
+	exportedBySymbol := make(map[string]bool)
+	for _, n := range idxV1.Nodes {
+		key := n.Kind + ":" + n.Parent + "." + n.Name
+		exportedBySymbol[key] = n.Exported
+	}
+	require.True(t, exportedBySymbol["class:.OrderClient"], "export class 应标为导出")
+	require.True(t, exportedBySymbol["method:OrderClient.submit"], "export class 的公开方法必须由真实 Scan 自动补标 Exported=true")
+	require.False(t, exportedBySymbol["method:OrderClient.sign"], "private 方法不得标为导出")
+	require.False(t, exportedBySymbol["method:OrderClient.buildHeaders"], "protected 方法不得标为导出")
+	require.False(t, exportedBySymbol["method:OrderClient.#secretToken"], "# 私有方法不得标为导出")
+	require.False(t, exportedBySymbol["function:submit.normalize"], "方法体内局部箭头函数不得标为导出")
+	require.False(t, exportedBySymbol["class:.LocalAuditHelper"], "未 export 的本地类不得标为导出")
+	require.False(t, exportedBySymbol["method:LocalAuditHelper.record"], "未导出类的方法不得标为导出")
+
+	// 1. 仅修改公开方法体、内部箭头函数签名、private/protected/# 方法签名以及未导出类方法签名：不应触发结构变更。
+	tsBodyAndPrivateEdit := `export class OrderClient {
+  readonly endpoint: string = '/v1';
+
+  submit(orderId: string): boolean {
+    // 调整方法体内部局部函数与实现细节
+    const normalize = (raw: string, lower: boolean) => lower ? raw.trim().toLowerCase() : raw.trim();
+    console.log('submitting', orderId);
+    return normalize(orderId, true).length > 1;
+  }
+
+  private sign(payload: string, salt: string): string {
+    return payload + salt;
+  }
+
+  protected buildHeaders(traceId: string): Record<string, string> {
+    return { 'x-trace': traceId };
+  }
+
+  #secretToken(prefix: string): string {
+    return prefix + 'k2';
+  }
+}
+
+class LocalAuditHelper {
+  record(msg: string, level: number): void {}
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "order_client.ts"), []byte(tsBodyAndPrivateEdit), 0o600))
+	idxBodyOnly, err := Scan(context.Background(), root, []string{"order_client.ts"}, "embedded")
+	require.NoError(t, err)
+
+	bodyDiff := DiffExportedSignatures(idxV1, idxBodyOnly)
+	require.False(t, bodyDiff.HasStructuralChange("order_client.ts"), "纯方法体及私有成员改动不得误判为导出签名变更")
+	require.Zero(t, bodyDiff.ExportedDelta("order_client.ts"))
+
+	// 2. 修改公开方法 submit 参数/返回类型，并新增公开方法 cancelOrder：必须精准检出。
+	tsV2 := `export class OrderClient {
+  readonly endpoint: string = '/v1';
+
+  submit(orderId: string, retryCount: number, force: boolean): Promise<string> {
+    return Promise.resolve(orderId);
+  }
+
+  cancelOrder(orderId: string, reason: string): Promise<void> {
+    return Promise.resolve();
+  }
+
+  private sign(payload: string): string {
+    return payload;
+  }
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "order_client.ts"), []byte(tsV2), 0o600))
+	idxV2, err := Scan(context.Background(), root, []string{"order_client.ts"}, "embedded")
+	require.NoError(t, err)
+
+	pubDiff := DiffExportedSignatures(idxV1, idxV2)
+	require.True(t, pubDiff.HasStructuralChange("order_client.ts"))
+	fd, ok := pubDiff.FileDiff("order_client.ts")
+	require.True(t, ok)
+	require.Equal(t, []string{"OrderClient.submit"}, fd.ModifiedSymbols)
+	require.Equal(t, []string{"OrderClient.cancelOrder"}, fd.AddedSymbols)
+}
+
+func TestRealScanPythonAndMultiLanguageExportedSignatureEvolution(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	root := t.TempDir()
+
+	// Python 场景：特意让公开方法 login 位于 AuthService 末尾，使 login.EndLine == AuthService.EndLine。
+	pyV1 := `class AuthService:
+    issuer: str = "skills-seed"
+
+    def __init__(self, secret: str) -> None:
+        self.secret = secret
+
+    def _hash_secret(self, raw: str) -> str:
+        return raw.strip()
+
+    def login(self, username: str) -> bool:
+        cleaned = self._hash_secret(username)
+        return len(cleaned) > 0
+
+
+class _InternalCache:
+    def get(self, key: str) -> str:
+        return key
+
+
+def parse_bearer(header: str) -> str:
+    return header.strip()
+
+
+def _normalize_token(raw: str) -> str:
+    return raw.lower()
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth.py"), []byte(pyV1), 0o600))
+	idxPyV1, err := Scan(context.Background(), root, []string{"auth.py"}, "embedded")
+	require.NoError(t, err)
+
+	var classEndLine, loginEndLine int
+	pyExported := make(map[string]bool)
+	for _, n := range idxPyV1.Nodes {
+		pyExported[n.Kind+":"+n.Parent+"."+n.Name] = n.Exported
+		if n.Kind == "class" && n.Name == "AuthService" {
+			classEndLine = n.EndLine
+		}
+		if n.Kind == "method" && n.Parent == "AuthService" && n.Name == "login" {
+			loginEndLine = n.EndLine
+		}
+	}
+	require.Greater(t, classEndLine, 0)
+	require.Equal(t, classEndLine, loginEndLine, "Python 类末尾方法 EndLine 应等于 class.EndLine")
+	require.True(t, pyExported["class:.AuthService"])
+	require.True(t, pyExported["method:AuthService.__init__"])
+	require.True(t, pyExported["method:AuthService.login"])
+	require.False(t, pyExported["method:AuthService._hash_secret"])
+	require.False(t, pyExported["class:._InternalCache"])
+	require.False(t, pyExported["method:_InternalCache.get"])
+	require.True(t, pyExported["function:.parse_bearer"])
+	require.False(t, pyExported["function:._normalize_token"])
+
+	// 1. 仅修改 AuthService 末尾方法 login 的函数体及私有辅助函数签名：必须 0 误报（验证 declaration_hash.go mr[1] <= endLine）。
+	pyBodyOnly := `class AuthService:
+    issuer: str = "skills-seed"
+
+    def __init__(self, secret: str) -> None:
+        self.secret = secret
+
+    def _hash_secret(self, raw: str, salt: str = "v2") -> str:
+        return (raw + salt).strip()
+
+    def login(self, username: str) -> bool:
+        # 仅末尾方法体内部逻辑与行数发生变化
+        cleaned = self._hash_secret(username, "custom")
+        if not cleaned:
+            return False
+        return cleaned.startswith("u_")
+
+
+class _InternalCache:
+    def get(self, key: str, default: str = "") -> str:
+        return default
+
+
+def parse_bearer(header: str) -> str:
+    parts = header.split(" ")
+    return parts[-1].strip()
+
+
+def _normalize_token(raw: str, strict: bool = False) -> str:
+    return raw.lower()
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth.py"), []byte(pyBodyOnly), 0o600))
+	idxPyBody, err := Scan(context.Background(), root, []string{"auth.py"}, "embedded")
+	require.NoError(t, err)
+	pyBodyDiff := DiffExportedSignatures(idxPyV1, idxPyBody)
+	require.False(t, pyBodyDiff.HasStructuralChange("auth.py"), "Python 末尾方法纯函数体与私有函数改动不得误报结构变更")
+
+	// 2. 修改 AuthService.login 参数/返回签名并新增顶层函数 verify_jwt_token：必须精准检出。
+	pyV2 := `class AuthService:
+    issuer: str = "skills-seed"
+
+    def __init__(self, secret: str) -> None:
+        self.secret = secret
+
+    def _hash_secret(self, raw: str) -> str:
+        return raw.strip()
+
+    def login(self, username: str, otp_code: str) -> dict[str, str]:
+        return {"user": username, "otp": otp_code}
+
+
+def parse_bearer(header: str) -> str:
+    return header.strip()
+
+
+def verify_jwt_token(token: str, issuer: str) -> bool:
+    return bool(token and issuer)
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth.py"), []byte(pyV2), 0o600))
+	idxPyV2, err := Scan(context.Background(), root, []string{"auth.py"}, "embedded")
+	require.NoError(t, err)
+	pyPubDiff := DiffExportedSignatures(idxPyV1, idxPyV2)
+	require.True(t, pyPubDiff.HasStructuralChange("auth.py"))
+	pyFD, ok := pyPubDiff.FileDiff("auth.py")
+	require.True(t, ok)
+	require.Equal(t, []string{"AuthService.login"}, pyFD.ModifiedSymbols)
+	require.Equal(t, []string{"verify_jwt_token"}, pyFD.AddedSymbols)
+
+	// 3. Java 与 Rust 真实 Scan 可见性归一化验证（无需手工构造 Exported）。
+	javaV1 := "public interface Ledger {\n  long balance(String accountId);\n}\npublic class LedgerService implements Ledger {\n  public long balance(String accountId) { return 0L; }\n  private void audit(String msg) {}\n}\n"
+	rustV1 := "pub trait Processor {\n    fn process(&self, input: &str) -> bool;\n}\npub struct Runner;\nimpl Runner {\n    pub fn execute(&self, job_id: u64) -> bool { true }\n    fn internal_step(&self) {}\n}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "LedgerService.java"), []byte(javaV1), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib.rs"), []byte(rustV1), 0o600))
+
+	idxMulti1, err := Scan(context.Background(), root, []string{"LedgerService.java", "lib.rs"}, "embedded")
+	require.NoError(t, err)
+
+	javaV2 := "public interface Ledger {\n  long balance(String accountId, String currency);\n}\npublic class LedgerService implements Ledger {\n  public long balance(String accountId, String currency) { return 0L; }\n  private void audit(String msg, int retry) {}\n}\n"
+	rustV2 := "pub trait Processor {\n    fn process(&self, input: &str) -> bool;\n}\npub struct Runner;\nimpl Runner {\n    pub fn execute(&self, job_id: u64, force: bool) -> bool { force }\n    fn internal_step(&self, v: u32) {}\n}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "LedgerService.java"), []byte(javaV2), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib.rs"), []byte(rustV2), 0o600))
+
+	idxMulti2, err := Scan(context.Background(), root, []string{"LedgerService.java", "lib.rs"}, "embedded")
+	require.NoError(t, err)
+
+	multiDiff := DiffExportedSignatures(idxMulti1, idxMulti2)
+	javaFD, ok := multiDiff.FileDiff("LedgerService.java")
+	require.True(t, ok)
+	require.True(t, javaFD.StructurallyChanged)
+	require.Contains(t, javaFD.ModifiedSymbols, "Ledger.balance")
+	require.Contains(t, javaFD.ModifiedSymbols, "LedgerService.balance")
+	require.NotContains(t, javaFD.ModifiedSymbols, "LedgerService.audit")
+
+	rustFD, ok := multiDiff.FileDiff("lib.rs")
+	require.True(t, ok)
+	require.True(t, rustFD.StructurallyChanged)
+	require.Equal(t, []string{"Runner.execute"}, rustFD.ModifiedSymbols)
+}

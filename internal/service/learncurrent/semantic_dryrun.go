@@ -68,9 +68,28 @@ func PreviewSemanticDryRun(
 	if err != nil {
 		return SemanticDryRunPreview{}, fmt.Errorf("load semantic baseline: %w", err)
 	}
-	var baselineIndex *codegraph.Index
-	if persistedBaseline != nil {
-		baselineIndex = persistedBaseline.toIndex()
+
+	var previous supplementStatus
+	if cont.SeedPath != "" {
+		statusPath := filepath.Join(cont.SeedPath, "runtime", "local-supplement.json")
+		if data, readErr := os.ReadFile(statusPath); readErr == nil {
+			_ = json.Unmarshal(data, &previous)
+		}
+	}
+	prevPendingModules := make(map[string]bool, len(previous.PendingModules)*2)
+	prevPendingFiles := make(map[string]bool)
+	for _, mod := range previous.PendingModules {
+		if mod.ID != "" {
+			prevPendingModules[mod.ID] = true
+		}
+		if mod.Path != "" {
+			prevPendingModules[mod.Path] = true
+		}
+		for _, f := range mod.Files {
+			if f != "" {
+				prevPendingFiles[f] = true
+			}
+		}
 	}
 
 	currentHashes := make(map[string]string)
@@ -125,6 +144,16 @@ func PreviewSemanticDryRun(
 		}
 	}
 
+	var baselineIndex *codegraph.Index
+	var unchangedBaselinePaths map[string]bool
+	if persistedBaseline != nil {
+		unchangedBaselinePaths = persistedBaseline.unchangedFileSet(root, currentHashes, deletedSet, prevPendingFiles, force)
+		for path := range unrescannedDirty {
+			delete(unchangedBaselinePaths, path)
+		}
+		baselineIndex = persistedBaseline.toIndexForDiff(root, unchangedBaselinePaths)
+	}
+
 	sigDiff := codegraph.DiffExportedSignatures(baselineIndex, index)
 	if sigDiff != nil && sigDiff.HasBaseline && len(unrescannedDirty) > 0 {
 		for path := range unrescannedDirty {
@@ -139,10 +168,13 @@ func PreviewSemanticDryRun(
 			}
 		}
 	}
+	suppressUnchangedSignatureDiffs(sigDiff, unchangedBaselinePaths)
 
 	changed := make(map[string]bool, len(dirtySet))
 	for p := range dirtySet {
-		changed[p] = true
+		if !unchangedBaselinePaths[p] {
+			changed[p] = true
+		}
 	}
 	if persistedBaseline == nil {
 		if index != nil {
@@ -170,7 +202,7 @@ func PreviewSemanticDryRun(
 			}
 		}
 		for path := range candidatePaths {
-			if deletedSet[path] {
+			if deletedSet[path] || unchangedBaselinePaths[path] {
 				continue
 			}
 			if sigDiff.HasStructuralChange(path) {
@@ -215,35 +247,13 @@ func PreviewSemanticDryRun(
 		}
 	}
 
-	var previous supplementStatus
-	if cont.SeedPath != "" {
-		statusPath := filepath.Join(cont.SeedPath, "runtime", "local-supplement.json")
-		if data, readErr := os.ReadFile(statusPath); readErr == nil {
-			_ = json.Unmarshal(data, &previous)
-		}
-	}
-	prevPendingModules := make(map[string]bool, len(previous.PendingModules)*2)
-	prevPendingFiles := make(map[string]bool)
-	for _, mod := range previous.PendingModules {
-		if mod.ID != "" {
-			prevPendingModules[mod.ID] = true
-		}
-		if mod.Path != "" {
-			prevPendingModules[mod.Path] = true
-		}
-		for _, f := range mod.Files {
-			if f != "" {
-				prevPendingFiles[f] = true
-			}
-		}
-	}
-
 	isInitialSemantic := persistedBaseline == nil
 	aggregation := aggregateCodeModules(index, patterns)
 	selection := selectModulesForSynthesis(moduleSelectionRequest{
 		Index:            index,
 		Aggregation:      aggregation,
 		ChangedPaths:     changed,
+		UnchangedPaths:   unchangedBaselinePaths,
 		DeletedPaths:     deletedPaths,
 		PendingModules:   prevPendingModules,
 		PendingFilePaths: prevPendingFiles,

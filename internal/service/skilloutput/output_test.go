@@ -377,6 +377,39 @@ func TestSyncWithinRootPreservesCleanupAfterRuntimeResetAndWorktreeMove(t *testi
 	require.FileExists(t, filepath.Join(movedOutput, "rules", "user-manual-rule.md"))
 }
 
+func TestRuntimeResetBeforeFirstSyncMigratesLegacyRuntimeManifestAndCleansOrphans(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	legacyManifest := LegacyRuntimeManifestPath(seedPath, "codex")
+	cacheManifest := ManifestPath(seedPath, "codex")
+
+	// 1. 模拟旧版仓库：受管清单仅存在于 .skills-seed/runtime/generated-skills/codex/manifest.json，cache 下尚无清单。
+	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "rules"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "SKILL.md"), []byte("v1\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "rules", "old-deleted-rule.md"), []byte("legacy managed rule\n"), 0o644))
+	require.NoError(t, WriteManifest(outputPath, legacyManifest, Manifest{TargetAgent: "codex"}))
+	require.NoFileExists(t, cacheManifest)
+
+	// 用户后来手工新增了非受管笔记文件。
+	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "references", "my-handwritten-note.md"), []byte("handwritten\n"), 0o644))
+
+	// 2. 用户升级后先执行 reset --runtime（runtimeclean.Clear），再执行 sync。
+	require.NoError(t, runtimeclean.Clear(seedPath))
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
+	require.FileExists(t, cacheManifest, "reset --runtime 删除 runtime/ 前必须将遗留 manifest.json 原子迁入 cache/")
+
+	// 3. 随后执行首次 sync（不再生成 rules/old-deleted-rule.md）：旧受管孤儿文件必须被清理，且用户手写文件保留。
+	require.NoError(t, SyncWithinRoot(projectRoot, outputPath, cacheManifest, func(staging string) error {
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
+		return WriteManifest(staging, cacheManifest, Manifest{TargetAgent: "codex"})
+	}))
+
+	require.NoFileExists(t, filepath.Join(outputPath, "rules", "old-deleted-rule.md"))
+	require.FileExists(t, filepath.Join(outputPath, "references", "my-handwritten-note.md"))
+}
+
 func TestReadManifestMigratesLegacyRuntimeManifest(t *testing.T) {
 	projectRoot := t.TempDir()
 	seedPath := filepath.Join(projectRoot, ".skills-seed")

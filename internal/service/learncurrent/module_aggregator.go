@@ -627,6 +627,7 @@ type moduleSelectionRequest struct {
 	Index            *codegraph.Index
 	Aggregation      moduleAggregationResult
 	ChangedPaths     map[string]bool
+	UnchangedPaths   map[string]bool
 	DeletedPaths     []string
 	PendingModules   map[string]bool
 	PendingFilePaths map[string]bool
@@ -712,6 +713,9 @@ func selectModulesForSynthesis(req moduleSelectionRequest) moduleSelectionResult
 		bodyOnlyPaths := make([]string, 0)
 
 		for _, file := range mod.Files {
+			if req.UnchangedPaths[file] {
+				continue
+			}
 			if req.ChangedPaths[file] {
 				changedInMod++
 			}

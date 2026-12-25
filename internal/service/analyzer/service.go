@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
@@ -44,7 +45,7 @@ type AnalyzerService struct {
 
 // NewAnalyzerService 创建分析服务
 func NewAnalyzerService(ag agent.Agent, configRepo config.Reader, guidance ...maintained.Provider) *AnalyzerService {
-	runtime := "embedded"
+	runtime := codegraph.DefaultRuntime
 	if configRepo != nil {
 		runtime = configRepo.GetCodeGraphConfig().EffectiveRuntime()
 	}

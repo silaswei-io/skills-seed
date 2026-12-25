@@ -41,6 +41,10 @@ function compactFailedUnresolvedRefs(root) {
   if (!fs.existsSync(database)) return;
   const db = new DatabaseSync(database);
   try {
+    const columns = db.prepare('PRAGMA table_info(unresolved_refs)').all();
+    if (!Array.isArray(columns) || !columns.some(col => col?.name === 'status')) {
+      return;
+    }
     const info = db.prepare("DELETE FROM unresolved_refs WHERE status = 'failed'").run();
     const deleted = Number(info?.changes ?? 0);
     if (deleted > 0) {
@@ -114,7 +118,7 @@ async function main() {
       }
       const response = {
         files: files.map(({ path, language, contentHash }) => ({ path, language, contentHash })).sort((a, b) => a.path.localeCompare(b.path)),
-        nodes: exportedNodes.map(({ id, name, kind, filePath, startLine, endLine, signature, isExported, isAbstract }) => {
+        nodes: exportedNodes.map(({ id, name, kind, filePath, startLine, endLine, signature, visibility, isExported, isAbstract }) => {
           const parent = parentByTarget.get(id);
           return {
             id,
@@ -125,6 +129,7 @@ async function main() {
             startLine,
             endLine,
             signature,
+            ...(visibility ? { visibility } : {}),
             isExported,
             declarationOnly: isAbstract || declarations.has(id)
           };

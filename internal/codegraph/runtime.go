@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +26,12 @@ import (
 
 // Version 固定官方 SDK 和运行时版本，升级时必须验证公开接口兼容性。
 const Version = "1.6.7"
+
+// SchemaVersion 固定当前 SDK 对应的 SQLite Schema 版本，须与内置 migrations.js 的 CURRENT_SCHEMA_VERSION 一致。
+const SchemaVersion = 17
+
+// DefaultRuntime 定义默认 CodeGraph 运行时选择策略：优先复用版本与 Schema 兼容的外置运行时，否则自动回退内置运行时。
+const DefaultRuntime = "auto"
 
 // IndexDir 使用 CodeGraph 的标准本地索引目录。
 const IndexDir = ".codegraph"
@@ -48,10 +57,14 @@ func runtimeHome(ctx context.Context, selection string) (string, error) {
 		}
 		return absolute, validateRuntime(absolute)
 	}
-	if selection != "embedded" {
+	normalized := strings.ToLower(strings.TrimSpace(selection))
+	if normalized == "" {
+		normalized = DefaultRuntime
+	}
+	if normalized != "embedded" {
 		if home, err := externalRuntimeHome(); err == nil {
 			return home, nil
-		} else if selection == "external" {
+		} else if normalized == "external" {
 			return "", fmt.Errorf("external CodeGraph unavailable: %w", err)
 		}
 	}
@@ -168,25 +181,151 @@ func externalRuntimeHome() (string, error) {
 		filepath.Join(filepath.Dir(command), "node_modules", "@colbymchenry", "codegraph-"+platform),
 		filepath.Join(filepath.Dir(filepath.Dir(command)), "node_modules", "@colbymchenry", "codegraph-"+platform),
 	}
+	var compatErr error
 	for _, home := range candidates {
-		if validateRuntime(home) == nil {
+		err := validateRuntime(home)
+		if err == nil {
 			return home, nil
 		}
+		var mismatch *runtimeCompatibilityError
+		if compatErr == nil && errors.As(err, &mismatch) {
+			compatErr = err
+		}
+	}
+	if compatErr != nil {
+		return "", fmt.Errorf("%s: %w", command, compatErr)
 	}
 	return "", fmt.Errorf("%s does not point to a usable CodeGraph platform package", command)
 }
+
+type runtimeCompatibilityError struct {
+	msg string
+}
+
+func (e *runtimeCompatibilityError) Error() string {
+	return e.msg
+}
+
+var currentSchemaVersionPattern = regexp.MustCompile(`CURRENT_SCHEMA_VERSION\s*=\s*(\d+)`)
 
 func validateRuntime(home string) error {
 	node := "node"
 	if runtime.GOOS == "windows" {
 		node += ".exe"
 	}
-	for _, name := range []string{node, "lib/dist/index.js", "lib/dist/db/migrations.js"} {
+	for _, name := range []string{node, "lib/package.json", "lib/dist/index.js", "lib/dist/db/migrations.js"} {
 		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(name))); err != nil || info.IsDir() {
 			return fmt.Errorf("CodeGraph runtime missing %s in %s", name, home)
 		}
 	}
+
+	pkgBytes, err := os.ReadFile(filepath.Join(home, "lib", "package.json"))
+	if err != nil {
+		return fmt.Errorf("read CodeGraph package.json in %s: %w", home, err)
+	}
+	var pkgMeta struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(pkgBytes, &pkgMeta); err != nil {
+		return &runtimeCompatibilityError{
+			msg: fmt.Sprintf("invalid CodeGraph package.json in %s: %v", home, err),
+		}
+	}
+	cmp, ok := compareSemver(pkgMeta.Version, Version)
+	if !ok {
+		return &runtimeCompatibilityError{
+			msg: fmt.Sprintf("unrecognized CodeGraph runtime version %q in %s (require >= %s)", pkgMeta.Version, home, Version),
+		}
+	}
+	if cmp < 0 {
+		return &runtimeCompatibilityError{
+			msg: fmt.Sprintf("CodeGraph runtime version %s in %s is older than required %s", strings.TrimSpace(pkgMeta.Version), home, Version),
+		}
+	}
+
+	migrationsBytes, err := os.ReadFile(filepath.Join(home, "lib", "dist", "db", "migrations.js"))
+	if err != nil {
+		return fmt.Errorf("read CodeGraph migrations.js in %s: %w", home, err)
+	}
+	schemaVer, ok := parseRuntimeSchemaVersion(migrationsBytes)
+	if !ok {
+		return &runtimeCompatibilityError{
+			msg: fmt.Sprintf("CodeGraph runtime in %s missing CURRENT_SCHEMA_VERSION (require schema %d)", home, SchemaVersion),
+		}
+	}
+	if schemaVer != SchemaVersion {
+		return &runtimeCompatibilityError{
+			msg: fmt.Sprintf("CodeGraph runtime version %s in %s has schema %d, expected schema %d", strings.TrimSpace(pkgMeta.Version), home, schemaVer, SchemaVersion),
+		}
+	}
 	return nil
+}
+
+func parseRuntimeSchemaVersion(migrationsJS []byte) (int, bool) {
+	matches := currentSchemaVersionPattern.FindSubmatch(migrationsJS)
+	if len(matches) < 2 {
+		return 0, false
+	}
+	v, err := strconv.Atoi(string(matches[1]))
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func compareSemver(actual, minimum string) (int, bool) {
+	aParts, aPre, ok := parseSemverParts(actual)
+	if !ok {
+		return 0, false
+	}
+	mParts, mPre, ok := parseSemverParts(minimum)
+	if !ok {
+		return 0, false
+	}
+	for i := 0; i < 3; i++ {
+		if aParts[i] < mParts[i] {
+			return -1, true
+		}
+		if aParts[i] > mParts[i] {
+			return 1, true
+		}
+	}
+	// 同主次补丁号下，预发布版本（如 1.6.7-rc.1）低于正式版 1.6.7。
+	if aPre != "" && mPre == "" {
+		return -1, true
+	}
+	if aPre == "" && mPre != "" {
+		return 1, true
+	}
+	return strings.Compare(aPre, mPre), true
+}
+
+func parseSemverParts(raw string) ([3]int, string, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if plus := strings.IndexByte(s, '+'); plus >= 0 {
+		s = s[:plus]
+	}
+	pre := ""
+	if dash := strings.IndexByte(s, '-'); dash >= 0 {
+		pre = s[dash+1:]
+		s = s[:dash]
+	}
+	fields := strings.Split(s, ".")
+	if len(fields) != 3 {
+		return [3]int{}, "", false
+	}
+	var out [3]int
+	for i, field := range fields {
+		if field == "" {
+			return [3]int{}, "", false
+		}
+		n, err := strconv.Atoi(field)
+		if err != nil || n < 0 {
+			return [3]int{}, "", false
+		}
+		out[i] = n
+	}
+	return out, pre, true
 }
 
 func extractRuntime(ctx context.Context, payload []byte, target string) error {

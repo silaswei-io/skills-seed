@@ -48,7 +48,7 @@ func NewGeneratorService(
 	workflowRepo domain.WorkflowRepository,
 	ruleRepo domain.RuleRepository,
 ) *GeneratorService {
-	runtime := "embedded"
+	runtime := codegraph.DefaultRuntime
 	if configRepo != nil {
 		runtime = configRepo.GetCodeGraphConfig().EffectiveRuntime()
 	}

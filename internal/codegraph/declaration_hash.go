@@ -11,15 +11,23 @@ import (
 // PopulateStructuralSignatures 为空 Signature 的结构性类型节点（struct/interface/type_alias/class/enum 等）
 // 按源码行范围计算去注释、空白归一化后的声明哈希，堵住字段或契约变更漏检。
 func PopulateStructuralSignatures(root string, index *Index) {
-	populateStructuralSignatures(root, index, false)
+	populateStructuralSignatures(root, index, false, nil)
+}
+
+// PopulateStructuralSignaturesForPaths 仅对 allowedPaths 命中的未变更磁盘源码文件回填结构性类型声明哈希（用于旧版基线平滑迁移）。
+func PopulateStructuralSignaturesForPaths(root string, index *Index, allowedPaths map[string]bool) {
+	if len(allowedPaths) == 0 {
+		return
+	}
+	populateStructuralSignatures(root, index, false, allowedPaths)
 }
 
 // RefreshStructuralSignatures 从磁盘源码强制重新计算结构性类型节点的声明哈希（用于未重新 Scan 的只读预览）。
 func RefreshStructuralSignatures(root string, index *Index) {
-	populateStructuralSignatures(root, index, true)
+	populateStructuralSignatures(root, index, true, nil)
 }
 
-func populateStructuralSignatures(root string, index *Index, overwrite bool) {
+func populateStructuralSignatures(root string, index *Index, overwrite bool, allowedPaths map[string]bool) {
 	if strings.TrimSpace(root) == "" || index == nil || len(index.Nodes) == 0 {
 		return
 	}
@@ -28,6 +36,9 @@ func populateStructuralSignatures(root string, index *Index, overwrite bool) {
 	methodBodyRangesByFile := make(map[string][][2]int)
 	for _, node := range index.Nodes {
 		if node.Path == "" || node.DeclarationOnly {
+			continue
+		}
+		if allowedPaths != nil && !allowedPaths[node.Path] {
 			continue
 		}
 		if (node.Kind == "method" || node.Kind == "function") && node.Line >= 1 && node.EndLine >= node.Line {
@@ -41,6 +52,9 @@ func populateStructuralSignatures(root string, index *Index, overwrite bool) {
 	for i := range index.Nodes {
 		node := &index.Nodes[i]
 		if node.Path == "" || strings.TrimSpace(node.Signature) != "" {
+			continue
+		}
+		if allowedPaths != nil && !allowedPaths[node.Path] {
 			continue
 		}
 		if !isStructuralDeclarationHashKind(node.Kind) {
@@ -99,8 +113,8 @@ func computeNormalizedDeclarationHash(lines []string, ext string, node Node, met
 	var excluded map[int]bool
 	if len(methodRanges) > 0 && endLine > startLine {
 		for _, mr := range methodRanges {
-			// 仅剔除严格位于类型起止行内部的非声明型方法区间，保留类型头与闭合边界。
-			if mr[0] > startLine && mr[1] < endLine {
+			// 剔除位于类型声明头之后的非声明型子方法区间（含 Python 等无独立闭合括号语言的末尾子方法 mr[1] == endLine）。
+			if mr[0] > startLine && mr[1] <= endLine {
 				if excluded == nil {
 					excluded = make(map[int]bool)
 				}

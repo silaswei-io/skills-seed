@@ -25,8 +25,13 @@ func TestResolverValidatesLocalEvidenceWithoutExternalCLI(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "func Publish()", sym.Signature)
 
-	// 2. 无预构建索引时回退内嵌 CodeGraph 隔离沙箱解析，同样不污染目标仓库根。
-	catalog, err := NewResolver("embedded").Resolve(context.Background(), root, []Reference{{Path: "service.go", Name: "Publish", Kind: "function"}})
+	// 2. 无预构建索引时默认遵循 auto 策略解析（不污染目标仓库根）。
+	r := NewResolver()
+	cgResolver, ok := r.(codeGraphResolver)
+	require.True(t, ok)
+	require.Equal(t, codegraph.DefaultRuntime, cgResolver.runtime)
+
+	catalog, err := r.Resolve(context.Background(), root, []Reference{{Path: "service.go", Name: "Publish", Kind: "function"}})
 	require.NoError(t, err)
 	_, ok = FindSymbol(catalog["service.go"], "Publish", "function", 2)
 	require.True(t, ok)

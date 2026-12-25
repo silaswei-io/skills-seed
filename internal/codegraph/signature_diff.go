@@ -58,13 +58,22 @@ func (d *SignatureDiff) FileDiff(path string) (FileSignatureDiff, bool) {
 	return diff, ok
 }
 
+type structuralSymbolItem struct {
+	Signature      string
+	DeclOnly       bool
+	HasExplicitSig bool
+}
+
 type structuralSymbolSignature struct {
-	Key       string
-	Kind      string
-	Parent    string
-	Name      string
-	Signature string
-	DeclOnly  bool
+	Key            string
+	Kind           string
+	Parent         string
+	RawName        string
+	Name           string
+	Signature      string
+	DeclOnly       bool
+	HasExplicitSig bool
+	Items          []structuralSymbolItem
 }
 
 // DiffExportedSignatures 对比新旧 CodeGraph 索引的导出符号签名与路由结构。
@@ -101,7 +110,45 @@ func DiffExportedSignatures(previous, current *Index) *SignatureDiff {
 			FileAdded:   !inPrev && inCurr,
 			FileDeleted: inPrev && !inCurr,
 		}
+
+		handledPrev := make(map[string]bool)
+		handledCurr := make(map[string]bool)
+
+		// 兼容旧版 v1 基线中未记录 Parent（parentName=""）的导出方法，支持单 receiver 与同名多 receiver 无损对齐。
+		for prevKey, prevSym := range prevMap {
+			if prevSym.Kind != "method" || prevSym.Parent != "" {
+				continue
+			}
+			if _, exactInCurr := currMap[prevKey]; exactInCurr {
+				continue
+			}
+			var candidates []structuralSymbolSignature
+			for currKey, currSym := range currMap {
+				if currSym.Kind != "method" || currSym.Parent == "" || currSym.RawName != prevSym.RawName {
+					continue
+				}
+				if _, explicitInPrev := prevMap[currKey]; explicitInPrev {
+					continue
+				}
+				candidates = append(candidates, currSym)
+			}
+			if len(candidates) == 0 {
+				continue
+			}
+			sort.Slice(candidates, func(i, j int) bool {
+				return candidates[i].Key < candidates[j].Key
+			})
+			handledPrev[prevKey] = true
+			for _, cand := range candidates {
+				handledCurr[cand.Key] = true
+			}
+			reconcileLegacyParentlessMethods(&entry, prevSym, candidates)
+		}
+
 		for key, currSym := range currMap {
+			if handledCurr[key] {
+				continue
+			}
 			prevSym, existed := prevMap[key]
 			if !existed {
 				entry.AddedSymbols = append(entry.AddedSymbols, currSym.Name)
@@ -110,7 +157,7 @@ func DiffExportedSignatures(previous, current *Index) *SignatureDiff {
 				}
 				continue
 			}
-			if prevSym.Signature != currSym.Signature || prevSym.DeclOnly != currSym.DeclOnly {
+			if !structuralSignaturesMatch(prevSym, currSym) {
 				entry.ModifiedSymbols = append(entry.ModifiedSymbols, currSym.Name)
 				if currSym.Kind == "route" {
 					entry.HasRouteChange = true
@@ -118,6 +165,9 @@ func DiffExportedSignatures(previous, current *Index) *SignatureDiff {
 			}
 		}
 		for key, prevSym := range prevMap {
+			if handledPrev[key] {
+				continue
+			}
 			if _, exists := currMap[key]; !exists {
 				entry.RemovedSymbols = append(entry.RemovedSymbols, prevSym.Name)
 				if prevSym.Kind == "route" {
@@ -133,6 +183,82 @@ func DiffExportedSignatures(previous, current *Index) *SignatureDiff {
 		diff.Files[path] = entry
 	}
 	return diff
+}
+
+func structuralSignaturesMatch(prevSym, currSym structuralSymbolSignature) bool {
+	if prevSym.DeclOnly != currSym.DeclOnly {
+		return false
+	}
+	if prevSym.Signature == currSym.Signature {
+		return true
+	}
+	// 兼容旧版 v1 基线中无 Signature 且尚未落盘 DeclarationHash 的结构性类型节点（避免仅注释/函数体微调时误判类型变更）。
+	if !prevSym.HasExplicitSig && isStructuralDeclarationHashKind(currSym.Kind) && strings.HasPrefix(currSym.Signature, "decl:") {
+		return true
+	}
+	return false
+}
+
+func reconcileLegacyParentlessMethods(entry *FileSignatureDiff, prevSym structuralSymbolSignature, candidates []structuralSymbolSignature) {
+	type currMethodItem struct {
+		displayName string
+		sig         string
+		declOnly    bool
+		consumed    bool
+	}
+	var currItems []currMethodItem
+	for _, cand := range candidates {
+		for _, item := range cand.Items {
+			currItems = append(currItems, currMethodItem{
+				displayName: cand.Name,
+				sig:         item.Signature,
+				declOnly:    item.DeclOnly,
+			})
+		}
+	}
+	prevConsumed := make([]bool, len(prevSym.Items))
+
+	// 1. 先消费签名与声明属性完全一致的方法（覆盖单 receiver 或多同名 receiver 零变更场景）。
+	for ci := range currItems {
+		for pi, pItem := range prevSym.Items {
+			if prevConsumed[pi] {
+				continue
+			}
+			if pItem.Signature == currItems[ci].sig && pItem.DeclOnly == currItems[ci].declOnly {
+				prevConsumed[pi] = true
+				currItems[ci].consumed = true
+				break
+			}
+		}
+	}
+
+	// 2. 剩余未匹配项按位置配对为签名修改，超出部分分别记为新增或移除。
+	var remPrev []int
+	for pi := range prevSym.Items {
+		if !prevConsumed[pi] {
+			remPrev = append(remPrev, pi)
+		}
+	}
+	var remCurr []currMethodItem
+	for _, item := range currItems {
+		if !item.consumed {
+			remCurr = append(remCurr, item)
+		}
+	}
+
+	paired := len(remPrev)
+	if len(remCurr) < paired {
+		paired = len(remCurr)
+	}
+	for i := 0; i < paired; i++ {
+		entry.ModifiedSymbols = append(entry.ModifiedSymbols, remCurr[i].displayName)
+	}
+	for i := paired; i < len(remCurr); i++ {
+		entry.AddedSymbols = append(entry.AddedSymbols, remCurr[i].displayName)
+	}
+	for i := paired; i < len(remPrev); i++ {
+		entry.RemovedSymbols = append(entry.RemovedSymbols, prevSym.Name)
+	}
 }
 
 func indexFileSet(index *Index) map[string]struct{} {
@@ -172,12 +298,19 @@ func indexStructuralSignatures(index *Index) map[string]map[string]structuralSym
 			displayName = parent + "." + node.Name
 		}
 		sig := canonicalSignature(node.Signature)
+		hasExplicitSig := sig != ""
 		if sig == "" {
 			if declHash := strings.TrimSpace(node.DeclarationHash); declHash != "" {
 				sig = "decl:" + declHash
+				hasExplicitSig = true
 			} else {
 				sig = displayName
 			}
+		}
+		item := structuralSymbolItem{
+			Signature:      sig,
+			DeclOnly:       node.DeclarationOnly,
+			HasExplicitSig: hasExplicitSig,
 		}
 		if byFile[node.Path] == nil {
 			byFile[node.Path] = make(map[string]structuralSymbolSignature)
@@ -189,16 +322,21 @@ func indexStructuralSignatures(index *Index) map[string]map[string]structuralSym
 			sort.Strings(parts)
 			existing.Signature = strings.Join(parts, "\n")
 			existing.DeclOnly = existing.DeclOnly && node.DeclarationOnly
+			existing.HasExplicitSig = existing.HasExplicitSig && hasExplicitSig
+			existing.Items = append(existing.Items, item)
 			byFile[node.Path][key] = existing
 			continue
 		}
 		byFile[node.Path][key] = structuralSymbolSignature{
-			Key:       key,
-			Kind:      node.Kind,
-			Parent:    parent,
-			Name:      displayName,
-			Signature: sig,
-			DeclOnly:  node.DeclarationOnly,
+			Key:            key,
+			Kind:           node.Kind,
+			Parent:         parent,
+			RawName:        node.Name,
+			Name:           displayName,
+			Signature:      sig,
+			DeclOnly:       node.DeclarationOnly,
+			HasExplicitSig: hasExplicitSig,
+			Items:          []structuralSymbolItem{item},
 		}
 	}
 	return byFile

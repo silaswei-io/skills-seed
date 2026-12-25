@@ -34,6 +34,7 @@ type Node struct {
 	Line            int    `json:"startLine"`
 	EndLine         int    `json:"endLine"`
 	Signature       string `json:"signature"`
+	Visibility      string `json:"visibility,omitempty"`
 	DeclarationHash string `json:"declarationHash,omitempty"`
 	Exported        bool   `json:"isExported,omitempty"`
 	DeclarationOnly bool   `json:"declarationOnly,omitempty"`
@@ -71,7 +72,7 @@ func Scan(ctx context.Context, root string, paths []string, runtime string) (*In
 	if err := json.Unmarshal(data, &index); err != nil {
 		return nil, fmt.Errorf("decode CodeGraph index: %w", err)
 	}
-	normalizeGoExports(&index)
+	normalizeIndex(root, &index)
 	PopulateStructuralSignatures(root, &index)
 	return &index, nil
 }
@@ -81,7 +82,7 @@ func NormalizeIndex(index *Index) {
 	if index == nil {
 		return
 	}
-	normalizeGoExports(index)
+	normalizeIndex("", index)
 }
 
 // normalizeGoExports 补齐 SDK 未标注的 Go 导出方法，并校验所属父类型（receiver）的导出性。
@@ -214,7 +215,7 @@ func Load(root string) (*Index, error) {
 	if err := json.Unmarshal(data, &index); err != nil {
 		return nil, err
 	}
-	normalizeGoExports(&index)
+	normalizeIndex(root, &index)
 	PopulateStructuralSignatures(root, &index)
 	return &index, nil
 }
