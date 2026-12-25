@@ -27,9 +27,13 @@ type repoDocEntry struct {
 }
 
 type repoDocsIndex struct {
-	TestingDocs     []repoDocEntry
-	EngineeringDocs []repoDocEntry
-	StaleNotes      []repoDocEntry
+	TestingDocs            []repoDocEntry
+	EngineeringDocs        []repoDocEntry
+	StaleNotes             []repoDocEntry
+	OmittedTestingDocs     int
+	OmittedEngineeringDocs int
+	OmittedTestingNote     string
+	OmittedEngineeringNote string
 }
 
 func (r repoDocsIndex) Empty() bool {
@@ -194,16 +198,38 @@ func discoverRepoDocs(projectRoot string, excludeDirs []string) repoDocsIndex {
 
 	sortRepoDocEntries(testingDocs)
 	sortRepoDocEntries(engineeringDocs)
+	omittedTesting := 0
 	if len(testingDocs) > maxRepoTestingDocs {
+		omittedTesting = len(testingDocs) - maxRepoTestingDocs
 		testingDocs = testingDocs[:maxRepoTestingDocs]
 	}
+	omittedEngineering := 0
 	if len(engineeringDocs) > maxRepoEngineeringDocs {
+		omittedEngineering = len(engineeringDocs) - maxRepoEngineeringDocs
 		engineeringDocs = engineeringDocs[:maxRepoEngineeringDocs]
 	}
 
 	return repoDocsIndex{
-		TestingDocs:     testingDocs,
-		EngineeringDocs: engineeringDocs,
+		TestingDocs:            testingDocs,
+		EngineeringDocs:        engineeringDocs,
+		OmittedTestingDocs:     omittedTesting,
+		OmittedEngineeringDocs: omittedEngineering,
+	}
+}
+
+func (r *repoDocsIndex) populateOmittedNotes(locale string) {
+	if r == nil {
+		return
+	}
+	if r.OmittedTestingDocs > 0 {
+		r.OmittedTestingNote = generatorTextWithParams(locale, "GeneratorProjectDocsOmittedTesting", map[string]interface{}{
+			"Count": r.OmittedTestingDocs,
+		})
+	}
+	if r.OmittedEngineeringDocs > 0 {
+		r.OmittedEngineeringNote = generatorTextWithParams(locale, "GeneratorProjectDocsOmittedEngineering", map[string]interface{}{
+			"Count": r.OmittedEngineeringDocs,
+		})
 	}
 }
 
@@ -266,6 +292,14 @@ func sortRepoDocEntries(entries []repoDocEntry) {
 	})
 }
 
+var (
+	mdImageInlineRe = regexp.MustCompile(`!\[([^\]]*)\]\([^)\r\n]*\)`)
+	mdLinkInlineRe  = regexp.MustCompile(`\[([^\]]*)\]\([^)\r\n]*\)`)
+	mdImageRefRe    = regexp.MustCompile(`!\[([^\]]*)\]\[[^\]]*\]`)
+	mdLinkRefRe     = regexp.MustCompile(`\[([^\]]*)\]\[[^\]]*\]`)
+	htmlTagRe       = regexp.MustCompile(`<[^>]+>`)
+)
+
 func extractMarkdownFirstHeading(absPath string) string {
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -281,7 +315,7 @@ func extractMarkdownFirstHeading(absPath string) string {
 	inFence := false
 	for _, rawLine := range strings.Split(string(buf[:n]), "\n") {
 		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
-		if strings.HasPrefix(line, "```") {
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
 			inFence = !inFence
 			continue
 		}
@@ -289,14 +323,35 @@ func extractMarkdownFirstHeading(absPath string) string {
 			continue
 		}
 		if strings.HasPrefix(line, "# ") {
-			title := strings.TrimSpace(strings.TrimPrefix(line, "# "))
-			title = strings.TrimRight(title, "# ")
+			title := sanitizeMarkdownHeadingText(strings.TrimPrefix(line, "# "))
 			if title != "" {
 				return truncateRunes(title, 60)
 			}
 		}
 	}
 	return ""
+}
+
+// sanitizeMarkdownHeadingText 剥离 H1 中的 Markdown 图片/链接、HTML 标签与反引号，
+// 防止仓内 README 相对图片/链接原样注入 project-docs.md 触发 AuditReadiness broken link 失败。
+func sanitizeMarkdownHeadingText(raw string) string {
+	s := strings.TrimSpace(raw)
+	for i := 0; i < 4; i++ {
+		next := mdImageInlineRe.ReplaceAllString(s, " $1 ")
+		next = mdLinkInlineRe.ReplaceAllString(next, " $1 ")
+		next = mdImageRefRe.ReplaceAllString(next, " $1 ")
+		next = mdLinkRefRe.ReplaceAllString(next, " $1 ")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	s = htmlTagRe.ReplaceAllString(s, " ")
+	s = strings.NewReplacer("`", "", "**", "", "__", "", "~~", "").Replace(s)
+	// 若原文含未闭合的 Markdown 链接/图片碎片，进一步清除残留方括号与尖括号，避免渲染半截链接语法。
+	s = strings.NewReplacer("[", "", "]", "", "<", "", ">", "").Replace(s)
+	s = strings.TrimRight(strings.TrimSpace(s), "# ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 var backtickCodeSpanRe = regexp.MustCompile("`([^`\r\n]{2,140})`")
@@ -361,7 +416,8 @@ func detectStaleRootClaudeDoc(projectRoot, relPath string) (bool, int) {
 }
 
 func extractBacktickRepoPathCandidates(content string) []string {
-	matches := backtickCodeSpanRe.FindAllStringSubmatch(content, -1)
+	stripped := stripMarkdownFencedCodeBlocks(content)
+	matches := backtickCodeSpanRe.FindAllStringSubmatch(stripped, -1)
 	seen := make(map[string]bool)
 	out := make([]string, 0)
 	for _, m := range matches {
@@ -387,17 +443,56 @@ func extractBacktickRepoPathCandidates(content string) []string {
 	return out
 }
 
+func stripMarkdownFencedCodeBlocks(content string) string {
+	lines := strings.Split(content, "\n")
+	out := make([]string, 0, len(lines))
+	var fenceChar byte
+	fenceLen := 0
+	for _, rawLine := range lines {
+		trimmed := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if fenceLen == 0 {
+			if ch, count := markdownFencePrefix(trimmed); count >= 3 {
+				fenceChar = ch
+				fenceLen = count
+				continue
+			}
+			out = append(out, rawLine)
+			continue
+		}
+		if ch, count := markdownFencePrefix(trimmed); ch == fenceChar && count >= fenceLen && strings.Trim(trimmed[count:], " \t") == "" {
+			fenceChar = 0
+			fenceLen = 0
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func markdownFencePrefix(trimmed string) (byte, int) {
+	if len(trimmed) < 3 {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0
+	}
+	count := 0
+	for count < len(trimmed) && trimmed[count] == ch {
+		count++
+	}
+	return ch, count
+}
+
 func looksLikeRepoRelativePath(token string) bool {
 	if token == "" || strings.ContainsAny(token, " \t\n\r*?[]{}<>|;&$`'\"()=") {
 		return false
 	}
-	if strings.HasPrefix(token, "/") || strings.HasPrefix(token, "~") || strings.HasPrefix(token, "-") || strings.HasPrefix(token, ".") && !strings.HasPrefix(token, "./") {
+	if strings.HasPrefix(token, "/") || strings.HasPrefix(token, "~") || strings.HasPrefix(token, "-") || (strings.HasPrefix(token, ".") && !strings.HasPrefix(token, "./")) {
 		return false
 	}
-	if strings.Contains(token, "://") || strings.HasPrefix(token, "http") || strings.Contains(token, "@") {
+	if strings.Contains(token, "://") || strings.HasPrefix(strings.ToLower(token), "http") || strings.Contains(token, "@") {
 		return false
 	}
-	// 必须包含路径分隔符（排除纯标识符或命令词），且排除典型 MIME/HTTP 路径占位或版本号。
+	// 必须包含路径分隔符（排除纯标识符或命令词），且排除典型 API 版本路径。
 	if !strings.Contains(token, "/") {
 		return false
 	}
@@ -408,26 +503,133 @@ func looksLikeRepoRelativePath(token string) bool {
 	trimmed := token
 	if colon := strings.LastIndexByte(trimmed, ':'); colon > 0 {
 		linePart := trimmed[colon+1:]
-		allDigits := len(linePart) > 0
-		for i := 0; i < len(linePart); i++ {
-			if linePart[i] < '0' || linePart[i] > '9' {
-				allDigits = false
-				break
-			}
-		}
-		if !allDigits {
+		if !isAllASCIIDigits(linePart) {
 			return false
 		}
 		trimmed = trimmed[:colon]
 	}
-	// 要求首段为常见的标识符字符，避免误把 `application/json` 等 MIME 类型当目录。
-	parts := strings.Split(strings.TrimPrefix(trimmed, "./"), "/")
-	if len(parts) < 2 || parts[0] == "" {
+
+	hasDotSlash := strings.HasPrefix(trimmed, "./")
+	hasTrailingSlash := strings.HasSuffix(trimmed, "/")
+	body := strings.TrimSuffix(strings.TrimPrefix(trimmed, "./"), "/")
+	parts := strings.Split(body, "/")
+	if len(parts) < 2 {
 		return false
 	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+
+	// 排除首段含点号的外部域名模块路径（如 github.com/...、gopkg.in/...、golang.org/...）。
+	if strings.Contains(parts[0], ".") {
+		return false
+	}
+	// 排除常见 MIME 类型。
 	switch strings.ToLower(parts[0]) {
 	case "application", "text", "image", "audio", "video", "multipart", "font", "utf-8":
 		return false
 	}
+	// 排除纯数字日期/比例（如 2026/12/25、2026/12、1/2）。
+	if isNumericDateOrRatioPath(parts) {
+		return false
+	}
+	// 排除全大写斜杠枚举/协议词（如 CI/CD、GET/POST、HTTP/2、TCP/UDP、HTTP/1.1）。
+	if isUppercaseSlashEnum(parts) {
+		return false
+	}
+	// 无 ./ 前缀且仅 2 段无扩展名 token（如 net/http、encoding/json、os/exec）不作为仓内文件候选。
+	if !hasDotSlash && len(parts) == 2 && !hasTrailingSlash && !hasPlausibleFileExtension(parts[1]) {
+		return false
+	}
 	return true
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isNumericDateOrRatioPath(parts []string) bool {
+	for _, seg := range parts {
+		if seg == "" {
+			return false
+		}
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= '0' && c <= '9') || c == '.') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isUppercaseSlashEnum(parts []string) bool {
+	hasAnyLetter := false
+	allUpper := true
+	for _, seg := range parts {
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if c >= 'a' && c <= 'z' {
+				hasAnyLetter = true
+				allUpper = false
+			} else if c >= 'A' && c <= 'Z' {
+				hasAnyLetter = true
+			}
+		}
+	}
+	if hasAnyLetter && allUpper {
+		return true
+	}
+	// 兼容 2 段且首段为全大写协议/动词缩写 + 尾段数字版本（如 HTTP/1.1、TLS/1.3）或常见枚举。
+	if len(parts) == 2 && isAllUpperASCIIWord(parts[0]) {
+		return true
+	}
+	return false
+}
+
+func isAllUpperASCIIWord(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	hasLetter := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			hasLetter = true
+		} else if c >= '0' && c <= '9' || c == '_' || c == '-' {
+			continue
+		} else {
+			return false
+		}
+	}
+	return hasLetter
+}
+
+func hasPlausibleFileExtension(leaf string) bool {
+	ext := filepath.Ext(leaf)
+	if len(ext) < 2 || len(ext) > 10 || leaf == ext {
+		return false
+	}
+	hasLetter := false
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			hasLetter = true
+		} else if c >= '0' && c <= '9' {
+			continue
+		} else {
+			return false
+		}
+	}
+	return hasLetter
 }

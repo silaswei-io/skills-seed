@@ -572,3 +572,123 @@ func TestScanStaticDependenciesSkipsTempTestExampleAndGitIgnoreKeepsProdSubManif
 	require.Equal(t, "lib-prod", deps[0].To.Value)
 	require.Contains(t, deps[0].Reason, "example.com/ws/lib-prod")
 }
+
+func TestScanStaticDependenciesSymlinkLocalOverrideNeverEscapesAsProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires unix permissions")
+	}
+	require.NoError(t, i18n.Init("en-US"))
+
+	base := t.TempDir()
+	realWorkspace := filepath.Join(base, "real-ws")
+	linkWorkspace := filepath.Join(base, "link-ws")
+	require.NoError(t, os.MkdirAll(realWorkspace, 0o755))
+	require.NoError(t, os.Symlink(realWorkspace, linkWorkspace))
+
+	write := func(rel, content string) {
+		p := filepath.Join(realWorkspace, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 通过软链工作区根目录访问，且 svc-a 内部还通过软链 ./override_link -> ./real_fork 指向本地 replace 目标。
+	write("svc-a/go.mod", `module example.com/org/svc-a
+
+go 1.26
+
+require example.com/thirdparty/driver v1.0.0
+
+replace example.com/thirdparty/driver => ./override_link
+`)
+	write("svc-a/real_fork/go.mod", "module example.com/thirdparty/driver\n\ngo 1.26\n")
+	require.NoError(t, os.Symlink(filepath.Join(realWorkspace, "svc-a", "real_fork"), filepath.Join(realWorkspace, "svc-a", "override_link")))
+	write("svc-b/go.mod", "module example.com/org/svc-b\n\nrequire example.com/thirdparty/driver v1.0.0\n")
+
+	projects := []domain.WorkspaceProject{
+		{ID: "svc-a", Path: "svc-a", Type: "backend", Language: "go"},
+		{ID: "svc-b", Path: "svc-b", Type: "backend", Language: "go"},
+	}
+
+	deps, shared := ScanStaticDependencies(linkWorkspace, projects, "en-US")
+	require.Empty(t, deps, "symlinked local replace override must never escape as global provider")
+	require.Empty(t, shared)
+}
+
+func TestScanStaticDependenciesPNPMWorkspaceNegationExcludesForkFromPrimary(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// canonical-ui 根清单声明 @acme/tokens；monorepo-web 的 pnpm-workspace.yaml 先写 packages/* 再写 !packages/legacy-fork。
+	// 两阶段否定排除必须把 legacy-fork 移出 primaryDirs，防止其撞毁 canonical-ui 的根级归属。
+	write("canonical-ui/package.json", `{"name":"@acme/tokens","version":"2.0.0"}`)
+	write("monorepo-web/pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n  - '!packages/legacy-fork'\n")
+	write("monorepo-web/package.json", `{"name":"monorepo-web","private":true}`)
+	write("monorepo-web/packages/app/package.json", `{"name":"@acme/app","dependencies":{"@acme/tokens":"^2.0.0"}}`)
+	write("monorepo-web/packages/legacy-fork/package.json", `{"name":"@acme/tokens","version":"0.1.0"}`)
+	write("consumer-web/package.json", `{"name":"consumer-web","dependencies":{"@acme/tokens":"^2.0.0"}}`)
+
+	projects := []domain.WorkspaceProject{
+		{ID: "canonical-ui", Path: "canonical-ui", Type: "library", Language: "typescript"},
+		{ID: "monorepo-web", Path: "monorepo-web", Type: "frontend", Language: "typescript"},
+		{ID: "consumer-web", Path: "consumer-web", Type: "frontend", Language: "typescript"},
+	}
+
+	deps, _ := ScanStaticDependencies(root, projects, "en-US")
+	edges := make(map[string]string, len(deps))
+	for _, d := range deps {
+		edges[d.FromProjectID+"->"+d.To.Value] = d.Reason
+	}
+	require.Contains(t, edges, "consumer-web->canonical-ui")
+	require.Contains(t, edges, "monorepo-web->canonical-ui")
+	require.NotContains(t, edges, "consumer-web->monorepo-web")
+}
+
+func TestScanStaticDependenciesGoWorkPrimaryMemberPreservedWithLocalReplace(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// go-suite 显式通过 go.work 声明 ./pkg-sdk 为一级成员，同时 root go.mod 对 ./pkg-sdk 和非 go.work 的 ./local_fork 都写了本地 replace。
+	write("go-suite/go.work", "go 1.26\n\nuse (\n\t.\n\t./pkg-sdk\n)\n")
+	write("go-suite/go.mod", `module example.com/suite/root
+
+go 1.26
+
+require (
+	example.com/suite/sdk v0.0.0
+	example.com/thirdparty/fork v1.0.0
+)
+
+replace (
+	example.com/suite/sdk => ./pkg-sdk
+	example.com/thirdparty/fork => ./local_fork
+)
+`)
+	write("go-suite/pkg-sdk/go.mod", "module example.com/suite/sdk\n\ngo 1.26\n")
+	write("go-suite/local_fork/go.mod", "module example.com/thirdparty/fork\n\ngo 1.26\n")
+	write("consumer-sdk/go.mod", "module example.com/consumer/sdk\n\nrequire example.com/suite/sdk v0.1.0\n")
+	write("consumer-fork/go.mod", "module example.com/consumer/fork\n\nrequire example.com/thirdparty/fork v1.0.0\n")
+
+	projects := []domain.WorkspaceProject{
+		{ID: "go-suite", Path: "go-suite", Type: "library", Language: "go"},
+		{ID: "consumer-sdk", Path: "consumer-sdk", Type: "backend", Language: "go"},
+		{ID: "consumer-fork", Path: "consumer-fork", Type: "backend", Language: "go"},
+	}
+
+	deps, _ := ScanStaticDependencies(root, projects, "en-US")
+	edges := make(map[string]string, len(deps))
+	for _, d := range deps {
+		edges[d.FromProjectID+"->"+d.To.Value] = d.Reason
+	}
+	require.Contains(t, edges, "consumer-sdk->go-suite", "explicit go.work primary member should remain provider even when locally replaced")
+	require.NotContains(t, edges, "consumer-fork->go-suite", "non-go.work local replace fork must still be excluded as localOverrideDir")
+}

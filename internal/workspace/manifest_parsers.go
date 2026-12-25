@@ -708,40 +708,54 @@ func matchPathSegments(pSegs, vSegs []string) bool {
 // pyproject.toml [tool.uv.workspace].members、*.sln），返回第一级高优先级归属目录集合（恒包含 cleanRoot）。
 func collectExplicitWorkspaceMemberDirs(cleanRoot string) map[string]bool {
 	primary := make(map[string]bool)
+	realRoot := evalSymlinksOrClean(cleanRoot)
 	addDir := func(absDir string) {
 		clean := filepath.Clean(absDir)
-		if !isSameOrSubpathOf(clean, cleanRoot) {
+		realDir := evalSymlinksOrClean(clean)
+		inClean := isSameOrSubpathOf(clean, cleanRoot)
+		inReal := isSameOrSubpathOf(realDir, realRoot)
+		if !inClean && !inReal {
 			return
 		}
-		primary[clean] = true
-		if realDir, err := filepath.EvalSymlinks(clean); err == nil {
-			primary[filepath.Clean(realDir)] = true
+		if inClean {
+			primary[clean] = true
+		}
+		if inReal {
+			primary[realDir] = true
 		}
 	}
 	addDir(cleanRoot)
 
+	// 两阶段扫描：先收集全部排除项（显式 excludes 与 ! 否定模式，并归一化软链路径），再展开正向模式跳过命中项。
 	addGlobPatterns := func(patterns, excludes []string) {
 		excluded := make(map[string]bool)
-		for _, pat := range excludes {
-			for _, match := range expandWorkspaceMemberPattern(cleanRoot, pat) {
-				excluded[match] = true
+		markExcluded := func(rawPat string) {
+			for _, match := range expandWorkspaceMemberPattern(cleanRoot, rawPat) {
+				excluded[filepath.Clean(match)] = true
+				excluded[evalSymlinksOrClean(match)] = true
 			}
 		}
+		for _, pat := range excludes {
+			markExcluded(pat)
+		}
+		positive := make([]string, 0, len(patterns))
 		for _, raw := range patterns {
 			trimmed := strings.TrimSpace(raw)
 			if trimmed == "" {
 				continue
 			}
 			if strings.HasPrefix(trimmed, "!") {
-				for _, match := range expandWorkspaceMemberPattern(cleanRoot, strings.TrimPrefix(trimmed, "!")) {
-					excluded[match] = true
-				}
+				markExcluded(strings.TrimPrefix(trimmed, "!"))
 				continue
 			}
-			for _, match := range expandWorkspaceMemberPattern(cleanRoot, trimmed) {
-				if !excluded[match] {
-					addDir(match)
+			positive = append(positive, trimmed)
+		}
+		for _, pat := range positive {
+			for _, match := range expandWorkspaceMemberPattern(cleanRoot, pat) {
+				if excluded[filepath.Clean(match)] || excluded[evalSymlinksOrClean(match)] {
+					continue
 				}
+				addDir(match)
 			}
 		}
 	}
@@ -971,6 +985,14 @@ func isStrictSubpathOf(candidate, root string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func evalSymlinksOrClean(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
 // collectLocalOverrideDirs 解析本仓清单中的本地覆写目标目录（Go replace、package.json file:/link:/portal:/overrides、
 // Cargo [patch]/path、pyproject.toml file:/path/uv.sources、Gradle includeBuild），
 // 指向当前仓内部的子目录标记为 localOverrideDir，禁止作为 Provider 注册进全局归属索引。
@@ -979,30 +1001,36 @@ func collectLocalOverrideDirs(info *projectManifestInfo) map[string]bool {
 		return nil
 	}
 	cleanRoot := filepath.Clean(info.absRoot)
+	realRoot := evalSymlinksOrClean(cleanRoot)
 	overrides := make(map[string]bool)
 
 	mark := func(baseDir, rawTarget string, preservePrimaryMember bool) {
 		target := resolveRelativeClean(baseDir, rawTarget)
-		if target == "" || !isStrictSubpathOf(target, cleanRoot) {
+		if target == "" {
+			return
+		}
+		realTarget := evalSymlinksOrClean(target)
+		inClean := isStrictSubpathOf(target, cleanRoot)
+		inReal := isStrictSubpathOf(realTarget, realRoot)
+		if !inClean && !inReal {
 			return
 		}
 		if preservePrimaryMember && info.isPrimaryDir(target) {
 			return
 		}
-		overrides[target] = true
-		if realTarget, err := filepath.EvalSymlinks(target); err == nil {
-			cleanReal := filepath.Clean(realTarget)
-			if isStrictSubpathOf(cleanReal, cleanRoot) {
-				overrides[cleanReal] = true
-			}
+		if inClean {
+			overrides[target] = true
+		}
+		if inReal {
+			overrides[realTarget] = true
 		}
 	}
 
-	// 1. Go: go.mod local replace
+	// 1. Go: go.mod local replace（保留显式 go.work 一级成员，非 go.work 的本地 fork 仍严格标为 localOverrideDir）
 	for _, entry := range info.goMods {
 		for _, rep := range entry.data.replaces {
 			if rep.isLocal {
-				mark(entry.dir, rep.newPath, false)
+				mark(entry.dir, rep.newPath, true)
 			}
 		}
 	}

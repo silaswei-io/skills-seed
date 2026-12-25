@@ -42,14 +42,14 @@ func (p *projectManifestInfo) isLocalOverrideDir(dir string) bool {
 	if p == nil || len(p.localOverrideDirs) == 0 {
 		return false
 	}
-	checkAncestors := func(start string) bool {
-		cleanRoot := filepath.Clean(p.absRoot)
+	checkAncestors := func(start, stopRoot string) bool {
 		current := filepath.Clean(start)
+		stop := filepath.Clean(stopRoot)
 		for {
 			if p.localOverrideDirs[current] {
 				return true
 			}
-			if current == cleanRoot {
+			if current == stop {
 				return false
 			}
 			parent := filepath.Dir(current)
@@ -59,11 +59,14 @@ func (p *projectManifestInfo) isLocalOverrideDir(dir string) bool {
 			current = parent
 		}
 	}
-	if checkAncestors(dir) {
+	cleanRoot := filepath.Clean(p.absRoot)
+	if checkAncestors(dir, cleanRoot) {
 		return true
 	}
-	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
-		return checkAncestors(realDir)
+	realDir := evalSymlinksOrClean(dir)
+	realRoot := evalSymlinksOrClean(cleanRoot)
+	if realDir != filepath.Clean(dir) || realRoot != cleanRoot {
+		return checkAncestors(realDir, realRoot)
 	}
 	return false
 }

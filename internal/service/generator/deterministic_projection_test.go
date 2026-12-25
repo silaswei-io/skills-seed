@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -186,6 +187,145 @@ func TestGenerateSkillsIndexesRepoEngineeringAndTestingDocsAndDemotesStaleRootCl
 			navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
 			require.Contains(t, navDoc, "AGENTS.md")
 			require.NotContains(t, navDoc, "CLAUDE.md")
+			assertNoBrokenMarkdownLinks(t, outDir)
+		})
+	}
+}
+
+func TestGenerateSkillsSanitizesMarkdownHeadingLinksAndPassesAuditReadiness(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, content string) {
+				p := filepath.Join(root, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+				require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+			}
+
+			write("README.md", "# ![Logo](./assets/logo.png) [Portal](./docs/missing.md) <img src=\"./icon.png\"/> `Console`\n")
+			write("docs/guide.md", "# [![Build](./badge.svg)](./ci.md) **Deployment** Guide\n")
+			write("tests/README.md", "# ![Test](./test-icon.png) End-to-End Verification\n")
+			write("internal/app/main.go", "package app\nfunc Run() {}\n")
+
+			navIndex := &codegraph.Index{
+				Files: []codegraph.File{{Path: "internal/app/main.go", Language: "go", Hash: "h1"}},
+				Nodes: []codegraph.Node{{ID: "run", Name: "Run", Kind: "function", Path: "internal/app/main.go", Line: 2, EndLine: 2, Exported: true}},
+			}
+			profileRepo := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) { return nil, profilestore.ErrProfileNotFound },
+			}
+			cfg := &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "portal", Language: "go", RootPath: root},
+				AgentCfg:   config.AgentConfig{Engine: "codex"},
+			}
+			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
+			outDir := filepath.Join(root, ".agents", "skills", "portal-dev")
+
+			// GenerateSkillsWithOptions 内置 AuditReadiness 链接审计；H1 中相对图片/链接被彻底剥离后必须直接通过。
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				NavigationIndex: navIndex,
+				NavigationHash:  "heading-hash",
+			}))
+
+			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
+			require.Contains(t, docsIndex, "Logo Portal Console")
+			require.Contains(t, docsIndex, "Build Deployment Guide")
+			require.Contains(t, docsIndex, "Test End-to-End Verification")
+			require.NotContains(t, docsIndex, "./assets/logo.png")
+			require.NotContains(t, docsIndex, "./docs/missing.md")
+			require.NotContains(t, docsIndex, "./badge.svg")
+			require.NotContains(t, docsIndex, "<img")
+			assertNoBrokenMarkdownLinks(t, outDir)
+		})
+	}
+}
+
+func TestGenerateSkillsDoesNotFalseDemoteUpToDateRootClaudeMD(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	write("internal/billing/service.go", "package billing\nfunc Settle() {}\n")
+	write("CLAUDE.md", `# Current Repo Instructions
+
+- Standard packages: `+"`net/http`"+`, `+"`encoding/json`"+`, `+"`github.com/acme/repo/pkg/foo`"+`, `+"`gopkg.in/yaml.v3`"+`.
+- Pipeline and methods: `+"`CI/CD`"+`, `+"`GET/POST`"+`, `+"`HTTP/2`"+`, updated on `+"`2026/12/25`"+`.
+- Active source: `+"`internal/billing/service.go`"+`.
+
+`+"```markdown\nExample stale reference inside fenced block: `nonexistent/legacy/server.go` and `removed/old_pkg/init.go`\n```"+`
+`)
+
+	navIndex := &codegraph.Index{
+		Files:          []codegraph.File{{Path: "internal/billing/service.go", Language: "go", Hash: "h1"}},
+		Nodes:          []codegraph.Node{{ID: "settle", Name: "Settle", Kind: "function", Path: "internal/billing/service.go", Line: 2, EndLine: 2, Exported: true}},
+		AuthorityPaths: []string{"CLAUDE.md"},
+	}
+	profileRepo := &mocks.MockProjectProfileRepository{
+		GetFn: func(context.Context) (*domain.ProjectProfile, error) { return nil, profilestore.ErrProfileNotFound },
+	}
+	cfg := &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "billing-svc", Language: "go", RootPath: root},
+		AgentCfg:   config.AgentConfig{Engine: "codex"},
+	}
+	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil)
+	outDir := filepath.Join(root, ".agents", "skills", "billing-svc-dev")
+	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+		NavigationIndex: navIndex,
+		NavigationHash:  "fresh-claude-hash",
+	}))
+
+	navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
+	require.Contains(t, navDoc, "CLAUDE.md", "up-to-date CLAUDE.md with stdlib/enum/domain/fenced tokens must not be demoted")
+	require.NoFileExists(t, filepath.Join(outDir, "references", "project-docs.md"))
+}
+
+func TestGenerateSkillsReportsOmittedCountWhenRepoDocsExceedCap(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, content string) {
+				p := filepath.Join(root, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+				require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+			}
+
+			for i := 1; i <= maxRepoTestingDocs+3; i++ {
+				write(fmt.Sprintf("tests/case-%02d.md", i), fmt.Sprintf("# Test Case %02d\n", i))
+			}
+			for i := 1; i <= maxRepoEngineeringDocs+4; i++ {
+				write(fmt.Sprintf("docs/guide-%02d.md", i), fmt.Sprintf("# Guide %02d\n", i))
+			}
+			write("main.go", "package main\nfunc Main() {}\n")
+
+			navIndex := &codegraph.Index{
+				Files: []codegraph.File{{Path: "main.go", Language: "go", Hash: "h1"}},
+				Nodes: []codegraph.Node{{ID: "main", Name: "Main", Kind: "function", Path: "main.go", Line: 2, EndLine: 2, Exported: true}},
+			}
+			profileRepo := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) { return nil, profilestore.ErrProfileNotFound },
+			}
+			cfg := &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "doc-heavy", Language: "go", RootPath: root},
+				AgentCfg:   config.AgentConfig{Engine: "codex"},
+			}
+			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
+			outDir := filepath.Join(root, ".agents", "skills", "doc-heavy-dev")
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				NavigationIndex: navIndex,
+				NavigationHash:  "doc-cap-hash",
+			}))
+
+			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
+			if locale == "zh-CN" {
+				require.Contains(t, docsIndex, "其余 3 篇测试与验证文档已省略")
+				require.Contains(t, docsIndex, "其余 4 篇工程与模块文档已省略")
+			} else {
+				require.Contains(t, docsIndex, "3 additional testing and verification docs omitted")
+				require.Contains(t, docsIndex, "4 additional engineering and module docs omitted")
+			}
 			assertNoBrokenMarkdownLinks(t, outDir)
 		})
 	}

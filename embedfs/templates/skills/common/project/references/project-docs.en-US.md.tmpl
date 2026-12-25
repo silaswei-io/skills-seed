@@ -5,10 +5,12 @@ Deterministically indexed from repository files without LLM calls to locate exis
 ## Testing & Verification Docs
 
 {{range .TestingDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if .OmittedTestingNote}}- *{{.OmittedTestingNote}}*
 {{end}}{{end}}{{if .EngineeringDocs}}
 ## Engineering & Module Docs
 
 {{range .EngineeringDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if .OmittedEngineeringNote}}- *{{.OmittedEngineeringNote}}*
 {{end}}{{end}}{{if .StaleNotes}}
 ## Historical / Unverified Notes (Verify Against Current Source)
 

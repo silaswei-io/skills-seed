@@ -1103,6 +1103,12 @@ other = "Index of existing repository engineering, architecture, and module READ
 [GeneratorProfileReferenceProjectDocsWithTestsDescription]
 other = "Index of existing repository testing guides, engineering docs, and module READMEs"
 
+[GeneratorProjectDocsOmittedTesting]
+other = "{{.Count}} additional testing and verification docs omitted; inspect the test directories or docs/ directly"
+
+[GeneratorProjectDocsOmittedEngineering]
+other = "{{.Count}} additional engineering and module docs omitted; inspect docs/ or module directories directly"
+
 [GeneratorCategorySummary]
 other = "{{.Category}} category contains {{.Count}} project-specific patterns: {{.Patterns}}."
 

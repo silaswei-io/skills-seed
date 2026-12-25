@@ -5,10 +5,12 @@
 ## 测试与验证文档
 
 {{range .TestingDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if .OmittedTestingNote}}- *{{.OmittedTestingNote}}*
 {{end}}{{end}}{{if .EngineeringDocs}}
 ## 工程与模块文档
 
 {{range .EngineeringDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if .OmittedEngineeringNote}}- *{{.OmittedEngineeringNote}}*
 {{end}}{{end}}{{if .StaleNotes}}
 ## 历史/待核对说明（以当前源码为准）
 

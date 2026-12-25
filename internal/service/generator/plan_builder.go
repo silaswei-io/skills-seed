@@ -70,6 +70,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	references := referenceAvailability(profile, patterns, hasKnowledge)
 	idlSummary := buildIDLContractSummary(opts.Navigation)
 	repoDocs := discoverRepoDocs(opts.ProjectRoot, opts.ExcludeDirs)
+	repoDocs.populateOmittedNotes(locale)
 	var rawAuthorityPaths []string
 	if opts.Navigation != nil {
 		rawAuthorityPaths = opts.Navigation.AuthorityPaths

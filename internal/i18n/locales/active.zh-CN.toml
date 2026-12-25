@@ -1103,6 +1103,12 @@ other = "仓内已有工程、架构与模块 README 文档索引"
 [GeneratorProfileReferenceProjectDocsWithTestsDescription]
 other = "仓内已有测试说明、工程指南与模块 README 文档索引"
 
+[GeneratorProjectDocsOmittedTesting]
+other = "其余 {{.Count}} 篇测试与验证文档已省略，请直接查看仓内测试目录或 docs/ 目录"
+
+[GeneratorProjectDocsOmittedEngineering]
+other = "其余 {{.Count}} 篇工程与模块文档已省略，请直接查看仓内 docs/ 或各模块目录"
+
 [GeneratorCategorySummary]
 other = "{{.Category}} 分类包含 {{.Count}} 个项目特定模式：{{.Patterns}}。"
 
