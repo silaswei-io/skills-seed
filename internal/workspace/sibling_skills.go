@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -143,6 +144,14 @@ func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string) []S
 	return discovered
 }
 
+var (
+	siblingMdImageInlineRe = regexp.MustCompile(`!\[([^\]]*)\]\([^)\r\n]*\)`)
+	siblingMdLinkInlineRe  = regexp.MustCompile(`\[([^\]]*)\]\([^)\r\n]*\)`)
+	siblingMdImageRefRe    = regexp.MustCompile(`!\[([^\]]*)\]\[[^\]]*\]`)
+	siblingMdLinkRefRe     = regexp.MustCompile(`\[([^\]]*)\]\[[^\]]*\]`)
+	siblingHTMLTagRe       = regexp.MustCompile(`<[^>]+>`)
+)
+
 func parseSiblingSkillMetadata(content, fallbackName string) (name, description string) {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	if strings.HasPrefix(normalized, "---\n") {
@@ -152,14 +161,14 @@ func parseSiblingSkillMetadata(content, fallbackName string) (name, description 
 				Description string `yaml:"description"`
 			}
 			if err := yaml.Unmarshal([]byte(normalized[4:4+end]), &meta); err == nil {
-				name = strings.TrimSpace(meta.Name)
+				name = sanitizeSiblingMarkdownInline(meta.Name)
 				description = sanitizeSiblingSkillDescription(meta.Description)
 			}
 			normalized = normalized[4+end+4:]
 		}
 	}
 	if name == "" {
-		name = strings.TrimSpace(fallbackName)
+		name = sanitizeSiblingMarkdownInline(fallbackName)
 	}
 	if description == "" {
 		description = extractSiblingSkillFallbackDescription(normalized)
@@ -183,8 +192,28 @@ func extractSiblingSkillFallbackDescription(body string) string {
 	return ""
 }
 
+// sanitizeSiblingMarkdownInline 剥离同级技能 Name/Description 中的 Markdown 图片/链接、引用链接、HTML 标签、反引号与残留括号，
+// 防止手写 SKILL.md 的相对路径链接注入 workspace-overview.md 后击穿 AuditReadiness。
+func sanitizeSiblingMarkdownInline(raw string) string {
+	s := strings.TrimSpace(raw)
+	for i := 0; i < 4; i++ {
+		next := siblingMdImageInlineRe.ReplaceAllString(s, " $1 ")
+		next = siblingMdLinkInlineRe.ReplaceAllString(next, " $1 ")
+		next = siblingMdImageRefRe.ReplaceAllString(next, " $1 ")
+		next = siblingMdLinkRefRe.ReplaceAllString(next, " $1 ")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	s = siblingHTMLTagRe.ReplaceAllString(s, " ")
+	s = strings.NewReplacer("`", "", "**", "", "__", "", "~~", "").Replace(s)
+	s = strings.NewReplacer("[", "", "]", "", "<", "", ">", "").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func sanitizeSiblingSkillDescription(raw string) string {
-	cleaned := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	cleaned := sanitizeSiblingMarkdownInline(raw)
 	if cleaned == "" {
 		return ""
 	}

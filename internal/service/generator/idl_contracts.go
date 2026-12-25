@@ -100,53 +100,52 @@ var idlAggregateFileStems = map[string]bool{
 }
 
 type protoRPCLookup struct {
-	serviceRPC     map[string]bool   // lower(service) + "." + lower(rpc)
-	serviceRPCFlat map[string]bool   // lower(service) + "_" + lower(rpc)
-	stemRPC        map[string]bool   // lower(fileStem) + ":" + lower(rpc)
-	rpcNameCount   map[string]int    // lower(rpc) -> 出现次数
-	rpcNames       map[string]bool   // lower(rpc)
-	serviceNames   map[string]bool   // lower(service)
-	fileStems      map[string]bool   // lower(fileStem)
-	seenServiceRPC map[string]bool   // 跨 .proto 文件去重 (service, rpc)
+	seenPkgServiceRPC map[string]bool // lower(pkg) + "\x00" + lower(service) + "." + lower(rpc)
+	pkgServiceRPC     map[string]bool // 带 package 前缀的显式派生 operationId 形态
+	serviceRPC        map[string]bool // lower(service) + "." + lower(rpc)
+	serviceRPCFlat    map[string]bool // lower(service) + "_" + lower(rpc)
+	stemRPC           map[string]bool // lower(fileStem) + ":" + lower(rpc)
 }
 
 func newProtoRPCLookup() *protoRPCLookup {
 	return &protoRPCLookup{
-		serviceRPC:     make(map[string]bool),
-		serviceRPCFlat: make(map[string]bool),
-		stemRPC:        make(map[string]bool),
-		rpcNameCount:   make(map[string]int),
-		rpcNames:       make(map[string]bool),
-		serviceNames:   make(map[string]bool),
-		fileStems:      make(map[string]bool),
-		seenServiceRPC: make(map[string]bool),
+		seenPkgServiceRPC: make(map[string]bool),
+		pkgServiceRPC:     make(map[string]bool),
+		serviceRPC:        make(map[string]bool),
+		serviceRPCFlat:    make(map[string]bool),
+		stemRPC:           make(map[string]bool),
 	}
 }
 
-func (l *protoRPCLookup) record(relPath, serviceName, rpcName string) bool {
+func (l *protoRPCLookup) record(pkgName, relPath, serviceName, rpcName string) bool {
+	pkg := strings.ToLower(strings.TrimSpace(pkgName))
 	svc := strings.ToLower(strings.TrimSpace(serviceName))
 	rpc := strings.ToLower(strings.TrimSpace(rpcName))
 	if svc == "" || rpc == "" {
 		return false
 	}
-	key := svc + "." + rpc
-	if l.seenServiceRPC[key] {
+	// .proto 去重键必须纳入规范化 package，避免不同版本/命名空间的同名服务（如 acme.v1 与 acme.v2 的 HealthService.Check）被错误折叠。
+	dedupKey := pkg + "\x00" + svc + "." + rpc
+	if l.seenPkgServiceRPC[dedupKey] {
 		return false
 	}
-	l.seenServiceRPC[key] = true
-	l.serviceRPC[key] = true
+	l.seenPkgServiceRPC[dedupKey] = true
+	l.serviceRPC[svc+"."+rpc] = true
 	l.serviceRPCFlat[svc+"_"+rpc] = true
-	l.serviceNames[svc] = true
-	l.rpcNames[rpc] = true
-	l.rpcNameCount[rpc]++
+	if pkg != "" {
+		pkgUnderscore := strings.ReplaceAll(pkg, ".", "_")
+		l.pkgServiceRPC[pkg+"."+svc+"."+rpc] = true
+		l.pkgServiceRPC[pkg+"."+svc+"_"+rpc] = true
+		l.pkgServiceRPC[pkgUnderscore+"_"+svc+"_"+rpc] = true
+	}
 	if stem := idlFileBaseStem(relPath); stem != "" {
-		l.fileStems[stem] = true
 		l.stemRPC[stem+":"+rpc] = true
 	}
 	return true
 }
 
-// matchesDerivedOperation 判断 OpenAPI 路由 operationId 是否为已索引 .proto (service, rpc) 的派生投影。
+// matchesDerivedOperation 判断 OpenAPI 路由 operationId 是否为已索引 .proto (package, service, rpc) 的派生投影。
+// 严禁仅凭全局裸 RPC 名跨文件误杀无关 swagger；必须命中显式 Service/Package 限定形式或同文件 stem 匹配。
 func (l *protoRPCLookup) matchesDerivedOperation(relPath, opID string) bool {
 	if l == nil || len(l.serviceRPC) == 0 {
 		return false
@@ -155,11 +154,11 @@ func (l *protoRPCLookup) matchesDerivedOperation(relPath, opID string) bool {
 	if normOp == "" {
 		return false
 	}
-	// 1. 直接匹配 Service_Method 或 Service.Method（常见于 protoc-gen-openapiv2 / grpc-gateway）
-	if l.serviceRPC[normOp] || l.serviceRPCFlat[normOp] {
+	// 1. 直接匹配 Service.Method / Service_Method / pkg.Service.Method / pkg.Service_Method / pkg_Service_Method
+	if l.serviceRPC[normOp] || l.serviceRPCFlat[normOp] || l.pkgServiceRPC[normOp] {
 		return true
 	}
-	// 2. 匹配带包前缀的 pkg_Service_Method / pkg.v1.Service_Method / pkg.Service.Method
+	// 2. 匹配任意前缀限定后的 .Service_Method / _Service_Method / .Service.Method
 	for key := range l.serviceRPCFlat {
 		if strings.HasSuffix(normOp, "_"+key) || strings.HasSuffix(normOp, "."+key) {
 			return true
@@ -170,27 +169,10 @@ func (l *protoRPCLookup) matchesDerivedOperation(relPath, opID string) bool {
 			return true
 		}
 	}
-	// 3. 当 OpenAPI 文件为 .swagger.json 或与 .proto 同名派生文件时，匹配 (fileStem, rpc) 或唯一 RPC 名
+	// 3. 裸 RPC 名兜底仅允许在同 stem 派生文件（如 order.proto <-> order.swagger.json）内命中。
 	stem := idlFileBaseStem(relPath)
-	isDerivedSwagger := isDerivedSwaggerPath(relPath)
 	if stem != "" && l.stemRPC[stem+":"+normOp] {
 		return true
-	}
-	if isDerivedSwagger && l.rpcNames[normOp] {
-		return true
-	}
-	// 若 operationId 形如 FooService_Bar 但带额外后缀/数字（如 FooService_Bar2），检查前缀 Service_RPC
-	if isDerivedSwagger {
-		if sep := strings.LastIndexAny(normOp, "_."); sep > 0 && sep < len(normOp)-1 {
-			svcPart := normOp[:sep]
-			rpcPart := normOp[sep+1:]
-			if dot := strings.LastIndexByte(svcPart, '.'); dot >= 0 {
-				svcPart = svcPart[dot+1:]
-			}
-			if l.serviceRPC[svcPart+"."+rpcPart] {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -382,6 +364,15 @@ func summarizeProtobufFileDedup(relPath string, nodes []codegraph.Node, lookup *
 		Path:   relPath,
 		Format: "protobuf",
 	}
+	// 先提取 package 声明，确保后续所有 method 节点均携带完整 package 参与去重。
+	for _, n := range nodes {
+		if n.Kind == "namespace" {
+			if pkg := strings.TrimSpace(n.Name); pkg != "" {
+				out.Package = pkg
+				break
+			}
+		}
+	}
 	serviceByName := make(map[string]*idlServiceSummary)
 	serviceOrder := make([]string, 0)
 	topTypes := make([]string, 0)
@@ -410,7 +401,7 @@ func summarizeProtobufFileDedup(relPath string, nodes []codegraph.Node, lookup *
 				continue
 			}
 			hadOriginalOps = true
-			if lookup != nil && !lookup.record(relPath, svcName, rpcName) {
+			if lookup != nil && !lookup.record(out.Package, relPath, svcName, rpcName) {
 				continue
 			}
 			keptOps++

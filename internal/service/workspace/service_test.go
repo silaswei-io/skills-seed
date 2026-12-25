@@ -1025,10 +1025,14 @@ func TestGenerateWorkspaceSkillsDiscoversAndRoutesSiblingHandAuthoredRootSkills(
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "backend", "go.mod"), []byte("module example.com/backend\n\ngo 1.22\n"), 0o644))
 
-			// 在 .agents/skills/ 下放置同级手写根技能与另一份旧自动生成技能。
+			// 在 .agents/skills/ 下放置同级手写根技能（含相对 Markdown 链接与图片，验证清洗后通过 AuditReadiness）与另一份旧自动生成技能。
 			manualSkillDir := filepath.Join(root, ".agents", "skills", "deploy-checklist")
 			require.NoError(t, os.MkdirAll(manualSkillDir, 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(manualSkillDir, "SKILL.md"), []byte("---\nname: deploy-checklist\ndescription: Release validation and rollback checklist\n---\n# Deploy Checklist\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(manualSkillDir, "SKILL.md"), []byte("---\nname: \"deploy-checklist\"\ndescription: \"Release validation [runbook](./runbook.md) and ![badge](./badge.png) rollback checklist\"\n---\n# Deploy Checklist\n"), 0o644))
+
+			crossLinkSkillDir := filepath.Join(root, ".agents", "skills", "incident-ops")
+			require.NoError(t, os.MkdirAll(crossLinkSkillDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(crossLinkSkillDir, "SKILL.md"), []byte("---\nname: \"[incident-ops](../ops/index.md)\"\ndescription: \"See [escalation](../../docs/missing.md) and <img src=\\\"./logo.png\\\"/>\"\n---\n# Incident Ops\n"), 0o644))
 
 			staleGeneratedDir := filepath.Join(root, ".agents", "skills", "old-auto-ws")
 			require.NoError(t, os.MkdirAll(staleGeneratedDir, 0o755))
@@ -1054,7 +1058,13 @@ func TestGenerateWorkspaceSkillsDiscoversAndRoutesSiblingHandAuthoredRootSkills(
 			overview := readGeneratedFile(t, outDir, "references", "workspace-overview.md")
 			require.Contains(t, overview, "deploy-checklist")
 			require.Contains(t, overview, ".agents/skills/deploy-checklist/SKILL.md")
-			require.Contains(t, overview, "Release validation and rollback checklist")
+			require.Contains(t, overview, "Release validation runbook and badge rollback checklist")
+			require.Contains(t, overview, "incident-ops")
+			require.NotContains(t, overview, "./runbook.md")
+			require.NotContains(t, overview, "./badge.png")
+			require.NotContains(t, overview, "../ops/index.md")
+			require.NotContains(t, overview, "../../docs/missing.md")
+			require.NotContains(t, overview, "<img")
 			require.NotContains(t, overview, "acme-workspace-dev/SKILL.md")
 			require.NotContains(t, overview, "old-auto-ws")
 			if locale == "zh-CN" {

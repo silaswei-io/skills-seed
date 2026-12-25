@@ -548,3 +548,54 @@ func TestDiscoverRepoDocsPrioritizesShallowReadmesAndNewerDirsOrMtimeWhenTruncat
 	require.Less(t, indexOf["docs/v2.2/arch.md"], indexOf["docs/v1.0/arch.md"], "newer version directory must outrank older version directory")
 	require.Less(t, indexOf["docs/zeta-fresh.md"], indexOf["docs/v2.2/arch.md"], "fresher mtime must outrank older mtime")
 }
+
+func TestBuildIDLContractSummaryPreservesDistinctProtoPackagesAndDoesNotFalseKillUnrelatedSwagger(t *testing.T) {
+	idlIndex := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "proto/v1/health.proto", Language: "protobuf"},
+			{Path: "proto/v2/health.proto", Language: "protobuf"},
+			{Path: "proto/order.proto", Language: "protobuf"},
+			{Path: "swagger/order.swagger.json", Language: "openapi"},
+			{Path: "swagger/billing.swagger.json", Language: "openapi"},
+		},
+		Nodes: []codegraph.Node{
+			// acme.v1 HealthService.Check 与 acme.v2 HealthService.Check 属于不同 package，必须独立保留。
+			{ID: "idl:protobuf:proto/v1/health.proto:namespace:acme.v1:1", Name: "acme.v1", Kind: "namespace", ParentKind: "file", Path: "proto/v1/health.proto", Line: 1},
+			{ID: "idl:protobuf:proto/v1/health.proto:interface:HealthService:3", Name: "HealthService", Kind: "interface", ParentKind: "file", Path: "proto/v1/health.proto", Line: 3},
+			{ID: "idl:protobuf:proto/v1/health.proto:method:HealthService.Check:4", Name: "Check", Kind: "method", Parent: "HealthService", ParentKind: "interface", Path: "proto/v1/health.proto", Line: 4, Signature: "rpc Check(CheckReq) returns (CheckResp)"},
+
+			{ID: "idl:protobuf:proto/v2/health.proto:namespace:acme.v2:1", Name: "acme.v2", Kind: "namespace", ParentKind: "file", Path: "proto/v2/health.proto", Line: 1},
+			{ID: "idl:protobuf:proto/v2/health.proto:interface:HealthService:3", Name: "HealthService", Kind: "interface", ParentKind: "file", Path: "proto/v2/health.proto", Line: 3},
+			{ID: "idl:protobuf:proto/v2/health.proto:method:HealthService.Check:4", Name: "Check", Kind: "method", Parent: "HealthService", ParentKind: "interface", Path: "proto/v2/health.proto", Line: 4, Signature: "rpc Check(CheckV2Req) returns (CheckV2Resp)"},
+
+			// order.proto 定义 OrderService.List
+			{ID: "idl:protobuf:proto/order.proto:namespace:order.v1:1", Name: "order.v1", Kind: "namespace", ParentKind: "file", Path: "proto/order.proto", Line: 1},
+			{ID: "idl:protobuf:proto/order.proto:interface:OrderService:3", Name: "OrderService", Kind: "interface", ParentKind: "file", Path: "proto/order.proto", Line: 3},
+			{ID: "idl:protobuf:proto/order.proto:method:OrderService.List:4", Name: "List", Kind: "method", Parent: "OrderService", ParentKind: "interface", Path: "proto/order.proto", Line: 4, Signature: "rpc List(ListOrdersReq) returns (ListOrdersResp)"},
+
+			// 同 stem 的 order.swagger.json（operationId 裸名 List）应被识别为 order.proto 派生并去重。
+			{ID: "idl:openapi:swagger/order.swagger.json:route:List:10", Name: "List", Kind: "route", ParentKind: "file", Path: "swagger/order.swagger.json", Line: 10, Signature: "GET /v1/orders (List)"},
+
+			// 无关的 billing.swagger.json（operationId 同样叫 List）绝不能被 order.proto 的 OrderService.List 误杀。
+			{ID: "idl:openapi:swagger/billing.swagger.json:route:List:10", Name: "List", Kind: "route", ParentKind: "file", Path: "swagger/billing.swagger.json", Line: 10, Signature: "GET /v1/billing (List)"},
+		},
+	}
+
+	summary := buildIDLContractSummary(idlIndex)
+	require.Equal(t, 4, summary.TotalFiles, "v1/health.proto, v2/health.proto, order.proto, and billing.swagger.json must all be preserved")
+	require.Equal(t, 3, summary.ServiceCount)
+	require.Equal(t, 4, summary.OperationCount)
+	require.Equal(t, 1, summary.DeduplicatedFiles, "only same-stem order.swagger.json should be deduplicated")
+
+	var keptPaths []string
+	for _, g := range summary.Groups {
+		for _, f := range g.Files {
+			keptPaths = append(keptPaths, f.Path)
+		}
+	}
+	require.Contains(t, keptPaths, "proto/v1/health.proto")
+	require.Contains(t, keptPaths, "proto/v2/health.proto")
+	require.Contains(t, keptPaths, "proto/order.proto")
+	require.Contains(t, keptPaths, "swagger/billing.swagger.json")
+	require.NotContains(t, keptPaths, "swagger/order.swagger.json")
+}

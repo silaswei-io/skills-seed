@@ -300,9 +300,6 @@ func pathTargetsProject(paths []string, projectPath string) bool {
 		if p == "**" || p == "*" || p == cleanProject || strings.HasPrefix(p, cleanProject+"/") {
 			return true
 		}
-		if strings.HasPrefix(p, "**/") {
-			return true
-		}
 		if strings.HasSuffix(p, "/**") {
 			base := strings.TrimSuffix(p, "/**")
 			if base == "" || cleanProject == base || strings.HasPrefix(cleanProject, base+"/") {
@@ -325,12 +322,19 @@ func pathTargetsProject(paths []string, projectPath string) bool {
 	return false
 }
 
-// matchGlobRelativeToProject 判定带通配符的规则路径（如 */docs/**、core-*/**、services/*/go.mod）是否覆盖或落入目标子项目，
-// 并返回收敛到子项目内的相对路径。
+// matchGlobRelativeToProject 判定带通配符的规则路径（如 */docs/**、core-*/**、**/go.mod、*.proto、**/services/billing/**）
+// 是否覆盖或落入目标子项目，并返回收敛到子项目内的相对路径。
+// 对 **/<tail>：仅纯文件名型通配（tail 不含目录斜杠，如 **/go.mod、**/*.proto）匹配全部子项目；
+// 携带目录前缀的 **/<dir>/... 必须真正匹配目标子项目路径（或其后缀段），杜绝误命中无关子项目。
 func matchGlobRelativeToProject(pattern, projectPath string) (relSub string, coversAll bool, matched bool) {
 	if !strings.ContainsAny(pattern, "*?") {
 		return "", false, false
 	}
+	// 顶层纯文件名通配（如 *.proto、*.sql、*_test.go）适用于任意子项目；无扩展名的目录名通配（如 core-*）仍按段匹配。
+	if !strings.Contains(pattern, "/") && isBareFilenameGlob(pattern) {
+		return pattern, false, true
+	}
+
 	patSegs := strings.Split(pattern, "/")
 	projSegs := strings.Split(projectPath, "/")
 
@@ -340,10 +344,7 @@ func matchGlobRelativeToProject(pattern, projectPath string) (relSub string, cov
 			return "", false, false
 		}
 		if patSegs[i] == "**" {
-			if i == len(patSegs)-1 {
-				return "", true, true
-			}
-			return strings.Join(patSegs[i:], "/"), false, true
+			return matchDoubleStarAgainstProjectSuffix(patSegs[i+1:], projSegs[i:])
 		}
 		ok, err := filepath.Match(patSegs[i], projSegs[i])
 		if err != nil || !ok {
@@ -358,6 +359,45 @@ func matchGlobRelativeToProject(pattern, projectPath string) (relSub string, cov
 		return "", true, true
 	}
 	return rest, false, true
+}
+
+func matchDoubleStarAgainstProjectSuffix(tailSegs, remainingProjSegs []string) (relSub string, coversAll bool, matched bool) {
+	// 跳过连续多余的 **。
+	for len(tailSegs) > 0 && tailSegs[0] == "**" {
+		tailSegs = tailSegs[1:]
+	}
+	if len(tailSegs) == 0 {
+		return "", true, true
+	}
+	// 纯文件名型通配（如 **/go.mod、**/*.proto）：适用于目标子项目。
+	if len(tailSegs) == 1 {
+		if tailSegs[0] == "*" {
+			return "", true, true
+		}
+		return "**/" + tailSegs[0], false, true
+	}
+	// 目录前缀型 **/<dir>/...：必须在 remainingProjSegs 的某个后缀位置真正匹配目标子项目路径。
+	tailPattern := strings.Join(tailSegs, "/")
+	for k := 0; k < len(remainingProjSegs); k++ {
+		projSuffix := strings.Join(remainingProjSegs[k:], "/")
+		if tailPattern == projSuffix || strings.HasPrefix(tailPattern, projSuffix+"/") {
+			sub := strings.Trim(strings.TrimPrefix(tailPattern, projSuffix), "/")
+			if sub == "" || sub == "**" || sub == "*" {
+				return "", true, true
+			}
+			return sub, false, true
+		}
+		if strings.HasSuffix(tailPattern, "/**") {
+			base := strings.TrimSuffix(tailPattern, "/**")
+			if projSuffix == base || strings.HasPrefix(projSuffix, base+"/") {
+				return "", true, true
+			}
+		}
+		if sub, covers, ok := matchGlobRelativeToProject(tailPattern, projSuffix); ok {
+			return sub, covers, true
+		}
+	}
+	return "", false, false
 }
 
 func normalizeRuleScopePath(raw string) string {
@@ -385,4 +425,18 @@ func canonicalProjectAlias(lower string) string {
 		return ""
 	}
 	return strings.ReplaceAll(lower, "_", "-")
+}
+
+func isBareFilenameGlob(pattern string) bool {
+	ext := filepath.Ext(pattern)
+	if len(ext) < 2 || ext == pattern {
+		return false
+	}
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
 }

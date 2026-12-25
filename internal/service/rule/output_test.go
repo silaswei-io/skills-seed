@@ -109,3 +109,40 @@ func TestApplicableToProjectSupportsGlobalWildcardAliasDotSlashAndRouteTermMatch
 	require.Nil(t, scopePathsToChildProject([]string{"libs/**"}, "libs/shared-kernel"))
 	require.Equal(t, []string{"go.mod"}, scopePathsToChildProject([]string{"*/go.mod"}, "agent"))
 }
+
+func TestApplicableToProjectDoubleStarDirectoryPrefixDoesNotFalseMatchUnrelatedProjects(t *testing.T) {
+	rules := []domain.Rule{
+		{ID: "dir-prefixed-billing", Paths: []string{"**/services/billing/**"}},
+		{ID: "dir-prefixed-billing-docs", Paths: []string{"**/billing/docs/**"}},
+		{ID: "pure-file-gomod", Paths: []string{"**/go.mod"}},
+		{ID: "pure-file-proto", Paths: []string{"**/*.proto"}},
+		{ID: "bare-ext-proto", Paths: []string{"*.proto"}},
+		{ID: "bare-dir-prefix-glob", Paths: []string{"core-*"}},
+	}
+
+	gotCatalog := ApplicableToProject(rules, "catalog", "services/catalog")
+	catalogIDs := make([]string, 0, len(gotCatalog))
+	for _, r := range gotCatalog {
+		catalogIDs = append(catalogIDs, r.ID)
+	}
+	require.Equal(t, []string{"pure-file-gomod", "pure-file-proto", "bare-ext-proto"}, catalogIDs,
+		"directory-prefixed **/services/billing/** and **/billing/docs/** must never match services/catalog")
+
+	gotBilling := ApplicableToProject(rules, "billing", "services/billing")
+	billingIDs := make([]string, 0, len(gotBilling))
+	for _, r := range gotBilling {
+		billingIDs = append(billingIDs, r.ID)
+	}
+	require.Equal(t, []string{"dir-prefixed-billing", "dir-prefixed-billing-docs", "pure-file-gomod", "pure-file-proto", "bare-ext-proto"}, billingIDs)
+
+	gotCore := ApplicableToProject(rules, "core-lib", "core-lib")
+	coreIDs := make([]string, 0, len(gotCore))
+	for _, r := range gotCore {
+		coreIDs = append(coreIDs, r.ID)
+	}
+	require.Equal(t, []string{"pure-file-gomod", "pure-file-proto", "bare-ext-proto", "bare-dir-prefix-glob"}, coreIDs)
+
+	require.Nil(t, scopePathsToChildProject([]string{"**/services/billing/**"}, "services/billing"))
+	require.Equal(t, []string{"docs/**"}, scopePathsToChildProject([]string{"**/billing/docs/**"}, "services/billing"))
+	require.Equal(t, []string{"**/go.mod"}, scopePathsToChildProject([]string{"**/go.mod"}, "services/catalog"))
+}

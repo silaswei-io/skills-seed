@@ -38,3 +38,31 @@ func TestDiscoverSiblingRootSkillsFindsHandAuthoredAndExcludesSelfAndGenerated(t
 		Description: "End-to-end staging and canary release checklist",
 	}, got[1])
 }
+
+func TestDiscoverSiblingRootSkillsSanitizesMarkdownLinksAndImagesInNameAndDescription(t *testing.T) {
+	wsRoot := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(wsRoot, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	selfDir := filepath.Join(wsRoot, ".agents", "skills", "acme-workspace-dev")
+	write(".agents/skills/ops-guide/SKILL.md", "---\nname: \"[Ops](./ops.md) ![Icon](./icon.png)\"\ndescription: \"See [runbook](./runbook.md), [![Badge](./badge.svg)](../ci/run.md), [external](../../docs/missing.md), and <img src=\\\"./logo.png\\\"/> `guide`\"\n---\n# Ops\n")
+
+	got := DiscoverSiblingRootSkills(wsRoot, selfDir)
+	require.Len(t, got, 1)
+	require.Equal(t, "Ops Icon", got[0].Name)
+	require.NotContains(t, got[0].Name, "./ops.md")
+	require.NotContains(t, got[0].Name, "./icon.png")
+	require.NotContains(t, got[0].Description, "./runbook.md")
+	require.NotContains(t, got[0].Description, "./badge.svg")
+	require.NotContains(t, got[0].Description, "../ci/run.md")
+	require.NotContains(t, got[0].Description, "../../docs/missing.md")
+	require.NotContains(t, got[0].Description, "<img")
+	require.NotContains(t, got[0].Description, "`")
+	require.Contains(t, got[0].Description, "runbook")
+	require.Contains(t, got[0].Description, "Badge")
+	require.Contains(t, got[0].Description, "external")
+	require.Contains(t, got[0].Description, "guide")
+}
