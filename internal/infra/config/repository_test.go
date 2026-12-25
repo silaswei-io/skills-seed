@@ -433,7 +433,7 @@ logging:
 exclude:
   gitignore: true
   paths:
-    - ".*" # 保留点号文件注释
+    - ".env.*" # 保留点号文件注释
     - "*.log"
 `), 0644))
 
@@ -447,7 +447,7 @@ exclude:
 		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 	}
 	cfg.Exclude.GitIgnore = false
-	cfg.Exclude.Paths = []string{".*", "dist/**"}
+	cfg.Exclude.Paths = []string{".env.*", "dist/**"}
 	require.NoError(t, repo.Update(cfg))
 
 	content, err := os.ReadFile(configPath)
@@ -461,7 +461,7 @@ exclude:
 	require.NotContains(t, text, "max_focuses_per_call")
 	require.NotContains(t, text, "select_relevant_files")
 	require.Contains(t, text, "exclude:\n  gitignore: false")
-	require.Contains(t, text, "# 保留点号文件注释\n    - \".*\"")
+	require.Contains(t, text, "# 保留点号文件注释\n    - \".env.*\"")
 	require.NotContains(t, text, "\nfile_filter:")
 	require.NotContains(t, text, `name: "new-name" # 自定义项目名称注释`)
 	require.NotContains(t, text, `projects: # 自定义子项目注释`)
@@ -470,7 +470,7 @@ exclude:
 	require.NotContains(t, text, `infra:`)
 	require.NotContains(t, text, "\nanalysis:")
 	require.NotContains(t, text, `enabled: false # 自定义结构化分析注释`)
-	require.NotContains(t, text, `- ".*" # 保留点号文件注释`)
+	require.NotContains(t, text, `- ".env.*" # 保留点号文件注释`)
 
 	reloaded, err := NewRepository(seedPath, "zh-CN")
 	require.NoError(t, err)
@@ -481,7 +481,7 @@ exclude:
 	require.Equal(t, 1, reloaded.GetSemanticConfig().EffectiveMinExportedDelta())
 	require.False(t, reloaded.GetExcludeConfig().GitIgnore)
 	require.Len(t, reloaded.GetWorkspaceConfig().Projects, 1)
-	require.Equal(t, []string{".*", "dist/**"}, reloaded.GetExclude())
+	require.Equal(t, []string{".env.*", "dist/**"}, reloaded.GetExclude())
 }
 
 func TestNewRepositoryUsesDefaultExcludePatterns(t *testing.T) {

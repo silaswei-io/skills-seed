@@ -138,15 +138,143 @@ type pomDependency struct {
 	ArtifactID string `xml:"artifactId"`
 }
 
-// EnrichProfileWithStaticDependencies 扫描各子仓构建清单，自动补充跨子项目依赖与多方被依赖的 Shared 标记，并保留已有手工配置。
+// EnrichProfileWithStaticDependencies 扫描各子仓构建清单，自动刷新跨子项目依赖与多方被依赖的 Shared 标记，
+// 先清除旧画像中由静态清单生成的过期依赖边及过期静态多消费方 Shared，再写入本轮最新扫描结果并保留非清单/手工配置。
 func EnrichProfileWithStaticDependencies(profile *domain.WorkspaceProfile, locale string) {
 	if profile == nil || strings.TrimSpace(profile.RootPath) == "" || len(profile.Projects) == 0 {
 		return
 	}
+	manualDeps := filterManualWorkspaceDependencies(profile.Dependencies)
+	manualShared := filterManualWorkspaceSharedPaths(profile.Shared, profile.Projects, locale)
 	scannedDeps, _ := ScanStaticDependencies(profile.RootPath, profile.Projects, locale)
-	profile.Dependencies = mergeWorkspaceDependencies(profile.Dependencies, scannedDeps)
+	profile.Dependencies = mergeWorkspaceDependencies(manualDeps, scannedDeps)
 	multiShared := deriveMultiConsumerSharedPaths(profile.RootPath, profile.Projects, profile.Dependencies, locale)
-	profile.Shared = cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), profile.Shared...), multiShared...))
+	profile.Shared = cleanWorkspacePaths(append(manualShared, multiShared...))
+}
+
+func filterManualWorkspaceDependencies(deps []domain.WorkspaceDependency) []domain.WorkspaceDependency {
+	out := make([]domain.WorkspaceDependency, 0, len(deps))
+	for _, dep := range cleanWorkspaceDependencies(deps) {
+		if isStaticManifestDependency(dep) {
+			continue
+		}
+		out = append(out, dep)
+	}
+	return out
+}
+
+func isStaticManifestDependency(dep domain.WorkspaceDependency) bool {
+	if dep.To.Kind != domain.WorkspaceReferenceProject {
+		return false
+	}
+	reason := strings.TrimSpace(dep.Reason)
+	if reason == "" {
+		return false
+	}
+	parts := strings.Split(reason, ";")
+	hasSegment := false
+	for _, part := range parts {
+		seg := strings.TrimSpace(part)
+		if seg == "" {
+			continue
+		}
+		hasSegment = true
+		if !isStaticManifestReasonSegment(seg) {
+			return false
+		}
+	}
+	return hasSegment
+}
+
+func isStaticManifestReasonSegment(seg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(seg))
+	if lower == "" {
+		return false
+	}
+	for _, prefix := range []string{
+		"go.mod require ",
+		"go.mod replace ",
+		"package.json dependencies ",
+		"package.json devdependencies ",
+		"package.json peerdependencies ",
+		"package.json optionaldependencies ",
+		"cargo.toml ",
+		"pom.xml ",
+		"pyproject.toml ",
+		"build.gradle ",
+		"build.gradle.kts ",
+		"settings.gradle ",
+		"settings.gradle.kts ",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	// .NET 项目文件格式：<file>.(csproj|fsproj|vbproj) (ProjectReference|PackageReference) <target>
+	fields := strings.Fields(lower)
+	if len(fields) >= 3 {
+		fileToken := fields[0]
+		refKind := fields[1]
+		if (strings.HasSuffix(fileToken, ".csproj") || strings.HasSuffix(fileToken, ".fsproj") || strings.HasSuffix(fileToken, ".vbproj")) &&
+			(refKind == "projectreference" || refKind == "packagereference") {
+			return true
+		}
+	}
+	return false
+}
+
+func filterManualWorkspaceSharedPaths(items []domain.WorkspacePath, projects []domain.WorkspaceProject, locale string) []domain.WorkspacePath {
+	if len(items) == 0 {
+		return nil
+	}
+	projectByPath := make(map[string]domain.WorkspaceProject, len(projects))
+	for _, p := range projects {
+		rel := cleanRelativePath(p.Path)
+		if rel != "" && rel != "." {
+			projectByPath[rel] = p
+		}
+	}
+	out := make([]domain.WorkspacePath, 0, len(items))
+	for _, item := range items {
+		if isAutoDerivedMultiConsumerSharedPath(item, projectByPath, locale) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func isAutoDerivedMultiConsumerSharedPath(item domain.WorkspacePath, projectByPath map[string]domain.WorkspaceProject, locale string) bool {
+	rel := cleanRelativePath(item.Path)
+	project, ok := projectByPath[rel]
+	if !ok {
+		return false
+	}
+	producers := cleanStrings(item.Producers)
+	projectID := strings.TrimSpace(project.ID)
+	if len(producers) > 0 && (len(producers) != 1 || producers[0] != projectID) {
+		return false
+	}
+	desc := strings.TrimSpace(item.Description)
+	if desc == "" {
+		return false
+	}
+	knownAutoDescriptions := []string{
+		"被多个子项目静态依赖的共享子项目",
+		"Shared child project statically depended on by multiple sibling projects",
+		"WorkspaceSharedMultiConsumerDescription",
+		strings.TrimSpace(i18n.GetForLocale(i18n.LocaleChinese, "WorkspaceSharedMultiConsumerDescription")),
+		strings.TrimSpace(i18n.GetForLocale(i18n.LocaleEnglish, "WorkspaceSharedMultiConsumerDescription")),
+	}
+	if strings.TrimSpace(locale) != "" {
+		knownAutoDescriptions = append(knownAutoDescriptions, strings.TrimSpace(i18n.GetForLocale(locale, "WorkspaceSharedMultiConsumerDescription")))
+	}
+	for _, candidate := range knownAutoDescriptions {
+		if candidate != "" && desc == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 // ScanStaticDependencies 零 Agent 递归解析工作区各子项目内部的全部标准多语言构建清单
@@ -720,7 +848,8 @@ func MergeStoredWorkspaceProfile(base, stored *domain.WorkspaceProfile) *domain.
 		return valid
 	}
 
-	shared := cleanWorkspacePaths(append(filterPathGroup(stored.Shared), base.Shared...))
+	storedManualShared := filterManualWorkspaceSharedPaths(stored.Shared, mergedProjects, "")
+	shared := cleanWorkspacePaths(append(filterPathGroup(storedManualShared), base.Shared...))
 	contracts := cleanWorkspacePaths(append(filterPathGroup(stored.Contracts), base.Contracts...))
 	infra := cleanWorkspacePaths(append(filterPathGroup(stored.Infra), base.Infra...))
 
@@ -736,7 +865,7 @@ func MergeStoredWorkspaceProfile(base, stored *domain.WorkspaceProfile) *domain.
 	}
 
 	validStoredDeps := make([]domain.WorkspaceDependency, 0, len(stored.Dependencies))
-	for _, dep := range cleanWorkspaceDependencies(stored.Dependencies) {
+	for _, dep := range filterManualWorkspaceDependencies(stored.Dependencies) {
 		if !knownProjects[dep.FromProjectID] {
 			continue
 		}
@@ -755,6 +884,10 @@ func MergeStoredWorkspaceProfile(base, stored *domain.WorkspaceProfile) *domain.
 		validStoredDeps = append(validStoredDeps, dep)
 	}
 
+	mergedDeps := mergeWorkspaceDependencies(validStoredDeps, base.Dependencies)
+	multiShared := deriveMultiConsumerSharedPaths(base.RootPath, mergedProjects, mergedDeps, "")
+	shared = cleanWorkspacePaths(append(shared, multiShared...))
+
 	validStoredRoutes := filterValidStoredRoutes(base.RootPath, stored.ImpactRoutes, knownProjects)
 
 	return &domain.WorkspaceProfile{
@@ -765,7 +898,7 @@ func MergeStoredWorkspaceProfile(base, stored *domain.WorkspaceProfile) *domain.
 		Shared:       shared,
 		Contracts:    contracts,
 		Infra:        infra,
-		Dependencies: mergeWorkspaceDependencies(validStoredDeps, base.Dependencies),
+		Dependencies: mergedDeps,
 		ImpactRoutes: mergeRoutes(validStoredRoutes, base.ImpactRoutes),
 		GeneratedAt:  base.GeneratedAt,
 	}

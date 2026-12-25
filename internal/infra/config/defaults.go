@@ -79,15 +79,16 @@ func DefaultSkillsPathForTarget(target string) string {
 	}
 }
 
-// DefaultExcludePatterns 返回初始化配置写入的全局排除规则。
-// 这些规则精确排除常见隐藏工具/IDE/缓存/沙箱目录、根隐藏配置文件、依赖目录、构建产物、临时文件和常见二进制资源，
-// 避免使用宽泛的 ".*" 误伤嵌套源码模板或契约目录（如 */.template/）。
-func DefaultExcludePatterns() []string {
+// DefaultHiddenExcludePatterns 返回新版安全隐藏元目录与根隐藏配置文件排除集，
+// 用于初始化默认排除规则，以及在加载存量配置时原地替换历史遗留的宽泛条目 ".*"，
+// 既阻断常见工具/IDE/缓存/沙箱隐藏目录，又保留 */.template/ 等嵌套源码模板或契约目录。
+func DefaultHiddenExcludePatterns() []string {
 	return []string{
 		"**/.git/**",
 		"**/.svn/**",
 		"**/.hg/**",
 		"**/.skills-seed/**",
+		"**/.skills-seed.backup/**",
 		"**/.codegraph/**",
 		"**/.agents/**",
 		"**/.claude/**",
@@ -124,6 +125,15 @@ func DefaultExcludePatterns() []string {
 		".npmignore",
 		".editorconfig",
 		".eslintcache",
+	}
+}
+
+// DefaultExcludePatterns 返回初始化配置写入的全局排除规则。
+// 这些规则精确排除常见隐藏工具/IDE/缓存/沙箱目录、根隐藏配置文件、依赖目录、构建产物、临时文件和常见二进制资源，
+// 避免使用宽泛的 ".*" 误伤嵌套源码模板或契约目录（如 */.template/）。
+func DefaultExcludePatterns() []string {
+	patterns := DefaultHiddenExcludePatterns()
+	return append(patterns,
 		"vendor/**",
 		"node_modules/**",
 		"dist/**",
@@ -152,7 +162,7 @@ func DefaultExcludePatterns() []string {
 		"*.pdf",
 		"*.mp4",
 		"*.mov",
-	}
+	)
 }
 
 // LearnBuiltinExcludePatterns 返回学习阶段必须排除的内置目录，防止分析 Git 元数据和根级/嵌套子项目已生成的技能与索引产物。
@@ -160,12 +170,14 @@ func LearnBuiltinExcludePatterns() []string {
 	return []string{
 		".git/**",
 		".skills-seed/**",
+		".skills-seed.backup/**",
 		".codegraph/**",
 		".claude/**",
 		".agents/**",
 		".skills/**",
 		"**/.git/**",
 		"**/.skills-seed/**",
+		"**/.skills-seed.backup/**",
 		"**/.codegraph/**",
 		"**/.claude/**",
 		"**/.agents/**",

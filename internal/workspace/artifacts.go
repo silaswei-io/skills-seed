@@ -34,14 +34,16 @@ func ReconcileProfile(base, stored *domain.WorkspaceProfile) (*domain.WorkspaceP
 		issues.add("root_path", "stored value %q does not match configured root %q", stored.RootPath, base.RootPath)
 	}
 
-	mergedDeps := mergeWorkspaceDependencies(stored.Dependencies, base.Dependencies)
+	storedManualDeps := filterManualWorkspaceDependencies(stored.Dependencies)
+	mergedDeps := mergeWorkspaceDependencies(storedManualDeps, base.Dependencies)
 	multiShared := deriveMultiConsumerSharedPaths(base.RootPath, projects, mergedDeps, "")
+	storedManualShared := filterManualWorkspaceSharedPaths(stored.Shared, projects, "")
 	profile := &domain.WorkspaceProfile{
 		Name:         base.Name,
 		RootPath:     base.RootPath,
 		Summary:      stringx.FirstNonEmpty(strings.TrimSpace(stored.Summary), strings.TrimSpace(base.Summary)),
 		Projects:     projects,
-		Shared:       cleanWorkspacePaths(append(append(append([]domain.WorkspacePath(nil), stored.Shared...), base.Shared...), multiShared...)),
+		Shared:       cleanWorkspacePaths(append(append(append([]domain.WorkspacePath(nil), storedManualShared...), base.Shared...), multiShared...)),
 		Contracts:    cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), stored.Contracts...), base.Contracts...)),
 		Infra:        cleanWorkspacePaths(append(append([]domain.WorkspacePath(nil), stored.Infra...), base.Infra...)),
 		Dependencies: mergedDeps,

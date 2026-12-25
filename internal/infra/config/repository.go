@@ -608,6 +608,49 @@ func normalizeExcludeConfig(cfg *Config) {
 	if !cfg.Exclude.defaultsApplied {
 		cfg.Exclude = defaultExcludeConfig()
 	}
+	cfg.Exclude.Paths = normalizeLegacyExcludePatterns(cfg.Exclude.Paths)
+}
+
+// normalizeLegacyExcludePatterns 在加载存量配置时，将历史遗留的裸条目 ".*"
+// 原地展开替换为新版安全隐藏元目录排除集并去重，完整保留用户自定义排除项。
+func normalizeLegacyExcludePatterns(paths []string) []string {
+	hasLegacyDotWildcard := false
+	for _, p := range paths {
+		if strings.TrimSpace(p) == ".*" {
+			hasLegacyDotWildcard = true
+			break
+		}
+	}
+	if !hasLegacyDotWildcard {
+		return paths
+	}
+
+	hiddenDefaults := DefaultHiddenExcludePatterns()
+	out := make([]string, 0, len(paths)+len(hiddenDefaults))
+	seen := make(map[string]struct{}, len(paths)+len(hiddenDefaults))
+	appendUnique := func(pattern string) {
+		trimmed := strings.TrimSpace(pattern)
+		if trimmed == "" {
+			return
+		}
+		if _, exists := seen[trimmed]; exists {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == ".*" {
+			for _, replacement := range hiddenDefaults {
+				appendUnique(replacement)
+			}
+			continue
+		}
+		appendUnique(trimmed)
+	}
+	return out
 }
 
 func normalizeLearningConfig(cfg *Config) {

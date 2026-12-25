@@ -692,3 +692,156 @@ replace (
 	require.Contains(t, edges, "consumer-sdk->go-suite", "explicit go.work primary member should remain provider even when locally replaced")
 	require.NotContains(t, edges, "consumer-fork->go-suite", "non-go.work local replace fork must still be excluded as localOverrideDir")
 }
+
+func TestStaticDependencyRefreshPrunesStaleEdgesAndAutoSharedAcrossEnrichMergeAndReconcile(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+
+	// 真实 CA 风格场景：ca_admin 仅通过本地 replace 覆盖第三方 mysql 驱动，不应成为其他子项目依赖目标；
+	// core-engine 被 ca-admin、ra-admin、kmc-admin 共同依赖，应保留为多消费方 Shared。
+	write("core-engine/go.mod", "module gitlab.example.com/group/core-engine.git\n\ngo 1.26\n")
+	write("ca_admin/go.mod", `module ca_admin
+
+go 1.26
+
+require (
+	github.com/go-sql-driver/mysql v1.9.3
+	gitlab.example.com/group/core-engine.git v1.0.0
+)
+
+replace github.com/go-sql-driver/mysql => ./plugins/ca_manage/pkg/go-sql-driver-mysql
+`)
+	write("ca_admin/plugins/ca_manage/pkg/go-sql-driver-mysql/go.mod", "module github.com/go-sql-driver/mysql\n\ngo 1.21\n")
+	write("ra_admin/go.mod", `module ra_admin
+
+go 1.26
+
+require (
+	github.com/go-sql-driver/mysql v1.9.3
+	gitlab.example.com/group/core-engine.git v1.0.0
+)
+`)
+	write("kmc_admin/go.mod", `module kmc_admin
+
+go 1.26
+
+require (
+	github.com/go-sql-driver/mysql v1.9.3
+	gitlab.example.com/group/core-engine.git v1.0.0
+)
+`)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "proto"), 0o755))
+
+	projects := []domain.WorkspaceProject{
+		{ID: "ca-admin", Path: "ca_admin", Type: "backend", Language: "go"},
+		{ID: "ra-admin", Path: "ra_admin", Type: "backend", Language: "go"},
+		{ID: "kmc-admin", Path: "kmc_admin", Type: "backend", Language: "go"},
+		{ID: "core-engine", Path: "core-engine", Type: "library", Language: "go"},
+	}
+
+	staleAutoDesc := i18n.GetForLocale("zh-CN", "WorkspaceSharedMultiConsumerDescription")
+	staleDeps := []domain.WorkspaceDependency{
+		{
+			FromProjectID: "ra-admin",
+			To:            domain.WorkspaceReference{Kind: domain.WorkspaceReferenceProject, Value: "ca-admin"},
+			Reason:        "go.mod require github.com/go-sql-driver/mysql",
+		},
+		{
+			FromProjectID: "kmc-admin",
+			To:            domain.WorkspaceReference{Kind: domain.WorkspaceReferenceProject, Value: "ca-admin"},
+			Reason:        "go.mod require github.com/go-sql-driver/mysql",
+		},
+		{
+			FromProjectID: "ra-admin",
+			To:            domain.WorkspaceReference{Kind: domain.WorkspaceReferenceProject, Value: "kmc-admin"},
+			Reason:        "App.csproj ProjectReference ../kmc_admin/Kmc.csproj",
+		},
+		{
+			FromProjectID: "ra-admin",
+			To:            domain.WorkspaceReference{Kind: domain.WorkspaceReferenceProject, Value: "kmc-admin"},
+			Reason:        "手工声明的运行时 HTTP 调用依赖",
+		},
+	}
+	staleShared := []domain.WorkspacePath{
+		{
+			Path:             "ca_admin",
+			Description:      staleAutoDesc,
+			Producers:        []string{"ca-admin"},
+			Consumers:        []string{"ra-admin", "kmc-admin"},
+			AffectedProjects: []string{"ca-admin", "ra-admin", "kmc-admin"},
+		},
+		{
+			Path:             "proto",
+			Description:      "手工维护的跨服务共享协议目录",
+			Consumers:        []string{"ca-admin", "ra-admin"},
+			AffectedProjects: []string{"ca-admin", "ra-admin"},
+		},
+	}
+
+	// 1. 直接在旧画像上刷新 EnrichProfileWithStaticDependencies 应自愈：清掉过期静态边与过期 ca_admin Shared，保留手工项。
+	directProfile := &domain.WorkspaceProfile{
+		Name:         "ca-ws",
+		RootPath:     root,
+		Projects:     projects,
+		Dependencies: append([]domain.WorkspaceDependency(nil), staleDeps...),
+		Shared:       append([]domain.WorkspacePath(nil), staleShared...),
+	}
+	EnrichProfileWithStaticDependencies(directProfile, "zh-CN")
+
+	assertHealed := func(label string, p *domain.WorkspaceProfile) {
+		t.Helper()
+		edges := make(map[string]string, len(p.Dependencies))
+		for _, d := range p.Dependencies {
+			edges[d.FromProjectID+"->"+d.To.Value] = d.Reason
+		}
+		require.NotContains(t, edges, "ra-admin->ca-admin", "%s: stale mysql->ca-admin edge must be pruned", label)
+		require.NotContains(t, edges, "kmc-admin->ca-admin", "%s: stale mysql->ca-admin edge must be pruned", label)
+		require.Contains(t, edges, "ca-admin->core-engine", "%s: fresh core-engine edge must exist", label)
+		require.Contains(t, edges, "ra-admin->core-engine", "%s: fresh core-engine edge must exist", label)
+		require.Contains(t, edges, "kmc-admin->core-engine", "%s: fresh core-engine edge must exist", label)
+		require.Equal(t, "手工声明的运行时 HTTP 调用依赖", edges["ra-admin->kmc-admin"], "%s: manual non-manifest dep must be preserved", label)
+
+		sharedByPath := make(map[string]domain.WorkspacePath, len(p.Shared))
+		for _, s := range p.Shared {
+			sharedByPath[s.Path] = s
+		}
+		require.NotContains(t, sharedByPath, "ca_admin", "%s: stale auto-derived ca_admin Shared must be pruned", label)
+		require.Contains(t, sharedByPath, "core-engine", "%s: fresh core-engine Shared must exist", label)
+		require.Equal(t, []string{"ca-admin", "ra-admin", "kmc-admin"}, sharedByPath["core-engine"].Consumers)
+		require.Contains(t, sharedByPath, "proto", "%s: manual Shared path must be preserved", label)
+		require.Equal(t, "手工维护的跨服务共享协议目录", sharedByPath["proto"].Description)
+	}
+
+	assertHealed("EnrichProfileWithStaticDependencies", directProfile)
+
+	// 2. 模拟普通 sync 读取旧 workspace-profile.json：MergeStoredWorkspaceProfile 与 ReconcileProfile 也必须自愈。
+	baseProfile := &domain.WorkspaceProfile{
+		Name:     "ca-ws",
+		RootPath: root,
+		Projects: projects,
+	}
+	EnrichProfileWithStaticDependencies(baseProfile, "zh-CN")
+
+	storedProfile := &domain.WorkspaceProfile{
+		Name:         "ca-ws",
+		RootPath:     root,
+		Summary:      "历史持久化摘要",
+		Projects:     projects,
+		Dependencies: append([]domain.WorkspaceDependency(nil), staleDeps...),
+		Shared:       append([]domain.WorkspacePath(nil), staleShared...),
+	}
+
+	merged := MergeStoredWorkspaceProfile(baseProfile, storedProfile)
+	assertHealed("MergeStoredWorkspaceProfile", merged)
+	require.Equal(t, "历史持久化摘要", merged.Summary)
+
+	reconciled, err := ReconcileProfile(baseProfile, storedProfile)
+	require.NoError(t, err)
+	assertHealed("ReconcileProfile", reconciled)
+	require.Equal(t, "历史持久化摘要", reconciled.Summary)
+}
