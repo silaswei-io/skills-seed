@@ -30,11 +30,11 @@ func TestRequireAgentAvailableRejectsMissingAgent(t *testing.T) {
 	repo, err := config.NewRepository(t.TempDir(), "zh-CN")
 	require.NoError(t, err)
 	cfg := repo.Get()
-	cfg.Agent.Engine = "claude"
+	cfg.LLM.Provider = "openai"
 	require.NoError(t, repo.Update(cfg))
 
 	err = RequireAgentAvailable(&container.Container{ConfigRepo: repo})
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "claude")
+	require.Contains(t, err.Error(), "openai")
 }

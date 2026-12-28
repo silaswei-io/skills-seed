@@ -549,7 +549,7 @@ func TestGenerateSkills_CodexWritesOpenAIMetadata(t *testing.T) {
 	loader := skills.NewLoaderForAgent("codex", "zh-CN")
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "test", Language: "go"},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}
 	svc := newGeneratorService(mockPattern, &mocks.MockProjectProfileRepository{}, loader, cfg)
 

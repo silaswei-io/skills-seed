@@ -21,11 +21,17 @@ Mode: {{if .Overwrite}}overwrite{{else if .ExistingContent}}merge{{else}}create{
 {{.Content}}
 ```
 
-Requirements:
+{{with optionalField . "SupportingFiles"}}Inlined read-only repository excerpts (supporting context only; no external files or tools are available):
+{{range .}}--- {{.Path}}{{if .Truncated}} (truncated){{end}} ---
+```
+{{.Content}}
+```
+{{end}}
+{{end}}Requirements:
 - Preserve the user's intent, ordering, conditions, permissions, prohibitions, commands, paths, risks, and acceptance signals.
 - In merge mode, preserve valid existing content, incorporate the new content, and deduplicate only equivalent wording. Do not silently drop steps or choose one side of a conflict.
 - In overwrite mode, use only the new content. Do not restore steps from an earlier version.
-- You may inspect the repository read-only when the content names a path, symbol, command, or project concept that needs clarification. Stay within the project root and do not perform a broad survey.
+- Use only the supplied inputs and any inlined repository excerpts above. Do not assume access to unseen files or external tools.
 - Use repository evidence only to make the supplied workflow clearer and correctly routed. Do not invent commands, environments, services, tools, steps, guarantees, or deployment targets.
 - Never turn a descriptive example into a required step or an available command into permission to execute it.
 - Use headings and ordered steps only where they improve execution. Keep already clear content concise; do not force irrelevant sections.

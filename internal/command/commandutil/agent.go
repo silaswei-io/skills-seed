@@ -17,15 +17,15 @@ func RequireAgentAvailable(cont *container.Container) error {
 
 func configuredAgentName(cont *container.Container) string {
 	if cont == nil {
-		return "unknown"
+		return "llm"
 	}
 	if cont.Agent != nil {
 		return cont.Agent.Name()
 	}
 	if cont.ConfigRepo != nil {
-		if name := cont.ConfigRepo.GetAgentConfig().Engine; name != "" {
+		if name := cont.ConfigRepo.GetEffectiveLLMProvider(); name != "" {
 			return name
 		}
 	}
-	return "unknown"
+	return "llm"
 }

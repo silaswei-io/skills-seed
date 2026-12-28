@@ -236,9 +236,8 @@ func newSyncWorkspaceFlowTestContainer(t *testing.T, workspaceRoot string, proje
 	cfg.Project.Name = "demo-workspace"
 	cfg.Project.Mode = domain.ModeWorkspace
 	cfg.Project.RootPath = workspaceRoot
-	cfg.Agent.Engine = "mock"
-	cfg.Agent.Commands = map[string]string{"mock": "mock"}
-	cfg.Agent.Parallelism = 1
+	cfg.LLM.Provider = "mock"
+	cfg.LLM.Parallelism = 1
 	cfg.Workspace.Projects = projects
 	cfg.Skills.Target = "codex"
 	cfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", "demo-workspace-dev")}
@@ -262,8 +261,7 @@ func initSyncWorkspaceFlowChild(t *testing.T, workspaceRoot string, project conf
 	cfg.Project.Mode = domain.ModeProject
 	cfg.Project.RootPath = childRoot
 	cfg.Project.Language = project.Language
-	cfg.Agent.Engine = "mock"
-	cfg.Agent.Commands = map[string]string{"mock": "mock"}
+	cfg.LLM.Provider = "mock"
 	cfg.Skills.Target = "codex"
 	cfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", project.ID+"-dev")}
 	require.NoError(t, configRepo.Update(cfg))
@@ -891,7 +889,7 @@ func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t 
 			Language: childLang,
 			Locale:   "zh-CN",
 		}
-		childCfg.Agent.Engine = "mock"
+		childCfg.LLM.Provider = "mock"
 		childCfg.Skills.Target = "codex"
 		require.NoError(t, childRepo.Update(childCfg))
 		// 预先准备子项目 SKILL.md 与最新 manifest，使 NoFileChanges 时子项目无需重生成。
@@ -928,7 +926,7 @@ func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t 
 		RootPath: wsRoot,
 		Locale:   "zh-CN",
 	}
-	wsCfg.Agent.Engine = "mock"
+	wsCfg.LLM.Provider = "mock"
 	wsCfg.Skills.Target = "codex"
 	wsCfg.Skills.Name = "heal-ws-workspace-dev"
 	wsCfg.Workspace = config.WorkspaceConfig{
@@ -1032,7 +1030,7 @@ func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) 
 		Language: "python",
 		Locale:   "zh-CN",
 	}
-	childCfg.Agent.Engine = "mock"
+	childCfg.LLM.Provider = "mock"
 	childCfg.Skills.Target = "codex"
 	require.NoError(t, childRepo.Update(childCfg))
 
@@ -1045,7 +1043,7 @@ func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) 
 		RootPath: wsRoot,
 		Locale:   "zh-CN",
 	}
-	wsCfg.Agent.Engine = "mock"
+	wsCfg.LLM.Provider = "mock"
 	wsCfg.Skills.Target = "codex"
 	wsCfg.Workspace = config.WorkspaceConfig{
 		Projects: []config.WorkspaceProjectConfig{

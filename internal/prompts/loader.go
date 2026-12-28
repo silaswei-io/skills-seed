@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -555,6 +556,9 @@ func funcMap(locale, agentName string) template.FuncMap {
 		"preserveTechnicalTermsInstruction": func() string {
 			return outputLanguage.preserveTechnicalTermsInstruction
 		},
+		"optionalField": func(data interface{}, name string) interface{} {
+			return lookupOptionalField(data, name)
+		},
 		"jsonContract": func(name string) (string, error) {
 			return renderJSONContract(agentName, name, aicontract.StructuredOutputOptions{})
 		},
@@ -567,8 +571,37 @@ func funcMap(locale, agentName string) template.FuncMap {
 	}
 }
 
+func lookupOptionalField(data interface{}, name string) interface{} {
+	if data == nil || name == "" {
+		return nil
+	}
+	v := reflect.ValueOf(data)
+	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Map:
+		val := v.MapIndex(reflect.ValueOf(name))
+		if !val.IsValid() {
+			return nil
+		}
+		return val.Interface()
+	case reflect.Struct:
+		f := v.FieldByName(name)
+		if !f.IsValid() || !f.CanInterface() {
+			return nil
+		}
+		return f.Interface()
+	default:
+		return nil
+	}
+}
+
 func renderJSONContract(agentName, name string, opts aicontract.StructuredOutputOptions) (string, error) {
-	if strings.EqualFold(strings.TrimSpace(agentName), "codex") {
+	if strings.EqualFold(strings.TrimSpace(agentName), config.ProviderOpenAI) {
 		return aicontract.StrictStructuredOutputSchemaWithOptions(name, opts)
 	}
 	return aicontract.StructuredOutputSchemaWithOptions(name, opts)

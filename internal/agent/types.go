@@ -384,6 +384,13 @@ type ProjectContext struct {
 	Mode     string
 }
 
+// InlinedContextFile 描述在纯 API 模式下随提示词内联的只读项目文件摘录。
+type InlinedContextFile struct {
+	Path      string
+	Content   string
+	Truncated bool
+}
+
 // OptimizeWorkflowRequest 请求把用户提供的内容整理为可执行工作流。
 type OptimizeWorkflowRequest struct {
 	Project         ProjectContext
@@ -391,6 +398,7 @@ type OptimizeWorkflowRequest struct {
 	ExistingContent string
 	Content         string
 	Overwrite       bool
+	SupportingFiles []InlinedContextFile
 }
 
 // OptimizeRuleRequest 请求在项目边界内润色用户提供的权威规则。
@@ -402,6 +410,7 @@ type OptimizeRuleRequest struct {
 	AffectedProjects []string
 	Paths            []string
 	Overwrite        bool
+	SupportingFiles  []InlinedContextFile
 }
 
 // OptimizeContentResult 是资源优化后的正文和导航元数据。

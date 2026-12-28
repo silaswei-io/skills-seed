@@ -8,7 +8,7 @@ other = "为 AI 助手培育项目技能"
 other = "从代码库学习项目规范，并生成 AI Agent skills。"
 
 [RootExample]
-other = "  skills-seed init --mode project --agent codex --skills codex --locale zh-CN\n  skills-seed init --workspace --agent codex --skills codex --locale zh-CN\n  skills-seed workspace add ."
+other = "  skills-seed auth\n  skills-seed init --mode project --skills claude --locale zh-CN\n  skills-seed init --workspace --skills claude --locale zh-CN\n  skills-seed workspace add ."
 
 [CobraHelpShort]
 other = "查看命令帮助"
@@ -332,7 +332,7 @@ other = "适用场景|使用场景|目标|说明|简介"
 other = "在当前项目中初始化 skills-seed。\n\n此命令将：\n  • 创建 .skills-seed/ 目录\n  • 生成默认配置文件 (config.yaml)\n  • 初始化 BoltDB 数据库\n  • 准备跨 Agent 兼容的 prompt 与 skills 模板\n\n请在 Git 仓库根目录运行此命令。"
 
 [InitExample]
-other = "  # 初始化单项目仓库并指定执行 Agent 和输出 skills 类型\n  skills-seed init --mode project --agent codex --skills codex --locale zh-CN\n\n  # 初始化 workspace 根仓，并同步初始化当前检测到的子项目\n  skills-seed init --workspace --agent codex --skills codex --locale zh-CN"
+other = "  # 初始化单项目仓库并指定 LLM 厂商与输出 skills 类型\n  skills-seed init --mode project --provider openai --skills claude --locale zh-CN\n\n  # 初始化 workspace 根仓，并同步初始化当前检测到的子项目\n  skills-seed init --workspace --skills claude --locale zh-CN"
 
 [InitStart]
 other = "初始化 skills-seed"
@@ -404,10 +404,10 @@ other = "子项目初始化检查完成"
 other = "创建 prompt 目录失败: {{.Path}}"
 
 [AgentProviderUnsupported]
-other = "不支持的 Agent engine: {{.Provider}}"
+other = "不支持的 LLM 厂商: {{.Provider}}（支持: openai、anthropic、gemini）"
 
 [AgentNotAvailable]
-other = "Agent {{.Agent}} 不可用，请检查 agent 命令配置"
+other = "LLM 厂商 {{.Agent}} 尚未配置可用 API Key；请运行 'skills-seed auth' 或设置环境变量 OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY"
 
 [AgentRenderOptimizeWorkflowPromptFailed]
 other = "渲染工作流优化 prompt 失败"
@@ -424,8 +424,11 @@ other = "优化规则失败"
 [AgentPromptInputWriteFailed]
 other = "写入 prompt 输入文件 {{.Name}} 失败"
 
-[AgentCodexCLIFailed]
-other = "Codex CLI 调用失败"
+[AgentLLMCallFailed]
+other = "LLM API 调用失败"
+
+[AgentLLMRetryable]
+other = "LLM API 调用触发可重试错误"
 
 [AgentRetryProgressNote]
 other = "{{.Label}}（{{.Reason}}，{{.Wait}} 后重试）"
@@ -462,12 +465,6 @@ other = "{{.Agent}} 遇到可重试错误，{{.Wait}} 后重试：{{.Reason}}；
 
 [AgentRetryConsoleNoteWithDurationDiagnostics]
 other = "{{.Agent}} 遇到可重试错误（本次调用 {{.CallDuration}}），{{.Wait}} 后重试：{{.Reason}}；完整诊断：{{.DiagnosticsPath}}"
-
-[AgentCodexExtractFinalContentWarn]
-other = "提取 Codex 最终输出失败"
-
-[AgentCodexNoFinalMessage]
-other = "未找到 Codex 最终消息"
 
 [BootstrapI18nInitWarn]
 other = "警告: 初始化 i18n 失败"
@@ -525,24 +522,6 @@ other = "配置 YAML 根节点不是对象"
 
 [GenerateOutputPathOutsideProjectRoot]
 other = "skills 输出路径 {{.OutputPath}} 位于项目根目录 {{.ProjectRoot}} 外"
-
-[AgentClaudeCLIFailed]
-other = "Claude CLI 调用失败"
-
-[AgentClaudeRetryable]
-other = "Claude 调用出现可重试错误"
-
-[AgentClaudeStructuredOutputMissing]
-other = "Claude CLI 成功响应中未找到结构化 JSON 输出"
-
-[AgentClaudeEnvelopeParseFailed]
-other = "解析 Claude JSON envelope 失败"
-
-[AgentClaudeUnexpectedEnvelopeType]
-other = "Claude JSON envelope type 为 {{.Type}}，期望 result"
-
-[AgentCodexRetryable]
-other = "Codex 调用出现可重试错误"
 
 [AgentRetryExhausted]
 other = "Agent 调用重试已耗尽"
@@ -787,14 +766,11 @@ other = "收集示例文件"
 
 # 代理消息
 
-[LoggerAgentClaudeCallFailed]
-other = "Claude CLI 调用失败"
+[LoggerAgentLLMCallFailed]
+other = "LLM API 调用失败"
 
-[LoggerAgentClaudeCallRetryable]
-other = "Claude CLI 调用触发可重试错误"
-
-[LoggerAgentCodexCallRetryable]
-other = "Codex CLI 调用触发可重试错误"
+[LoggerAgentLLMCallRetryable]
+other = "LLM API 调用触发可重试错误"
 
 [LoggerAgentParseResultFailedNonFallback]
 other = "解析结果失败"
@@ -908,11 +884,20 @@ other = "生成的 Skill 名称；不指定时根据项目名生成"
 [SkillsNameInvalid]
 other = "Skill 名称须为 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符"
 
-[InitFlagAgent]
-other = "初始化时写入的 Agent engine，例如 claude 或 codex"
+[InitFlagProvider]
+other = "项目级 LLM 厂商覆盖（openai、anthropic 或 gemini；留空继承全局配置或环境变量）"
 
-[InitFlagAgentModel]
-other = "skills-seed 调用 Agent 时使用的模型名；留空继承本机 Agent CLI 默认配置"
+[InitFlagModel]
+other = "项目级 LLM 模型覆盖；留空继承环境变量、全局配置或厂商默认模型"
+
+[InitFlagBaseURL]
+other = "可选自定义 LLM API Base URL（用于 DeepSeek、Qwen、Ollama、OpenRouter 或内网兼容网关）"
+
+[InitFlagYes]
+other = "非交互模式；跳过首次无 Key 时的全局凭据配置引导"
+
+[InitAuthSkippedHint]
+other = "尚未配置 LLM API Key。零 LLM 的 'skills-seed sync' 可直接使用；需要使用 '--semantic'、'rule' 或 'workflow' 时请运行 'skills-seed auth' 或设置 OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY。"
 
 [InitFlagSkills]
 other = "初始化时写入的 skills 输出类型，例如 claude 或 codex"
@@ -1412,21 +1397,6 @@ other = "目录事务临时路径无效: {{.Path}}"
 [DirectoryValidateTargetFailed]
 other = "校验目标目录失败"
 
-[AgentClaudeResultError]
-other = "Claude CLI 返回失败结果: {{.Detail}}"
-
-[AgentClaudeDisableUserPluginsFailed]
-other = "生成 Claude 用户插件禁用配置失败"
-
-[AgentClaudeReadInstalledPluginsFailed]
-other = "读取 Claude 已安装插件配置失败"
-
-[AgentClaudeReadUserSettingsFailed]
-other = "读取 Claude 用户设置失败"
-
-[AgentCodexReadUserPluginsFailed]
-other = "读取 Codex 用户插件配置失败"
-
 [PatternNormUnsupportedOperation]
 other = "不支持的模式入库操作: {{.Operation}}"
 
@@ -1708,6 +1678,150 @@ other = "锁占用"
 
 [StatusStateError]
 other = "损坏/错误"
+
+[AuthShort]
+other = "管理全局 LLM API 凭据"
+
+[AuthLongDesc]
+other = "配置、查看或清除保存在 ~/.skills-seed/config.yaml（0600 权限）中的全局 LLM API 凭据。\n\n直接运行 'skills-seed auth' 启动交互式配置向导并执行轻量连通性探针；使用 'auth set' 进行非交互配置，'auth status' 查看生效凭据来源与脱敏 Key，'auth clear' 清除已保存的全局凭据。"
+
+[AuthExample]
+other = "  # 交互式配置向导并测试连通性\n  skills-seed auth\n\n  # 非交互式配置全局凭据\n  skills-seed auth set --provider openai --api-key sk-... --model gpt-4o-mini\n\n  # 查看当前生效的厂商、模型与脱敏 Key 来源\n  skills-seed auth status\n\n  # 清除已保存的全局凭据\n  skills-seed auth clear"
+
+[AuthSetShort]
+other = "非交互式设置全局 LLM 凭据"
+
+[AuthSetLongDesc]
+other = "将 LLM 厂商、API Key、可选 Base URL 和默认模型以 0600 权限原子写入 ~/.skills-seed/config.yaml。可附加 --verify 在保存前执行轻量连通性测试。"
+
+[AuthSetExample]
+other = "  skills-seed auth set --provider openai --api-key sk-... --model gpt-4o-mini\n  skills-seed auth set --provider openai --base-url https://api.deepseek.com/v1 --model deepseek-chat --api-key sk-... --verify\n  skills-seed auth set --provider gemini --api-key AIza..."
+
+[AuthStatusShort]
+other = "查看当前生效的 LLM 配置与脱敏凭据"
+
+[AuthStatusLongDesc]
+other = "展示按「环境变量 > 项目配置 > 全局 ~/.skills-seed/config.yaml」合并后的生效厂商、模型、Base URL 与脱敏 API Key 及来源。"
+
+[AuthStatusExample]
+other = "  skills-seed auth status"
+
+[AuthClearShort]
+other = "清除已保存的全局 LLM 凭据"
+
+[AuthClearLongDesc]
+other = "删除 ~/.skills-seed/config.yaml 中的全局 LLM 凭据；不会修改当前终端的环境变量。"
+
+[AuthClearExample]
+other = "  skills-seed auth clear"
+
+[AuthFlagNoVerify]
+other = "保存前跳过轻量 API 连通性探针测试"
+
+[AuthFlagProvider]
+other = "LLM 厂商：openai、anthropic 或 gemini（google 别名）"
+
+[AuthFlagAPIKey]
+other = "写入 ~/.skills-seed/config.yaml（0600）的 API Key"
+
+[AuthFlagBaseURL]
+other = "可选自定义 API Base URL（如 DeepSeek、Qwen、Ollama、OpenRouter 或内网网关）"
+
+[AuthFlagModel]
+other = "可选默认模型名"
+
+[AuthFlagVerify]
+other = "保存前执行轻量 API 连通性探针测试"
+
+[AuthProviderRequired]
+other = "必须指定 LLM 厂商，请传入 --provider（openai、anthropic 或 gemini）"
+
+[AuthAPIKeyRequired]
+other = "当前厂商需要提供 API Key，请传入 --api-key 或设置环境变量"
+
+[AuthInteractiveRequiresTTY]
+other = "交互式配置向导需要在交互终端（TTY）运行；非交互环境请使用 'skills-seed auth set --provider ... --api-key ...'"
+
+[AuthProbing]
+other = "正在测试 {{.Provider}}（模型: {{.Model}}）连通性..."
+
+[AuthProbeSuccess]
+other = "连通性测试通过（{{.Provider}}/{{.Model}}，耗时 {{.Duration}}）"
+
+[AuthProbeFailed]
+other = "连通性测试失败"
+
+[AuthSaved]
+other = "已保存全局 LLM 凭据至 {{.Path}}（厂商: {{.Provider}}，模型: {{.Model}}，Key: {{.APIKey}}）"
+
+[AuthCleared]
+other = "已清除全局 LLM 凭据: {{.Path}}"
+
+[AuthClearEnvStillActive]
+other = "提示：当前终端环境变量仍提供有效凭据（{{.Source}}）"
+
+[AuthStatusUnconfigured]
+other = "（未配置）"
+
+[AuthKeyNotSet]
+other = "（未设置）"
+
+[AuthKeyNotRequiredLocal]
+other = "（本机回环网关可省略）"
+
+[AuthGlobalFileMissing]
+other = "未创建"
+
+[AuthGlobalFilePermWarn]
+other = "警告：建议权限为 0600"
+
+[AuthStateReady]
+other = "就绪"
+
+[AuthStateNotReady]
+other = "未配置（请运行 'skills-seed auth' 或设置环境变量）"
+
+[AuthStatusGlobalFileLine]
+other = "全局配置: {{.Path}}（{{.State}}）"
+
+[AuthStatusProviderLine]
+other = "生效厂商: {{.Value}}"
+
+[AuthStatusModelLine]
+other = "生效模型: {{.Value}}"
+
+[AuthStatusBaseURLLine]
+other = "Base URL: {{.Value}}"
+
+[AuthStatusAPIKeyLine]
+other = "API Key:  {{.Value}}"
+
+[AuthStatusReadyLine]
+other = "凭据状态: {{.State}}"
+
+[AuthWizardInitPrompt]
+other = "未检测到可用的 LLM API Key，是否现在配置全局凭据（~/.skills-seed/config.yaml）？（可跳过，零 LLM sync 无需 Key）[y/N]: "
+
+[AuthWizardHeader]
+other = "配置全局 LLM 凭据（~/.skills-seed/config.yaml，权限 0600）："
+
+[AuthWizardProviderChoices]
+other = "  1) openai    （OpenAI / DeepSeek / Qwen / Ollama / OpenRouter / 兼容网关）\n  2) anthropic （Anthropic Claude）\n  3) gemini    （Google Gemini）"
+
+[AuthWizardProviderPrompt]
+other = "选择厂商 [{{.Default}}]: "
+
+[AuthWizardBaseURLPrompt]
+other = "自定义 Base URL（可选，输入 '-' 清空）[{{.Default}}]: "
+
+[AuthWizardModelPrompt]
+other = "默认模型 [{{.Default}}]: "
+
+[AuthWizardAPIKeyPrompt]
+other = "API Key（终端下不回显）: "
+
+[AuthWizardSaveAnywayPrompt]
+other = "是否仍然保存该配置？[y/N]: "
 
 [StatusWorkspaceChildDiagnostic]
 other = "    ! {{.ID}} 诊断: {{.Detail}}"

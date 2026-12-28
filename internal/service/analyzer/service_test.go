@@ -137,7 +137,7 @@ func TestCollectSampleFiles_UsesConfiguredExclude(t *testing.T) {
 	mockAgent := &mocks.MockAgent{NameVal: "test", AvailableVal: true}
 	svc := NewAnalyzerService(mockAgent, &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Locale: "zh-CN", Language: "go"},
-		AgentCfg:   config.AgentConfig{Engine: "test"},
+		LLMCfg:     config.LLMConfig{Provider: "test"},
 		Exclude:    []string{"internal/generated/**"},
 	})
 

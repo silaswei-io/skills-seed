@@ -43,27 +43,22 @@ semantic:
   min_exported_delta: 1
 
 ########################################################################
-# Agent 引擎
-# 控制学习和生成任务使用的 Agent 引擎与并发策略
+# LLM 模型配置
+# 项目级 LLM 参数配置（凭据请通过 skills-seed auth 写入 ~/.skills-seed/config.yaml 或环境变量，严禁在此写明文 api_key）
 ########################################################################
-agent:
-  # 执行分析/学习/生成摘要任务的 Agent 引擎，对应 commands 的 key
-  engine: "claude"
-  # Agent 引擎到本机 CLI 命令的映射；仅控制如何调用分析 Agent
-  commands:
-    claude: "claude"
-    codex: "codex"
+llm:
+  # LLM 厂商：openai（兼容 DeepSeek/Qwen/Ollama/OpenRouter/内网网关）、anthropic 或 gemini（google 别名）；留空继承环境变量或全局配置
+  provider: ""
+  # 可选自定义 API Base URL（用于兼容网关或自托管代理）
+  base_url: ""
+  # 可选项目级模型覆盖；留空继承环境变量、全局配置或厂商默认模型
+  model: ""
+  # 可选自定义环境变量名，用于读取本项目的 API Key（严禁填明文密钥）
+  api_key_env: ""
   # AI 请求超时时间(秒)
   timeout: 1800
-  # 单次 Agent 调用允许的最大探索轮数；达到上限后停止，避免上下文无限增长
-  # 仅 Claude 引擎生效，其他引擎忽略此配置
-  max_turns: 80
-  # 是否允许 Agent 加载用户插件；默认关闭以避免批处理被插件干扰
-  allow_user_plugins: false
-  # Agent 并发预算；仅限制外部 Agent 调用槽位（本地静态扫描与生成按 CPU 核数独立并发），0 表示自动
+  # LLM 并发预算；仅限制并发 API 调用槽位（本地静态扫描与生成按 CPU 核数独立并发），0 表示自动
   parallelism: 0
-  # skills-seed 专用模型名；空值表示继承本机 Agent CLI 默认配置
-  model: ""
   # 可重试错误，如 429、529 过载等的重试配置
   retry:
     # 最大重试次数，0 使用默认值 3
@@ -89,7 +84,7 @@ learning:
 skills:
   # 显式 Skill 名称；留空按项目生成，限 1–64 个小写字母、数字或单个连字符，不能以连字符开头或结尾
   name: ""
-  # 生成的 Skills 目标类型；可与 agent.engine 不同，例如用 claude 生成 codex skills
+  # 生成的 Skills 目标类型（如 claude 或 codex），仅控制输出目录结构
   target: "claude"
   # AI 输出、沉淀内容和生成 Skills 使用的语言：zh-CN 中文，en-US 英文
   locale: "en-US"

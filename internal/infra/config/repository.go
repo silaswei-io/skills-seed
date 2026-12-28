@@ -18,15 +18,16 @@ import (
 
 // Config 应用配置，映射 .skills-seed/config.yaml 的顶层结构。
 type Config struct {
-	Project   ProjectConfig   `yaml:"profile"`
-	Workspace WorkspaceConfig `yaml:"workspace"`
-	Agent     AgentConfig     `yaml:"agent"`
-	CodeGraph CodeGraphConfig `yaml:"codegraph"`
-	Semantic  SemanticConfig  `yaml:"semantic"`
-	Learning  LearningConfig  `yaml:"learning"`
-	Skills    SkillsConfig    `yaml:"skills"`
-	Logging   LoggingConfig   `yaml:"logging"`
-	Exclude   ExcludeConfig   `yaml:"exclude"` // 全局排除配置
+	Project     ProjectConfig      `yaml:"profile"`
+	Workspace   WorkspaceConfig    `yaml:"workspace"`
+	LLM         LLMConfig          `yaml:"llm"`
+	LegacyAgent *LegacyAgentConfig `yaml:"agent,omitempty"` // 只读兼容旧仓库 agent: 字段，保存时不再写出
+	CodeGraph   CodeGraphConfig    `yaml:"codegraph"`
+	Semantic    SemanticConfig     `yaml:"semantic"`
+	Learning    LearningConfig     `yaml:"learning"`
+	Skills      SkillsConfig       `yaml:"skills"`
+	Logging     LoggingConfig      `yaml:"logging"`
+	Exclude     ExcludeConfig      `yaml:"exclude"` // 全局排除配置
 }
 
 // SemanticMode 控制学习与同步阶段的语义分析策略。
@@ -176,26 +177,6 @@ func (c *ExcludeConfig) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
-// AgentConfig 控制调用外部 Agent CLI 的引擎、命令、超时、模型和并发策略。
-type AgentConfig struct {
-	Engine           string            `yaml:"engine"`             // Agent 引擎
-	Commands         map[string]string `yaml:"commands"`           // engine -> CLI 命令
-	Timeout          int               `yaml:"timeout"`            // 单阶段总预算（秒），包含排队、执行、退避和结构修复
-	MaxTurns         int               `yaml:"max_turns"`          // 单次 Agent 调用允许的最大探索轮数，仅 Claude 引擎生效
-	AllowUserPlugins bool              `yaml:"allow_user_plugins"` // 是否加载用户插件
-	Parallelism      int               `yaml:"parallelism"`        // 并发 Agent 数，0 表示自动
-	Model            string            `yaml:"model"`              // skills-seed 专用模型名，空值继承 Agent CLI 默认配置
-	Retry            RetryConfig       `yaml:"retry"`              // 重试配置
-}
-
-// AgentRuntimeOptions 是传给具体 provider 的有效运行参数。
-type AgentRuntimeOptions struct {
-	Model    string
-	MaxTurns int
-}
-
-const DefaultAgentMaxTurns = 80
-
 // RetryConfig 可重试错误（429/529 等）的重试配置
 type RetryConfig struct {
 	MaxRetries      int `yaml:"max_retries"`      // 最大重试次数，0 表示不重试
@@ -245,15 +226,6 @@ func (r RetryConfig) WaitDuration(attempt int) time.Duration {
 		wait = maximum
 	}
 	return wait
-}
-
-// RuntimeOptions 返回传给 Agent CLI 的有效运行参数。
-func (c AgentConfig) RuntimeOptions() AgentRuntimeOptions {
-	maxTurns := c.MaxTurns
-	if maxTurns <= 0 {
-		maxTurns = DefaultAgentMaxTurns
-	}
-	return AgentRuntimeOptions{Model: strings.TrimSpace(c.Model), MaxTurns: maxTurns}
 }
 
 // LearningConfig 控制 learn current 的默认学习范围。
@@ -345,11 +317,12 @@ type SkillsConfig struct {
 	Paths  map[string]string `yaml:"paths"`  // target -> Skills 输出路径
 }
 
-func EffectiveSkillsTarget(agent AgentConfig, skills SkillsConfig) string {
+// EffectiveSkillsTarget 返回生成 Skills 使用的目标类型。
+func EffectiveSkillsTarget(skills SkillsConfig) string {
 	if strings.TrimSpace(skills.Target) != "" {
 		return strings.TrimSpace(skills.Target)
 	}
-	return strings.TrimSpace(agent.Engine)
+	return "claude"
 }
 
 // EffectiveSkillsPath 获取指定目标类型的 Skills 输出路径。
@@ -442,8 +415,17 @@ func rejectDeprecatedConfigKeys(data []byte) error {
 		return nil
 	}
 	for i := 0; i+1 < len(doc.Content); i += 2 {
-		if doc.Content[i].Value == "file_filter" {
+		key := doc.Content[i].Value
+		val := doc.Content[i+1]
+		if key == "file_filter" {
 			return fmt.Errorf("deprecated config key file_filter; use exclude.gitignore")
+		}
+		if key == "llm" && val != nil && val.Kind == yaml.MappingNode {
+			for j := 0; j+1 < len(val.Content); j += 2 {
+				if val.Content[j].Value == "api_key" && strings.TrimSpace(val.Content[j+1].Value) != "" {
+					return fmt.Errorf("plaintext llm.api_key is not allowed in project .skills-seed/config.yaml; use 'skills-seed auth', environment variables, or llm.api_key_env")
+				}
+			}
 		}
 	}
 	return nil
@@ -584,13 +566,21 @@ func (r *Repository) defaultConfig(locale string) *Config {
 	return &cfg
 }
 
-func (r *Repository) normalizeConfig(cfg *Config) {
+// NormalizeLoadedConfig 归一化已反序列化的配置（包含旧仓库 agent: 字段向 llm: 的静默兼容接管）。
+func NormalizeLoadedConfig(cfg *Config) {
+	if cfg == nil {
+		return
+	}
 	normalizeExcludeConfig(cfg)
 	normalizeSemanticConfig(cfg)
 	normalizeLearningConfig(cfg)
-	normalizeAgentConfig(cfg)
+	normalizeLLMConfig(cfg)
 	normalizeSkillsConfig(cfg)
 	normalizeProjectConfig(cfg)
+}
+
+func (r *Repository) normalizeConfig(cfg *Config) {
+	NormalizeLoadedConfig(cfg)
 }
 
 func normalizeSemanticConfig(cfg *Config) {
@@ -664,34 +654,42 @@ func normalizeLearningConfig(cfg *Config) {
 	cfg.Learning.Current.defaultsApplied = true
 }
 
-func normalizeAgentConfig(cfg *Config) {
-	if cfg.Agent.Commands == nil {
-		cfg.Agent.Commands = map[string]string{}
-	}
-
-	if cfg.Agent.Engine == "" {
-		if len(cfg.Agent.Commands) > 0 {
-			cfg.Agent.Engine = sortedStringKeys(cfg.Agent.Commands)[0]
-		} else {
-			cfg.Agent.Engine = "claude"
+func normalizeLLMConfig(cfg *Config) {
+	if cfg.LegacyAgent != nil {
+		legacy := cfg.LegacyAgent
+		if cfg.LLM.Timeout == 0 && legacy.Timeout > 0 {
+			cfg.LLM.Timeout = legacy.Timeout
 		}
+		if cfg.LLM.Parallelism == 0 && legacy.Parallelism > 0 {
+			cfg.LLM.Parallelism = legacy.Parallelism
+		}
+		if strings.TrimSpace(cfg.LLM.Model) == "" && strings.TrimSpace(legacy.Model) != "" {
+			cfg.LLM.Model = strings.TrimSpace(legacy.Model)
+		}
+		if cfg.LLM.Retry == (RetryConfig{}) && legacy.Retry != (RetryConfig{}) {
+			cfg.LLM.Retry = legacy.Retry
+		}
+		if strings.TrimSpace(cfg.LLM.Provider) == "" && strings.TrimSpace(legacy.Engine) != "" && !isLegacyCLIEngine(legacy.Engine) {
+			cfg.LLM.Provider = NormalizeLLMProvider(legacy.Engine)
+		}
+		if strings.TrimSpace(cfg.Skills.Target) == "" && strings.TrimSpace(legacy.Engine) != "" {
+			cfg.Skills.Target = strings.TrimSpace(legacy.Engine)
+		}
+		cfg.LegacyAgent = nil
 	}
 
-	if cfg.Agent.Commands[cfg.Agent.Engine] == "" {
-		cfg.Agent.Commands[cfg.Agent.Engine] = cfg.Agent.Engine
-	}
-
-	if cfg.Agent.Timeout == 0 {
-		cfg.Agent.Timeout = 1800
-	}
-	if cfg.Agent.MaxTurns <= 0 {
-		cfg.Agent.MaxTurns = DefaultAgentMaxTurns
+	cfg.LLM.Provider = NormalizeLLMProvider(cfg.LLM.Provider)
+	cfg.LLM.BaseURL = strings.TrimSpace(cfg.LLM.BaseURL)
+	cfg.LLM.Model = strings.TrimSpace(cfg.LLM.Model)
+	cfg.LLM.APIKeyEnv = strings.TrimSpace(cfg.LLM.APIKeyEnv)
+	if cfg.LLM.Timeout <= 0 {
+		cfg.LLM.Timeout = DefaultLLMTimeout
 	}
 }
 
 func normalizeSkillsConfig(cfg *Config) {
 	if strings.TrimSpace(cfg.Skills.Target) == "" {
-		cfg.Skills.Target = cfg.Agent.Engine
+		cfg.Skills.Target = "claude"
 	}
 	cfg.Skills.Locale = normalizeSkillsLocale(cfg.Skills.Locale)
 	if cfg.Skills.Paths == nil {
@@ -740,24 +738,20 @@ func (r *Repository) fallbackDefaultConfig(locale string) *Config {
 			InitializedAt: time.Now().Format("2006-01-02 15:04:05"),
 			Locale:        locale,
 		},
-		Agent: AgentConfig{
-			Engine: "agent",
-			Commands: map[string]string{
-				"agent": "agent",
-			},
-			Timeout:          1800,
-			MaxTurns:         DefaultAgentMaxTurns,
-			AllowUserPlugins: false,
-			Parallelism:      0,
+		LLM: LLMConfig{
+			Timeout:     DefaultLLMTimeout,
+			Parallelism: 0,
+			Retry:       DefaultRetryConfig(),
 		},
 		CodeGraph: CodeGraphConfig{Runtime: "auto"},
 		Semantic:  defaultSemanticConfig(),
 		Learning:  defaultLearningConfig(),
 		Skills: SkillsConfig{
-			Target: "agent",
+			Target: "claude",
 			Locale: DefaultSkillsLocale,
 			Paths: map[string]string{
-				"agent": DefaultSkillsPathForTarget("agent"),
+				"claude": DefaultSkillsPathForTarget("claude"),
+				"codex":  DefaultSkillsPathForTarget("codex"),
 			},
 		},
 		Workspace: WorkspaceConfig{},
@@ -774,7 +768,7 @@ func (r *Repository) fallbackDefaultConfig(locale string) *Config {
 type Reader interface {
 	GetProjectConfig() ProjectConfig
 	GetWorkspaceConfig() WorkspaceConfig
-	GetAgentConfig() AgentConfig
+	GetLLMConfig() LLMConfig
 	GetCodeGraphConfig() CodeGraphConfig
 	GetSemanticConfig() SemanticConfig
 	GetLearningConfig() LearningConfig
@@ -785,8 +779,7 @@ type Reader interface {
 	GetExclude() []string
 	GetToolLocale() string
 	GetSkillsLocale() string
-	GetEffectiveAgentEngine() string
-	GetEffectiveAgentCommand() string
+	GetEffectiveLLMProvider() string
 	GetEffectiveSkillsTarget() string
 	GetEffectiveSkillsPath() string
 	GetWorkspaceProjects() []WorkspaceProjectConfig
@@ -802,9 +795,9 @@ func (r *Repository) GetWorkspaceConfig() WorkspaceConfig {
 	return r.config.Workspace
 }
 
-// GetAgentConfig 获取 Agent 配置
-func (r *Repository) GetAgentConfig() AgentConfig {
-	return r.config.Agent
+// GetLLMConfig 获取项目级 LLM 配置
+func (r *Repository) GetLLMConfig() LLMConfig {
+	return r.config.LLM
 }
 
 // GetCodeGraphConfig 获取 CodeGraph 运行时选择。
@@ -857,26 +850,14 @@ func (r *Repository) GetSkillsLocale() string {
 	return normalizeSkillsLocale(r.config.Skills.Locale)
 }
 
-// GetEffectiveAgentEngine 返回应用默认值后的 Agent 引擎。
-func (r *Repository) GetEffectiveAgentEngine() string {
-	return strings.TrimSpace(r.config.Agent.Engine)
-}
-
-// GetEffectiveAgentCommand 返回当前有效 Agent 引擎对应的 CLI 命令。
-func (r *Repository) GetEffectiveAgentCommand() string {
-	engine := r.GetEffectiveAgentEngine()
-	if engine == "" {
-		return ""
-	}
-	if r.config.Agent.Commands != nil && strings.TrimSpace(r.config.Agent.Commands[engine]) != "" {
-		return strings.TrimSpace(r.config.Agent.Commands[engine])
-	}
-	return engine
+// GetEffectiveLLMProvider 返回项目级配置的 LLM 厂商（空值表示继承环境变量或全局配置）。
+func (r *Repository) GetEffectiveLLMProvider() string {
+	return NormalizeLLMProvider(r.config.LLM.Provider)
 }
 
 // GetEffectiveSkillsTarget 返回生成 Skills 使用的目标类型。
 func (r *Repository) GetEffectiveSkillsTarget() string {
-	return EffectiveSkillsTarget(r.config.Agent, r.config.Skills)
+	return EffectiveSkillsTarget(r.config.Skills)
 }
 
 // GetEffectiveSkillsPath 返回当前有效目标类型对应的 Skills 输出路径。

@@ -78,8 +78,7 @@ func newWorkspaceContainer(t *testing.T) *container.Container {
 		require.NoError(t, err)
 		cfg := childConfig.Get()
 		cfg.Project = config.ProjectConfig{Name: project.ID, Mode: domain.ModeProject, Language: project.Language, RootPath: childRoot, Locale: "zh-CN"}
-		cfg.Agent.Engine = "mock-rule"
-		cfg.Agent.Commands = map[string]string{"mock-rule": "mock-rule"}
+		cfg.LLM.Provider = "mock-rule"
 		require.NoError(t, childConfig.Update(cfg))
 	}
 	seedPath := filepath.Join(root, ".skills-seed")
@@ -88,8 +87,7 @@ func newWorkspaceContainer(t *testing.T) *container.Container {
 	cfg := repo.Get()
 	cfg.Project = config.ProjectConfig{Name: "demo", Mode: domain.ModeWorkspace, RootPath: root, Locale: "zh-CN"}
 	cfg.Workspace.Projects = projects
-	cfg.Agent.Engine = "mock-rule"
-	cfg.Agent.Commands = map[string]string{"mock-rule": "mock-rule"}
+	cfg.LLM.Provider = "mock-rule"
 	require.NoError(t, repo.Update(cfg))
 	cont, err := container.NewContainer(context.Background(), seedPath)
 	require.NoError(t, err)

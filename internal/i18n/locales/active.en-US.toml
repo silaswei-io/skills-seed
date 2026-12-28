@@ -8,7 +8,7 @@ other = "Growing project skills for AI agents"
 other = "Learn project conventions from a codebase and generate AI Agent skills."
 
 [RootExample]
-other = "  skills-seed init --mode project --agent codex --skills codex --locale en-US\n  skills-seed init --workspace --agent codex --skills codex --locale en-US\n  skills-seed workspace add ."
+other = "  skills-seed auth\n  skills-seed init --mode project --skills claude --locale en-US\n  skills-seed init --workspace --skills claude --locale en-US\n  skills-seed workspace add ."
 
 [CobraHelpShort]
 other = "Help about any command"
@@ -332,7 +332,7 @@ other = "Applies When|When to use|Goal|Summary|Description"
 other = "Initialize skills-seed in your project.\n\nThis command will:\n  • Create .skills-seed/ directory\n  • Generate default configuration (config.yaml)\n  • Initialize BoltDB database\n  • Prepare cross-agent compatible prompt and skills templates\n\nPlease run this command in the root directory of a Git repository."
 
 [InitExample]
-other = "  # Initialize a single-project repository with an execution Agent and skills output type\n  skills-seed init --mode project --agent codex --skills codex --locale en-US\n\n  # Initialize a workspace root and currently detected child projects\n  skills-seed init --workspace --agent codex --skills codex --locale en-US"
+other = "  # Initialize a single-project repository with an LLM provider and skills output type\n  skills-seed init --mode project --provider openai --skills claude --locale en-US\n\n  # Initialize a workspace root and currently detected child projects\n  skills-seed init --workspace --skills claude --locale en-US"
 
 [InitStart]
 other = "Initialize skills-seed"
@@ -404,10 +404,10 @@ other = "Child project initialization check completed"
 other = "Failed to create prompt directory: {{.Path}}"
 
 [AgentProviderUnsupported]
-other = "Unsupported agent engine: {{.Provider}}"
+other = "Unsupported LLM provider: {{.Provider}} (supported: openai, anthropic, gemini)"
 
 [AgentNotAvailable]
-other = "Agent {{.Agent}} is not available; check agent command configuration"
+other = "LLM provider {{.Agent}} is not configured or missing API key; run 'skills-seed auth' or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY"
 
 [AgentRenderOptimizeWorkflowPromptFailed]
 other = "Failed to render workflow optimization prompt"
@@ -424,8 +424,11 @@ other = "Failed to optimize rule"
 [AgentPromptInputWriteFailed]
 other = "Failed to write prompt input file {{.Name}}"
 
-[AgentCodexCLIFailed]
-other = "Codex CLI call failed"
+[AgentLLMCallFailed]
+other = "LLM API call failed"
+
+[AgentLLMRetryable]
+other = "LLM API call hit a retryable error"
 
 [AgentRetryProgressNote]
 other = "{{.Label}} ({{.Reason}}, retry in {{.Wait}})"
@@ -462,12 +465,6 @@ other = "{{.Agent}} hit a retryable error; retrying in {{.Wait}}: {{.Reason}}; f
 
 [AgentRetryConsoleNoteWithDurationDiagnostics]
 other = "{{.Agent}} hit a retryable error after {{.CallDuration}}; retrying in {{.Wait}}: {{.Reason}}; full diagnostics: {{.DiagnosticsPath}}"
-
-[AgentCodexExtractFinalContentWarn]
-other = "Failed to extract final Codex content"
-
-[AgentCodexNoFinalMessage]
-other = "No final Codex message found"
 
 [BootstrapI18nInitWarn]
 other = "Warning: failed to initialize i18n"
@@ -525,24 +522,6 @@ other = "Config YAML root is not a mapping"
 
 [GenerateOutputPathOutsideProjectRoot]
 other = "Skills output path {{.OutputPath}} is outside project root {{.ProjectRoot}}"
-
-[AgentClaudeCLIFailed]
-other = "Claude CLI call failed"
-
-[AgentClaudeRetryable]
-other = "Claude call hit a retryable error"
-
-[AgentClaudeStructuredOutputMissing]
-other = "Claude CLI success response did not contain structured JSON output"
-
-[AgentClaudeEnvelopeParseFailed]
-other = "Failed to parse Claude JSON envelope"
-
-[AgentClaudeUnexpectedEnvelopeType]
-other = "Claude JSON envelope type is {{.Type}}, expected result"
-
-[AgentCodexRetryable]
-other = "Codex call hit a retryable error"
 
 [AgentRetryExhausted]
 other = "Agent call retries exhausted"
@@ -787,14 +766,11 @@ other = "Sample file collected"
 
 # 代理消息
 
-[LoggerAgentClaudeCallFailed]
-other = "Claude CLI call failed"
+[LoggerAgentLLMCallFailed]
+other = "LLM API call failed"
 
-[LoggerAgentClaudeCallRetryable]
-other = "Claude CLI call hit a retryable error"
-
-[LoggerAgentCodexCallRetryable]
-other = "Codex CLI call hit a retryable error"
+[LoggerAgentLLMCallRetryable]
+other = "LLM API call hit a retryable error"
 
 [LoggerAgentParseResultFailedNonFallback]
 other = "Failed to parse result"
@@ -908,11 +884,20 @@ other = "Generated Skill name; defaults to the project-derived name"
 [SkillsNameInvalid]
 other = "Skill name must be 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or consecutive hyphens"
 
-[InitFlagAgent]
-other = "Agent engine to write during initialization, for example claude or codex"
+[InitFlagProvider]
+other = "Project-level LLM provider override (openai, anthropic, or gemini; empty inherits global config or env)"
 
-[InitFlagAgentModel]
-other = "Model name used when skills-seed invokes the Agent; empty inherits the local Agent CLI default"
+[InitFlagModel]
+other = "Project-level LLM model override; empty inherits env, global config, or provider default"
+
+[InitFlagBaseURL]
+other = "Optional custom LLM API base URL (for OpenAI-compatible gateways such as DeepSeek, Qwen, Ollama, or OpenRouter)"
+
+[InitFlagYes]
+other = "Non-interactive mode; skip the first-time global API key setup prompt"
+
+[InitAuthSkippedHint]
+other = "No LLM API key configured yet. Zero-LLM 'skills-seed sync' works immediately; run 'skills-seed auth' (or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY) when ready for '--semantic', 'rule', or 'workflow'."
 
 [InitFlagSkills]
 other = "Skills output type to write during initialization, for example claude or codex"
@@ -1412,21 +1397,6 @@ other = "Invalid directory transaction staging path: {{.Path}}"
 [DirectoryValidateTargetFailed]
 other = "Failed to validate directory target"
 
-[AgentClaudeResultError]
-other = "Claude CLI returned an error result: {{.Detail}}"
-
-[AgentClaudeDisableUserPluginsFailed]
-other = "Failed to generate Claude user plugin disable config"
-
-[AgentClaudeReadInstalledPluginsFailed]
-other = "Failed to read Claude installed plugin config"
-
-[AgentClaudeReadUserSettingsFailed]
-other = "Failed to read Claude user settings"
-
-[AgentCodexReadUserPluginsFailed]
-other = "Failed to read Codex user plugin config"
-
 [PatternNormUnsupportedOperation]
 other = "Unsupported pattern storage operation: {{.Operation}}"
 
@@ -1708,6 +1678,150 @@ other = "locked"
 
 [StatusStateError]
 other = "error"
+
+[AuthShort]
+other = "Configure global LLM API credentials"
+
+[AuthLongDesc]
+other = "Configure, inspect, or clear global LLM API credentials stored in ~/.skills-seed/config.yaml (0600).\n\nRun 'skills-seed auth' without subcommands to launch the interactive setup wizard with a lightweight connectivity probe. Use 'auth set' for non-interactive configuration, 'auth status' to inspect effective credential sources, and 'auth clear' to remove stored global credentials."
+
+[AuthExample]
+other = "  # Interactive setup wizard with connectivity probe\n  skills-seed auth\n\n  # Non-interactive configuration\n  skills-seed auth set --provider openai --api-key sk-... --model gpt-4o-mini\n\n  # Inspect effective provider, model, and masked key source\n  skills-seed auth status\n\n  # Remove saved global credentials\n  skills-seed auth clear"
+
+[AuthSetShort]
+other = "Set global LLM credentials non-interactively"
+
+[AuthSetLongDesc]
+other = "Write LLM provider, API key, optional base URL, and default model to ~/.skills-seed/config.yaml with 0600 permissions. Use --verify to run a lightweight probe before saving."
+
+[AuthSetExample]
+other = "  skills-seed auth set --provider openai --api-key sk-... --model gpt-4o-mini\n  skills-seed auth set --provider openai --base-url https://api.deepseek.com/v1 --model deepseek-chat --api-key sk-... --verify\n  skills-seed auth set --provider gemini --api-key AIza..."
+
+[AuthStatusShort]
+other = "Show effective LLM provider and masked credentials"
+
+[AuthStatusLongDesc]
+other = "Display the effective LLM provider, model, base URL, and masked API key along with their configuration source (environment variable, project config, or global ~/.skills-seed/config.yaml)."
+
+[AuthStatusExample]
+other = "  skills-seed auth status"
+
+[AuthClearShort]
+other = "Clear saved global LLM credentials"
+
+[AuthClearLongDesc]
+other = "Remove ~/.skills-seed/config.yaml containing saved global LLM credentials. Environment variables in the current shell are not modified."
+
+[AuthClearExample]
+other = "  skills-seed auth clear"
+
+[AuthFlagNoVerify]
+other = "Skip the lightweight API connectivity probe before saving"
+
+[AuthFlagProvider]
+other = "LLM provider: openai, anthropic, or gemini (google alias)"
+
+[AuthFlagAPIKey]
+other = "API key to store in ~/.skills-seed/config.yaml (0600)"
+
+[AuthFlagBaseURL]
+other = "Optional custom API base URL (e.g. DeepSeek, Qwen, Ollama, OpenRouter, or intranet gateway)"
+
+[AuthFlagModel]
+other = "Optional default model name"
+
+[AuthFlagVerify]
+other = "Run a lightweight API connectivity probe before saving"
+
+[AuthProviderRequired]
+other = "LLM provider is required; pass --provider (openai, anthropic, or gemini)"
+
+[AuthAPIKeyRequired]
+other = "API key is required for this provider; pass --api-key or configure an environment variable"
+
+[AuthInteractiveRequiresTTY]
+other = "Interactive auth wizard requires a terminal (TTY); use 'skills-seed auth set --provider ... --api-key ...' in non-interactive environments"
+
+[AuthProbing]
+other = "Testing connectivity for {{.Provider}} (model: {{.Model}})..."
+
+[AuthProbeSuccess]
+other = "Connectivity check passed ({{.Provider}}/{{.Model}} in {{.Duration}})"
+
+[AuthProbeFailed]
+other = "Connectivity check failed"
+
+[AuthSaved]
+other = "Saved global LLM credentials to {{.Path}} (provider: {{.Provider}}, model: {{.Model}}, key: {{.APIKey}})"
+
+[AuthCleared]
+other = "Cleared global LLM credentials at {{.Path}}"
+
+[AuthClearEnvStillActive]
+other = "Note: LLM credentials are still active from environment ({{.Source}})"
+
+[AuthStatusUnconfigured]
+other = "(not configured)"
+
+[AuthKeyNotSet]
+other = "(not set)"
+
+[AuthKeyNotRequiredLocal]
+other = "(optional for localhost)"
+
+[AuthGlobalFileMissing]
+other = "not created"
+
+[AuthGlobalFilePermWarn]
+other = "warning: expected 0600"
+
+[AuthStateReady]
+other = "ready"
+
+[AuthStateNotReady]
+other = "not configured (run 'skills-seed auth' or set env var)"
+
+[AuthStatusGlobalFileLine]
+other = "Global config: {{.Path}} ({{.State}})"
+
+[AuthStatusProviderLine]
+other = "Provider:      {{.Value}}"
+
+[AuthStatusModelLine]
+other = "Model:         {{.Value}}"
+
+[AuthStatusBaseURLLine]
+other = "Base URL:      {{.Value}}"
+
+[AuthStatusAPIKeyLine]
+other = "API Key:       {{.Value}}"
+
+[AuthStatusReadyLine]
+other = "Status:        {{.State}}"
+
+[AuthWizardInitPrompt]
+other = "No LLM API key found. Configure global credentials (~/.skills-seed/config.yaml) now? (Optional; zero-LLM sync works without a key) [y/N]: "
+
+[AuthWizardHeader]
+other = "Configure global LLM credentials (~/.skills-seed/config.yaml, permissions 0600):"
+
+[AuthWizardProviderChoices]
+other = "  1) openai    (OpenAI / DeepSeek / Qwen / Ollama / OpenRouter / compatible gateways)\n  2) anthropic (Anthropic Claude)\n  3) gemini    (Google Gemini)"
+
+[AuthWizardProviderPrompt]
+other = "Provider [{{.Default}}]: "
+
+[AuthWizardBaseURLPrompt]
+other = "Base URL (optional, '-' to clear) [{{.Default}}]: "
+
+[AuthWizardModelPrompt]
+other = "Model [{{.Default}}]: "
+
+[AuthWizardAPIKeyPrompt]
+other = "API Key (input hidden in TTY): "
+
+[AuthWizardSaveAnywayPrompt]
+other = "Save these credentials anyway? [y/N]: "
 
 [StatusWorkspaceChildDiagnostic]
 other = "    ! {{.ID}} diagnostic: {{.Detail}}"

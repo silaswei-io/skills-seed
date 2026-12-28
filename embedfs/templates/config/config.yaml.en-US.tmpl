@@ -43,27 +43,22 @@ semantic:
   min_exported_delta: 1
 
 ########################################################################
-# Agent
-# Controls the Agent engine and concurrency used by learning and generation
+# LLM
+# Project-level LLM settings (credentials are stored in ~/.skills-seed/config.yaml or env vars, never put plaintext api_key here)
 ########################################################################
-agent:
-  # Agent engine used for analysis, learning, and generation summaries; matches keys in commands
-  engine: "claude"
-  # Mapping from Agent engine to local CLI command; only controls how analysis agents are invoked
-  commands:
-    claude: "claude"
-    codex: "codex"
+llm:
+  # LLM provider: openai (also OpenAI-compatible gateways), anthropic, or gemini (google alias); empty inherits env or global config
+  provider: ""
+  # Optional custom API base URL for OpenAI-compatible gateways (DeepSeek, Qwen, Ollama, OpenRouter, or intranet proxies)
+  base_url: ""
+  # Optional project-level model override; empty inherits env, global config, or provider default
+  model: ""
+  # Optional environment variable name storing the API key for this project (never write plaintext keys here)
+  api_key_env: ""
   # AI request timeout (seconds)
   timeout: 1800
-  # Maximum exploration turns for one Agent call; stops at the limit to bound context growth
-  # Applies only to the Claude engine; other engines ignore this setting
-  max_turns: 80
-  # Whether agents may load user plugins; disabled by default for batch stability
-  allow_user_plugins: false
-  # Agent concurrency budget; caps external Agent calls only (local static scanning and rendering scale with CPU cores), 0 means automatic
+  # LLM concurrency budget; caps concurrent API calls (local static scanning scales with CPU cores), 0 means automatic
   parallelism: 0
-  # skills-seed specific model name; empty inherits the local Agent CLI default
-  model: ""
   # Retry configuration for retryable errors such as 429 and 529 overloaded
   retry:
     # Maximum retry attempts; 0 uses default (3)
@@ -89,7 +84,7 @@ learning:
 skills:
   # Explicit Skill name; empty derives it from the project; use 1–64 lowercase letters, digits, or single hyphens, with no leading/trailing hyphen
   name: ""
-  # Target Skills type; can differ from agent.engine, for example use claude to generate codex skills
+  # Target Skills type (for example claude or codex); controls only generated Skills directory layout
   target: "claude"
   # Language used for AI output, persisted learned content, and generated Skills: zh-CN (Chinese) or en-US (English)
   locale: "en-US"

@@ -99,7 +99,7 @@ logging:
 		assert.NotNil(t, cfg)
 		assert.Equal(t, "test-project", cfg.Project.Name)
 		assert.Equal(t, "go", cfg.Project.Language)
-		assert.Equal(t, 300, cfg.Agent.Timeout)
+		assert.Equal(t, 300, cfg.LLM.Timeout)
 	})
 
 	t.Run("non-existent path", func(t *testing.T) {

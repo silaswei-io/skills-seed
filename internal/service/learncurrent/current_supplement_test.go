@@ -604,7 +604,7 @@ func TestFullModeDoesNotDowngradeToSignatureGate(t *testing.T) {
 func TestModuleSynthesisPartialFailureResumeAndUnavailableAgent(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	cfg := cont.ConfigRepo.Get()
-	cfg.Agent.Parallelism = 1
+	cfg.LLM.Parallelism = 1
 	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	mock := cont.Agent.(*mocks.MockAgent)
@@ -684,7 +684,7 @@ func TestModuleSynthesisPartialFailureResumeAndUnavailableAgent(t *testing.T) {
 func TestModuleSynthesisUsesConfiguredAgentParallelism(t *testing.T) {
 	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
 	cfg := cont.ConfigRepo.Get()
-	cfg.Agent.Parallelism = 2
+	cfg.LLM.Parallelism = 2
 	require.NoError(t, cont.ConfigRepo.Update(cfg))
 	cont.PatternReader = cont.PatternRepo
 	mock := cont.Agent.(*mocks.MockAgent)

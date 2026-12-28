@@ -63,6 +63,7 @@ func TestRootHelpUsesConciseIntro(t *testing.T) {
 	require.Contains(t, helpText, "Usage:")
 	require.Contains(t, helpText, "Available Commands:")
 	require.Contains(t, helpText, "init")
+	require.Contains(t, helpText, "auth")
 	require.Contains(t, helpText, "workspace")
 	require.Contains(t, helpText, "sync")
 	require.Contains(t, helpText, "codegraph")
@@ -78,7 +79,8 @@ func TestRootHelpUsesConciseIntro(t *testing.T) {
 	require.NotContains(t, helpText, "hook")
 	require.NotContains(t, helpText, "profile")
 	require.Contains(t, helpText, "从代码库学习项目规范，并生成 AI Agent skills。")
-	require.Contains(t, helpText, "skills-seed init --mode project --agent codex --skills codex --locale zh-CN")
+	require.Contains(t, helpText, "skills-seed auth")
+	require.Contains(t, helpText, "skills-seed init --mode project --skills claude --locale zh-CN")
 	require.NotContains(t, helpText, "此工具可集成配置的 AI Agent")
 	require.NotContains(t, helpText, "初始化当前 Git 仓库")
 	require.NotContains(t, helpText, "学习当前代码并生成 skills")
@@ -211,6 +213,10 @@ func TestProjectIndependentCommandsDoNotRequireRuntime(t *testing.T) {
 		{name: "help reset", args: []string{"help", "reset"}, want: false},
 		{name: "subcommand help", args: []string{"sync", "--help"}, want: false},
 		{name: "init", args: []string{"init"}, want: false},
+		{name: "auth", args: []string{"auth"}, want: false},
+		{name: "auth status", args: []string{"auth", "status"}, want: false},
+		{name: "auth set", args: []string{"auth", "set"}, want: false},
+		{name: "auth clear", args: []string{"auth", "clear"}, want: false},
 		{name: "reset", args: []string{"reset"}, want: false},
 		{name: "reset runtime", args: []string{"reset", "--runtime"}, want: false},
 		{name: "reset runtime dry-run", args: []string{"reset", "--runtime", "--dry-run"}, want: false},

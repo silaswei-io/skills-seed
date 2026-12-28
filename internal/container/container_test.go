@@ -50,8 +50,7 @@ func TestNewContainerUsesSkillsLocaleForPromptLoader(t *testing.T) {
 	cfg.Project.Mode = domain.ModeProject
 	cfg.Project.Locale = "zh-CN"
 	cfg.Project.RootPath = projectRoot
-	cfg.Agent.Engine = "noop"
-	cfg.Agent.Commands = map[string]string{"noop": "noop"}
+	cfg.LLM.Provider = "noop"
 	cfg.Skills.Locale = "en-US"
 	require.NoError(t, configRepo.Update(cfg))
 	legacySnapshots := filepath.Join(seedPath, "cache", "snapshots")
@@ -97,14 +96,13 @@ func TestNewContainerPassesAgentModelToFactory(t *testing.T) {
 	cfg.Project.Mode = domain.ModeProject
 	cfg.Project.Locale = "zh-CN"
 	cfg.Project.RootPath = projectRoot
-	cfg.Agent.Engine = "noop-model"
-	cfg.Agent.Commands = map[string]string{"noop-model": "noop"}
-	cfg.Agent.Model = "low-cost-model"
+	cfg.LLM.Provider = "noop-model"
+	cfg.LLM.Model = "low-cost-model"
 	require.NoError(t, configRepo.Update(cfg))
 
-	var capturedRuntime config.AgentRuntimeOptions
+	var capturedLLM config.ResolvedLLMConfig
 	restoreFactory := RegisterAgentFactoryForTest("noop-model", func(opts AgentFactoryOptions) agent.Agent {
-		capturedRuntime = opts.Runtime
+		capturedLLM = opts.LLM
 		return nil
 	})
 	defer restoreFactory()
@@ -113,6 +111,6 @@ func TestNewContainerPassesAgentModelToFactory(t *testing.T) {
 	require.NoError(t, err)
 	defer cont.Close()
 
-	require.Equal(t, "low-cost-model", capturedRuntime.Model)
-	require.Equal(t, config.DefaultAgentMaxTurns, capturedRuntime.MaxTurns)
+	require.Equal(t, "low-cost-model", capturedLLM.Model)
+	require.Equal(t, "noop-model", capturedLLM.Provider)
 }

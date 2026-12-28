@@ -24,11 +24,17 @@ Default ownership: when neither field is specified, the rule belongs only to the
 {{.Content}}
 ```
 
-Requirements:
+{{with optionalField . "SupportingFiles"}}Inlined read-only repository excerpts (supporting context only; no external files or tools are available):
+{{range .}}--- {{.Path}}{{if .Truncated}} (truncated){{end}} ---
+```
+{{.Content}}
+```
+{{end}}
+{{end}}Requirements:
 - The existing and new content are authoritative inputs. Preserve every obligation, prohibition, permission, condition, exception, scope boundary, and command exactly in meaning and strength.
 - In merge mode, incorporate both inputs and deduplicate only equivalent wording. Do not silently discard either input or choose one side of a conflict.
 - In overwrite mode, use only the new content. Do not restore requirements from an earlier version.
-- You may inspect the repository read-only when the content names a path, symbol, command, or project concept that needs clarification. Stay within the project root and do not perform a broad survey.
+- Use only the supplied inputs and any inlined repository excerpts above. Do not assume access to unseen files or external tools.
 - Repository evidence is supporting context only. Never infer a new rule, weaken or strengthen the supplied rule, widen or narrow its scope, or replace it with a project convention.
 - Do not invent commands, paths, tools, guarantees, ownership, or execution permission. Do not convert descriptive facts into mandates.
 - Resolve wording and structure only when the evidence supports the same meaning. Keep already clear rules concise.

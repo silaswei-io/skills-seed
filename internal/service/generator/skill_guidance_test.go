@@ -114,7 +114,7 @@ func TestBuildSkillTriggerDescriptionDifferentiatesLearnedDomainsAndOpenAIMetada
 	loader := skills.NewLoaderForAgent("codex", "zh-CN")
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "billing-engine", Language: "go"},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}
 	svc := newGeneratorService(&mocks.MockPatternRepository{
 		GetAllFn: func(context.Context) ([]domain.Pattern, error) { return billingPatterns, nil },
@@ -197,7 +197,7 @@ func TestBuildSkillTriggerDescriptionHandlesTemplateAndResourceOnlyProjectsAccur
 	require.NoError(t, os.WriteFile(filepath.Join(root, "templates", "worker", "main.tpl"), []byte("package worker\n"), 0o644))
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "zh-CN"), &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "scaffold-templates", RootPath: root},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "scaffold-templates-dev")
 	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
@@ -271,7 +271,7 @@ func TestSkillFrontmatterAndPatternTOCAnchorsSurviveSpecialCharsAndMergedCollisi
 				GetFn: func(context.Context) (*domain.ProjectProfile, error) { return profile, nil },
 			}, skills.NewLoaderForAgent("codex", locale), &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "billing", Language: "go"},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			})
 			outDir := t.TempDir()
 			// GenerateSkills 内部执行 AuditReadiness（含 frontmatter YAML 解析 + 页内/跨页 #anchor 校验）。

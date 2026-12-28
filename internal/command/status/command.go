@@ -110,9 +110,16 @@ func renderStatus(ctx context.Context, out io.Writer, cont *container.Container)
 	})); err != nil {
 		return err
 	}
+	llmLabel := i18n.Get("AuthStatusUnconfigured")
+	if resolved, err := config.ResolveCurrentLLMConfig(cont.ConfigRepo.GetLLMConfig()); err == nil && resolved.Provider != "" {
+		llmLabel = resolved.Provider
+		if resolved.Model != "" {
+			llmLabel += "/" + resolved.Model
+		}
+	}
 	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusRootLine", map[string]interface{}{
 		"Root":         projectRoot,
-		"Agent":        cont.ConfigRepo.GetAgentConfig().Engine,
+		"Agent":        llmLabel,
 		"SkillsTarget": cont.ConfigRepo.GetEffectiveSkillsTarget(),
 		"SkillsPath":   cont.ConfigRepo.GetEffectiveSkillsPath(),
 	})); err != nil {

@@ -199,8 +199,7 @@ func newWorkflowWorkspaceContainer(t *testing.T) *container.Container {
 	cfg.Project.Language = "go"
 	cfg.Project.RootPath = workspaceRoot
 	cfg.Project.Locale = "zh-CN"
-	cfg.Agent.Engine = "mock"
-	cfg.Agent.Commands = map[string]string{"mock": "mock"}
+	cfg.LLM.Provider = "mock"
 	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}}
 	require.NoError(t, configRepo.Update(cfg))
 
@@ -225,8 +224,7 @@ func initWorkflowChildProject(t *testing.T, workspaceRoot string, project config
 	cfg.Project.Language = project.Language
 	cfg.Project.RootPath = childRoot
 	cfg.Project.Locale = "zh-CN"
-	cfg.Agent.Engine = "mock"
-	cfg.Agent.Commands = map[string]string{"mock": "mock"}
+	cfg.LLM.Provider = "mock"
 	require.NoError(t, configRepo.Update(cfg))
 }
 

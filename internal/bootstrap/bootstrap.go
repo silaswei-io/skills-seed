@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/silaswei-io/skills-seed/embedfs"
+	authcmd "github.com/silaswei-io/skills-seed/internal/command/auth"
 	graphcmd "github.com/silaswei-io/skills-seed/internal/command/codegraph"
 	initcmd "github.com/silaswei-io/skills-seed/internal/command/init"
 	rulecmd "github.com/silaswei-io/skills-seed/internal/command/rule"
@@ -198,6 +199,7 @@ func configureCobraDefaults(rootCmd *cobra.Command) {
 
 func registerCommands(rootCmd *cobra.Command, cont *container.Container) {
 	rootCmd.AddCommand(initcmd.Cmd())
+	rootCmd.AddCommand(authcmd.Cmd())
 	rootCmd.AddCommand(workspacecmd.Cmd(cont, workspacecmd.Dependencies{
 		EnsureChildInitialized: initcmd.EnsureWorkspaceChildInitializedAt,
 	}))
@@ -265,6 +267,7 @@ func commandWritesRuntimeLogs(args []string) bool {
 }
 
 var projectRuntimeExcludedCommands = map[string]struct{}{
+	"auth":   {},
 	"help":   {},
 	"init":   {},
 	"reset":  {},

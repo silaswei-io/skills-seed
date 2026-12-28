@@ -61,8 +61,13 @@ func TestNewRepository(t *testing.T) {
 		assert.NotContains(t, string(content), "ai_file_selector:")
 		assert.NotContains(t, string(content), "\n  max_commits:")
 		assert.NotContains(t, string(content), "\n  batch_size:")
-		assert.Contains(t, string(content), "engine:")
-		assert.Contains(t, string(content), "commands:")
+		assert.NotContains(t, string(content), "\nagent:")
+		assert.NotContains(t, string(content), "commands:")
+		assert.NotContains(t, string(content), "max_turns:")
+		assert.NotContains(t, string(content), "allow_user_plugins:")
+		assert.Contains(t, string(content), "llm:")
+		assert.Contains(t, string(content), "provider:")
+		assert.Contains(t, string(content), "api_key_env:")
 		assert.Contains(t, string(content), "skills:")
 		assert.Contains(t, string(content), "target:")
 		assert.Contains(t, string(content), "paths:")
@@ -125,12 +130,11 @@ func TestRepository_Get(t *testing.T) {
 	assert.Empty(t, cfg.Project.Language)
 	assert.Equal(t, "zh-CN", cfg.Project.Locale)
 	assert.Equal(t, "en-US", cfg.Skills.Locale)
-	assert.Equal(t, "claude", cfg.Agent.Engine)
-	assert.Equal(t, "claude", cfg.Agent.Commands["claude"])
-	assert.Equal(t, "codex", cfg.Agent.Commands["codex"])
-	assert.Equal(t, 1800, cfg.Agent.Timeout)
-	assert.False(t, cfg.Agent.AllowUserPlugins)
-	assert.Empty(t, cfg.Agent.Model)
+	assert.Empty(t, cfg.LLM.Provider)
+	assert.Empty(t, cfg.LLM.BaseURL)
+	assert.Empty(t, cfg.LLM.Model)
+	assert.Empty(t, cfg.LLM.APIKeyEnv)
+	assert.Equal(t, DefaultLLMTimeout, cfg.LLM.Timeout)
 	assert.Equal(t, LearningModeNormal, cfg.Learning.Current.Mode)
 	assert.Equal(t, "claude", cfg.Skills.Target)
 	assert.Equal(t, "en-US", cfg.Skills.Locale)
@@ -169,8 +173,7 @@ func TestRepository_EffectiveGetterDefaults(t *testing.T) {
 
 	assert.Equal(t, "zh-CN", repo.GetToolLocale())
 	assert.Equal(t, "en-US", repo.GetSkillsLocale())
-	assert.Equal(t, "claude", repo.GetEffectiveAgentEngine())
-	assert.Equal(t, "claude", repo.GetEffectiveAgentCommand())
+	assert.Empty(t, repo.GetEffectiveLLMProvider())
 	assert.Equal(t, "claude", repo.GetEffectiveSkillsTarget())
 	assert.Equal(t, ".claude/skills/skills-seed-skills", repo.GetEffectiveSkillsPath())
 	assert.Empty(t, repo.GetProjectConfig().Language)
@@ -263,13 +266,9 @@ func TestRepository_RenderWorkspaceConfigPreservesTemplateStyle(t *testing.T) {
 				{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 			},
 		},
-		Agent: AgentConfig{
-			Engine: "claude",
-			Commands: map[string]string{
-				"claude": "claude",
-				"codex":  "codex",
-			},
-			Timeout: 1800,
+		LLM: LLMConfig{
+			Provider: "openai",
+			Timeout:  1800,
 		},
 		Learning: defaultLearningConfig(),
 		Skills: SkillsConfig{Target: "codex", Paths: map[string]string{
@@ -725,17 +724,15 @@ exclude:
 	}
 }
 
-func TestRepository_GetAgentConfig(t *testing.T) {
+func TestRepository_GetLLMConfig(t *testing.T) {
 	repo := setupTestConfig(t)
-	agentCfg := repo.GetAgentConfig()
+	llmCfg := repo.GetLLMConfig()
 
-	assert.Equal(t, "claude", agentCfg.Engine)
-	assert.Equal(t, "claude", agentCfg.Commands["claude"])
-	assert.Equal(t, "codex", agentCfg.Commands["codex"])
-	assert.Equal(t, 1800, agentCfg.Timeout)
-	assert.Equal(t, DefaultAgentMaxTurns, agentCfg.MaxTurns)
-	assert.False(t, agentCfg.AllowUserPlugins)
-	assert.Empty(t, agentCfg.Model)
+	assert.Empty(t, llmCfg.Provider)
+	assert.Empty(t, llmCfg.BaseURL)
+	assert.Empty(t, llmCfg.Model)
+	assert.Empty(t, llmCfg.APIKeyEnv)
+	assert.Equal(t, DefaultLLMTimeout, llmCfg.Timeout)
 }
 
 func TestEffectiveSkillsPath(t *testing.T) {
@@ -751,8 +748,8 @@ func TestEffectiveSkillsPath(t *testing.T) {
 	assert.Equal(t, "beta/skills", EffectiveSkillsPath("beta", skills))
 	assert.Equal(t, "", EffectiveSkillsPath("gamma", skills))
 	assert.Equal(t, "", EffectiveSkillsPath("", skills))
-	assert.Equal(t, "beta", EffectiveSkillsTarget(AgentConfig{Engine: "alpha"}, skills))
-	assert.Equal(t, "alpha", EffectiveSkillsTarget(AgentConfig{Engine: "alpha"}, SkillsConfig{}))
+	assert.Equal(t, "beta", EffectiveSkillsTarget(skills))
+	assert.Equal(t, "claude", EffectiveSkillsTarget(SkillsConfig{}))
 }
 
 func TestRepository_GetLearningConfig(t *testing.T) {
@@ -839,13 +836,13 @@ func TestRepository_Update(t *testing.T) {
 	repo := setupTestConfig(t)
 
 	cfg := repo.Get()
-	cfg.Agent.Timeout = 3600
+	cfg.LLM.Timeout = 3600
 
 	err := repo.Update(cfg)
 	require.NoError(t, err)
 
 	updated := repo.Get()
-	assert.Equal(t, 3600, updated.Agent.Timeout)
+	assert.Equal(t, 3600, updated.LLM.Timeout)
 }
 
 func TestRepository_SetProjectLanguage(t *testing.T) {

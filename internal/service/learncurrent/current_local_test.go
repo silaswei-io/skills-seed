@@ -185,8 +185,7 @@ func newLearnCurrentTestContainer(t *testing.T, mode string, projects []config.W
 	cfg.Project.Language = "go"
 	cfg.Project.RootPath = projectRoot
 	cfg.Project.Locale = "zh-CN"
-	cfg.Agent.Engine = "mock"
-	cfg.Agent.Commands = map[string]string{"mock": "mock"}
+	cfg.LLM.Provider = "mock"
 	cfg.Workspace.Projects = projects
 	require.NoError(t, configRepo.Update(cfg))
 

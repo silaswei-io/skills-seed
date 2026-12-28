@@ -79,7 +79,6 @@ func internalHelper() {}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "native-sdk", Language: "go", RootPath: root},
 				SkillsCfg:  config.SkillsConfig{Target: "codex"},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 
@@ -152,7 +151,7 @@ func TestGenerateSkillsPureBindingsRepoWithZeroIndexedFilesStillEmitsSummaryAndD
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "pure-cwrap", Language: "", RootPath: root},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "pure-cwrap-dev")
@@ -243,7 +242,7 @@ func TestBindingsSummaryHandlesX8664ArchDedupAndStructTagBackticksSafely(t *test
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "tag-wrap", Language: "go", RootPath: root},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "tag-wrap-dev")

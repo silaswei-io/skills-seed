@@ -62,6 +62,7 @@ func LoadConfig(seedPath string) (*config.Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("UtilsParseConfigFailed"), err)
 	}
+	config.NormalizeLoadedConfig(&cfg)
 
 	return &cfg, nil
 }

@@ -49,7 +49,7 @@ func TestGenerateSkillsDeterministicIDLContractSummaryZeroLLM(t *testing.T) {
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "commerce-api", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 
@@ -98,7 +98,7 @@ func TestGenerateSkillsZeroIndexedSymbolsHidesCodeGraphCommandsAndOmitsBusinessM
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "ops-scripts", Language: "shell", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "ops-scripts-dev")
@@ -162,7 +162,7 @@ func TestGenerateSkillsIndexesRepoEngineeringAndTestingDocsAndDemotesStaleRootCl
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "billing-svc", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "billing-svc-dev")
@@ -220,7 +220,7 @@ func TestGenerateSkillsSanitizesMarkdownHeadingLinksAndPassesAuditReadiness(t *t
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "portal", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "portal-dev")
@@ -272,7 +272,7 @@ func TestGenerateSkillsDoesNotFalseDemoteUpToDateRootClaudeMD(t *testing.T) {
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "billing-svc", Language: "go", RootPath: root},
-		AgentCfg:   config.AgentConfig{Engine: "codex"},
+		SkillsCfg:  config.SkillsConfig{Target: "codex"},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "billing-svc-dev")
@@ -313,7 +313,7 @@ func TestGenerateSkillsReportsOmittedCountWhenRepoDocsExceedCap(t *testing.T) {
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "doc-heavy", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "doc-heavy-dev")
@@ -379,7 +379,7 @@ func TestGenerateSkillsSynchronouslyDemotesStaleRootClaudeMDFromCodeNavigationAn
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "payment-svc", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, tracker, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "payment-svc-dev")
@@ -480,7 +480,7 @@ func TestBuildIDLContractSummaryExcludesThirdPartySeparatesRefDocsAndDeduplicate
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "order-svc", Language: "go", RootPath: root},
-				AgentCfg:   config.AgentConfig{Engine: "codex"},
+				SkillsCfg:  config.SkillsConfig{Target: "codex"},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "order-svc-dev")

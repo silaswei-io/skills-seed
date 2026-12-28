@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
-	"github.com/silaswei-io/skills-seed/internal/agent/claude"
-	"github.com/silaswei-io/skills-seed/internal/agent/codex"
+	"github.com/silaswei-io/skills-seed/internal/agent/llm"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
@@ -58,27 +56,26 @@ type Container struct {
 	SkillsLoader          *skills.Loader
 }
 
-// AgentFactoryOptions 是创建指定 engine Agent 所需的运行配置。
+// AgentFactoryOptions 是创建指定 LLM Provider Agent 所需的运行配置。
 type AgentFactoryOptions struct {
-	CommandPath      string
-	Timeout          time.Duration
-	Loader           *promptloader.Loader
-	AllowUserPlugins bool
-	Retry            config.RetryConfig
-	Runtime          config.AgentRuntimeOptions
+	LLM    config.ResolvedLLMConfig
+	Loader *promptloader.Loader
 }
 
-// AgentFactory 创建指定 engine 的 Agent
+// AgentFactory 创建指定 provider 的 Agent
 type AgentFactory func(opts AgentFactoryOptions) agent.Agent
 
 var (
 	agentFactoriesMu sync.RWMutex
 	agentFactories   = map[string]AgentFactory{
-		"claude": func(opts AgentFactoryOptions) agent.Agent {
-			return claude.New(opts.CommandPath, opts.Timeout, opts.Loader, opts.AllowUserPlugins, opts.Retry, opts.Runtime)
+		config.ProviderOpenAI: func(opts AgentFactoryOptions) agent.Agent {
+			return llm.New(opts.LLM, opts.Loader)
 		},
-		"codex": func(opts AgentFactoryOptions) agent.Agent {
-			return codex.New(opts.CommandPath, opts.Timeout, opts.Loader, opts.AllowUserPlugins, opts.Retry, opts.Runtime)
+		config.ProviderAnthropic: func(opts AgentFactoryOptions) agent.Agent {
+			return llm.New(opts.LLM, opts.Loader)
+		},
+		config.ProviderGemini: func(opts AgentFactoryOptions) agent.Agent {
+			return llm.New(opts.LLM, opts.Loader)
 		},
 	}
 )
@@ -143,12 +140,17 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	workflowRepo := workflowstore.NewRepository(seedPath)
 	ruleRepo := rulestore.NewRepository(seedPath)
 
-	// 5. 创建加载器
-	promptLoader := promptloader.New(cfg.Agent.Engine, configRepo.GetSkillsLocale(), seedPath)
+	// 5. 解析三层 LLM 配置并创建加载器
+	resolvedLLM, err := config.ResolveCurrentLLMConfig(cfg.LLM)
+	if err != nil {
+		_ = patternRepo.Close()
+		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
+	}
+	promptLoader := promptloader.New(resolvedLLM.Provider, configRepo.GetSkillsLocale(), seedPath)
 	skillsLoader := skills.NewLoaderForAgent(configRepo.GetEffectiveSkillsTarget(), configRepo.GetSkillsLocale())
 
 	// 6. 创建 Agent
-	agentImpl, err := createAgent(cfg, promptLoader)
+	agentImpl, err := createAgent(resolvedLLM, promptLoader)
 	if err != nil {
 		_ = patternRepo.Close()
 		return nil, err
@@ -196,29 +198,24 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	}, nil
 }
 
-func createAgent(cfg *config.Config, promptLoader *promptloader.Loader) (agent.Agent, error) {
-	timeout := time.Duration(cfg.Agent.Timeout) * time.Second
-	engine := cfg.Agent.Engine
-
-	agentFactoriesMu.RLock()
-	factory, ok := agentFactories[engine]
-	agentFactoriesMu.RUnlock()
-	if !ok {
-		return nil, fmt.Errorf("%s", i18n.GetWithParams("AgentProviderUnsupported", map[string]interface{}{"Provider": cfg.Agent.Engine}))
+func createAgent(resolved config.ResolvedLLMConfig, promptLoader *promptloader.Loader) (agent.Agent, error) {
+	provider := resolved.Provider
+	if provider == "" {
+		// 尚未配置任何 LLM 凭据时仍允许零 LLM 命令（status、默认 sync、codegraph）正常打开容器；
+		// 真正需要调用 LLM 的命令会在 RequireAgentAvailable / InvokeStructured 阶段清晰提示配置 auth。
+		return llm.New(resolved, promptLoader), nil
 	}
 
-	command := cfg.Agent.Commands[engine]
-	if command == "" {
-		command = engine
+	agentFactoriesMu.RLock()
+	factory, ok := agentFactories[provider]
+	agentFactoriesMu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("%s", i18n.GetWithParams("AgentProviderUnsupported", map[string]interface{}{"Provider": provider}))
 	}
 
 	return factory(AgentFactoryOptions{
-		CommandPath:      command,
-		Timeout:          timeout,
-		Loader:           promptLoader,
-		AllowUserPlugins: cfg.Agent.AllowUserPlugins,
-		Retry:            cfg.Agent.Retry,
-		Runtime:          cfg.Agent.RuntimeOptions(),
+		LLM:    resolved,
+		Loader: promptLoader,
 	}), nil
 }
 

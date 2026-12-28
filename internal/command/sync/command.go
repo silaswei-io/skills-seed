@@ -382,7 +382,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 
 	// 本地子项目静态扫描与生成并发按 CPU 核数调度，Agent 调用并发由独立 CallBudget 控制。
 	localParallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(selectedProjects))
-	agentParallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetAgentConfig().Parallelism)
+	agentParallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetLLMConfig().Parallelism)
 	ctx = agent.WithCallBudget(ctx, agentParallelism)
 	baseLearnReq := syncflow.LearnCurrentRequest{
 		StateScope:       stateScope,

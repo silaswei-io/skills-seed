@@ -345,7 +345,7 @@ func runModuleBatchJobs(
 	jobs []moduleBatchJob,
 ) <-chan moduleBatchOutcome {
 	outcomes := make(chan moduleBatchOutcome, len(jobs))
-	parallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetAgentConfig().Parallelism)
+	parallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetLLMConfig().Parallelism)
 	queue := make(chan moduleBatchJob, len(jobs))
 	for _, job := range jobs {
 		queue <- job

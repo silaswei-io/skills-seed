@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	authcmd "github.com/silaswei-io/skills-seed/internal/command/auth"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
@@ -31,12 +33,17 @@ type commandOptions struct {
 	locale       string
 	skillsLocale string
 	mode         string
-	agent        string
-	agentModel   string
+	provider     string
+	model        string
+	baseURL      string
 	skills       string
 	skillsName   string
 	workspace    bool
+	yes          bool
 }
+
+// initAuthWizardOptions 允许测试在 init 中注入自定义探针与 TTY 判断。
+var initAuthWizardOptions = authcmd.WizardOptions{AllowSkip: true}
 
 // Cmd 返回 init 命令
 func Cmd() *cobra.Command {
@@ -56,16 +63,18 @@ func Cmd() *cobra.Command {
 	initCmd.Flags().StringVarP(&opts.locale, "locale", "l", "", i18n.Get("InitFlagLocale"))
 	initCmd.Flags().StringVar(&opts.skillsLocale, "skills-locale", "", i18n.Get("InitFlagSkillsLocale"))
 	initCmd.Flags().StringVar(&opts.mode, "mode", domain.ModeProject, i18n.Get("InitFlagMode"))
-	initCmd.Flags().StringVar(&opts.agent, "agent", "", i18n.Get("InitFlagAgent"))
-	initCmd.Flags().StringVar(&opts.agentModel, "agent-model", "", i18n.Get("InitFlagAgentModel"))
+	initCmd.Flags().StringVar(&opts.provider, "provider", "", i18n.Get("InitFlagProvider"))
+	initCmd.Flags().StringVar(&opts.model, "model", "", i18n.Get("InitFlagModel"))
+	initCmd.Flags().StringVar(&opts.baseURL, "base-url", "", i18n.Get("InitFlagBaseURL"))
 	initCmd.Flags().StringVar(&opts.skills, "skills", "", i18n.Get("InitFlagSkills"))
 	initCmd.Flags().StringVar(&opts.skillsName, "skills-name", "", i18n.Get("InitFlagSkillsName"))
 	initCmd.Flags().BoolVar(&opts.workspace, "workspace", false, i18n.Get("InitFlagWorkspace"))
+	initCmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, i18n.Get("InitFlagYes"))
 
 	return initCmd
 }
 
-func runInitCommand(_ *cobra.Command, opts *commandOptions) error {
+func runInitCommand(cmd *cobra.Command, opts *commandOptions) error {
 	projectRoot, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
@@ -76,6 +85,55 @@ func runInitCommand(_ *cobra.Command, opts *commandOptions) error {
 	if err := initializeSkillWithOptions(projectRoot, opts.locale, effectiveInitMode(*opts), opts.initializeOptions()); err != nil {
 		return fmt.Errorf("%s", i18n.GetWithParams("InitFailed", map[string]interface{}{"Error": err.Error()}))
 	}
+	return maybeSetupAuthOnInit(cmd, projectRoot, opts.yes)
+}
+
+func maybeSetupAuthOnInit(cmd *cobra.Command, projectRoot string, nonInteractive bool) error {
+	var projectLLM config.LLMConfig
+	if cfg, err := projectpath.LoadConfig(filepath.Join(projectRoot, ".skills-seed")); err == nil && cfg != nil {
+		projectLLM = cfg.LLM
+	}
+	globalCfg, err := config.LoadGlobalConfig()
+	if err != nil {
+		return err
+	}
+	resolved := config.ResolveLLMConfig(projectLLM, globalCfg, os.LookupEnv)
+	if resolved.HasCredentials() {
+		// 环境变量或全局 ~/.skills-seed/config.yaml 已有可用 Key 时静默复用，不打扰用户。
+		return nil
+	}
+
+	wizardOpts := initAuthWizardOptions
+	wizardOpts.AllowSkip = true
+	wizardOpts.DefaultProvider = projectLLM.Provider
+	wizardOpts.DefaultBaseURL = projectLLM.BaseURL
+	wizardOpts.DefaultModel = projectLLM.Model
+
+	isTTY := wizardOpts.IsTTY
+	if isTTY == nil {
+		isTTY = authcmd.IsInteractiveReader
+	}
+	var in io.Reader = os.Stdin
+	var out io.Writer = os.Stdout
+	if cmd != nil {
+		in = cmd.InOrStdin()
+		out = cmd.OutOrStdout()
+	}
+	if nonInteractive || !isTTY(in) {
+		_, _ = fmt.Fprintln(out, i18n.Get("InitAuthSkippedHint"))
+		return nil
+	}
+	ctx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		ctx = cmd.Context()
+	}
+	configured, err := authcmd.RunInteractiveWizard(ctx, in, out, wizardOpts)
+	if err != nil {
+		return err
+	}
+	if !configured {
+		_, _ = fmt.Fprintln(out, i18n.Get("InitAuthSkippedHint"))
+	}
 	return nil
 }
 
@@ -85,6 +143,9 @@ func validateInitOptions(opts commandOptions) error {
 	}
 	if !isValidLocale(opts.skillsLocale) {
 		return fmt.Errorf("%s", i18n.Get("InitLocaleInvalid"))
+	}
+	if err := config.ValidateLLMProvider(opts.provider); err != nil {
+		return err
 	}
 	return config.ValidateSkillsName(opts.skillsName)
 }
@@ -355,8 +416,9 @@ func (opts commandOptions) initializeOptions() initializeSkillOptions {
 	return initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     opts.agent,
-		agentModel:      opts.agentModel,
+		llmProvider:     opts.provider,
+		llmModel:        opts.model,
+		llmBaseURL:      opts.baseURL,
 		skillsTarget:    opts.skills,
 		skillsName:      opts.skillsName,
 		skillsLocale:    opts.skillsLocale,
@@ -367,8 +429,9 @@ type initializeSkillOptions struct {
 	initLogger            bool
 	showUserSummary       bool
 	language              string
-	agentEngine           string
-	agentModel            string
+	llmProvider           string
+	llmModel              string
+	llmBaseURL            string
 	skillsTarget          string
 	skillsName            string
 	skillsLocale          string
@@ -549,7 +612,7 @@ func configureInitializedProject(projectRoot, mode string, configRepo *config.Re
 	if err := configureInitializedProjectLanguage(projectRoot, mode, configRepo, opts.language); err != nil {
 		return "", err
 	}
-	if err := applyInitAgentAndSkillsOptions(configRepo, opts); err != nil {
+	if err := applyInitLLMAndSkillsOptions(configRepo, opts); err != nil {
 		return "", err
 	}
 	if err := applyInitProjectParallelism(configRepo, opts, mode); err != nil {
@@ -571,32 +634,18 @@ func configureInitializedProjectLanguage(projectRoot, mode string, configRepo *c
 	return nil
 }
 
-func applyInitAgentAndSkillsOptions(configRepo *config.Repository, opts initializeSkillOptions) error {
-	if opts.agentEngine != "" {
+func applyInitLLMAndSkillsOptions(configRepo *config.Repository, opts initializeSkillOptions) error {
+	if opts.llmProvider != "" || opts.llmModel != "" || opts.llmBaseURL != "" {
 		cfg := configRepo.Get()
-		cfg.Agent.Engine = opts.agentEngine
-		if cfg.Agent.Commands == nil {
-			cfg.Agent.Commands = map[string]string{}
+		if opts.llmProvider != "" {
+			cfg.LLM.Provider = config.NormalizeLLMProvider(opts.llmProvider)
 		}
-		if cfg.Agent.Commands[opts.agentEngine] == "" {
-			cfg.Agent.Commands[opts.agentEngine] = opts.agentEngine
+		if opts.llmModel != "" {
+			cfg.LLM.Model = strings.TrimSpace(opts.llmModel)
 		}
-		if cfg.Skills.Target == "" {
-			cfg.Skills.Target = opts.agentEngine
+		if opts.llmBaseURL != "" {
+			cfg.LLM.BaseURL = strings.TrimSpace(opts.llmBaseURL)
 		}
-		if cfg.Skills.Paths == nil {
-			cfg.Skills.Paths = map[string]string{}
-		}
-		if cfg.Skills.Paths[cfg.Skills.Target] == "" {
-			cfg.Skills.Paths[cfg.Skills.Target] = config.DefaultSkillsPathForTarget(cfg.Skills.Target)
-		}
-		if err := configRepo.Update(cfg); err != nil {
-			return err
-		}
-	}
-	if opts.agentModel != "" {
-		cfg := configRepo.Get()
-		cfg.Agent.Model = strings.TrimSpace(opts.agentModel)
 		if err := configRepo.Update(cfg); err != nil {
 			return err
 		}
@@ -617,7 +666,7 @@ func applyInitAgentAndSkillsOptions(configRepo *config.Repository, opts initiali
 func applyInitProjectParallelism(configRepo *config.Repository, opts initializeSkillOptions, mode string) error {
 	if opts.agentTotalParallelism > 0 && mode == domain.ModeProject {
 		cfg := configRepo.Get()
-		cfg.Agent.Parallelism = opts.agentTotalParallelism
+		cfg.LLM.Parallelism = opts.agentTotalParallelism
 		return configRepo.Update(cfg)
 	}
 	return nil
@@ -653,7 +702,7 @@ func configureInitializedWorkspace(projectRoot, seedPath, projectName string, co
 	if opts.agentTotalParallelism > 0 {
 		workspaceParallelism := allocateWorkspaceParallelism(opts.agentTotalParallelism, len(projects))
 		cfg := configRepo.Get()
-		cfg.Agent.Parallelism = workspaceParallelism
+		cfg.LLM.Parallelism = workspaceParallelism
 		if err := configRepo.Update(cfg); err != nil {
 			return err
 		}
@@ -832,7 +881,9 @@ func initializeWorkspaceChildAt(workspaceRoot string, project config.WorkspacePr
 		initLogger:      false,
 		showUserSummary: false,
 		language:        project.Language,
-		agentEngine:     rootConfigRepo.GetAgentConfig().Engine,
+		llmProvider:     rootConfigRepo.GetLLMConfig().Provider,
+		llmModel:        rootConfigRepo.GetLLMConfig().Model,
+		llmBaseURL:      rootConfigRepo.GetLLMConfig().BaseURL,
 		skillsLocale:    rootConfigRepo.GetSkillsLocale(),
 	}); err != nil {
 		return err
@@ -842,8 +893,8 @@ func initializeWorkspaceChildAt(workspaceRoot string, project config.WorkspacePr
 		return err
 	}
 	childConfig := childConfigRepo.Get()
-	childConfig.Agent = rootConfigRepo.GetAgentConfig()
-	childConfig.Agent.Parallelism = 0
+	childConfig.LLM = rootConfigRepo.GetLLMConfig()
+	childConfig.LLM.Parallelism = 0
 	inheritWorkspaceChildSkills(childConfig, rootConfigRepo.GetSkillsConfig(), rootConfigRepo.GetSkillsLocale())
 	childConfig.Learning.Current = rootConfigRepo.GetCurrentLearningConfig()
 	if err := childConfigRepo.Update(childConfig); err != nil {
@@ -889,15 +940,21 @@ func reportExistingWorkspaceChild(project config.WorkspaceProjectConfig, childSe
 	if err != nil {
 		return err
 	}
-	rootAgent := rootConfigRepo.GetAgentConfig().Engine
-	childAgent := childConfigRepo.GetAgentConfig().Engine
+	rootProvider := rootConfigRepo.GetEffectiveLLMProvider()
+	childProvider := childConfigRepo.GetEffectiveLLMProvider()
+	if rootProvider == "" {
+		rootProvider = "default"
+	}
+	if childProvider == "" {
+		childProvider = "default"
+	}
 	params := map[string]interface{}{
 		"ProjectName": project.ID,
 		"Path":        childSeedPath,
-		"RootAgent":   rootAgent,
-		"ChildAgent":  childAgent,
+		"RootAgent":   rootProvider,
+		"ChildAgent":  childProvider,
 	}
-	if rootAgent == childAgent {
+	if rootProvider == childProvider {
 		logger.Info(i18n.GetWithParams("InitChildrenProjectAlreadyInitializedSameAgent", params))
 		return nil
 	}

@@ -64,7 +64,7 @@ func TestInitializeProjectStoresConfiguredParallelism(t *testing.T) {
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, 4, configRepo.GetAgentConfig().Parallelism)
+	require.Equal(t, 4, configRepo.GetLLMConfig().Parallelism)
 	require.Equal(t, config.LearningModeNormal, configRepo.GetCurrentLearningConfig().Mode)
 }
 
@@ -76,21 +76,23 @@ func TestInitializeProjectDoesNotCreateRuntimeWithoutArtifacts(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(projectRoot, ".skills-seed", "runtime"))
 }
 
-func TestInitializeProjectStoresConfiguredAgentModel(t *testing.T) {
+func TestInitializeProjectStoresConfiguredLLMModel(t *testing.T) {
 	projectRoot := t.TempDir()
 	initGitDir(t, projectRoot)
 
 	require.NoError(t, initializeSkillWithOptions(projectRoot, "zh-CN", domain.ModeProject, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     "codex",
-		agentModel:      "gpt-5-mini",
+		llmProvider:     "openai",
+		llmModel:        "gpt-4o-mini",
+		llmBaseURL:      "https://api.deepseek.com/v1",
 	}))
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, "codex", configRepo.GetAgentConfig().Engine)
-	require.Equal(t, "gpt-5-mini", configRepo.GetAgentConfig().Model)
+	require.Equal(t, "openai", configRepo.GetLLMConfig().Provider)
+	require.Equal(t, "gpt-4o-mini", configRepo.GetLLMConfig().Model)
+	require.Equal(t, "https://api.deepseek.com/v1", configRepo.GetLLMConfig().BaseURL)
 }
 
 func TestInitializeWorkspaceAllocatesTotalParallelism(t *testing.T) {
@@ -111,11 +113,11 @@ func TestInitializeWorkspaceAllocatesTotalParallelism(t *testing.T) {
 
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, 3, rootConfig.GetAgentConfig().Parallelism)
+	require.Equal(t, 3, rootConfig.GetLLMConfig().Parallelism)
 
 	childConfig, err := config.NewRepository(filepath.Join(workspaceRoot, "api", ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, 0, childConfig.GetAgentConfig().Parallelism)
+	require.Equal(t, 0, childConfig.GetLLMConfig().Parallelism)
 }
 
 func TestAllocateWorkspaceParallelism(t *testing.T) {
@@ -153,20 +155,20 @@ func TestInitializeWorkspaceWithoutDetectedChildrenKeepsRootSeed(t *testing.T) {
 	require.Empty(t, configRepo.GetWorkspaceConfig().Projects)
 }
 
-func TestInitializeProjectWithAgentSetsEngine(t *testing.T) {
+func TestInitializeProjectWithProviderSetsLLMProvider(t *testing.T) {
 	projectRoot := t.TempDir()
 	initGitDir(t, projectRoot)
 
 	require.NoError(t, initializeSkillWithOptions(projectRoot, "zh-CN", domain.ModeProject, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     "codex",
+		llmProvider:     "google",
 	}))
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeProject, configRepo.GetProjectConfig().Mode)
-	require.Equal(t, "codex", configRepo.GetAgentConfig().Engine)
+	require.Equal(t, "gemini", configRepo.GetLLMConfig().Provider)
 }
 
 func TestInitializeProjectWithSkillsSetsTarget(t *testing.T) {
@@ -182,7 +184,7 @@ func TestInitializeProjectWithSkillsSetsTarget(t *testing.T) {
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeProject, configRepo.GetProjectConfig().Mode)
-	require.Equal(t, "claude", configRepo.GetAgentConfig().Engine)
+	require.Empty(t, configRepo.GetLLMConfig().Provider)
 	require.Equal(t, "codex", configRepo.GetSkillsConfig().Target)
 	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetSkillsConfig().Paths["codex"])
 }
@@ -291,20 +293,20 @@ func TestInitializeProjectDetectsJavaScriptFrontendLanguage(t *testing.T) {
 	require.Equal(t, "javascript", configRepo.GetProjectConfig().Language)
 }
 
-func TestInitializeProjectWithAgentAndSkillsCanDiffer(t *testing.T) {
+func TestInitializeProjectWithProviderAndSkillsCanDiffer(t *testing.T) {
 	projectRoot := t.TempDir()
 	initGitDir(t, projectRoot)
 
 	require.NoError(t, initializeSkillWithOptions(projectRoot, "zh-CN", domain.ModeProject, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     "claude",
+		llmProvider:     "anthropic",
 		skillsTarget:    "codex",
 	}))
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, "claude", configRepo.GetAgentConfig().Engine)
+	require.Equal(t, "anthropic", configRepo.GetLLMConfig().Provider)
 	require.Equal(t, "codex", configRepo.GetSkillsConfig().Target)
 	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetSkillsConfig().Paths["codex"])
 }
@@ -327,7 +329,7 @@ func TestInitializeProjectSummaryUsesRelativeSeedPathAndDocumentationLink(t *tes
 	require.NotContains(t, output, "skills-seed learn current")
 }
 
-func TestInitializeWorkspaceInitializesChildProjectsWithRootAgent(t *testing.T) {
+func TestInitializeWorkspaceInitializesChildProjectsWithRootProvider(t *testing.T) {
 	workspaceRoot := t.TempDir()
 	initGitDir(t, workspaceRoot)
 	childRoot := filepath.Join(workspaceRoot, "backend")
@@ -338,13 +340,13 @@ func TestInitializeWorkspaceInitializesChildProjectsWithRootAgent(t *testing.T) 
 	require.NoError(t, initializeSkillWithOptions(workspaceRoot, "zh-CN", domain.ModeWorkspace, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     "codex",
+		llmProvider:     "openai",
 	}))
 
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeWorkspace, rootConfig.GetProjectConfig().Mode)
-	require.Equal(t, "codex", rootConfig.GetAgentConfig().Engine)
+	require.Equal(t, "openai", rootConfig.GetLLMConfig().Provider)
 
 	childConfig, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
@@ -352,7 +354,7 @@ func TestInitializeWorkspaceInitializesChildProjectsWithRootAgent(t *testing.T) 
 	require.Equal(t, "backend", childConfig.GetProjectConfig().Name)
 	require.Equal(t, "go", childConfig.GetProjectConfig().Language)
 	require.Equal(t, childRoot, childConfig.GetProjectConfig().RootPath)
-	require.Equal(t, "codex", childConfig.GetAgentConfig().Engine)
+	require.Equal(t, "openai", childConfig.GetLLMConfig().Provider)
 }
 
 func TestInitializeWorkspaceInitializesChildProjectsWithRootSkills(t *testing.T) {
@@ -366,21 +368,21 @@ func TestInitializeWorkspaceInitializesChildProjectsWithRootSkills(t *testing.T)
 	require.NoError(t, initializeSkillWithOptions(workspaceRoot, "zh-CN", domain.ModeWorkspace, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		agentEngine:     "claude",
+		llmProvider:     "anthropic",
 		skillsTarget:    "codex",
 	}))
 
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeWorkspace, rootConfig.GetProjectConfig().Mode)
-	require.Equal(t, "claude", rootConfig.GetAgentConfig().Engine)
+	require.Equal(t, "anthropic", rootConfig.GetLLMConfig().Provider)
 	require.Equal(t, "codex", rootConfig.GetSkillsConfig().Target)
 	require.Equal(t, ".agents/skills/"+skillgen.GeneratedWorkspaceSkillName(filepath.Base(workspaceRoot)), rootConfig.GetSkillsConfig().Paths["codex"])
 
 	childConfig, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeProject, childConfig.GetProjectConfig().Mode)
-	require.Equal(t, "claude", childConfig.GetAgentConfig().Engine)
+	require.Equal(t, "anthropic", childConfig.GetLLMConfig().Provider)
 	require.Equal(t, "codex", childConfig.GetSkillsConfig().Target)
 	require.Equal(t, ".agents/skills/backend-dev", childConfig.GetSkillsConfig().Paths["codex"])
 }
@@ -421,7 +423,7 @@ func TestInitializeWorkspaceChildrenCreatesProjectModeSeeds(t *testing.T) {
 	cfg.Project.Mode = domain.ModeWorkspace
 	cfg.Project.Locale = "zh-CN"
 	cfg.Project.RootPath = workspaceRoot
-	cfg.Agent.Model = "low-cost-model"
+	cfg.LLM.Model = "low-cost-model"
 	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 	}
@@ -435,12 +437,12 @@ func TestInitializeWorkspaceChildrenCreatesProjectModeSeeds(t *testing.T) {
 	require.Equal(t, "backend", childConfig.GetProjectConfig().Name)
 	require.Equal(t, "go", childConfig.GetProjectConfig().Language)
 	require.Equal(t, childRoot, childConfig.GetProjectConfig().RootPath)
-	require.Equal(t, "low-cost-model", childConfig.GetAgentConfig().Model)
+	require.Equal(t, "low-cost-model", childConfig.GetLLMConfig().Model)
 	require.NoFileExists(t, filepath.Join(childRoot, ".skills-seed", "context", "workspace.md"))
 }
 
 func TestInitializeWorkspaceChildrenReportsExistingChildWithSameAgent(t *testing.T) {
-	workspaceRoot, childRoot := initWorkspaceWithInitializedChild(t, "codex", "codex")
+	workspaceRoot, childRoot := initWorkspaceWithInitializedChild(t, "openai", "openai")
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 
@@ -449,15 +451,15 @@ func TestInitializeWorkspaceChildrenReportsExistingChildWithSameAgent(t *testing
 	})
 
 	require.Contains(t, output, "backend")
-	require.Contains(t, output, "codex")
+	require.Contains(t, output, "openai")
 	require.Contains(t, output, "agent 相同")
 	childConfig, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, "codex", childConfig.GetAgentConfig().Engine)
+	require.Equal(t, "openai", childConfig.GetLLMConfig().Provider)
 }
 
 func TestInitializeWorkspaceChildrenReportsExistingChildWithDifferentAgent(t *testing.T) {
-	workspaceRoot, childRoot := initWorkspaceWithInitializedChild(t, "codex", "claude")
+	workspaceRoot, childRoot := initWorkspaceWithInitializedChild(t, "openai", "anthropic")
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 
@@ -466,12 +468,12 @@ func TestInitializeWorkspaceChildrenReportsExistingChildWithDifferentAgent(t *te
 	})
 
 	require.Contains(t, output, "backend")
-	require.Contains(t, output, "codex")
-	require.Contains(t, output, "claude")
+	require.Contains(t, output, "openai")
+	require.Contains(t, output, "anthropic")
 	require.Contains(t, output, "agent 不同")
 	childConfig, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
-	require.Equal(t, "claude", childConfig.GetAgentConfig().Engine)
+	require.Equal(t, "anthropic", childConfig.GetLLMConfig().Provider)
 }
 
 func TestEnsureWorkspaceContextFilesDoesNotCreateChildProjectContext(t *testing.T) {
@@ -551,8 +553,7 @@ func initWorkspaceWithInitializedChild(t *testing.T, rootAgent, childAgent strin
 	cfg.Project.Mode = domain.ModeWorkspace
 	cfg.Project.Locale = "zh-CN"
 	cfg.Project.RootPath = workspaceRoot
-	cfg.Agent.Engine = rootAgent
-	cfg.Agent.Commands = map[string]string{rootAgent: rootAgent}
+	cfg.LLM.Provider = rootAgent
 	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 	}
@@ -564,8 +565,7 @@ func initWorkspaceWithInitializedChild(t *testing.T, rootAgent, childAgent strin
 	childCfg.Project.Mode = domain.ModeProject
 	childCfg.Project.Locale = "zh-CN"
 	childCfg.Project.RootPath = childRoot
-	childCfg.Agent.Engine = childAgent
-	childCfg.Agent.Commands = map[string]string{childAgent: childAgent}
+	childCfg.LLM.Provider = childAgent
 	require.NoError(t, childConfig.Update(childCfg))
 
 	return workspaceRoot, childRoot

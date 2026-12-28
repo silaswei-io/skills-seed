@@ -294,11 +294,8 @@ func (g *WorkspaceGenerator) effectiveWorkspaceTargetAgent() string {
 		if target := strings.TrimSpace(g.configRepo.GetEffectiveSkillsTarget()); target != "" {
 			return target
 		}
-		if engine := strings.TrimSpace(g.configRepo.GetAgentConfig().Engine); engine != "" {
-			return engine
-		}
 	}
-	return "agent"
+	return "claude"
 }
 
 func workspaceRootManifestPath(projectRoot, targetAgent, manifestOutputPath string, opts WorkspaceGenerateOptions) string {

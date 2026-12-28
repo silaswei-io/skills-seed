@@ -540,7 +540,7 @@ func (m *MockFileAnalysisTracker) DeleteAnalyzedFiles(ctx context.Context, scope
 type MockConfigReader struct {
 	ProjectCfg   config.ProjectConfig
 	WorkspaceCfg config.WorkspaceConfig
-	AgentCfg     config.AgentConfig
+	LLMCfg       config.LLMConfig
 	CodeGraphCfg config.CodeGraphConfig
 	SemanticCfg  config.SemanticConfig
 	LearningCfg  config.LearningConfig
@@ -556,8 +556,8 @@ func (m *MockConfigReader) GetProjectConfig() config.ProjectConfig { return m.Pr
 // GetWorkspaceConfig 模拟获取工作区配置
 func (m *MockConfigReader) GetWorkspaceConfig() config.WorkspaceConfig { return m.WorkspaceCfg }
 
-// GetAgentConfig 模拟获取 Agent 配置
-func (m *MockConfigReader) GetAgentConfig() config.AgentConfig { return m.AgentCfg }
+// GetLLMConfig 模拟获取 LLM 配置
+func (m *MockConfigReader) GetLLMConfig() config.LLMConfig { return m.LLMCfg }
 
 // GetCodeGraphConfig 模拟获取 CodeGraph 运行时配置。
 func (m *MockConfigReader) GetCodeGraphConfig() config.CodeGraphConfig { return m.CodeGraphCfg }
@@ -601,26 +601,14 @@ func (m *MockConfigReader) GetSkillsLocale() string {
 	return "en-US"
 }
 
-// GetEffectiveAgentEngine 模拟获取有效 Agent 引擎
-func (m *MockConfigReader) GetEffectiveAgentEngine() string {
-	if m.AgentCfg.Engine != "" {
-		return m.AgentCfg.Engine
-	}
-	return "claude"
-}
-
-// GetEffectiveAgentCommand 模拟获取有效 Agent 命令
-func (m *MockConfigReader) GetEffectiveAgentCommand() string {
-	engine := m.GetEffectiveAgentEngine()
-	if m.AgentCfg.Commands != nil && m.AgentCfg.Commands[engine] != "" {
-		return m.AgentCfg.Commands[engine]
-	}
-	return engine
+// GetEffectiveLLMProvider 模拟获取有效 LLM 厂商
+func (m *MockConfigReader) GetEffectiveLLMProvider() string {
+	return config.NormalizeLLMProvider(m.LLMCfg.Provider)
 }
 
 // GetEffectiveSkillsTarget 模拟获取有效 Skills 目标类型
 func (m *MockConfigReader) GetEffectiveSkillsTarget() string {
-	return config.EffectiveSkillsTarget(m.AgentCfg, m.SkillsCfg)
+	return config.EffectiveSkillsTarget(m.SkillsCfg)
 }
 
 // GetEffectiveSkillsPath 模拟获取有效 Skills 输出路径

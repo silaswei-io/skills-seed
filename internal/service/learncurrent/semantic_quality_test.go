@@ -408,8 +408,7 @@ func TestWorkspaceLearnInjectsScopedRootRulesOnlyIntoMatchingChildProjects(t *te
 		cCfg.Project.Mode = domain.ModeProject
 		cCfg.Project.Language = lang
 		cCfg.Project.RootPath = childRoot
-		cCfg.Agent.Engine = "mock"
-		cCfg.Agent.Commands = map[string]string{"mock": "mock"}
+		cCfg.LLM.Provider = "mock"
 		require.NoError(t, childCfgRepo.Update(cCfg))
 	}
 
