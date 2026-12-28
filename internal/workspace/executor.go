@@ -33,6 +33,22 @@ func EffectiveParallelism(mode string, configured, projectCount int) int {
 	return projectCount
 }
 
+// EffectiveProjectParallelism 计算工作区子项目学习/扫描并发上限（与 LLM 并发完全解耦）。
+// configured > 0 时严格尊重配置值（如 1 表示串行）；configured <= 0 时使用默认值 4，并按实际子项目数封顶。
+func EffectiveProjectParallelism(mode string, configured, projectCount int) int {
+	if mode != domain.ModeWorkspace || projectCount <= 0 {
+		return 1
+	}
+	limit := configured
+	if limit <= 0 {
+		limit = config.DefaultWorkspaceParallelism
+	}
+	if projectCount < limit {
+		return projectCount
+	}
+	return limit
+}
+
 // EffectiveLocalParallelism 计算纯本地静态并发数（按 CPU 核数），与 Agent 调用并发预算解耦。
 func EffectiveLocalParallelism(mode string, projectCount int) int {
 	if mode != domain.ModeWorkspace || projectCount <= 0 {

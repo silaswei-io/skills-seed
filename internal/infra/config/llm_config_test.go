@@ -331,3 +331,101 @@ func TestMaskAPIKey(t *testing.T) {
 	require.Equal(t, "sk-p****7890", MaskAPIKey("sk-p1237890"))
 	require.Equal(t, "sk-pro****wxyz", MaskAPIKey("sk-proj-abcdefg123456wxyz"))
 }
+
+func TestResolveLLMParallelismAndMaxTokensThreeLayerPrecedence(t *testing.T) {
+	envFromMap := func(m map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			v, ok := m[key]
+			return v, ok
+		}
+	}
+
+	// 1. 全部未配置时：LLM 并发默认 2，max_tokens 默认 16384。
+	def := ResolveLLMConfig(LLMConfig{}, nil, envFromMap(nil))
+	require.Equal(t, DefaultLLMParallelism, def.Parallelism)
+	require.Equal(t, 2, def.EffectiveParallelism())
+	require.Equal(t, "default", def.ParallelismSource)
+	require.Equal(t, DefaultLLMMaxTokens, def.MaxTokens)
+	require.Equal(t, 16384, def.EffectiveMaxTokens())
+	require.Equal(t, "default", def.MaxTokensSource)
+
+	// 2. 全局配置生效。
+	global := &GlobalConfig{
+		LLM: GlobalLLMConfig{
+			Provider:    ProviderAnthropic,
+			APIKey:      "sk-ant-global",
+			Parallelism: 3,
+			MaxTokens:   24576,
+		},
+	}
+	fromGlobal := ResolveLLMConfig(LLMConfig{}, global, envFromMap(nil))
+	require.Equal(t, 3, fromGlobal.Parallelism)
+	require.Equal(t, "global", fromGlobal.ParallelismSource)
+	require.Equal(t, 24576, fromGlobal.MaxTokens)
+	require.Equal(t, "global", fromGlobal.MaxTokensSource)
+
+	// 3. 项目配置覆盖全局配置。
+	fromProject := ResolveLLMConfig(LLMConfig{Parallelism: 4, MaxTokens: 20480}, global, envFromMap(nil))
+	require.Equal(t, 4, fromProject.Parallelism)
+	require.Equal(t, "project", fromProject.ParallelismSource)
+	require.Equal(t, 20480, fromProject.MaxTokens)
+	require.Equal(t, "project", fromProject.MaxTokensSource)
+
+	// 4. 环境变量覆盖项目与全局配置；非法/非正环境变量值自动忽略回退。
+	fromEnv := ResolveLLMConfig(LLMConfig{Parallelism: 4, MaxTokens: 20480}, global, envFromMap(map[string]string{
+		EnvSkillsSeedLLMParallelism: "1",
+		EnvSkillsSeedMaxTokens:      "32768",
+	}))
+	require.Equal(t, 1, fromEnv.Parallelism)
+	require.Equal(t, "env:"+EnvSkillsSeedLLMParallelism, fromEnv.ParallelismSource)
+	require.Equal(t, 32768, fromEnv.MaxTokens)
+	require.Equal(t, "env:"+EnvSkillsSeedMaxTokens, fromEnv.MaxTokensSource)
+
+	invalidEnv := ResolveLLMConfig(LLMConfig{Parallelism: 4}, global, envFromMap(map[string]string{
+		EnvSkillsSeedLLMParallelism: "0",
+		EnvSkillsSeedMaxTokens:      "-100",
+	}))
+	require.Equal(t, 4, invalidEnv.Parallelism)
+	require.Equal(t, "project", invalidEnv.ParallelismSource)
+	require.Equal(t, 24576, invalidEnv.MaxTokens)
+	require.Equal(t, "global", invalidEnv.MaxTokensSource)
+}
+
+func TestResolveWorkspaceParallelismAndTemplatePersistence(t *testing.T) {
+	envFromMap := func(m map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			v, ok := m[key]
+			return v, ok
+		}
+	}
+
+	require.Equal(t, DefaultWorkspaceParallelism, ResolveWorkspaceParallelism(0, WorkspaceConfig{}, envFromMap(nil)))
+	require.Equal(t, 4, ResolveWorkspaceParallelism(0, WorkspaceConfig{}, envFromMap(nil)))
+	require.Equal(t, 1, ResolveWorkspaceParallelism(0, WorkspaceConfig{Parallelism: 1}, envFromMap(nil)))
+	require.Equal(t, 3, ResolveWorkspaceParallelism(0, WorkspaceConfig{Parallelism: 1}, envFromMap(map[string]string{
+		EnvSkillsSeedWorkspaceParallelism: "3",
+	})))
+	require.Equal(t, 2, ResolveWorkspaceParallelism(2, WorkspaceConfig{Parallelism: 1}, envFromMap(map[string]string{
+		EnvSkillsSeedWorkspaceParallelism: "3",
+	})))
+
+	// 验证中英默认配置模板均显式写出 workspace.parallelism、llm.max_tokens 与 5 次默认重试，且 Update 正确持久化。
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		seedPath := t.TempDir()
+		repo, err := NewRepository(seedPath, locale)
+		require.NoError(t, err)
+		cfg := repo.Get()
+		require.Equal(t, 0, cfg.Workspace.Parallelism)
+		require.Equal(t, 0, cfg.LLM.MaxTokens)
+		require.Equal(t, 5, cfg.LLM.Retry.EffectiveMaxRetries())
+
+		cfg.Workspace.Parallelism = 3
+		cfg.LLM.MaxTokens = 24576
+		require.NoError(t, repo.Update(cfg))
+
+		reloaded, err := NewRepository(seedPath, locale)
+		require.NoError(t, err)
+		require.Equal(t, 3, reloaded.GetWorkspaceConfig().Parallelism)
+		require.Equal(t, 24576, reloaded.GetLLMConfig().MaxTokens)
+	}
+}

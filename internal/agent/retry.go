@@ -60,6 +60,8 @@ type RetryingCallOptions[T any] struct {
 	Call      func(attempt int) (result T, retryOutput string, duration time.Duration, retryable bool, err error)
 	// RetryDetail 从失败结果提取可供终端定位完整诊断的路径。
 	RetryDetail func(result T) string
+	// WaitForAttempt 可选自定义等待时长计算（如结合 Retry-After 与带抖动的指数退避）。
+	WaitForAttempt func(attempt int, result T, err error) time.Duration
 }
 
 type RetryProgressBinder struct {
@@ -192,7 +194,7 @@ func RunRetryingCall[T any](ctx context.Context, opts RetryingCallOptions[T]) (T
 		return zero, fmt.Errorf("agent retry call is nil")
 	}
 	maxRetries := 0
-	if opts.Policy != nil && CurrentLearningSupplement(ctx) == nil {
+	if opts.Policy != nil {
 		maxRetries = opts.Policy.EffectiveMaxRetries()
 	}
 	retried := false
@@ -230,8 +232,12 @@ func RunRetryingCall[T any](ctx context.Context, opts RetryingCallOptions[T]) (T
 
 		retried = true
 		waitDuration := time.Duration(0)
-		if opts.Policy != nil && resultContractDiagnostic(err) == nil {
-			waitDuration = opts.Policy.WaitDuration(attempt)
+		if resultContractDiagnostic(err) == nil {
+			if opts.WaitForAttempt != nil {
+				waitDuration = opts.WaitForAttempt(attempt, result, err)
+			} else if opts.Policy != nil {
+				waitDuration = opts.Policy.WaitDuration(attempt)
+			}
 		}
 		ReportRetryForContext(ctx, RetryInfo{
 			AgentName:       opts.AgentName,

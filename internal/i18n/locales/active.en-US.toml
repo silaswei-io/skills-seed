@@ -1846,3 +1846,21 @@ other = "Save these credentials anyway? [y/N]: "
 
 [StatusWorkspaceChildDiagnostic]
 other = "    ! {{.ID}} diagnostic: {{.Detail}}"
+
+[AuthFlagParallelism]
+other = "Global default LLM concurrency limit (caps process-wide in-flight LLM HTTP requests; default 2, 0 resets to default)"
+
+[AuthParallelismInvalid]
+other = "LLM concurrency must be a positive integer (e.g. 2); pass 0 in 'auth set' to reset to default"
+
+[AuthStatusParallelismLine]
+other = "Concurrency:   {{.Value}}"
+
+[AuthWizardParallelismPrompt]
+other = "LLM concurrency [{{.Default}}]: "
+
+[SyncFlagProjectParallelism]
+other = "Workspace project learning/scanning concurrency (1 for serial, 0 uses config/default 4; decoupled from LLM concurrency)"
+
+[SyncProjectParallelismInvalid]
+other = "--project-parallelism must not be negative (0 uses config/default 4, 1 runs child projects serially)"

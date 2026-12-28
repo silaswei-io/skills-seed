@@ -42,6 +42,7 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	setYAMLString(doc, []string{"llm", "api_key_env"}, cfg.LLM.APIKeyEnv)
 	setYAMLInt(doc, []string{"llm", "timeout"}, cfg.LLM.Timeout)
 	setYAMLInt(doc, []string{"llm", "parallelism"}, cfg.LLM.Parallelism)
+	setYAMLInt(doc, []string{"llm", "max_tokens"}, cfg.LLM.MaxTokens)
 	setYAMLInt(doc, []string{"llm", "retry", "max_retries"}, cfg.LLM.Retry.EffectiveMaxRetries())
 	setYAMLInt(doc, []string{"llm", "retry", "initial_interval"}, int(cfg.LLM.Retry.EffectiveInitialInterval().Seconds()))
 	setYAMLInt(doc, []string{"llm", "retry", "max_interval"}, int(cfg.LLM.Retry.EffectiveMaxInterval().Seconds()))
@@ -153,6 +154,7 @@ func setYAMLStringList(root *yaml.Node, path []string, values []string) {
 }
 
 func setYAMLWorkspaceConfig(root *yaml.Node, workspace WorkspaceConfig) {
+	setYAMLInt(root, []string{"workspace", "parallelism"}, workspace.Parallelism)
 	setYAMLProjects(root, []string{"workspace", "projects"}, workspace.Projects)
 	setOptionalYAMLSequence(root, []string{"workspace"}, "shared", len(workspace.Shared) > 0, workspace.Shared)
 	setOptionalYAMLSequence(root, []string{"workspace"}, "contracts", len(workspace.Contracts) > 0, workspace.Contracts)

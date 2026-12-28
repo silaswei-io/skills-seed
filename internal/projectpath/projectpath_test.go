@@ -40,6 +40,26 @@ func TestFindSeedPath(t *testing.T) {
 		require.NoError(t, i18n.Init("zh-CN"))
 		assert.Equal(t, i18n.Get("ErrNotInitialized"), err.Error())
 	})
+
+	t.Run("skips global config directory when walking up", func(t *testing.T) {
+		fakeHome := t.TempDir()
+		globalSeedDir := filepath.Join(fakeHome, ".skills-seed")
+		require.NoError(t, os.MkdirAll(globalSeedDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(globalSeedDir, "config.yaml"), []byte("llm:\n  provider: openai\n"), 0o600))
+		t.Setenv("SKILLS_SEED_HOME", globalSeedDir)
+
+		subDir := filepath.Join(fakeHome, "uninitialized-repo")
+		require.NoError(t, os.MkdirAll(subDir, 0o755))
+
+		origDir, _ := os.Getwd()
+		require.NoError(t, os.Chdir(subDir))
+		defer os.Chdir(origDir)
+
+		_, err := FindSeedPath()
+		assert.Error(t, err)
+		require.NoError(t, i18n.Init("zh-CN"))
+		assert.Equal(t, i18n.Get("ErrNotInitialized"), err.Error())
+	})
 }
 
 func TestFindSeedPathFromStopsWhenParentDoesNotChange(t *testing.T) {

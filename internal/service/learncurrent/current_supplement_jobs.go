@@ -12,6 +12,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
@@ -335,7 +336,14 @@ func buildModuleBatchSupplementWithContext(packs []*moduleStructuralPack, digest
 	}, nil
 }
 
-// runModuleBatchJobs 按 agent.parallelism 并发执行模块批次合成；
+func resolveEffectiveLLMParallelism(cont *container.Container) int {
+	if cont == nil || cont.ConfigRepo == nil {
+		return config.ResolveCurrentLLMParallelism(config.LLMConfig{})
+	}
+	return config.ResolveCurrentLLMParallelism(cont.ConfigRepo.GetLLMConfig())
+}
+
+// runModuleBatchJobs 按三层解析后的有效 LLM 并发数调度模块批次合成；
 // 每个 worker 仅执行只读 Agent 调用与本地确定性校验，结果由主协程串行落盘。
 func runModuleBatchJobs(
 	ctx context.Context,
@@ -345,7 +353,7 @@ func runModuleBatchJobs(
 	jobs []moduleBatchJob,
 ) <-chan moduleBatchOutcome {
 	outcomes := make(chan moduleBatchOutcome, len(jobs))
-	parallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetLLMConfig().Parallelism)
+	parallelism := resolveEffectiveLLMParallelism(cont)
 	queue := make(chan moduleBatchJob, len(jobs))
 	for _, job := range jobs {
 		queue <- job

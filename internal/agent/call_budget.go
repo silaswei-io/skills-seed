@@ -1,24 +1,22 @@
 package agent
 
-import (
-	"context"
-	"runtime"
-)
+import "context"
 
-// autoParallelismCap 限制自动模式下的 Agent 进程数，避免与本机资源规模线性增长。
-const autoParallelismCap = 6
+// defaultAutoParallelism 在未显式配置并发数时使用保守稳健默认值 2，防止低并发 API Key 触发 429 限流。
+const defaultAutoParallelism = 2
 
-// EffectiveParallelism 统一解析配置值；正数为显式额度，零为按本机资源自动分配。
+// EffectiveParallelism 统一解析配置值；正数为显式额度，非正数回落至保守默认值 2。
 func EffectiveParallelism(configured int) int {
 	if configured > 0 {
 		return configured
 	}
-	return min(autoParallelismCap, max(1, runtime.NumCPU()))
+	return defaultAutoParallelism
 }
 
 type callBudgetKey struct{}
 
 type callBudget struct {
+	limit int
 	calls chan struct{}
 }
 
@@ -27,9 +25,22 @@ func WithCallBudget(ctx context.Context, parallelism int) context.Context {
 	if _, ok := ctx.Value(callBudgetKey{}).(*callBudget); ok {
 		return ctx
 	}
+	limit := EffectiveParallelism(parallelism)
 	return context.WithValue(ctx, callBudgetKey{}, &callBudget{
-		calls: make(chan struct{}, EffectiveParallelism(parallelism)),
+		limit: limit,
+		calls: make(chan struct{}, limit),
 	})
+}
+
+// CallBudgetLimit 返回上下文中绑定的调用并发上限；未设置时返回 0。
+func CallBudgetLimit(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	if budget, ok := ctx.Value(callBudgetKey{}).(*callBudget); ok && budget != nil {
+		return budget.limit
+	}
+	return 0
 }
 
 func acquireCall(ctx context.Context) (func(), error) {

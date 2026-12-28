@@ -134,8 +134,9 @@ type ProjectConfig struct {
 	Locale        string `yaml:"locale"`         // 语言设置：zh-CN, en-US
 }
 
-// WorkspaceConfig 保存工作区模式下的子项目列表及可选手工声明的跨项目边界。
+// WorkspaceConfig 保存工作区模式下的子项目列表、并发度及可选手工声明的跨项目边界。
 type WorkspaceConfig struct {
+	Parallelism  int                          `yaml:"parallelism,omitempty"` // 工作区并发调度/扫描的子项目数（与 llm.parallelism 解耦），0 表示默认值 4
 	Projects     []WorkspaceProjectConfig     `yaml:"projects"`
 	Shared       []domain.WorkspacePath       `yaml:"shared,omitempty"`
 	Contracts    []domain.WorkspacePath       `yaml:"contracts,omitempty"`
@@ -186,12 +187,12 @@ type RetryConfig struct {
 	MaxInterval     int `yaml:"max_interval"`     // 最大等待秒数（指数退避上限）
 }
 
-// DefaultRetryConfig 返回默认重试配置
+// DefaultRetryConfig 返回默认重试配置（至少 5 次退避重试以抵御高并发 429/529 限流）
 func DefaultRetryConfig() RetryConfig {
 	return RetryConfig{
-		MaxRetries:      3,
-		InitialInterval: 15,
-		MaxInterval:     120,
+		MaxRetries:      5,
+		InitialInterval: 2,
+		MaxInterval:     40,
 	}
 }
 
@@ -833,6 +834,15 @@ func normalizeLLMConfig(cfg *Config) {
 	cfg.LLM.APIKeyEnv = strings.TrimSpace(cfg.LLM.APIKeyEnv)
 	if cfg.LLM.Timeout <= 0 {
 		cfg.LLM.Timeout = DefaultLLMTimeout
+	}
+	if cfg.LLM.Parallelism < 0 {
+		cfg.LLM.Parallelism = 0
+	}
+	if cfg.LLM.MaxTokens < 0 {
+		cfg.LLM.MaxTokens = 0
+	}
+	if cfg.Workspace.Parallelism < 0 {
+		cfg.Workspace.Parallelism = 0
 	}
 }
 

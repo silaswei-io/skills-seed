@@ -23,6 +23,8 @@ profile:
 # Only used in workspace mode, ordinary project child repositories usually do not need this
 ########################################################################
 workspace:
+  # Workspace project learning/scanning concurrency (decoupled from llm.parallelism; 0 uses default 4, 1 runs child projects serially; overridable via SKILLS_SEED_WORKSPACE_PARALLELISM or --project-parallelism)
+  parallelism: 0
   # Child projects, for example: [{id: "project-a", path: "project-a", type: "application", language: "primary-language"}]
   projects: []
 
@@ -57,16 +59,18 @@ llm:
   api_key_env: ""
   # AI request timeout (seconds)
   timeout: 1800
-  # LLM concurrency budget; caps concurrent API calls (local static scanning scales with CPU cores), 0 means automatic
+  # LLM concurrency budget; process-wide semaphore caps in-flight LLM API calls (decoupled from workspace.parallelism); 0 inherits global config or defaults to 2
   parallelism: 0
+  # Default output token limit per structured LLM call; 0 inherits global config or defaults to 16384 (auto-escalates on truncation, auto-downgrades to 8192 on 400 limit errors)
+  max_tokens: 0
   # Retry configuration for retryable errors such as 429 and 529 overloaded
   retry:
-    # Maximum retry attempts; 0 uses default (3)
-    max_retries: 3
+    # Maximum retry attempts; 0 uses default (5)
+    max_retries: 5
     # Initial retry wait in seconds
-    initial_interval: 15
+    initial_interval: 2
     # Maximum wait in seconds (exponential backoff cap)
-    max_interval: 120
+    max_interval: 40
 
 ########################################################################
 # Learning

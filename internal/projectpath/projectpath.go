@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// FindSeedPath 从当前目录向上查找 .skills-seed 目录。
+// FindSeedPath 从当前目录向上查找项目级 .skills-seed 目录（自动跳过用户全局配置目录 ~/.skills-seed）。
 func FindSeedPath() (string, error) {
 	// 从当前目录开始向上查找
 	currentDir, err := os.Getwd()
@@ -19,7 +19,7 @@ func FindSeedPath() (string, error) {
 		return "", fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
 	}
 
-	if seedPath, ok := findSeedPathFrom(currentDir, pathExists, filepath.Dir); ok {
+	if seedPath, ok := findSeedPathFrom(currentDir, projectSeedExists, filepath.Dir); ok {
 		return seedPath, nil
 	}
 
@@ -43,6 +43,47 @@ func findSeedPathFrom(currentDir string, exists func(string) bool, parentOf func
 	}
 
 	return "", false
+}
+
+func projectSeedExists(path string) bool {
+	if !pathExists(path) {
+		return false
+	}
+	return !IsGlobalConfigDir(path)
+}
+
+// IsGlobalConfigDir 判断给定路径是否指向用户全局配置目录（SKILLS_SEED_HOME 或 ~/.skills-seed），
+// 避免在用户主目录下未初始化项目里把全局凭据文件误判为项目级 .skills-seed 配置。
+func IsGlobalConfigDir(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	target := normalizeComparePath(path)
+	if target == "" {
+		return false
+	}
+	if globalDir, err := config.GlobalConfigDir(); err == nil && globalDir != "" {
+		if normalizeComparePath(globalDir) == target {
+			return true
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if normalizeComparePath(filepath.Join(home, ".skills-seed")) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeComparePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
 }
 
 func pathExists(path string) bool {

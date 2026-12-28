@@ -21,6 +21,17 @@ func TestEffectiveParallelism(t *testing.T) {
 	require.Equal(t, 9, EffectiveParallelism(domain.ModeWorkspace, 9, 20))
 }
 
+func TestEffectiveProjectParallelism(t *testing.T) {
+	require.Equal(t, 1, EffectiveProjectParallelism(domain.ModeProject, 0, 5))
+	require.Equal(t, 1, EffectiveProjectParallelism(domain.ModeProject, 4, 5))
+	require.Equal(t, 1, EffectiveProjectParallelism(domain.ModeWorkspace, 0, 0))
+	require.Equal(t, 1, EffectiveProjectParallelism(domain.ModeWorkspace, 1, 13))
+	require.Equal(t, 4, EffectiveProjectParallelism(domain.ModeWorkspace, 0, 13))
+	require.Equal(t, 2, EffectiveProjectParallelism(domain.ModeWorkspace, 0, 2))
+	require.Equal(t, 6, EffectiveProjectParallelism(domain.ModeWorkspace, 6, 13))
+	require.Equal(t, 3, EffectiveProjectParallelism(domain.ModeWorkspace, 6, 3))
+}
+
 func TestEffectiveLocalParallelismDecoupledFromAgent(t *testing.T) {
 	require.Equal(t, 1, EffectiveLocalParallelism(domain.ModeProject, 5))
 	require.Equal(t, 1, EffectiveLocalParallelism(domain.ModeWorkspace, 0))

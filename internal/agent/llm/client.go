@@ -29,18 +29,25 @@ type TokenUsage struct {
 
 // providerResponse 是各厂商 SDK 适配层统一返回的调用结果。
 type providerResponse struct {
-	Content   string
-	Usage     TokenUsage
-	Status    int
-	Retryable bool
+	Content           string
+	Usage             TokenUsage
+	Status            int
+	Retryable         bool
+	RateLimited       bool
+	RetryAfter        time.Duration
+	Truncated         bool
+	MaxTokensRejected bool
 }
 
 // Agent 是基于官方第三方 Go SDK 的多厂商 LLM 实现（OpenAI/兼容网关、Anthropic、Gemini）。
 type Agent struct {
-	cfg          config.ResolvedLLMConfig
-	timeout      time.Duration
-	promptLoader promptloader.Renderer
-	httpClient   *http.Client
+	cfg               config.ResolvedLLMConfig
+	timeout           time.Duration
+	promptLoader      promptloader.Renderer
+	httpClient        *http.Client
+	limiter           *llmLimiter
+	rateLimitSchedule []time.Duration
+	jitterFn          func() float64
 }
 
 // New 使用解析后的多厂商 LLM 配置创建 Agent。
@@ -132,12 +139,14 @@ func (a *Agent) InvokeStructured(ctx context.Context, in agent.StructuredInvoke)
 	}
 
 	repair := agent.NewResultRepair(in.Prompt)
+	tokenState := &adaptiveMaxTokensState{limit: a.effectiveMaxOutputTokens(0)}
+	policy := llmRetryPolicy{base: a.cfg.Retry}
 	outcome, err := agent.RunRetryingCall(ctx, agent.RetryingCallOptions[singleCallResult]{
 		AgentName: a.Name(),
 		Operation: in.Operation,
-		Policy:    a.cfg.Retry,
+		Policy:    policy,
 		Call: func(attempt int) (singleCallResult, string, time.Duration, bool, error) {
-			res, duration, retryable, callErr := a.doCall(ctx, in.Operation, repair.Prompt(), in.OutputContract, outputSchema, strictSchema, outputValidator, attempt, in.Runtime)
+			res, duration, retryable, callErr := a.doCall(ctx, in.Operation, repair.Prompt(), in.OutputContract, outputSchema, strictSchema, outputValidator, attempt, in.Runtime, tokenState)
 			retryable = repair.Prepare(callErr, retryable)
 			retryOutput := res.output
 			if callErr != nil && strings.TrimSpace(retryOutput) == "" {
@@ -148,6 +157,12 @@ func (a *Agent) InvokeStructured(ctx context.Context, in agent.StructuredInvoke)
 		RetryDetail: func(res singleCallResult) string {
 			return archiveDiagnosticPath(res.archive)
 		},
+		WaitForAttempt: func(attempt int, res singleCallResult, _ error) time.Duration {
+			if res.rateLimited {
+				return computeRateLimitWait(attempt, res.retryAfter, a.rateLimitSchedule, a.jitterFn)
+			}
+			return a.cfg.Retry.WaitDuration(attempt)
+		},
 	})
 	if err != nil {
 		return agent.StructuredResult{}, err
@@ -155,10 +170,18 @@ func (a *Agent) InvokeStructured(ctx context.Context, in agent.StructuredInvoke)
 	return agent.StructuredResult{Output: outcome.output}, nil
 }
 
+type adaptiveMaxTokensState struct {
+	limit      int64
+	downgraded bool
+	escalated  bool
+}
+
 type singleCallResult struct {
-	output  string
-	usage   TokenUsage
-	archive agent.AgentOutputArchive
+	output      string
+	usage       TokenUsage
+	archive     agent.AgentOutputArchive
+	rateLimited bool
+	retryAfter  time.Duration
 }
 
 func (a *Agent) doCall(
@@ -167,6 +190,7 @@ func (a *Agent) doCall(
 	validator *parser.ContractValidator,
 	attempt int,
 	task agent.RuntimeTask,
+	tokenState *adaptiveMaxTokensState,
 ) (singleCallResult, time.Duration, bool, error) {
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticAgentCallStart"),
 		"agent", a.Name(),
@@ -179,13 +203,17 @@ func (a *Agent) doCall(
 	)
 
 	startTime := time.Now()
-	resp, err := a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, 0)
+	resp, err := a.callProviderAdaptive(ctx, prompt, contractName, outputSchema, strictSchema, tokenState)
 	duration := time.Since(startTime)
 
 	if err != nil {
 		normErr := agent.NormalizeInvocationError(err, ctx.Err(), duration.Round(time.Second))
 		sanitizedErr := a.redactError(normErr)
-		retryable := resp.Retryable || isRetryableCallError(normErr)
+		rateLimited := resp.RateLimited || isRateLimitStatusOrMessage(resp.Status, resp.Content, normErr.Error())
+		if rateLimited {
+			a.effectiveLimiter().triggerCooldown(computeGlobalCooldown(attempt-1, resp.RetryAfter, a.rateLimitSchedule))
+		}
+		retryable := rateLimited || resp.Retryable || isRetryableCallError(normErr)
 		archive := agent.SaveAgentOutputForContext(ctx, agent.AgentOutputArchiveOptions{
 			Agent:     a.Name(),
 			Operation: operation,
@@ -211,7 +239,12 @@ func (a *Agent) doCall(
 				"raw_output_path", archive.RawPath,
 				"retryable", true,
 			)
-			return singleCallResult{output: sanitizedErr.Error(), archive: archive}, duration, true, fmt.Errorf("%s: %w", i18n.Get("AgentLLMRetryable"), agent.NewInvocationDiagnosticError(a.Name(), operation, attempt, sanitizedErr, resp.Content, sanitizedErr.Error(), archive))
+			return singleCallResult{
+				output:      sanitizedErr.Error(),
+				archive:     archive,
+				rateLimited: rateLimited,
+				retryAfter:  resp.RetryAfter,
+			}, duration, true, fmt.Errorf("%s: %w", i18n.Get("AgentLLMRetryable"), agent.NewInvocationDiagnosticError(a.Name(), operation, attempt, sanitizedErr, resp.Content, sanitizedErr.Error(), archive))
 		}
 		logger.DiagnosticError(i18n.Get("LoggerAgentLLMCallFailed"),
 			"agent", a.Name(),
@@ -290,17 +323,111 @@ func (a *Agent) doCall(
 	return singleCallResult{output: content, usage: resp.Usage, archive: archive}, duration, false, nil
 }
 
+func (a *Agent) callProviderAdaptive(
+	ctx context.Context,
+	prompt, contractName, outputSchema, strictSchema string,
+	state *adaptiveMaxTokensState,
+) (providerResponse, error) {
+	if state == nil {
+		state = &adaptiveMaxTokensState{limit: a.effectiveMaxOutputTokens(0)}
+	}
+	if state.limit <= 0 {
+		state.limit = a.effectiveMaxOutputTokens(0)
+	}
+
+	resp, err := a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, state.limit)
+	if err == nil {
+		return resp, nil
+	}
+
+	// 若厂商以 400/422 拒绝过大的 max_tokens（超出该模型上限），自动回退降档至 8192 重试一次。
+	if resp.MaxTokensRejected && !state.downgraded && !state.escalated && state.limit > maxTokensFallbackCap {
+		previous := state.limit
+		state.limit = maxTokensFallbackCap
+		state.downgraded = true
+		logger.DiagnosticWarn("LLM max_tokens rejected by provider; downgrading and retrying",
+			"agent", a.Name(),
+			"provider", a.cfg.Provider,
+			"model", a.effectiveModel(),
+			"rejected_max_tokens", previous,
+			"fallback_max_tokens", state.limit,
+		)
+		return a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, state.limit)
+	}
+
+	// 若遇到 stop_reason=max_tokens / finish_reason=length / MAX_TOKENS 截断，允许带更宽输出上限（默认 32768）重试一次。
+	if resp.Truncated && !state.escalated && !state.downgraded {
+		escalated := escalatedMaxTokens(state.limit)
+		if escalated > state.limit {
+			previous := state.limit
+			state.limit = escalated
+			state.escalated = true
+			logger.DiagnosticWarn("LLM response truncated due to max_tokens; escalating and retrying once",
+				"agent", a.Name(),
+				"provider", a.cfg.Provider,
+				"model", a.effectiveModel(),
+				"previous_max_tokens", previous,
+				"escalated_max_tokens", escalated,
+			)
+			retryResp, retryErr := a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, escalated)
+			if retryErr == nil {
+				return retryResp, nil
+			}
+			if retryResp.MaxTokensRejected {
+				return resp, fmt.Errorf("%w (escalation to max_tokens=%d rejected: %v)", err, escalated, retryErr)
+			}
+			return retryResp, retryErr
+		}
+	}
+
+	return resp, err
+}
+
 func (a *Agent) callProvider(ctx context.Context, prompt, contractName, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
+	release, err := a.effectiveLimiter().acquire(ctx, a.effectiveParallelism(ctx))
+	if err != nil {
+		return providerResponse{}, err
+	}
+	defer release()
+
+	reqCtx, retryAfterHolder := withRetryAfterRecorder(ctx)
+	var resp providerResponse
 	switch config.NormalizeLLMProvider(a.cfg.Provider) {
 	case config.ProviderOpenAI:
-		return a.callOpenAI(ctx, prompt, contractName, outputSchema, strictSchema, maxOutputTokens)
+		resp, err = a.callOpenAI(reqCtx, prompt, contractName, outputSchema, strictSchema, maxOutputTokens)
 	case config.ProviderAnthropic:
-		return a.callAnthropic(ctx, prompt, outputSchema, strictSchema, maxOutputTokens)
+		resp, err = a.callAnthropic(reqCtx, prompt, outputSchema, strictSchema, maxOutputTokens)
 	case config.ProviderGemini:
-		return a.callGemini(ctx, prompt, outputSchema, strictSchema, maxOutputTokens)
+		resp, err = a.callGemini(reqCtx, prompt, outputSchema, strictSchema, maxOutputTokens)
 	default:
 		return providerResponse{}, fmt.Errorf("%s", i18n.GetWithParams("AgentProviderUnsupported", map[string]interface{}{"Provider": a.cfg.Provider}))
 	}
+	if recorded := retryAfterHolder.get(); recorded > resp.RetryAfter {
+		resp.RetryAfter = recorded
+	}
+	return resp, err
+}
+
+func (a *Agent) effectiveLimiter() *llmLimiter {
+	if a != nil && a.limiter != nil {
+		return a.limiter
+	}
+	return defaultGlobalLimiter
+}
+
+func (a *Agent) effectiveParallelism(ctx context.Context) int {
+	limit := a.cfg.EffectiveParallelism()
+	if budgetLimit := agent.CallBudgetLimit(ctx); budgetLimit > 0 && budgetLimit < limit {
+		limit = budgetLimit
+	}
+	return limit
+}
+
+func (a *Agent) effectiveMaxOutputTokens(override int64) int64 {
+	if override > 0 {
+		return override
+	}
+	return int64(a.cfg.EffectiveMaxTokens())
 }
 
 func (a *Agent) effectiveModel() string {
@@ -311,10 +438,7 @@ func (a *Agent) effectiveModel() string {
 }
 
 func (a *Agent) effectiveHTTPClient() *http.Client {
-	if a.httpClient != nil {
-		return a.httpClient
-	}
-	return http.DefaultClient
+	return wrapHTTPClientWithRetryAfter(a.httpClient)
 }
 
 func (a *Agent) redactError(err error) error {

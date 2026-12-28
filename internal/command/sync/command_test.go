@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/agent"
@@ -1070,4 +1072,104 @@ func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) 
 	afterBytes, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.Equal(t, string(beforeBytes), string(afterBytes), "sync --dry-run must never write or mutate root config.yaml")
+}
+
+func TestSyncWorkspaceTwoTierDecoupledParallelism(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+	t.Setenv(config.EnvSkillsSeedHome, filepath.Join(t.TempDir(), "home"))
+	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedWorkspaceParallelism, "")
+
+	restoreFactory := container.RegisterAgentFactoryForTest("mock", func(opts container.AgentFactoryOptions) agent.Agent {
+		return &mocks.MockAgent{NameVal: "mock", AvailableVal: true}
+	})
+	t.Cleanup(restoreFactory)
+
+	workspaceRoot := t.TempDir()
+	projects := []config.WorkspaceProjectConfig{
+		{ID: "svc-a", Path: "svc-a", Type: "backend", Language: "go"},
+		{ID: "svc-b", Path: "svc-b", Type: "backend", Language: "go"},
+		{ID: "svc-c", Path: "svc-c", Type: "backend", Language: "go"},
+		{ID: "svc-d", Path: "svc-d", Type: "backend", Language: "go"},
+		{ID: "svc-e", Path: "svc-e", Type: "backend", Language: "go"},
+		{ID: "svc-f", Path: "svc-f", Type: "backend", Language: "go"},
+	}
+	cont := newSyncWorkspaceFlowTestContainer(t, workspaceRoot, projects)
+	for _, p := range projects {
+		initSyncWorkspaceFlowChild(t, workspaceRoot, p)
+	}
+	cfg := cont.ConfigRepo.Get()
+	cfg.Workspace.Parallelism = 4
+	cfg.LLM.Parallelism = 2
+	require.NoError(t, cont.ConfigRepo.Update(cfg))
+
+	// 1. workspace.parallelism=4 + llm.parallelism=2：子项目并发 <= 4（且可并行跑 4 个），LLM 调用并发严格 <= 2。
+	var projActive, projPeak atomic.Int32
+	var llmActive, llmPeak atomic.Int32
+	_, err := syncLearnWithProjectParallelism(context.Background(), cont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, false, 0, Dependencies{
+		LearnCurrent: func(ctx context.Context, childCont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			curProj := projActive.Add(1)
+			for {
+				prev := projPeak.Load()
+				if curProj <= prev || projPeak.CompareAndSwap(prev, curProj) {
+					break
+				}
+			}
+			defer projActive.Add(-1)
+
+			require.Equal(t, 2, agent.CallBudgetLimit(ctx))
+			_, callErr := agent.RunRetryingCall(ctx, agent.RetryingCallOptions[string]{
+				Operation: "test-llm-call",
+				Call: func(int) (string, string, time.Duration, bool, error) {
+					curLLM := llmActive.Add(1)
+					for {
+						prev := llmPeak.Load()
+						if curLLM <= prev || llmPeak.CompareAndSwap(prev, curLLM) {
+							break
+						}
+					}
+					time.Sleep(25 * time.Millisecond)
+					llmActive.Add(-1)
+					return "ok", "", 0, false, nil
+				},
+			})
+			require.NoError(t, callErr)
+			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
+		},
+		GenerateChild:               func(*container.Container, GenerateChildOptions) error { return nil },
+		LearnWorkspaceRelationships: func(*container.Container, string) (bool, error) { return false, nil },
+		GenerateWorkspaceRoot:       func(*container.Container) error { return nil },
+	})
+	require.NoError(t, err)
+	require.LessOrEqual(t, projPeak.Load(), int32(4))
+	require.GreaterOrEqual(t, projPeak.Load(), int32(3), "4 project workers should run concurrently")
+	require.LessOrEqual(t, llmPeak.Load(), int32(2), "LLM calls must stay strictly <= llm.parallelism (2)")
+
+	// 2. --project-parallelism 1 强制子项目严格串行。
+	var serialActive, serialPeak atomic.Int32
+	cmd := Cmd(cont, Dependencies{
+		LearnCurrent: func(ctx context.Context, childCont *container.Container, req syncflow.LearnCurrentRequest, opts LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			cur := serialActive.Add(1)
+			for {
+				prev := serialPeak.Load()
+				if cur <= prev || serialPeak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+			serialActive.Add(-1)
+			return domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}, nil
+		},
+		GenerateChild:               func(*container.Container, GenerateChildOptions) error { return nil },
+		LearnWorkspaceRelationships: func(*container.Container, string) (bool, error) { return false, nil },
+		GenerateWorkspaceRoot:       func(*container.Container) error { return nil },
+	})
+	cmd.SetArgs([]string{"--project-parallelism", "1"})
+	require.NoError(t, cmd.Execute())
+	require.Equal(t, int32(1), serialPeak.Load(), "--project-parallelism 1 must execute child projects serially")
+
+	// 3. --project-parallelism 负数应报错。
+	badCmd := Cmd(cont)
+	badCmd.SetArgs([]string{"--project-parallelism", "-1"})
+	require.Error(t, badCmd.Execute())
 }

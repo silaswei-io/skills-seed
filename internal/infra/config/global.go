@@ -25,12 +25,14 @@ type GlobalConfig struct {
 	LLM GlobalLLMConfig `yaml:"llm"`
 }
 
-// GlobalLLMConfig 保存用户全局默认 LLM 厂商、端点、模型及 API Key。
+// GlobalLLMConfig 保存用户全局默认 LLM 厂商、端点、模型、并发上限、输出上限及 API Key。
 type GlobalLLMConfig struct {
-	Provider string `yaml:"provider,omitempty"`
-	BaseURL  string `yaml:"base_url,omitempty"`
-	Model    string `yaml:"model,omitempty"`
-	APIKey   string `yaml:"api_key,omitempty"`
+	Provider    string `yaml:"provider,omitempty"`
+	BaseURL     string `yaml:"base_url,omitempty"`
+	Model       string `yaml:"model,omitempty"`
+	APIKey      string `yaml:"api_key,omitempty"`
+	Parallelism int    `yaml:"parallelism,omitempty"`
+	MaxTokens   int    `yaml:"max_tokens,omitempty"`
 }
 
 // GlobalConfigDir 返回用户全局配置目录（优先 SKILLS_SEED_HOME，否则 ~/.skills-seed）。
@@ -80,6 +82,12 @@ func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
 	cfg.LLM.BaseURL = strings.TrimSpace(cfg.LLM.BaseURL)
 	cfg.LLM.Model = strings.TrimSpace(cfg.LLM.Model)
 	cfg.LLM.APIKey = strings.TrimSpace(cfg.LLM.APIKey)
+	if cfg.LLM.Parallelism < 0 {
+		cfg.LLM.Parallelism = 0
+	}
+	if cfg.LLM.MaxTokens < 0 {
+		cfg.LLM.MaxTokens = 0
+	}
 	return &cfg, nil
 }
 
@@ -97,12 +105,22 @@ func SaveGlobalConfigTo(path string, cfg *GlobalConfig) error {
 	if cfg == nil {
 		cfg = &GlobalConfig{}
 	}
+	parallelism := cfg.LLM.Parallelism
+	if parallelism < 0 {
+		parallelism = 0
+	}
+	maxTokens := cfg.LLM.MaxTokens
+	if maxTokens < 0 {
+		maxTokens = 0
+	}
 	normalized := GlobalConfig{
 		LLM: GlobalLLMConfig{
-			Provider: NormalizeLLMProvider(cfg.LLM.Provider),
-			BaseURL:  strings.TrimSpace(cfg.LLM.BaseURL),
-			Model:    strings.TrimSpace(cfg.LLM.Model),
-			APIKey:   strings.TrimSpace(cfg.LLM.APIKey),
+			Provider:    NormalizeLLMProvider(cfg.LLM.Provider),
+			BaseURL:     strings.TrimSpace(cfg.LLM.BaseURL),
+			Model:       strings.TrimSpace(cfg.LLM.Model),
+			APIKey:      strings.TrimSpace(cfg.LLM.APIKey),
+			Parallelism: parallelism,
+			MaxTokens:   maxTokens,
 		},
 	}
 	if err := ValidateLLMProvider(normalized.LLM.Provider); err != nil {

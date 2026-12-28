@@ -149,8 +149,12 @@ func (r *learnWorkspaceCurrentRun) prepare() error {
 	if err := r.prepareWorkspaceContext(); err != nil {
 		return err
 	}
-	r.parallelism = workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(r.workspaceConfig.Projects))
-	r.agentParallelism = agent.EffectiveParallelism(r.cont.ConfigRepo.GetLLMConfig().Parallelism)
+	r.parallelism = workspacediscovery.EffectiveProjectParallelism(
+		domain.ModeWorkspace,
+		config.ResolveCurrentWorkspaceParallelism(0, r.workspaceConfig),
+		len(r.workspaceConfig.Projects),
+	)
+	r.agentParallelism = resolveEffectiveLLMParallelism(r.cont)
 	r.showDetails = r.parallelism == 1
 	if !r.showDetails {
 		r.tracker = progress.NewMulti(commandutil.WorkspaceProjectProgressNames(r.workspaceConfig.Projects))

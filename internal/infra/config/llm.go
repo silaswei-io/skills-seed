@@ -15,6 +15,12 @@ const (
 
 	// DefaultLLMTimeout 是单阶段 LLM 调用默认总预算（秒）。
 	DefaultLLMTimeout = 1800
+	// DefaultLLMParallelism 是未显式配置时的保守默认 LLM 并发数，保护低并发 API Key 不触发 429 限流。
+	DefaultLLMParallelism = 2
+	// DefaultLLMMaxTokens 是结构化 LLM 调用的默认输出 token 上限（兼容思考/推理模型与大模块批次）。
+	DefaultLLMMaxTokens = 16384
+	// DefaultWorkspaceParallelism 是工作区未显式配置时的默认子项目并发学习/扫描数。
+	DefaultWorkspaceParallelism = 4
 )
 
 // LLMConfig 控制项目级 LLM 提供商、模型、端点、超时、并发与重试策略。
@@ -25,7 +31,8 @@ type LLMConfig struct {
 	Model       string      `yaml:"model"`                 // 可选项目级模型覆盖；留空继承环境变量、全局配置或厂商默认模型
 	APIKeyEnv   string      `yaml:"api_key_env,omitempty"` // 可选自定义读取 API Key 的环境变量名，禁止填明文密钥
 	Timeout     int         `yaml:"timeout"`               // 单阶段总预算（秒），包含排队、执行、退避和结构修复
-	Parallelism int         `yaml:"parallelism"`           // 并发 LLM 调用数，0 表示自动
+	Parallelism int         `yaml:"parallelism"`           // 并发 LLM 调用数，0 表示继承全局配置或使用默认值 2
+	MaxTokens   int         `yaml:"max_tokens,omitempty"`  // 单次 LLM 调用默认输出 token 上限，0 表示继承全局配置或使用默认值 16384
 	Retry       RetryConfig `yaml:"retry"`                 // 重试配置
 }
 

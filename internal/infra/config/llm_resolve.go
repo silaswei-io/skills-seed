@@ -5,14 +5,18 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
 const (
-	EnvSkillsSeedAPIKey   = "SKILLS_SEED_API_KEY"
-	EnvSkillsSeedProvider = "SKILLS_SEED_PROVIDER"
-	EnvSkillsSeedBaseURL  = "SKILLS_SEED_BASE_URL"
-	EnvSkillsSeedModel    = "SKILLS_SEED_MODEL"
+	EnvSkillsSeedAPIKey               = "SKILLS_SEED_API_KEY"
+	EnvSkillsSeedProvider             = "SKILLS_SEED_PROVIDER"
+	EnvSkillsSeedBaseURL              = "SKILLS_SEED_BASE_URL"
+	EnvSkillsSeedModel                = "SKILLS_SEED_MODEL"
+	EnvSkillsSeedLLMParallelism       = "SKILLS_SEED_LLM_PARALLELISM"
+	EnvSkillsSeedMaxTokens            = "SKILLS_SEED_MAX_TOKENS"
+	EnvSkillsSeedWorkspaceParallelism = "SKILLS_SEED_WORKSPACE_PARALLELISM"
 )
 
 // ResolvedLLMConfig 表示按「环境变量 > 项目配置 > 全局配置」三级合并后的最终有效 LLM 运行配置及来源。
@@ -27,9 +31,28 @@ type ResolvedLLMConfig struct {
 	ModelSource             string
 	Timeout                 int
 	Parallelism             int
+	ParallelismSource       string
+	MaxTokens               int
+	MaxTokensSource         string
 	Retry                   RetryConfig
 	CrossHostKeyBlocked     bool
 	CrossHostKeyBlockReason string
+}
+
+// EffectiveParallelism 返回解析后的有效 LLM 并发上限（未显式配置时回落至保守默认值 2）。
+func (r ResolvedLLMConfig) EffectiveParallelism() int {
+	if r.Parallelism > 0 {
+		return r.Parallelism
+	}
+	return DefaultLLMParallelism
+}
+
+// EffectiveMaxTokens 返回解析后的有效单次输出 token 上限（未显式配置时回落至 16384）。
+func (r ResolvedLLMConfig) EffectiveMaxTokens() int {
+	if r.MaxTokens > 0 {
+		return r.MaxTokens
+	}
+	return DefaultLLMMaxTokens
 }
 
 // HasCredentials 判断当前解析结果是否具备发起 LLM 调用的凭据。
@@ -63,6 +86,49 @@ func ResolveCurrentLLMConfig(project LLMConfig) (ResolvedLLMConfig, error) {
 		return ResolvedLLMConfig{}, err
 	}
 	return ResolveLLMConfig(project, global, os.LookupEnv), nil
+}
+
+// ResolveCurrentLLMParallelism 使用三层优先级（SKILLS_SEED_LLM_PARALLELISM > 项目 llm.parallelism > 全局 parallelism > 默认 2）
+// 解析当前进程的有效 LLM 并发数。全局配置不可读时仍保留环境变量与项目配置并安全回落至默认值。
+func ResolveCurrentLLMParallelism(project LLMConfig) int {
+	global, _ := LoadGlobalConfig()
+	return ResolveLLMConfig(project, global, os.LookupEnv).EffectiveParallelism()
+}
+
+// ResolveCurrentWorkspaceParallelism 按「命令行覆盖 > SKILLS_SEED_WORKSPACE_PARALLELISM > workspace.parallelism > 默认 4」
+// 解析工作区子项目并发学习/扫描数。
+func ResolveCurrentWorkspaceParallelism(cliOverride int, ws WorkspaceConfig) int {
+	return ResolveWorkspaceParallelism(cliOverride, ws, os.LookupEnv)
+}
+
+// ResolveWorkspaceParallelism 解析工作区子项目并发学习/扫描数（与 LLM 并发解耦）。
+func ResolveWorkspaceParallelism(cliOverride int, ws WorkspaceConfig, lookupEnv func(string) (string, bool)) int {
+	if cliOverride > 0 {
+		return cliOverride
+	}
+	if lookupEnv != nil {
+		if raw, ok := lookupEnv(EnvSkillsSeedWorkspaceParallelism); ok {
+			if parsed := parsePositiveInt(raw); parsed > 0 {
+				return parsed
+			}
+		}
+	}
+	if ws.Parallelism > 0 {
+		return ws.Parallelism
+	}
+	return DefaultWorkspaceParallelism
+}
+
+func parsePositiveInt(raw string) int {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0
+	}
+	v, err := strconv.Atoi(trimmed)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 // ResolveLLMConfig 按严格优先级解析 LLM 配置：
@@ -181,6 +247,36 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	} else if def := DefaultModelForProvider(res.Provider); def != "" {
 		res.Model = def
 		res.ModelSource = "default"
+	}
+
+	// 5. LLM 并发数解析：SKILLS_SEED_LLM_PARALLELISM > project.parallelism > global.parallelism > 默认 2
+	if v := parsePositiveInt(getEnv(EnvSkillsSeedLLMParallelism)); v > 0 {
+		res.Parallelism = v
+		res.ParallelismSource = "env:" + EnvSkillsSeedLLMParallelism
+	} else if project.Parallelism > 0 {
+		res.Parallelism = project.Parallelism
+		res.ParallelismSource = "project"
+	} else if g.Parallelism > 0 {
+		res.Parallelism = g.Parallelism
+		res.ParallelismSource = "global"
+	} else {
+		res.Parallelism = DefaultLLMParallelism
+		res.ParallelismSource = "default"
+	}
+
+	// 6. 单次输出 token 上限解析：SKILLS_SEED_MAX_TOKENS > project.max_tokens > global.max_tokens > 默认 16384
+	if v := parsePositiveInt(getEnv(EnvSkillsSeedMaxTokens)); v > 0 {
+		res.MaxTokens = v
+		res.MaxTokensSource = "env:" + EnvSkillsSeedMaxTokens
+	} else if project.MaxTokens > 0 {
+		res.MaxTokens = project.MaxTokens
+		res.MaxTokensSource = "project"
+	} else if g.MaxTokens > 0 {
+		res.MaxTokens = g.MaxTokens
+		res.MaxTokensSource = "global"
+	} else {
+		res.MaxTokens = DefaultLLMMaxTokens
+		res.MaxTokensSource = "default"
 	}
 
 	return res

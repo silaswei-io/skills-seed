@@ -90,6 +90,7 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 	localOnly := false
 	semantic := false
 	dryRun := false
+	projectParallelism := 0
 
 	cmd := &cobra.Command{
 		Use:     "sync",
@@ -136,12 +137,15 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 			if dryRun {
 				return runSyncDryRun(ctx, cmd.OutOrStdout(), cont, focusPaths, resolvedMode == syncRunRestart, semanticMode, semantic)
 			}
+			if projectParallelism < 0 {
+				return fmt.Errorf("%s", i18n.Get("SyncProjectParallelismInvalid"))
+			}
 			if resolvedMode == syncRunRestart {
 				if err := clearSyncCommandStates(cont, stateScope); err != nil {
 					return err
 				}
 			}
-			_, err = syncLearnWithOptions(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, semantic, dependencies)
+			_, err = syncLearnWithProjectParallelism(ctx, cont, stateScope, inputs.UserContext, focusPaths, resolvedMode, semanticMode, semantic, projectParallelism, dependencies)
 			return err
 		},
 	}
@@ -154,6 +158,7 @@ func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&restart, "restart", false, i18n.Get("SyncFlagRestart"))
 	cmd.Flags().BoolVar(&localOnly, "local-only", false, i18n.Get("SyncFlagLocalOnly"))
 	cmd.Flags().BoolVar(&semantic, "semantic", false, i18n.Get("SyncFlagSemantic"))
+	cmd.Flags().IntVar(&projectParallelism, "project-parallelism", 0, i18n.Get("SyncFlagProjectParallelism"))
 
 	return cmd
 }
@@ -280,6 +285,10 @@ func syncLearn(ctx context.Context, cont *container.Container, stateScope string
 }
 
 func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, deps ...Dependencies) (domain.LearnCurrentResult, error) {
+	return syncLearnWithProjectParallelism(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, 0, deps...)
+}
+
+func syncLearnWithProjectParallelism(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, projectParallelismOverride int, deps ...Dependencies) (domain.LearnCurrentResult, error) {
 	dependencies := Dependencies{}
 	if len(deps) > 0 {
 		dependencies = deps[0]
@@ -288,7 +297,7 @@ func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateS
 		return domain.LearnCurrentResult{}, err
 	}
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
-		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, dependencies)
+		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, projectParallelismOverride, dependencies)
 	}
 	var learnCurrent syncflow.LearnCurrentFunc
 	if dependencies.LearnCurrent != nil {
@@ -329,7 +338,7 @@ func syncLearnWithOptions(ctx context.Context, cont *container.Container, stateS
 	return result, nil
 }
 
-func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, dependencies Dependencies) (domain.LearnCurrentResult, error) {
+func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateScope string, userContext string, focusPaths []string, mode syncRunMode, semanticMode config.SemanticMode, explicitSemantic bool, projectParallelismOverride int, dependencies Dependencies) (domain.LearnCurrentResult, error) {
 	if dependencies.LearnCurrent == nil {
 		return domain.LearnCurrentResult{}, fmt.Errorf("sync learn dependency is not configured")
 	}
@@ -380,9 +389,14 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		childFocusByScope[workspaceProjectScope(target.Project)] = target.FocusPaths
 	}
 
-	// 本地子项目静态扫描与生成并发按 CPU 核数调度，Agent 调用并发由独立 CallBudget 控制。
-	localParallelism := workspacediscovery.EffectiveLocalParallelism(domain.ModeWorkspace, len(selectedProjects))
-	agentParallelism := agent.EffectiveParallelism(cont.ConfigRepo.GetLLMConfig().Parallelism)
+	// 两档独立并发：项目学习并发由 workspace.parallelism（及环境变量/--project-parallelism）控制，
+	// LLM 并发由三层解析的 llm.parallelism + 进程级全局信号量独立严格约束。
+	projectParallelism := workspacediscovery.EffectiveProjectParallelism(
+		domain.ModeWorkspace,
+		config.ResolveCurrentWorkspaceParallelism(projectParallelismOverride, workspaceConfig),
+		len(selectedProjects),
+	)
+	agentParallelism := config.ResolveCurrentLLMParallelism(cont.ConfigRepo.GetLLMConfig())
 	ctx = agent.WithCallBudget(ctx, agentParallelism)
 	baseLearnReq := syncflow.LearnCurrentRequest{
 		StateScope:       stateScope,
@@ -402,7 +416,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	childProgress.SetTaskTotal(syncWorkspaceChildStepTotal)
 
 	logger.Info(i18n.Get("SyncStepLearn"))
-	if err := workspacediscovery.RunProjectTasks(ctx, selectedProjects, localParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
+	if err := workspacediscovery.RunProjectTasks(ctx, selectedProjects, projectParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
 		childCont, err := syncOpenWorkspaceChild(ctx, projectRoot, project)
 		if err != nil {
 			return err

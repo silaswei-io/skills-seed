@@ -115,7 +115,7 @@ func TestInitPromptsInTTYWhenMissingKeyAndSupportsSkipOrSave(t *testing.T) {
 
 		var out bytes.Buffer
 		cmd := Cmd()
-		cmd.SetIn(strings.NewReader("y\n1\n\ngpt-4o-mini\nsk-init-wizard-key-123456\n"))
+		cmd.SetIn(strings.NewReader("y\n1\n\ngpt-4o-mini\n3\nsk-init-wizard-key-123456\n"))
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--locale", "en-US"})
 		require.NoError(t, cmd.Execute())
@@ -124,11 +124,14 @@ func TestInitPromptsInTTYWhenMissingKeyAndSupportsSkipOrSave(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, config.ProviderOpenAI, globalCfg.LLM.Provider)
 		require.Equal(t, "sk-init-wizard-key-123456", globalCfg.LLM.APIKey)
+		require.Equal(t, 3, globalCfg.LLM.Parallelism)
 
-		// 确保仓库 .skills-seed/config.yaml 绝对不包含明文 Key。
+		// 确保仓库 .skills-seed/config.yaml 绝对不包含明文 Key，且显式写出 workspace.parallelism 与 llm.max_tokens。
 		repoCfgData, err := os.ReadFile(filepath.Join(projectRoot, ".skills-seed", "config.yaml"))
 		require.NoError(t, err)
 		require.NotContains(t, string(repoCfgData), "sk-init-wizard-key-123456")
+		require.Contains(t, string(repoCfgData), "parallelism: 0")
+		require.Contains(t, string(repoCfgData), "max_tokens: 0")
 	})
 }
 

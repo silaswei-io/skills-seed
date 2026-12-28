@@ -35,9 +35,8 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSche
 
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
 
-	cfg := &genai.GenerateContentConfig{}
-	if maxOutputTokens > 0 {
-		cfg.MaxOutputTokens = int32(maxOutputTokens)
+	cfg := &genai.GenerateContentConfig{
+		MaxOutputTokens: int32(a.effectiveMaxOutputTokens(maxOutputTokens)),
 	}
 	nativeSchema := strings.TrimSpace(outputSchema)
 	if nativeSchema == "" {
@@ -61,7 +60,10 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSche
 		return providerResponse{}, errors.New("gemini response was empty")
 	}
 	if err := checkGeminiResponseStatus(resp); err != nil {
-		return providerResponse{}, err
+		return providerResponse{
+			Status:    http.StatusOK,
+			Truncated: isGeminiResponseTruncated(resp),
+		}, err
 	}
 
 	content := strings.TrimSpace(resp.Text())
@@ -118,22 +120,48 @@ func checkGeminiResponseStatus(resp *genai.GenerateContentResponse) error {
 	}
 }
 
+func isGeminiResponseTruncated(resp *genai.GenerateContentResponse) bool {
+	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0] == nil {
+		return false
+	}
+	switch resp.Candidates[0].FinishReason {
+	case genai.FinishReasonMaxTokens, genai.FinishReasonContinuation:
+		return true
+	default:
+		return false
+	}
+}
+
 func geminiErrorResponse(err error) (providerResponse, error) {
 	var apiErr genai.APIError
 	if errors.As(err, &apiErr) {
+		msg := cleanAPIErrorMessage(apiErr.Message, err.Error())
+		raw := apiErr.Status + " " + msg
+		rateLimited := isRateLimitStatusOrMessage(apiErr.Code, raw, err.Error())
 		return providerResponse{
-			Status:    apiErr.Code,
-			Retryable: isRetryableHTTPStatus(apiErr.Code),
-		}, fmt.Errorf("gemini API error (HTTP %d %s): %s", apiErr.Code, apiErr.Status, cleanAPIErrorMessage(apiErr.Message, err.Error()))
+			Status:            apiErr.Code,
+			Retryable:         rateLimited || isRetryableHTTPStatus(apiErr.Code),
+			RateLimited:       rateLimited,
+			MaxTokensRejected: isMaxTokensRejectedError(apiErr.Code, raw, err.Error()),
+		}, fmt.Errorf("gemini API error (HTTP %d %s): %s", apiErr.Code, apiErr.Status, msg)
 	}
 	var apiErrPtr *genai.APIError
 	if errors.As(err, &apiErrPtr) && apiErrPtr != nil {
+		msg := cleanAPIErrorMessage(apiErrPtr.Message, err.Error())
+		raw := apiErrPtr.Status + " " + msg
+		rateLimited := isRateLimitStatusOrMessage(apiErrPtr.Code, raw, err.Error())
 		return providerResponse{
-			Status:    apiErrPtr.Code,
-			Retryable: isRetryableHTTPStatus(apiErrPtr.Code),
-		}, fmt.Errorf("gemini API error (HTTP %d %s): %s", apiErrPtr.Code, apiErrPtr.Status, cleanAPIErrorMessage(apiErrPtr.Message, err.Error()))
+			Status:            apiErrPtr.Code,
+			Retryable:         rateLimited || isRetryableHTTPStatus(apiErrPtr.Code),
+			RateLimited:       rateLimited,
+			MaxTokensRejected: isMaxTokensRejectedError(apiErrPtr.Code, raw, err.Error()),
+		}, fmt.Errorf("gemini API error (HTTP %d %s): %s", apiErrPtr.Code, apiErrPtr.Status, msg)
 	}
-	return providerResponse{Retryable: isRetryableCallError(err)}, err
+	rateLimited := isRateLimitStatusOrMessage(0, "", err.Error())
+	return providerResponse{
+		Retryable:   rateLimited || isRetryableCallError(err),
+		RateLimited: rateLimited,
+	}, err
 }
 
 func sanitizeGeminiSchema(node map[string]any) {

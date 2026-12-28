@@ -48,11 +48,9 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
 
 	params := openai.ChatCompletionNewParams{
-		Model:    model,
-		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
-	}
-	if maxOutputTokens > 0 {
-		params.MaxCompletionTokens = openai.Int(maxOutputTokens)
+		Model:               model,
+		Messages:            []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
+		MaxCompletionTokens: openai.Int(a.effectiveMaxOutputTokens(maxOutputTokens)),
 	}
 
 	schemaStr := strictSchema
@@ -103,7 +101,10 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		return providerResponse{}, fmt.Errorf("openai model refused request: %s", refusal)
 	}
 	if err := checkOpenAIFinishReason(choice.FinishReason); err != nil {
-		return providerResponse{}, err
+		return providerResponse{
+			Status:    http.StatusOK,
+			Truncated: strings.EqualFold(strings.TrimSpace(choice.FinishReason), "length"),
+		}, err
 	}
 	content := strings.TrimSpace(choice.Message.Content)
 	if content == "" {
@@ -194,12 +195,22 @@ func sanitizeOpenAIStrictSchema(node map[string]any) {
 func openAIErrorResponse(err error) (providerResponse, error) {
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) {
+		raw := apiErr.RawJSON()
+		msg := cleanAPIErrorMessage(apiErr.Message, err.Error())
+		rateLimited := isRateLimitStatusOrMessage(apiErr.StatusCode, raw, msg)
 		return providerResponse{
-			Status:    apiErr.StatusCode,
-			Retryable: isRetryableHTTPStatus(apiErr.StatusCode),
-		}, fmt.Errorf("openai API error (HTTP %d): %s", apiErr.StatusCode, cleanAPIErrorMessage(apiErr.Message, err.Error()))
+			Status:            apiErr.StatusCode,
+			Retryable:         rateLimited || isRetryableHTTPStatus(apiErr.StatusCode),
+			RateLimited:       rateLimited,
+			RetryAfter:        retryAfterFromResponse(apiErr.Response, 0),
+			MaxTokensRejected: isMaxTokensRejectedError(apiErr.StatusCode, raw, msg),
+		}, fmt.Errorf("openai API error (HTTP %d): %s", apiErr.StatusCode, msg)
 	}
-	return providerResponse{Retryable: isRetryableCallError(err)}, err
+	rateLimited := isRateLimitStatusOrMessage(0, "", err.Error())
+	return providerResponse{
+		Retryable:   rateLimited || isRetryableCallError(err),
+		RateLimited: rateLimited,
+	}, err
 }
 
 func isOpenAISchemaFormatUnsupported(err error) bool {
@@ -208,6 +219,9 @@ func isOpenAISchemaFormatUnsupported(err error) bool {
 		return false
 	}
 	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	if isMaxTokensRejectedError(apiErr.StatusCode, apiErr.RawJSON(), apiErr.Message+" "+apiErr.Error()) {
 		return false
 	}
 	lower := strings.ToLower(apiErr.Message + " " + apiErr.RawJSON() + " " + apiErr.Error())

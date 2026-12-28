@@ -146,7 +146,7 @@ func supplementLocalProjectWithDetails(
 	if cont.FileTracker == nil || cont.PatternReader == nil {
 		return nil, nil
 	}
-	ctx = agent.WithCallBudget(ctx, cont.ConfigRepo.GetLLMConfig().Parallelism)
+	ctx = agent.WithCallBudget(ctx, resolveEffectiveLLMParallelism(cont))
 	ctx = runtimecontext.WithSeedPath(ctx, cont.SeedPath)
 	ctx = runtimecontext.WithUserContext(ctx, opts.userContext)
 	baseCtx := ctx

@@ -11,13 +11,14 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-const defaultAnthropicMaxTokens int64 = 8192
-
 func (a *Agent) newAnthropicClient() anthropic.Client {
 	opts := []option.RequestOption{
 		option.WithAPIKey(strings.TrimSpace(a.cfg.APIKey)),
 		option.WithHTTPClient(a.effectiveHTTPClient()),
 		option.WithMaxRetries(0),
+	}
+	if a.timeout > 0 {
+		opts = append(opts, option.WithRequestTimeout(a.timeout))
 	}
 	if baseURL := strings.TrimSpace(a.cfg.BaseURL); baseURL != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
@@ -27,10 +28,7 @@ func (a *Agent) newAnthropicClient() anthropic.Client {
 
 func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
 	client := a.newAnthropicClient()
-	maxTokens := maxOutputTokens
-	if maxTokens <= 0 {
-		maxTokens = defaultAnthropicMaxTokens
-	}
+	maxTokens := a.effectiveMaxOutputTokens(maxOutputTokens)
 
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
 
@@ -74,7 +72,10 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 		return providerResponse{}, errors.New("anthropic response was empty")
 	}
 	if err := checkAnthropicStopReason(msg.StopReason); err != nil {
-		return providerResponse{}, err
+		return providerResponse{
+			Status:    http.StatusOK,
+			Truncated: msg.StopReason == anthropic.StopReasonMaxTokens,
+		}, err
 	}
 
 	var textParts []string
@@ -115,12 +116,22 @@ func checkAnthropicStopReason(reason anthropic.StopReason) error {
 func anthropicErrorResponse(err error) (providerResponse, error) {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
+		raw := apiErr.RawJSON()
+		msg := cleanAPIErrorMessage(raw, err.Error())
+		rateLimited := isRateLimitStatusOrMessage(apiErr.StatusCode, raw, msg)
 		return providerResponse{
-			Status:    apiErr.StatusCode,
-			Retryable: isRetryableHTTPStatus(apiErr.StatusCode),
-		}, fmt.Errorf("anthropic API error (HTTP %d): %s", apiErr.StatusCode, cleanAPIErrorMessage(apiErr.RawJSON(), err.Error()))
+			Status:            apiErr.StatusCode,
+			Retryable:         rateLimited || isRetryableHTTPStatus(apiErr.StatusCode),
+			RateLimited:       rateLimited,
+			RetryAfter:        retryAfterFromResponse(apiErr.Response, 0),
+			MaxTokensRejected: isMaxTokensRejectedError(apiErr.StatusCode, raw, msg),
+		}, fmt.Errorf("anthropic API error (HTTP %d): %s", apiErr.StatusCode, msg)
 	}
-	return providerResponse{Retryable: isRetryableCallError(err)}, err
+	rateLimited := isRateLimitStatusOrMessage(0, "", err.Error())
+	return providerResponse{
+		Retryable:   rateLimited || isRetryableCallError(err),
+		RateLimited: rateLimited,
+	}, err
 }
 
 func isAnthropicOutputConfigUnsupported(err error) bool {
@@ -129,6 +140,9 @@ func isAnthropicOutputConfigUnsupported(err error) bool {
 		return false
 	}
 	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	if isMaxTokensRejectedError(apiErr.StatusCode, apiErr.RawJSON(), apiErr.Error()) {
 		return false
 	}
 	lower := strings.ToLower(apiErr.RawJSON() + " " + apiErr.Error())

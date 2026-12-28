@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent/llm"
@@ -59,11 +60,12 @@ func NewCmd(wizardOpts WizardOptions) *cobra.Command {
 
 func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeResult, error)) *cobra.Command {
 	var (
-		provider string
-		apiKey   string
-		baseURL  string
-		model    string
-		verify   bool
+		provider    string
+		apiKey      string
+		baseURL     string
+		model       string
+		parallelism int
+		verify      bool
 	)
 	cmd := &cobra.Command{
 		Use:     "set",
@@ -88,6 +90,12 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 			}
 			if cmd.Flags().Changed("api-key") {
 				next.LLM.APIKey = strings.TrimSpace(apiKey)
+			}
+			if cmd.Flags().Changed("parallelism") {
+				if parallelism < 0 {
+					return fmt.Errorf("%s", i18n.Get("AuthParallelismInvalid"))
+				}
+				next.LLM.Parallelism = parallelism
 			}
 
 			if strings.TrimSpace(next.LLM.Provider) == "" {
@@ -155,6 +163,7 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 	cmd.Flags().StringVar(&apiKey, "api-key", "", i18n.Get("AuthFlagAPIKey"))
 	cmd.Flags().StringVar(&baseURL, "base-url", "", i18n.Get("AuthFlagBaseURL"))
 	cmd.Flags().StringVar(&model, "model", "", i18n.Get("AuthFlagModel"))
+	cmd.Flags().IntVar(&parallelism, "parallelism", 0, i18n.Get("AuthFlagParallelism"))
 	cmd.Flags().BoolVar(&verify, "verify", false, i18n.Get("AuthFlagVerify"))
 	return cmd
 }
@@ -214,7 +223,7 @@ func renderAuthStatus(out io.Writer) error {
 	}
 
 	var projectLLM config.LLMConfig
-	if seedPath, findErr := projectpath.FindSeedPath(); findErr == nil && seedPath != "" {
+	if seedPath, findErr := projectpath.FindSeedPath(); findErr == nil && seedPath != "" && !projectpath.IsGlobalConfigDir(seedPath) {
 		if cfg, loadErr := projectpath.LoadConfig(seedPath); loadErr == nil && cfg != nil {
 			projectLLM = cfg.LLM
 		}
@@ -243,11 +252,13 @@ func renderAuthStatus(out io.Writer) error {
 		readyState = i18n.Get("AuthStateReady")
 	}
 
+	parallelismDisplay := formatValueWithSource(strconv.Itoa(resolved.EffectiveParallelism()), resolved.ParallelismSource, "")
 	lines := []string{
 		i18n.GetWithParams("AuthStatusGlobalFileLine", map[string]interface{}{"Path": globalPath, "State": fileState}),
 		i18n.GetWithParams("AuthStatusProviderLine", map[string]interface{}{"Value": providerDisplay}),
 		i18n.GetWithParams("AuthStatusModelLine", map[string]interface{}{"Value": modelDisplay}),
 		i18n.GetWithParams("AuthStatusAPIKeyLine", map[string]interface{}{"Value": keyDisplay}),
+		i18n.GetWithParams("AuthStatusParallelismLine", map[string]interface{}{"Value": parallelismDisplay}),
 	}
 	if resolved.BaseURL != "" {
 		lines = append(lines, i18n.GetWithParams("AuthStatusBaseURLLine", map[string]interface{}{
@@ -372,6 +383,25 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 		model = defaultModel
 	}
 
+	defaultParallelism := existing.LLM.Parallelism
+	if defaultParallelism <= 0 {
+		defaultParallelism = config.DefaultLLMParallelism
+	}
+	parallelismInput, err := promptLine(reader, out, i18n.GetWithParams("AuthWizardParallelismPrompt", map[string]interface{}{
+		"Default": defaultParallelism,
+	}))
+	if err != nil {
+		return false, err
+	}
+	parallelism := defaultParallelism
+	if trimmed := strings.TrimSpace(parallelismInput); trimmed != "" {
+		parsed, parseErr := strconv.Atoi(trimmed)
+		if parseErr != nil || parsed <= 0 {
+			return false, fmt.Errorf("%s", i18n.Get("AuthParallelismInvalid"))
+		}
+		parallelism = parsed
+	}
+
 	apiKey, err := promptSecret(in, reader, out, i18n.Get("AuthWizardAPIKeyPrompt"))
 	if err != nil {
 		return false, err
@@ -427,10 +457,11 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 
 	globalCfg := &config.GlobalConfig{
 		LLM: config.GlobalLLMConfig{
-			Provider: provider,
-			BaseURL:  baseURL,
-			Model:    model,
-			APIKey:   apiKey,
+			Provider:    provider,
+			BaseURL:     baseURL,
+			Model:       model,
+			APIKey:      apiKey,
+			Parallelism: parallelism,
 		},
 	}
 	if err := config.SaveGlobalConfig(globalCfg); err != nil {

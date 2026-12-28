@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"runtime"
 	"testing"
 	"time"
 
@@ -11,8 +10,18 @@ import (
 
 func TestEffectiveParallelism(t *testing.T) {
 	require.Equal(t, 2, EffectiveParallelism(2))
-	require.Equal(t, min(autoParallelismCap, max(1, runtime.NumCPU())), EffectiveParallelism(0))
-	require.Positive(t, EffectiveParallelism(0))
+	require.Equal(t, 5, EffectiveParallelism(5))
+	require.Equal(t, defaultAutoParallelism, EffectiveParallelism(0))
+	require.Equal(t, 2, EffectiveParallelism(0))
+	require.Equal(t, 2, EffectiveParallelism(-1))
+}
+
+func TestCallBudgetLimitTracksOuterBudget(t *testing.T) {
+	require.Equal(t, 0, CallBudgetLimit(context.Background()))
+	ctx := WithCallBudget(context.Background(), 2)
+	require.Equal(t, 2, CallBudgetLimit(ctx))
+	nested := WithCallBudget(ctx, 8)
+	require.Equal(t, 2, CallBudgetLimit(nested))
 }
 
 func TestCallBudgetSharesSlotsAcrossNestedProjects(t *testing.T) {

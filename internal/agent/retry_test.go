@@ -350,3 +350,30 @@ func TestRetryHelpersCoverFallbacksAndBounds(t *testing.T) {
 	message := RetryConsoleMessage(RetryInfo{})
 	require.NotEmpty(t, message)
 }
+
+func TestRunRetryingCallRetriesUnderLearningSupplementAndUsesWaitForAttempt(t *testing.T) {
+	ctx := WithLearningSupplement(context.Background(), &LearningSupplement{Evidence: "{}"})
+	calls := 0
+	var waited []time.Duration
+	got, err := RunRetryingCall(ctx, RetryingCallOptions[string]{
+		AgentName: "anthropic",
+		Operation: "AnalyzeCurrentCodebaseBatch",
+		Policy:    retryPolicyStub{maxRetries: 3, wait: time.Hour},
+		Call: func(attempt int) (string, string, time.Duration, bool, error) {
+			calls++
+			if attempt < 3 {
+				return "", "HTTP 429 rate limit", 0, true, errors.New("HTTP 429")
+			}
+			return "ok", "", 0, false, nil
+		},
+		WaitForAttempt: func(attempt int, _ string, _ error) time.Duration {
+			d := time.Duration(attempt+1) * time.Millisecond
+			waited = append(waited, d)
+			return d
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "ok", got)
+	require.Equal(t, 3, calls)
+	require.Equal(t, []time.Duration{time.Millisecond, 2 * time.Millisecond}, waited)
+}

@@ -23,6 +23,8 @@ profile:
 # 仅 workspace 模式生效，普通 project 子仓通常不需要配置
 ########################################################################
 workspace:
+  # 工作区并发学习/扫描子项目数（与 llm.parallelism 解耦；0 表示使用默认值 4，1 表示子项目串行；可被 SKILLS_SEED_WORKSPACE_PARALLELISM 或 --project-parallelism 覆盖）
+  parallelism: 0
   # 子项目列表，例如 [{id: "project-a", path: "project-a", type: "application", language: "primary-language"}]
   projects: []
 
@@ -57,16 +59,18 @@ llm:
   api_key_env: ""
   # AI 请求超时时间(秒)
   timeout: 1800
-  # LLM 并发预算；仅限制并发 API 调用槽位（本地静态扫描与生成按 CPU 核数独立并发），0 表示自动
+  # LLM 并发预算；全进程共享信号量严格限制在途 LLM API 请求数（与 workspace.parallelism 解耦）；0 继承全局配置或默认 2
   parallelism: 0
+  # 单次结构化 LLM 调用的默认输出 token 上限；0 继承全局配置或默认 16384（截断时自动升档重试，超限 400 自动降档至 8192）
+  max_tokens: 0
   # 可重试错误，如 429、529 过载等的重试配置
   retry:
-    # 最大重试次数，0 使用默认值 3
-    max_retries: 3
+    # 最大重试次数，0 使用默认值 5
+    max_retries: 5
     # 首次重试等待秒数
-    initial_interval: 15
+    initial_interval: 2
     # 最大等待秒数（指数退避上限）
-    max_interval: 120
+    max_interval: 40
 
 ########################################################################
 # 学习

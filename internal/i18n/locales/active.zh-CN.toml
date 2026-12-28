@@ -1846,3 +1846,21 @@ other = "是否仍然保存该配置？[y/N]: "
 
 [StatusWorkspaceChildDiagnostic]
 other = "    ! {{.ID}} 诊断: {{.Detail}}"
+
+[AuthFlagParallelism]
+other = "全局默认 LLM 并发上限（全进程在途 LLM HTTP 请求上限，默认 2，0 表示使用默认值）"
+
+[AuthParallelismInvalid]
+other = "LLM 并发数必须为正整数（如 2）；在 auth set 中可传 0 恢复默认"
+
+[AuthStatusParallelismLine]
+other = "LLM 并发: {{.Value}}"
+
+[AuthWizardParallelismPrompt]
+other = "LLM 并发数 [{{.Default}}]: "
+
+[SyncFlagProjectParallelism]
+other = "工作区同时并行学习/扫描的子项目数（1 表示串行，0 使用配置或默认值 4；与 LLM 并发解耦）"
+
+[SyncProjectParallelismInvalid]
+other = "--project-parallelism 不能为负数（传 0 使用配置或默认值 4，传 1 表示子项目串行）"
