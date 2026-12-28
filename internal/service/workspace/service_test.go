@@ -1106,4 +1106,18 @@ func TestGenerateWorkspaceSkillsSymlinkMirrorNotDuplicatedAsSiblingSkill(t *test
 	overview := readGeneratedFile(t, root, ".agents", "skills", "acme-workspace-dev", "references", "workspace-overview.md")
 	require.NotContains(t, overview, "## Sibling Root Skills")
 	require.NotContains(t, overview, ".claude/skills/acme-workspace-dev")
+
+	// 3. 工作区侧对抗迁移：将 skills.dir 迁移至原本挂载受管软链的 .claude/skills 并清空 links。
+	cfg = repo.Get()
+	cfg.Skills.Dir = ".claude/skills"
+	cfg.Skills.Links = []string{}
+	require.NoError(t, repo.Update(cfg))
+
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	migratedInfo, err := os.Lstat(mirrorPath)
+	require.NoError(t, err)
+	require.Zero(t, migratedInfo.Mode()&os.ModeSymlink, "migrated workspace root skill must be a real directory")
+	require.True(t, migratedInfo.IsDir())
+	require.FileExists(t, filepath.Join(mirrorPath, "SKILL.md"))
+	require.FileExists(t, filepath.Join(mirrorPath, "references", "workspace-overview.md"))
 }

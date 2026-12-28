@@ -63,6 +63,7 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		if err != nil {
 			return providerResponse{}, err
 		}
+		sanitizeOpenAIStrictSchema(schemaMap)
 		schemaName := sanitizeSchemaName(contractName)
 		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
 			OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{
@@ -97,9 +98,16 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 	if completion == nil || len(completion.Choices) == 0 {
 		return providerResponse{}, errors.New("openai response contained no choices")
 	}
-	content := strings.TrimSpace(completion.Choices[0].Message.Content)
-	if content == "" && strings.TrimSpace(completion.Choices[0].Message.Refusal) != "" {
-		return providerResponse{}, fmt.Errorf("openai model refused request: %s", completion.Choices[0].Message.Refusal)
+	choice := completion.Choices[0]
+	if refusal := strings.TrimSpace(choice.Message.Refusal); refusal != "" {
+		return providerResponse{}, fmt.Errorf("openai model refused request: %s", refusal)
+	}
+	if err := checkOpenAIFinishReason(choice.FinishReason); err != nil {
+		return providerResponse{}, err
+	}
+	content := strings.TrimSpace(choice.Message.Content)
+	if content == "" {
+		return providerResponse{}, errors.New("openai response contained empty content")
 	}
 	return providerResponse{
 		Content: content,
@@ -110,6 +118,77 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		},
 		Status: http.StatusOK,
 	}, nil
+}
+
+func checkOpenAIFinishReason(finishReason string) error {
+	switch strings.ToLower(strings.TrimSpace(finishReason)) {
+	case "length":
+		return errors.New("openai response truncated due to max tokens (finish_reason=length)")
+	case "content_filter":
+		return errors.New("openai response blocked by content filter (finish_reason=content_filter)")
+	default:
+		return nil
+	}
+}
+
+// sanitizeOpenAIStrictSchema 移除 OpenAI strict JSON Schema 不支持的数组/元数据约束关键字，
+// 这些动态约束仍由客户端 CompileContractValidator 在响应校验阶段严格执行。
+func sanitizeOpenAIStrictSchema(node map[string]any) {
+	if node == nil {
+		return
+	}
+	for _, unsupported := range []string{
+		"$schema",
+		"uniqueItems",
+		"minItems",
+		"maxItems",
+		"prefixItems",
+		"contains",
+		"minContains",
+		"maxContains",
+		"minProperties",
+		"maxProperties",
+		"minLength",
+		"maxLength",
+		"pattern",
+		"format",
+		"minimum",
+		"maximum",
+		"exclusiveMinimum",
+		"exclusiveMaximum",
+		"multipleOf",
+		"default",
+		"examples",
+	} {
+		delete(node, unsupported)
+	}
+
+	if props, ok := node["properties"].(map[string]any); ok {
+		for _, v := range props {
+			if child, ok := v.(map[string]any); ok {
+				sanitizeOpenAIStrictSchema(child)
+			}
+		}
+	}
+	if items, ok := node["items"].(map[string]any); ok {
+		sanitizeOpenAIStrictSchema(items)
+	}
+	for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+		if list, ok := node[key].([]any); ok {
+			for _, elem := range list {
+				if child, ok := elem.(map[string]any); ok {
+					sanitizeOpenAIStrictSchema(child)
+				}
+			}
+		}
+	}
+	if defs, ok := node["$defs"].(map[string]any); ok {
+		for _, v := range defs {
+			if child, ok := v.(map[string]any); ok {
+				sanitizeOpenAIStrictSchema(child)
+			}
+		}
+	}
 }
 
 func openAIErrorResponse(err error) (providerResponse, error) {

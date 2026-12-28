@@ -9,8 +9,15 @@ import (
 
 // RequireAgentAvailable 在命令调用不可用的 AI Agent 前提前失败。
 func RequireAgentAvailable(cont *container.Container) error {
-	if cont != nil && cont.Agent != nil && cont.Agent.IsAvailable() {
-		return nil
+	if cont != nil && cont.Agent != nil {
+		if cont.Agent.IsAvailable() {
+			return nil
+		}
+		if errProvider, ok := cont.Agent.(interface{ AvailabilityError() error }); ok {
+			if err := errProvider.AvailabilityError(); err != nil {
+				return err
+			}
+		}
 	}
 	return fmt.Errorf("%s", i18n.GetWithParams("AgentNotAvailable", map[string]interface{}{"Agent": configuredAgentName(cont)}))
 }

@@ -274,3 +274,40 @@ func TestCleanupAllManagedSymlinksAndOutOfSyncDetection(t *testing.T) {
 	require.FileExists(t, userSibling)
 	require.FileExists(t, filepath.Join(primary, "SKILL.md"))
 }
+
+func TestSyncWithinRootDetachesHistoricalAndDanglingManagedSymlinkOnPrimaryMigration(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	oldPrimary := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	createMinimalValidSkillDir(t, oldPrimary)
+
+	// 建立受管软链 .claude/skills/demo-dev -> ../../.agents/skills/demo-dev 并登记入 manifest。
+	symRes, err := SyncManagedSymlinks(projectRoot, oldPrimary, []string{".claude/skills"}, nil)
+	require.NoError(t, err)
+	manifestPath := ManifestPath(seedPath, "default")
+	require.NoError(t, WriteManifest(oldPrimary, manifestPath, Manifest{
+		OutputPath:      ".agents/skills/demo-dev",
+		ManagedSymlinks: symRes.Managed,
+	}))
+
+	// 即使旧主目录已被删掉（.claude/skills/demo-dev 变成悬空受管软链），迁移至 .claude/skills/demo-dev 仍必须安全摘链并落盘真实目录。
+	require.NoError(t, os.RemoveAll(oldPrimary))
+	newPrimary := filepath.Join(projectRoot, ".claude", "skills", "demo-dev")
+	require.NoError(t, SyncWithinRoot(projectRoot, newPrimary, manifestPath, func(staging string) error {
+		createMinimalValidSkillDir(t, staging)
+		return nil
+	}))
+
+	info, err := os.Lstat(newPrimary)
+	require.NoError(t, err)
+	require.Zero(t, info.Mode()&os.ModeSymlink)
+	require.True(t, info.IsDir())
+	require.FileExists(t, filepath.Join(newPrimary, "SKILL.md"))
+
+	// SyncManagedSymlinks 清理旧受管软链列表时，严禁删除与当前主输出重合的路径。
+	reconcileRes, err := SyncManagedSymlinks(projectRoot, newPrimary, nil, symRes.Managed)
+	require.NoError(t, err)
+	require.Empty(t, reconcileRes.Removed)
+	require.Empty(t, reconcileRes.Warnings)
+	require.FileExists(t, filepath.Join(newPrimary, "SKILL.md"))
+}

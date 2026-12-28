@@ -73,6 +73,20 @@ func ValidateLLMProvider(provider string) error {
 	return nil
 }
 
+// DefaultBaseURLForProvider 返回指定内置厂商的官方默认 API Origin（用于跨主机全局 Key 保护校验）。
+func DefaultBaseURLForProvider(provider string) string {
+	switch NormalizeLLMProvider(provider) {
+	case ProviderOpenAI:
+		return "https://api.openai.com"
+	case ProviderAnthropic:
+		return "https://api.anthropic.com"
+	case ProviderGemini:
+		return "https://generativelanguage.googleapis.com"
+	default:
+		return ""
+	}
+}
+
 // DefaultModelForProvider 返回指定内置厂商的默认模型名称。
 func DefaultModelForProvider(provider string) string {
 	switch NormalizeLLMProvider(provider) {

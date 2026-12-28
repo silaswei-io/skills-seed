@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -100,6 +101,7 @@ func collectOptimizeContextFiles(rootPath string, explicitPaths []string, texts 
 	}
 
 	seen := make(map[string]struct{}, len(candidates))
+	seenReal := make(map[string]struct{}, len(candidates))
 	files := make([]agent.InlinedContextFile, 0, maxInlinedContextFiles)
 	totalBytes := 0
 
@@ -116,14 +118,23 @@ func collectOptimizeContextFiles(rootPath string, explicitPaths []string, texts 
 		}
 		seen[rel] = struct{}{}
 
+		// 原始相对路径与 EvalSymlinks 解析后的真实相对路径双侧敏感过滤，防软链绕过。
 		if isSensitiveContextPath(rel) {
 			continue
 		}
 
-		fullPath, ok := resolveSafeFileWithinRoot(absRoot, rel)
+		fullPath, realRel, ok := resolveSafeFileWithinRoot(absRoot, rel)
 		if !ok {
 			continue
 		}
+		if isSensitiveContextPath(realRel) {
+			continue
+		}
+		if _, dupReal := seenReal[fullPath]; dupReal {
+			continue
+		}
+		seenReal[fullPath] = struct{}{}
+
 		remaining := maxInlinedTotalBytes - totalBytes
 		limit := maxInlinedFileBytes
 		if remaining < limit {
@@ -184,15 +195,23 @@ func cleanCandidateRelPath(raw string) string {
 }
 
 func isSensitiveContextPath(rel string) bool {
-	slash := strings.ToLower(filepath.ToSlash(rel))
+	slash := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./"))
 	base := filepath.Base(slash)
-	if strings.HasPrefix(slash, ".git/") || slash == ".git" || strings.HasPrefix(slash, ".skills-seed/") {
+	wrapped := "/" + slash + "/"
+	if strings.Contains(wrapped, "/.git/") || slash == ".git" ||
+		strings.Contains(wrapped, "/.skills-seed/") || slash == ".skills-seed" ||
+		strings.Contains(wrapped, "/.skills-seed.backup/") || slash == ".skills-seed.backup" {
 		return true
 	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		return true
 	}
-	for _, ext := range []string{".pem", ".key", ".p12", ".pfx", ".jks"} {
+	switch base {
+	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc",
+		"credentials.json", "secrets.yaml", "secrets.yml", "secrets.json":
+		return true
+	}
+	for _, ext := range []string{".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"} {
 		if strings.HasSuffix(base, ext) {
 			return true
 		}
@@ -200,50 +219,90 @@ func isSensitiveContextPath(rel string) bool {
 	return false
 }
 
-func resolveSafeFileWithinRoot(absRoot, rel string) (string, bool) {
+func resolveSafeFileWithinRoot(absRoot, rel string) (string, string, bool) {
 	joined := filepath.Join(absRoot, rel)
 	info, err := os.Stat(joined)
 	if err != nil || info.IsDir() || !info.Mode().IsRegular() {
-		return "", false
+		return "", "", false
 	}
 	realPath, err := filepath.EvalSymlinks(joined)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	relCheck, err := filepath.Rel(absRoot, realPath)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
-		return "", false
+	if err != nil || relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+		return "", "", false
 	}
-	return realPath, true
+	return realPath, filepath.ToSlash(filepath.Clean(relCheck)), true
 }
 
 func readBoundedTextFile(path string, limit int) (string, bool, bool) {
 	if limit <= 0 {
 		return "", false, false
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, false
+	}
+	defer f.Close()
+
+	// 通过 io.LimitReader 严格限制最多读取 limit+1 字节，既能检测是否截断又避免大文件 OOM。
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil || len(data) == 0 {
 		return "", false, false
 	}
-	// 跳过二进制文件（NUL 字节或非法 UTF-8 采样）。
+	truncated := len(data) > limit
+	if truncated {
+		data = data[:limit]
+	}
+
+	// 跳过二进制文件（NUL 字节或非法 UTF-8 采样）；对截断样本先回退尾部不完整多字节 UTF-8 续字节再校验。
 	sample := data
 	if len(sample) > 1024 {
-		sample = sample[:1024]
+		sample = trimIncompleteTrailingUTF8(sample[:1024])
+	} else if truncated {
+		sample = trimIncompleteTrailingUTF8(sample)
 	}
 	if bytes.IndexByte(sample, 0) >= 0 || !utf8.Valid(sample) {
 		return "", false, false
 	}
-	truncated := false
-	if len(data) > limit {
-		data = data[:limit]
-		for len(data) > 0 && !utf8.Valid(data) {
-			data = data[:len(data)-1]
-		}
-		truncated = true
+	if truncated {
+		data = trimIncompleteTrailingUTF8(data)
 	}
 	content := strings.TrimSpace(string(data))
 	if content == "" {
 		return "", false, false
 	}
 	return content, truncated, true
+}
+
+// trimIncompleteTrailingUTF8 仅当切片末尾恰好截断了一个合法 UTF-8 多字节字符时回退该不完整字符的字节，
+// 不吞掉非法字节或中间位置的损坏序列，避免中文等多字节文本在 1024/limit 字节边界被误判为二进制。
+func trimIncompleteTrailingUTF8(b []byte) []byte {
+	n := len(b)
+	if n == 0 {
+		return b
+	}
+	start := n - 1
+	for steps := 0; start > 0 && steps < 3 && (b[start]&0xC0) == 0x80; steps++ {
+		start--
+	}
+	lead := b[start]
+	var expectedLen int
+	switch {
+	case lead&0x80 == 0x00:
+		expectedLen = 1
+	case lead&0xE0 == 0xC0:
+		expectedLen = 2
+	case lead&0xF0 == 0xE0:
+		expectedLen = 3
+	case lead&0xF8 == 0xF0:
+		expectedLen = 4
+	default:
+		return b
+	}
+	if n-start < expectedLen {
+		return b[:start]
+	}
+	return b
 }

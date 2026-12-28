@@ -132,17 +132,105 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 		require.Equal(t, "env:SKILLS_SEED_MODEL", res.ModelSource)
 	})
 
-	t.Run("provider-specific env beats project api_key_env and auto-detects provider", func(t *testing.T) {
+	t.Run("project api_key_env beats provider-specific env while SKILLS_SEED_API_KEY overrides all", func(t *testing.T) {
 		res := ResolveLLMConfig(LLMConfig{APIKeyEnv: "CUSTOM_KEY"}, nil, envFromMap(map[string]string{
 			"ANTHROPIC_API_KEY": "sk-ant-env-123456",
 			"CUSTOM_KEY":        "sk-custom-999999",
 		}))
 		require.Equal(t, ProviderAnthropic, res.Provider)
 		require.Equal(t, "env:ANTHROPIC_API_KEY", res.ProviderSource)
-		require.Equal(t, "sk-ant-env-123456", res.APIKey)
-		require.Equal(t, "env:ANTHROPIC_API_KEY", res.APIKeySource)
+		require.Equal(t, "sk-custom-999999", res.APIKey)
+		require.Equal(t, "env:CUSTOM_KEY", res.APIKeySource)
 		require.Equal(t, DefaultModelForProvider(ProviderAnthropic), res.Model)
 		require.Equal(t, "default", res.ModelSource)
+
+		// 当项目 api_key_env 指向的环境变量未设置时，回退至厂商默认环境变量。
+		fallbackRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "UNSET_CUSTOM_KEY"}, nil, envFromMap(map[string]string{
+			"OPENAI_API_KEY": "sk-openai-fallback",
+		}))
+		require.Equal(t, "sk-openai-fallback", fallbackRes.APIKey)
+		require.Equal(t, "env:OPENAI_API_KEY", fallbackRes.APIKeySource)
+
+		// 仅 SKILLS_SEED_API_KEY 优先级高于 project.api_key_env。
+		topRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "CUSTOM_KEY"}, nil, envFromMap(map[string]string{
+			"CUSTOM_KEY":          "sk-custom-999999",
+			"OPENAI_API_KEY":      "sk-openai-env",
+			"SKILLS_SEED_API_KEY": "sk-top-override",
+		}))
+		require.Equal(t, "sk-top-override", topRes.APIKey)
+		require.Equal(t, "env:SKILLS_SEED_API_KEY", topRes.APIKeySource)
+	})
+
+	t.Run("cross-host base_url blocks forwarding global api_key", func(t *testing.T) {
+		globalOfficial := &GlobalConfig{
+			LLM: GlobalLLMConfig{
+				Provider: ProviderOpenAI,
+				APIKey:   "sk-global-official-secret",
+			},
+		}
+
+		// 项目配置第三方 base_url 时，严禁透传全局官方 api_key。
+		blocked := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "https://evil.example.com/v1",
+		}, globalOfficial, envFromMap(nil))
+		require.Empty(t, blocked.APIKey)
+		require.Empty(t, blocked.APIKeySource)
+		require.True(t, blocked.CrossHostKeyBlocked)
+		require.False(t, blocked.HasCredentials())
+		require.Error(t, blocked.CredentialError())
+		require.Contains(t, blocked.CredentialError().Error(), "cross-host API key protection")
+
+		// 协议降级（http vs https）同样必须阻断。
+		downgrade := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "http://api.openai.com/v1",
+		}, globalOfficial, envFromMap(nil))
+		require.Empty(t, downgrade.APIKey)
+		require.True(t, downgrade.CrossHostKeyBlocked)
+		require.Error(t, downgrade.CredentialError())
+
+		// 同规范化 Origin（省略默认 443 端口 / 路径差异）允许安全复用全局 api_key。
+		sameOrigin := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "https://api.openai.com:443/v1",
+		}, globalOfficial, envFromMap(nil))
+		require.Equal(t, "sk-global-official-secret", sameOrigin.APIKey)
+		require.Equal(t, "global", sameOrigin.APIKeySource)
+		require.False(t, sameOrigin.CrossHostKeyBlocked)
+		require.NoError(t, sameOrigin.CredentialError())
+
+		// 全局配自定义网关，项目配不同端口时必须阻断。
+		diffPort := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "https://global.example.com:8443/v1",
+		}, global, envFromMap(nil))
+		require.Empty(t, diffPort.APIKey)
+		require.True(t, diffPort.CrossHostKeyBlocked)
+		require.Error(t, diffPort.CredentialError())
+
+		// 通过 project.api_key_env 或 SKILLS_SEED_API_KEY 显式提供凭据时正常放行。
+		explicitProjectEnv := ResolveLLMConfig(LLMConfig{
+			Provider:  ProviderOpenAI,
+			BaseURL:   "https://api.deepseek.com/v1",
+			APIKeyEnv: "DEEPSEEK_API_KEY",
+		}, globalOfficial, envFromMap(map[string]string{
+			"DEEPSEEK_API_KEY": "sk-deepseek-explicit",
+		}))
+		require.Equal(t, "sk-deepseek-explicit", explicitProjectEnv.APIKey)
+		require.Equal(t, "env:DEEPSEEK_API_KEY", explicitProjectEnv.APIKeySource)
+		require.False(t, explicitProjectEnv.CrossHostKeyBlocked)
+		require.True(t, explicitProjectEnv.HasCredentials())
+		require.NoError(t, explicitProjectEnv.CredentialError())
+
+		// 本机回环网关（如 Ollama）绝不泄露全局 Key，同时允许免 Key 本地调用。
+		loopback := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "http://127.0.0.1:11434/v1",
+		}, globalOfficial, envFromMap(nil))
+		require.Empty(t, loopback.APIKey)
+		require.True(t, loopback.HasCredentials())
+		require.NoError(t, loopback.CredentialError())
 	})
 
 	t.Run("loopback openai compatible base_url allows keyless local gateway", func(t *testing.T) {

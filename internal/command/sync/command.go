@@ -656,6 +656,10 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 		}
 	}
 	outputPath := strings.TrimSpace(cont.ConfigRepo.GetEffectiveSkillsPath())
+	if manifest != nil && strings.TrimSpace(manifest.OutputPath) != "" &&
+		filepath.ToSlash(filepath.Clean(manifest.OutputPath)) != filepath.ToSlash(filepath.Clean(outputPath)) {
+		return true
+	}
 	if syncSkillOutputMissing(projectConfig.RootPath, outputPath) {
 		return true
 	}

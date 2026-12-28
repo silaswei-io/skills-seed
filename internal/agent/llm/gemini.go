@@ -54,6 +54,9 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema string, max
 	if resp == nil {
 		return providerResponse{}, errors.New("gemini response was empty")
 	}
+	if err := checkGeminiResponseStatus(resp); err != nil {
+		return providerResponse{}, err
+	}
 
 	content := strings.TrimSpace(resp.Text())
 	if content == "" {
@@ -75,6 +78,38 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema string, max
 		Usage:   usage,
 		Status:  http.StatusOK,
 	}, nil
+}
+
+func checkGeminiResponseStatus(resp *genai.GenerateContentResponse) error {
+	if resp == nil {
+		return nil
+	}
+	if resp.PromptFeedback != nil && resp.PromptFeedback.BlockReason != "" && resp.PromptFeedback.BlockReason != genai.BlockedReasonUnspecified {
+		msg := strings.TrimSpace(resp.PromptFeedback.BlockReasonMessage)
+		if msg != "" {
+			return fmt.Errorf("gemini prompt blocked (block_reason=%s): %s", resp.PromptFeedback.BlockReason, msg)
+		}
+		return fmt.Errorf("gemini prompt blocked (block_reason=%s)", resp.PromptFeedback.BlockReason)
+	}
+	if len(resp.Candidates) == 0 || resp.Candidates[0] == nil {
+		return nil
+	}
+	switch reason := resp.Candidates[0].FinishReason; reason {
+	case genai.FinishReasonMaxTokens, genai.FinishReasonContinuation:
+		return fmt.Errorf("gemini response truncated due to max tokens (finish_reason=%s)", reason)
+	case genai.FinishReasonSafety,
+		genai.FinishReasonRecitation,
+		genai.FinishReasonBlocklist,
+		genai.FinishReasonProhibitedContent,
+		genai.FinishReasonSPII,
+		genai.FinishReasonModelArmor,
+		genai.FinishReasonImageSafety,
+		genai.FinishReasonImageProhibitedContent,
+		genai.FinishReasonImageRecitation:
+		return fmt.Errorf("gemini response blocked (finish_reason=%s)", reason)
+	default:
+		return nil
+	}
 }
 
 func geminiErrorResponse(err error) (providerResponse, error) {

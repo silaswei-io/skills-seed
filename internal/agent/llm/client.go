@@ -90,9 +90,20 @@ func (a *Agent) PromptRenderer() promptloader.Renderer {
 	return a.promptLoader
 }
 
+// AvailabilityError 返回 Agent 不可用时的具体凭据错误（如跨主机全局 Key 保护）。
+func (a *Agent) AvailabilityError() error {
+	if a == nil {
+		return nil
+	}
+	return a.cfg.CredentialError()
+}
+
 // InvokeStructured 执行带动态 JSON Schema 约束、重试、结构修复与 token 诊断的 LLM 调用。
 func (a *Agent) InvokeStructured(ctx context.Context, in agent.StructuredInvoke) (agent.StructuredResult, error) {
 	if !a.IsAvailable() {
+		if credErr := a.cfg.CredentialError(); credErr != nil {
+			return agent.StructuredResult{}, credErr
+		}
 		return agent.StructuredResult{}, fmt.Errorf("%s", i18n.GetWithParams("AgentNotAvailable", map[string]interface{}{"Agent": a.Name()}))
 	}
 

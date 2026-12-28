@@ -1,6 +1,8 @@
 package i18n
 
 import (
+	"regexp"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,8 +86,15 @@ func TestActiveLocalesHaveMatchingKeys(t *testing.T) {
 	english := load("locales/active.en-US.toml")
 	chinese := load("locales/active.zh-CN.toml")
 	require.Len(t, english, len(chinese))
-	for key := range english {
-		require.Contains(t, chinese, key, "missing zh-CN translation for %s", key)
+	placeholderPattern := regexp.MustCompile(`\{\{[^}]+\}\}`)
+	for key, enEntry := range english {
+		zhEntry, ok := chinese[key]
+		require.True(t, ok, "missing zh-CN translation for %s", key)
+		enPlaceholders := placeholderPattern.FindAllString(enEntry["other"], -1)
+		zhPlaceholders := placeholderPattern.FindAllString(zhEntry["other"], -1)
+		sort.Strings(enPlaceholders)
+		sort.Strings(zhPlaceholders)
+		require.Equal(t, enPlaceholders, zhPlaceholders, "placeholder mismatch for i18n key %s", key)
 	}
 }
 

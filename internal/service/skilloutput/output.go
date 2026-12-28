@@ -33,6 +33,9 @@ func SyncWithinRoot(projectRoot, outputPath, manifestPath string, build func(sta
 	if strings.TrimSpace(projectRoot) == "" {
 		return fileio.SyncDirWithOptions(outputPath, syncOpts, build)
 	}
+	if err := detachManagedSymlinkAtOutput(projectRoot, outputPath, manifestPath); err != nil {
+		return err
+	}
 	canonicalTarget, err := projectpath.ResolveCanonicalOutput(projectRoot, outputPath)
 	if err != nil {
 		return err

@@ -31,6 +31,9 @@ func ProbeWithHTTPClient(ctx context.Context, cfg config.ResolvedLLMConfig, http
 		return ProbeResult{}, err
 	}
 	if !cfg.HasCredentials() {
+		if credErr := cfg.CredentialError(); credErr != nil {
+			return ProbeResult{}, credErr
+		}
 		return ProbeResult{}, fmt.Errorf("missing API key for provider %q", cfg.Provider)
 	}
 

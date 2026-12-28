@@ -80,3 +80,62 @@ func TestGeneratorServiceManagesRelativeSymlinksLifecycle(t *testing.T) {
 		{LinkPath: ".claude/skills/demo-dev", Target: "../../.agents/skills/demo-dev"},
 	}, manifest.ManagedSymlinks)
 }
+
+func TestGeneratorServiceMigratingSkillsDirToHistoricalManagedSymlinkDir(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.Language = "go"
+	cfg.Project.RootPath = projectRoot
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Links = []string{".claude/skills"}
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	patternRepo := &mocks.MockPatternRepository{}
+	profileRepo := &mocks.MockProjectProfileRepository{
+		GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+			return &domain.ProjectProfile{ProjectName: "demo", Language: "go"}, nil
+		},
+	}
+	svc := NewGeneratorService(patternRepo, nil, profileRepo, skills.NewLoader("en-US"), cfgRepo, nil, nil)
+	opts := GenerateOptions{NavigationIndex: &codegraph.Index{}, NavigationHash: "nav-1"}
+
+	// 1. 初始状态：主目录 .agents/skills/demo-dev，受管软链 .claude/skills/demo-dev -> ../../.agents/skills/demo-dev。
+	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), cfgRepo.GetEffectiveSkillsPath(), opts))
+	claudePath := filepath.Join(projectRoot, ".claude", "skills", "demo-dev")
+	info, err := os.Lstat(claudePath)
+	require.NoError(t, err)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+
+	// 在旧主目录放置标记文件，验证迁移到 .claude/skills 时绝不会穿透软链误写旧主目录。
+	oldPrimary := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	sentinelPath := filepath.Join(oldPrimary, "old-sentinel.txt")
+	require.NoError(t, os.WriteFile(sentinelPath, []byte("old-primary\n"), 0o644))
+
+	// 2. 迁移 skills.dir 到历史受管软链目录 .claude/skills 并清空 links。
+	cfg = cfgRepo.Get()
+	cfg.Skills.Dir = ".claude/skills"
+	cfg.Skills.Links = []string{}
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), cfgRepo.GetEffectiveSkillsPath(), opts))
+
+	// 新主目录必须是真实目录（非软链）且完整存在，不得被 Reconcile/SyncManagedSymlinks 误删！
+	newInfo, err := os.Lstat(claudePath)
+	require.NoError(t, err)
+	require.Zero(t, newInfo.Mode()&os.ModeSymlink, "migrated primary dir must be a real directory, not a symlink")
+	require.True(t, newInfo.IsDir())
+	require.FileExists(t, filepath.Join(claudePath, "SKILL.md"))
+	require.NoFileExists(t, filepath.Join(claudePath, "old-sentinel.txt"))
+	require.FileExists(t, sentinelPath)
+
+	manifestPath := skilloutput.ManifestPath(seedPath, cfgRepo.GetEffectiveSkillsTarget())
+	manifest, err := skilloutput.ReadManifest(manifestPath)
+	require.NoError(t, err)
+	require.Equal(t, ".claude/skills/demo-dev", manifest.OutputPath)
+	require.Empty(t, manifest.ManagedSymlinks)
+}

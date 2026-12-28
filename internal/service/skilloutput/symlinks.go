@@ -82,6 +82,10 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 	if err != nil {
 		return result, err
 	}
+	primaryRel, err := relWithinRoot(canonRoot, canonPrimary)
+	if err != nil {
+		return result, err
+	}
 	skillName := filepath.Base(canonPrimary)
 	if skillName == "" || skillName == "." || skillName == ".." {
 		return result, fmt.Errorf("invalid skill directory name %q", skillName)
@@ -149,12 +153,13 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 		}
 	}
 
-	// 清理已从 skills.links 移除的历史受管软链（按确定性顺序）。
+	// 清理已从 skills.links 移除的历史受管软链（按确定性顺序），严禁触碰当前主输出目录。
 	stalePaths := make([]string, 0, len(prevByPath))
 	for linkPath := range prevByPath {
-		if !desiredSet[linkPath] {
-			stalePaths = append(stalePaths, linkPath)
+		if linkPath == primaryRel || desiredSet[linkPath] {
+			continue
 		}
+		stalePaths = append(stalePaths, linkPath)
 	}
 	sort.Strings(stalePaths)
 	for _, linkPath := range stalePaths {
@@ -395,6 +400,9 @@ func removeManagedSymlink(canonRoot string, prev ManagedSymlink, prevPrimary str
 		}
 	}
 	fullLinkPath := filepath.Join(canonRoot, filepath.FromSlash(linkRel))
+	if strings.TrimSpace(prevPrimary) != "" && filepath.Clean(fullLinkPath) == filepath.Clean(prevPrimary) {
+		return false, nil
+	}
 	if _, err := projectpath.CanonicalWithinRoot(canonRoot, filepath.Dir(fullLinkPath)); err != nil {
 		return false, &SymlinkWarning{
 			LinkPath: linkRel,
@@ -527,4 +535,106 @@ func normalizeManifestSlashPath(raw string) string {
 		return ""
 	}
 	return strings.TrimPrefix(filepath.ToSlash(filepath.Clean(trimmed)), "./")
+}
+
+// detachManagedSymlinkAtOutput 在 SyncWithinRoot 写入主输出目录前检查目标路径本身是否为历史受管软链
+// （例如用户将 skills.dir 从 .agents/skills 迁移至原本挂载镜像软链的 .claude/skills）。
+// 若命中历史受管软链（登记在旧 manifest 的 ManagedSymlinks 中或直接指向旧主输出目录），
+// 则先安全摘除该软链再由后续流程创建真实主目录，防止 ResolveCanonicalOutput 穿透软链覆盖旧主目录并导致新主目录随后被误删。
+func detachManagedSymlinkAtOutput(projectRoot, outputPath, manifestPath string) error {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(outputPath) == "" {
+		return nil
+	}
+	rawTarget, err := projectpath.Resolve(projectRoot, outputPath)
+	if err != nil {
+		return err
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(projectRoot, projectRoot)
+	if err != nil {
+		return err
+	}
+	canonParent, err := projectpath.CanonicalWithinRoot(projectRoot, filepath.Dir(rawTarget))
+	if err != nil {
+		// 父目录越界时交由后续 ResolveCanonicalOutput 统一返回标准越界错误。
+		return nil
+	}
+	base := filepath.Base(filepath.Clean(rawTarget))
+	if base == "" || base == "." || base == ".." {
+		return nil
+	}
+	directTarget := filepath.Join(canonParent, base)
+	if filepath.Clean(directTarget) == filepath.Clean(canonRoot) {
+		return nil
+	}
+	info, err := os.Lstat(directTarget)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	directRel, err := relWithinRoot(canonRoot, directTarget)
+	if err != nil {
+		return nil
+	}
+	currentTarget, err := os.Readlink(directTarget)
+	if err != nil {
+		return err
+	}
+	if !isHistoricalManagedSymlink(projectRoot, manifestPath, directTarget, directRel, currentTarget) {
+		return nil
+	}
+	if err := os.Remove(directTarget); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("detach managed symlink %q before primary migration: %w", directRel, err)
+	}
+	return nil
+}
+
+func isHistoricalManagedSymlink(projectRoot, manifestPath, directTarget, directRel, currentTarget string) bool {
+	seenPaths := make(map[string]bool)
+	candidates := make([]string, 0, 4)
+	addManifest := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		cleaned := filepath.Clean(p)
+		if seenPaths[cleaned] {
+			return
+		}
+		seenPaths[cleaned] = true
+		candidates = append(candidates, cleaned)
+	}
+	addManifest(manifestPath)
+	for _, p := range AllManifestPaths(filepath.Join(projectRoot, ".skills-seed")) {
+		addManifest(p)
+	}
+
+	for _, mp := range candidates {
+		manifest, err := ReadManifest(mp)
+		if err != nil || manifest == nil {
+			continue
+		}
+		prevPrimary := ""
+		if strings.TrimSpace(manifest.OutputPath) != "" {
+			if resolvedPrimary, resolveErr := projectpath.ResolveCanonicalOutput(projectRoot, manifest.OutputPath); resolveErr == nil {
+				prevPrimary = resolvedPrimary
+			}
+		}
+		for _, item := range manifest.ManagedSymlinks {
+			if normalizeManifestSlashPath(item.LinkPath) != directRel {
+				continue
+			}
+			if isManagedExistingSymlink(currentTarget, directTarget, prevPrimary, item) {
+				return true
+			}
+		}
+		if prevPrimary != "" && isManagedExistingSymlink(currentTarget, directTarget, prevPrimary, ManagedSymlink{}) {
+			return true
+		}
+	}
+	return false
 }

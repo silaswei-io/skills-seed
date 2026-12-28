@@ -73,6 +73,9 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 	if msg == nil {
 		return providerResponse{}, errors.New("anthropic response was empty")
 	}
+	if err := checkAnthropicStopReason(msg.StopReason); err != nil {
+		return providerResponse{}, err
+	}
 
 	var textParts []string
 	for _, block := range msg.Content {
@@ -94,6 +97,19 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 		},
 		Status: http.StatusOK,
 	}, nil
+}
+
+func checkAnthropicStopReason(reason anthropic.StopReason) error {
+	switch reason {
+	case anthropic.StopReasonMaxTokens:
+		return errors.New("anthropic response truncated due to max tokens (stop_reason=max_tokens)")
+	case anthropic.StopReasonModelContextWindowExceeded:
+		return errors.New("anthropic response truncated due to context window limit (stop_reason=model_context_window_exceeded)")
+	case anthropic.StopReasonRefusal:
+		return errors.New("anthropic model refused request (stop_reason=refusal)")
+	default:
+		return nil
+	}
 }
 
 func anthropicErrorResponse(err error) (providerResponse, error) {

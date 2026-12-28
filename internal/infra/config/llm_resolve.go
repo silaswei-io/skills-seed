@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -15,17 +17,19 @@ const (
 
 // ResolvedLLMConfig 表示按「环境变量 > 项目配置 > 全局配置」三级合并后的最终有效 LLM 运行配置及来源。
 type ResolvedLLMConfig struct {
-	Provider       string
-	ProviderSource string
-	APIKey         string
-	APIKeySource   string
-	BaseURL        string
-	BaseURLSource  string
-	Model          string
-	ModelSource    string
-	Timeout        int
-	Parallelism    int
-	Retry          RetryConfig
+	Provider                string
+	ProviderSource          string
+	APIKey                  string
+	APIKeySource            string
+	BaseURL                 string
+	BaseURLSource           string
+	Model                   string
+	ModelSource             string
+	Timeout                 int
+	Parallelism             int
+	Retry                   RetryConfig
+	CrossHostKeyBlocked     bool
+	CrossHostKeyBlockReason string
 }
 
 // HasCredentials 判断当前解析结果是否具备发起 LLM 调用的凭据。
@@ -40,6 +44,18 @@ func (r ResolvedLLMConfig) HasCredentials() bool {
 	return NormalizeLLMProvider(r.Provider) == ProviderOpenAI && IsLoopbackBaseURL(r.BaseURL)
 }
 
+// CredentialError 在因跨主机 Key 保护而阻断全局 API Key 透传且未提供项目/环境变量凭据时返回明确错误。
+func (r ResolvedLLMConfig) CredentialError() error {
+	if r.CrossHostKeyBlocked && !r.HasCredentials() {
+		reason := strings.TrimSpace(r.CrossHostKeyBlockReason)
+		if reason == "" {
+			reason = "cross-host API key protection blocked forwarding global api_key to a different base_url; set SKILLS_SEED_API_KEY or configure llm.api_key_env"
+		}
+		return fmt.Errorf("%s", reason)
+	}
+	return nil
+}
+
 // ResolveCurrentLLMConfig 使用当前进程环境变量和默认全局配置解析最终 LLM 配置。
 func ResolveCurrentLLMConfig(project LLMConfig) (ResolvedLLMConfig, error) {
 	global, err := LoadGlobalConfig()
@@ -52,7 +68,9 @@ func ResolveCurrentLLMConfig(project LLMConfig) (ResolvedLLMConfig, error) {
 // ResolveLLMConfig 按严格优先级解析 LLM 配置：
 // 1. 环境变量 (SKILLS_SEED_* 或对应厂商 OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY)
 // 2. 项目 .skills-seed/config.yaml (仅 llm.provider/base_url/model/parallelism/timeout/api_key_env)
-// 3. 全局 ~/.skills-seed/config.yaml
+// 3. 全局 ~/.skills-seed/config.yaml（仅在同厂商且同规范化 Origin 时才允许透传全局 api_key，防跨主机 Key 泄露）
+//
+// API Key 优先级：SKILLS_SEED_API_KEY > project.api_key_env > 厂商环境变量 > 全局 api_key（受同源保护）
 func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(string) (string, bool)) ResolvedLLMConfig {
 	if lookupEnv == nil {
 		lookupEnv = func(string) (string, bool) { return "", false }
@@ -111,25 +129,8 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	// 全局配置仅在未声明 provider 或与当前解析 provider 一致时参与兜底，防止把 A 厂商的 Key/URL 误发给 B 厂商。
 	globalMatchesProvider := res.Provider != "" && (g.Provider == "" || NormalizeLLMProvider(g.Provider) == res.Provider)
 
-	// 2. API Key 解析：SKILLS_SEED_API_KEY > 厂商环境变量 > project.api_key_env > global.api_key
-	if v := getEnv(EnvSkillsSeedAPIKey); v != "" {
-		res.APIKey = v
-		res.APIKeySource = "env:" + EnvSkillsSeedAPIKey
-	} else if providerKey, envName := lookupProviderAPIKeyEnv(res.Provider, getEnv); providerKey != "" {
-		res.APIKey = providerKey
-		res.APIKeySource = "env:" + envName
-	} else if envName := strings.TrimSpace(project.APIKeyEnv); envName != "" {
-		if v := getEnv(envName); v != "" {
-			res.APIKey = v
-			res.APIKeySource = "env:" + envName
-		}
-	}
-	if res.APIKey == "" && globalMatchesProvider && strings.TrimSpace(g.APIKey) != "" {
-		res.APIKey = strings.TrimSpace(g.APIKey)
-		res.APIKeySource = "global"
-	}
-
-	// 3. Base URL 解析：SKILLS_SEED_BASE_URL > 厂商 BASE_URL 环境变量 > project.base_url > global.base_url
+	// 2. 先解析 Base URL（SKILLS_SEED_BASE_URL > 厂商 BASE_URL 环境变量 > project.base_url > global.base_url），
+	// 以便在 API Key 解析阶段严格校验项目自定义 base_url 与全局 base_url 是否同源。
 	if v := getEnv(EnvSkillsSeedBaseURL); v != "" {
 		res.BaseURL = v
 		res.BaseURLSource = "env:" + EnvSkillsSeedBaseURL
@@ -142,6 +143,29 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	} else if globalMatchesProvider && strings.TrimSpace(g.BaseURL) != "" {
 		res.BaseURL = strings.TrimSpace(g.BaseURL)
 		res.BaseURLSource = "global"
+	}
+
+	// 3. API Key 解析：SKILLS_SEED_API_KEY > project.api_key_env > 厂商环境变量 > global.api_key（同源校验）
+	if v := getEnv(EnvSkillsSeedAPIKey); v != "" {
+		res.APIKey = v
+		res.APIKeySource = "env:" + EnvSkillsSeedAPIKey
+	} else if envName := strings.TrimSpace(project.APIKeyEnv); envName != "" && getEnv(envName) != "" {
+		res.APIKey = getEnv(envName)
+		res.APIKeySource = "env:" + envName
+	} else if providerKey, envName := lookupProviderAPIKeyEnv(res.Provider, getEnv); providerKey != "" {
+		res.APIKey = providerKey
+		res.APIKeySource = "env:" + envName
+	}
+
+	if res.APIKey == "" && globalMatchesProvider && strings.TrimSpace(g.APIKey) != "" {
+		allowed, blockReason := canForwardGlobalAPIKey(res.Provider, res.BaseURL, g.BaseURL)
+		if allowed {
+			res.APIKey = strings.TrimSpace(g.APIKey)
+			res.APIKeySource = "global"
+		} else {
+			res.CrossHostKeyBlocked = true
+			res.CrossHostKeyBlockReason = blockReason
+		}
 	}
 
 	// 4. Model 解析：SKILLS_SEED_MODEL > project.model > global.model > 厂商默认模型
@@ -160,6 +184,69 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	}
 
 	return res
+}
+
+// canForwardGlobalAPIKey 校验当前生效的 Base URL 与全局配置的 Base URL（未设时为官方默认 Origin）是否同源。
+// 若项目或环境指向第三方不同主机/协议/端口，严禁将全局 api_key 透传过去。
+func canForwardGlobalAPIKey(provider, effectiveBaseURL, globalBaseURL string) (bool, string) {
+	effRaw := strings.TrimSpace(effectiveBaseURL)
+	globRaw := strings.TrimSpace(globalBaseURL)
+	if effRaw == "" && globRaw == "" {
+		return true, ""
+	}
+	defaultBase := DefaultBaseURLForProvider(provider)
+	if effRaw == "" {
+		effRaw = defaultBase
+	}
+	if globRaw == "" {
+		globRaw = defaultBase
+	}
+
+	effOrigin, effOK := canonicalURLOrigin(effRaw)
+	globOrigin, globOK := canonicalURLOrigin(globRaw)
+	if effOK && globOK && effOrigin == globOrigin {
+		return true, ""
+	}
+	if effOrigin == "" {
+		effOrigin = effRaw
+	}
+	if globOrigin == "" {
+		globOrigin = globRaw
+	}
+	return false, fmt.Sprintf(
+		"cross-host API key protection: refusing to forward global api_key (origin %s) to different base_url (origin %s); provide credentials via %s or project llm.api_key_env",
+		globOrigin, effOrigin, EnvSkillsSeedAPIKey,
+	)
+}
+
+func canonicalURLOrigin(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" {
+		return "", false
+	}
+	port := strings.TrimSpace(parsed.Port())
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port), true
+	}
+	if strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]", true
+	}
+	return scheme + "://" + host, true
 }
 
 func lookupProviderAPIKeyEnv(provider string, getEnv func(string) string) (string, string) {
