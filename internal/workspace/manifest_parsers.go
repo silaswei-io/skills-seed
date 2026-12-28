@@ -175,9 +175,9 @@ type dotnetProjEntry struct {
 }
 
 type pyprojectParsed struct {
-	Project          pyprojectProjectSection          `toml:"project"`
-	DependencyGroups map[string][]any                 `toml:"dependency-groups"`
-	Tool             pyprojectToolSection             `toml:"tool"`
+	Project          pyprojectProjectSection `toml:"project"`
+	DependencyGroups map[string][]any        `toml:"dependency-groups"`
+	Tool             pyprojectToolSection    `toml:"tool"`
 }
 
 type pyprojectProjectSection struct {

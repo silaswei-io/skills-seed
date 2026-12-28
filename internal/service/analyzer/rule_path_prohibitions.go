@@ -129,7 +129,7 @@ func readRuleMarkdownFiles(projectRoot, relDir string) []string {
 }
 
 // parseRuleForbiddenPaths 从 Markdown 规则文本中通用解析“严禁/禁止/do not edit + 反引号路径”禁令。
-// 严格按子句与转折边界隔离（例如 `严禁修改 \`a/\`，扩展请放在 \`b/\`` 仅禁 `a/`、绝不误禁 `b/`），
+// 严格按子句与转折边界隔离（例如“严禁修改 a/，扩展请放在 b/”仅禁 a/、绝不误禁 b/），
 // 同时支持“禁令标题/冒号行 + 后续无序列表项”结构。
 func parseRuleForbiddenPaths(markdown string) []forbiddenPathRule {
 	if strings.TrimSpace(markdown) == "" {
