@@ -27,18 +27,24 @@ func (a *Agent) newGeminiClient(ctx context.Context) (*genai.Client, error) {
 	})
 }
 
-func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema string, maxOutputTokens int64) (providerResponse, error) {
+func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
 	client, err := a.newGeminiClient(ctx)
 	if err != nil {
 		return providerResponse{}, fmt.Errorf("create gemini client: %w", err)
 	}
 
+	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
+
 	cfg := &genai.GenerateContentConfig{}
 	if maxOutputTokens > 0 {
 		cfg.MaxOutputTokens = int32(maxOutputTokens)
 	}
-	if strings.TrimSpace(outputSchema) != "" {
-		schemaMap, err := unmarshalSchemaMap(outputSchema)
+	nativeSchema := strings.TrimSpace(outputSchema)
+	if nativeSchema == "" {
+		nativeSchema = strings.TrimSpace(strictSchema)
+	}
+	if nativeSchema != "" {
+		schemaMap, err := unmarshalSchemaMap(nativeSchema)
 		if err != nil {
 			return providerResponse{}, err
 		}
@@ -47,7 +53,7 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema string, max
 		cfg.ResponseJsonSchema = schemaMap
 	}
 
-	resp, err := client.Models.GenerateContent(ctx, a.effectiveModel(), genai.Text(prompt), cfg)
+	resp, err := client.Models.GenerateContent(ctx, a.effectiveModel(), genai.Text(effectivePrompt), cfg)
 	if err != nil {
 		return geminiErrorResponse(err)
 	}

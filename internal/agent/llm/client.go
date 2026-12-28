@@ -297,7 +297,7 @@ func (a *Agent) callProvider(ctx context.Context, prompt, contractName, outputSc
 	case config.ProviderAnthropic:
 		return a.callAnthropic(ctx, prompt, outputSchema, strictSchema, maxOutputTokens)
 	case config.ProviderGemini:
-		return a.callGemini(ctx, prompt, outputSchema, maxOutputTokens)
+		return a.callGemini(ctx, prompt, outputSchema, strictSchema, maxOutputTokens)
 	default:
 		return providerResponse{}, fmt.Errorf("%s", i18n.GetWithParams("AgentProviderUnsupported", map[string]interface{}{"Provider": a.cfg.Provider}))
 	}
@@ -370,6 +370,34 @@ func isRetryableCallError(err error) bool {
 	return agent.IsRetryableOutputError(err.Error(), "")
 }
 
+const structuredOutputSchemaMarker = "\n\n[STRICT JSON OUTPUT CONTRACT]\n"
+
+// structuredPromptWithSchema 在带 JSON Schema 的结构化调用中，将完整严格 JSON Schema 契约指令内嵌到提示词中。
+// 这样既保留厂商原生 output_config / response_format / ResponseJsonSchema 约束，也能确保遇到静默忽略这些参数
+// 且不返回 400/422 的第三方代理（如 GLM/DeepSeek/OneAPI/LiteLLM）时，模型首轮即可见到完整 Schema 并输出合规 JSON。
+// 函数对已包含契约标记的提示词幂等，避免 400/422 降级重试时重复拼接。
+func structuredPromptWithSchema(prompt, outputSchema, strictSchema string) string {
+	schema := strings.TrimSpace(strictSchema)
+	if schema == "" {
+		schema = strings.TrimSpace(outputSchema)
+	}
+	if schema == "" {
+		return prompt
+	}
+	if strings.Contains(prompt, structuredOutputSchemaMarker) {
+		return prompt
+	}
+	return prompt +
+		structuredOutputSchemaMarker +
+		"Respond ONLY with a single valid JSON object conforming strictly to the JSON Schema below.\n" +
+		"- Include every required property at every nesting level.\n" +
+		"- Do NOT add any properties not declared in the schema (additionalProperties is false).\n" +
+		"- Match exact enum values, array bounds, and field types.\n" +
+		"- Output raw JSON only: no Markdown code fences (```json), no comments, no leading or trailing prose.\n" +
+		"JSON Schema:\n" +
+		schema
+}
+
 func extractJSONPayload(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -378,11 +406,87 @@ func extractJSONPayload(raw string) (string, error) {
 	if json.Valid([]byte(trimmed)) {
 		return trimmed, nil
 	}
+	if unfenced, ok := stripMarkdownCodeFence(trimmed); ok {
+		return unfenced, nil
+	}
 	candidates := jsonx.Candidates(trimmed)
 	if len(candidates) == 0 {
 		return "", jsonx.ErrNoJSONCandidate
 	}
 	return strings.TrimSpace(candidates[0]), nil
+}
+
+// stripMarkdownCodeFence 剥离模型可能包裹在外的 ```json ... ``` 或 ``` ... ``` 代码围栏，
+// 从后向前寻找合法闭合围栏，避免 JSON 字符串字段内嵌 ```go 等代码块时被提前截断。
+func stripMarkdownCodeFence(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.Contains(trimmed, "```") {
+		return "", false
+	}
+	if strings.HasPrefix(trimmed, "```") {
+		if inner, ok := extractFromFenceStart(trimmed); ok {
+			return inner, true
+		}
+	}
+	for _, offset := range fenceStartOffsets(trimmed) {
+		if inner, ok := extractFromFenceStart(trimmed[offset:]); ok {
+			return inner, true
+		}
+	}
+	return "", false
+}
+
+func extractFromFenceStart(s string) (string, bool) {
+	if !strings.HasPrefix(s, "```") {
+		return "", false
+	}
+	newline := strings.IndexByte(s, '\n')
+	if newline < 0 {
+		return "", false
+	}
+	lang := strings.TrimSpace(s[3:newline])
+	if strings.ContainsAny(lang, " \t{}") {
+		return "", false
+	}
+	if lang != "" && !strings.EqualFold(lang, "json") && !strings.EqualFold(lang, "jsonc") {
+		return "", false
+	}
+	rest := s[newline+1:]
+	searchEnd := len(rest)
+	for {
+		idx := strings.LastIndex(rest[:searchEnd], "```")
+		if idx < 0 {
+			return "", false
+		}
+		candidate := strings.TrimSpace(rest[:idx])
+		if candidate != "" && json.Valid([]byte(candidate)) {
+			return candidate, true
+		}
+		searchEnd = idx
+	}
+}
+
+func fenceStartOffsets(s string) []int {
+	var offsets []int
+	pos := 0
+	for pos < len(s) {
+		lineEnd := strings.IndexByte(s[pos:], '\n')
+		var line string
+		if lineEnd < 0 {
+			line = s[pos:]
+		} else {
+			line = s[pos : pos+lineEnd]
+		}
+		trimmedLine := strings.TrimLeft(line, " \t")
+		if strings.HasPrefix(trimmedLine, "```") {
+			offsets = append(offsets, pos+(len(line)-len(trimmedLine)))
+		}
+		if lineEnd < 0 {
+			break
+		}
+		pos += lineEnd + 1
+	}
+	return offsets
 }
 
 func unmarshalSchemaMap(schemaJSON string) (map[string]any, error) {

@@ -32,11 +32,13 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 		maxTokens = defaultAnthropicMaxTokens
 	}
 
+	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
+
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(a.effectiveModel()),
 		MaxTokens: maxTokens,
 		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
+			anthropic.NewUserMessage(anthropic.NewTextBlock(effectivePrompt)),
 		},
 	}
 
@@ -60,11 +62,9 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 
 	msg, err := client.Messages.New(ctx, params)
 	if err != nil && hasSchema && isAnthropicOutputConfigUnsupported(err) {
-		// 兼容旧版 Anthropic 代理或未开放 output_config 的模型：退回纯文本 JSON 约束 + 客户端严格 Schema 校验。
+		// 兼容旧版 Anthropic 代理或未开放 output_config 的模型：去掉 output_config，
+		// 保留已内嵌完整严格 Schema 的提示词与客户端严格校验重新请求。
 		params.OutputConfig = anthropic.OutputConfigParam{}
-		params.Messages = []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(appendJSONSchemaHint(prompt, outputSchema))),
-		}
 		msg, err = client.Messages.New(ctx, params)
 	}
 	if err != nil {

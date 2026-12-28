@@ -45,9 +45,11 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 	client := a.newOpenAIClient()
 	model := shared.ChatModel(a.effectiveModel())
 
+	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
+
 	params := openai.ChatCompletionNewParams{
 		Model:    model,
-		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage(prompt)},
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
 	}
 	if maxOutputTokens > 0 {
 		params.MaxCompletionTokens = openai.Int(maxOutputTokens)
@@ -79,9 +81,7 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 	completion, err := client.Chat.Completions.New(ctx, params)
 	if err != nil && hasSchema && isOpenAISchemaFormatUnsupported(err) {
 		// 部分 OpenAI 兼容网关（如 DeepSeek、旧版代理或自托管网关）不支持 json_schema/strict，
-		// 自动降级为 json_object 并辅以提示词内契约与客户端严格校验。
-		fallbackPrompt := appendJSONSchemaHint(prompt, outputSchema)
-		params.Messages = []openai.ChatCompletionMessageParamUnion{openai.UserMessage(fallbackPrompt)}
+		// 自动降级为 json_object 并继续复用已内嵌完整严格 Schema 的提示词与客户端严格校验。
 		jsonObj := shared.NewResponseFormatJSONObjectParam()
 		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
 			OfJSONObject: &jsonObj,
@@ -247,13 +247,6 @@ func sanitizeSchemaName(name string) string {
 		return "structured_output"
 	}
 	return b.String()
-}
-
-func appendJSONSchemaHint(prompt, schema string) string {
-	if strings.TrimSpace(schema) == "" {
-		return prompt
-	}
-	return prompt + "\n\nRespond ONLY with a single valid JSON object conforming strictly to this JSON Schema (no Markdown fences, no extra prose):\n" + schema
 }
 
 func cleanAPIErrorMessage(msg, fallback string) string {

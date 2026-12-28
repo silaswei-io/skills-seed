@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -264,7 +265,7 @@ func TestGeminiRejectsMaxTokensTruncationAndSafetyOrRecitationBlocks(t *testing.
 				Timeout:  15,
 			}, nil, srv.Client())
 
-			_, err := a.callGemini(context.Background(), "hello", "", 64)
+			_, err := a.callGemini(context.Background(), "hello", "", "", 64)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantErr)
 		})
@@ -307,4 +308,271 @@ func TestCrossHostBlockedAgentRefusesNetworkCallAndSurfacesProtectionError(t *te
 	require.Error(t, probeErr)
 	require.Contains(t, probeErr.Error(), "cross-host API key protection")
 	require.Zero(t, hits.Load())
+}
+
+func TestStructuredCallsEmbedSchemaInPromptAndUnwrapFencedJSONForSilentProxies(t *testing.T) {
+	t.Run("anthropic proxy silently ignores output_config and returns fenced JSON with inner code block", func(t *testing.T) {
+		var calls atomic.Int32
+		var capturedPrompt string
+		var sawOutputConfig bool
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			var payload struct {
+				OutputConfig any `json:"output_config"`
+				Messages     []struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			sawOutputConfig = payload.OutputConfig != nil
+			if len(payload.Messages) > 0 && len(payload.Messages[0].Content) > 0 {
+				capturedPrompt = payload.Messages[0].Content[0].Text
+			}
+
+			// 模拟代理静默忽略 output_config、直接返回 HTTP 200 且用 ```json 围栏包裹含内嵌 ```go 代码块的合规 JSON。
+			fenced := "```json\n" +
+				`{"content":"# Rule\n` + "```go\\nfunc Wrap(err error) error { return err }\\n```" + `","summary":"Wrap errors","route_terms":["errors"]}` +
+				"\n```"
+			respBytes, err := json.Marshal(map[string]any{
+				"id":          "msg_proxy_silent",
+				"type":        "message",
+				"role":        "assistant",
+				"model":       "glm-5.4",
+				"content":     []map[string]any{{"type": "text", "text": fenced}},
+				"stop_reason": "end_turn",
+				"usage":       map[string]any{"input_tokens": 110, "output_tokens": 45},
+			})
+			require.NoError(t, err)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(respBytes)
+		}))
+		defer srv.Close()
+
+		a := NewWithHTTPClient(config.ResolvedLLMConfig{
+			Provider: config.ProviderAnthropic,
+			APIKey:   "PROXY_MANAGED",
+			BaseURL:  srv.URL,
+			Model:    "claude-sonnet-5[1m]",
+			Timeout:  30,
+		}, nil, srv.Client())
+
+		res, err := a.InvokeStructured(context.Background(), agent.StructuredInvoke{
+			Operation:      "OptimizeRule",
+			Prompt:         "Optimize rule",
+			OutputContract: aicontract.ContractOptimizeRule,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int32(1), calls.Load())
+		require.True(t, sawOutputConfig, "native output_config must still be sent")
+		require.Contains(t, capturedPrompt, "[STRICT JSON OUTPUT CONTRACT]")
+		require.Contains(t, capturedPrompt, `"route_terms"`)
+		require.True(t, json.Valid([]byte(res.Output)))
+		require.Contains(t, res.Output, "func Wrap(err error)")
+		require.False(t, strings.HasPrefix(res.Output, "```"))
+	})
+
+	t.Run("openai proxy silently ignores response_format and returns prose plus fenced JSON", func(t *testing.T) {
+		var calls atomic.Int32
+		var capturedPrompt string
+		var sawResponseFormat bool
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			var payload struct {
+				ResponseFormat any `json:"response_format"`
+				Messages       []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			sawResponseFormat = payload.ResponseFormat != nil
+			if len(payload.Messages) > 0 {
+				capturedPrompt = payload.Messages[0].Content
+			}
+
+			fenced := "Here is the JSON result:\n```json\n" +
+				`{"content":"# Workflow\n` + "```sh\\ngo test ./...\\n```" + `","summary":"Run tests","route_terms":["test"]}` +
+				"\n```\nDone."
+			respBytes, err := json.Marshal(map[string]any{
+				"id":      "chatcmpl-proxy-silent",
+				"object":  "chat.completion",
+				"created": 1700000000,
+				"model":   "deepseek-chat",
+				"choices": []map[string]any{{
+					"index":         0,
+					"message":       map[string]any{"role": "assistant", "content": fenced},
+					"finish_reason": "stop",
+				}},
+				"usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+			})
+			require.NoError(t, err)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(respBytes)
+		}))
+		defer srv.Close()
+
+		a := NewWithHTTPClient(config.ResolvedLLMConfig{
+			Provider: config.ProviderOpenAI,
+			APIKey:   "sk-proxy-silent",
+			BaseURL:  srv.URL + "/v1",
+			Model:    "deepseek-chat",
+			Timeout:  30,
+		}, nil, srv.Client())
+
+		res, err := a.InvokeStructured(context.Background(), agent.StructuredInvoke{
+			Operation:      "OptimizeWorkflow",
+			Prompt:         "Organize workflow",
+			OutputContract: aicontract.ContractOptimizeWorkflow,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int32(1), calls.Load())
+		require.True(t, sawResponseFormat, "native response_format must still be sent")
+		require.Contains(t, capturedPrompt, "[STRICT JSON OUTPUT CONTRACT]")
+		require.Contains(t, capturedPrompt, `"route_terms"`)
+		require.True(t, json.Valid([]byte(res.Output)))
+		require.Contains(t, res.Output, "go test ./...")
+	})
+
+	t.Run("gemini structured call embeds schema in prompt alongside responseJsonSchema and unwraps fence", func(t *testing.T) {
+		var capturedPrompt string
+		var sawNativeSchema bool
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			if genCfg, ok := payload["generationConfig"].(map[string]any); ok {
+				sawNativeSchema = genCfg["responseJsonSchema"] != nil
+			}
+			if contents, ok := payload["contents"].([]any); ok && len(contents) > 0 {
+				if c0, ok := contents[0].(map[string]any); ok {
+					if parts, ok := c0["parts"].([]any); ok && len(parts) > 0 {
+						if p0, ok := parts[0].(map[string]any); ok {
+							capturedPrompt, _ = p0["text"].(string)
+						}
+					}
+				}
+			}
+
+			fenced := "```JSON\n{\"content\":\"# Rule\\nUse context.\",\"summary\":\"Context\",\"route_terms\":[\"ctx\"]}\n```"
+			respBytes, err := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"content":      map[string]any{"role": "model", "parts": []map[string]any{{"text": fenced}}},
+					"finishReason": "STOP",
+				}},
+				"usageMetadata": map[string]any{"promptTokenCount": 80, "candidatesTokenCount": 25, "totalTokenCount": 105},
+			})
+			require.NoError(t, err)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(respBytes)
+		}))
+		defer srv.Close()
+
+		a := NewWithHTTPClient(config.ResolvedLLMConfig{
+			Provider: config.ProviderGemini,
+			APIKey:   "AIzaProxyTest",
+			BaseURL:  srv.URL + "/",
+			Model:    "gemini-2.5-flash",
+			Timeout:  30,
+		}, nil, srv.Client())
+
+		res, err := a.InvokeStructured(context.Background(), agent.StructuredInvoke{
+			Operation:      "OptimizeRule",
+			Prompt:         "Optimize rule",
+			OutputContract: aicontract.ContractOptimizeRule,
+		})
+		require.NoError(t, err)
+		require.True(t, sawNativeSchema)
+		require.Contains(t, capturedPrompt, "[STRICT JSON OUTPUT CONTRACT]")
+		require.Contains(t, capturedPrompt, `"route_terms"`)
+		require.True(t, json.Valid([]byte(res.Output)))
+		require.Contains(t, res.Output, "Use context.")
+	})
+
+	t.Run("400 fallback does not duplicate schema block in prompt", func(t *testing.T) {
+		var calls atomic.Int32
+		var secondPrompt string
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := calls.Add(1)
+			var payload struct {
+				Messages []struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			w.Header().Set("Content-Type", "application/json")
+			if n == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"output_config unsupported"}}`))
+				return
+			}
+			secondPrompt = payload.Messages[0].Content[0].Text
+			_, _ = w.Write([]byte(`{"id":"m2","type":"message","role":"assistant","content":[{"type":"text","text":"{\"content\":\"ok\",\"summary\":\"s\",\"route_terms\":[]}"}],"stop_reason":"end_turn"}`))
+		}))
+		defer srv.Close()
+
+		a := NewWithHTTPClient(config.ResolvedLLMConfig{
+			Provider: config.ProviderAnthropic,
+			APIKey:   "sk-ant-fallback",
+			BaseURL:  srv.URL,
+			Model:    "claude-sonnet-4-5",
+			Timeout:  30,
+		}, nil, srv.Client())
+
+		_, err := a.InvokeStructured(context.Background(), agent.StructuredInvoke{
+			Operation:      "OptimizeRule",
+			Prompt:         "Optimize rule",
+			OutputContract: aicontract.ContractOptimizeRule,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int32(2), calls.Load())
+		require.Equal(t, 1, strings.Count(secondPrompt, "[STRICT JSON OUTPUT CONTRACT]"))
+	})
+}
+
+func TestExtractJSONPayloadMarkdownFences(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "plain json",
+			raw:  `{"a":1}`,
+			want: `{"a":1}`,
+		},
+		{
+			name: "standard json fence",
+			raw:  "```json\n{\"a\": 1}\n```",
+			want: `{"a": 1}`,
+		},
+		{
+			name: "unlabelled fence",
+			raw:  "```\n{\"a\": 2}\n```",
+			want: `{"a": 2}`,
+		},
+		{
+			name: "fenced json with embedded markdown code block",
+			raw:  "```json\n{\"code\": \"```go\\nfunc main() {}\\n```\"}\n```",
+			want: "{\"code\": \"```go\\nfunc main() {}\\n```\"}",
+		},
+		{
+			name: "prose around fenced json with trailing another code fence",
+			raw:  "Result:\n```json\n{\"code\": \"```go\\nfmt.Println()\\n```\"}\n```\nNotes:\n```text\nignore\n```",
+			want: "{\"code\": \"```go\\nfmt.Println()\\n```\"}",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractJSONPayload(tc.raw)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
