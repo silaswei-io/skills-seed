@@ -35,7 +35,8 @@ func TestSkillsNamePersistenceAndValidation(t *testing.T) {
 	loaded, err := NewRepository(seedPath, "en-US")
 	require.NoError(t, err)
 	require.Equal(t, "team-guide", loaded.GetSkillsConfig().Name)
-	require.Equal(t, ".agents/skills/team-guide", loaded.GetSkillsConfig().Paths["codex"])
+	require.Equal(t, DefaultSkillsDir, loaded.GetEffectiveSkillsDir())
+	require.Equal(t, ".agents/skills/team-guide", loaded.GetEffectiveSkillsPath())
 
 	path := filepath.Join(seedPath, "config.yaml")
 	before, err := os.ReadFile(path)

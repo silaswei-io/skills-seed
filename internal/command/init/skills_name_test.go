@@ -11,21 +11,30 @@ import (
 )
 
 func TestInitCommandCustomSkillsName(t *testing.T) {
-	for _, target := range []string{"claude", "codex", "custom"} {
-		t.Run(target, func(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		wantDir  string
+		wantPath string
+	}{
+		{name: "default", args: []string{"--skills-name", "team-guide"}, wantDir: ".agents/skills", wantPath: ".agents/skills/team-guide"},
+		{name: "custom-dir", args: []string{"--skills-name", "team-guide", "--skills-dir", ".custom/skills"}, wantDir: ".custom/skills", wantPath: ".custom/skills/team-guide"},
+		{name: "legacy-claude", args: []string{"--skills-name", "team-guide", "--skills", "claude"}, wantDir: ".claude/skills", wantPath: ".claude/skills/team-guide"},
+		{name: "legacy-codex", args: []string{"--skills-name", "team-guide", "--skills", "codex"}, wantDir: ".agents/skills", wantPath: ".agents/skills/team-guide"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			initGitDir(t, root)
 			t.Chdir(root)
 			cmd := Cmd()
-			cmd.SetArgs([]string{"--skills-name", "team-guide", "--skills", target})
+			cmd.SetArgs(tt.args)
 			require.NoError(t, cmd.Execute())
 			repo, err := config.NewRepository(filepath.Join(root, ".skills-seed"), "en-US")
 			require.NoError(t, err)
 			require.Equal(t, filepath.Base(root), repo.GetProjectConfig().Name)
 			require.Equal(t, "team-guide", repo.GetSkillsConfig().Name)
-			for _, outputTarget := range []string{"claude", "codex", target} {
-				require.Equal(t, skillsPathForTargetAndName(outputTarget, "team-guide"), repo.GetSkillsConfig().Paths[outputTarget])
-			}
+			require.Equal(t, tt.wantDir, repo.GetEffectiveSkillsDir())
+			require.Equal(t, tt.wantPath, repo.GetEffectiveSkillsPath())
 		})
 	}
 }
@@ -62,15 +71,21 @@ func TestWorkspaceCustomSkillsNameIsNotInherited(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(childRoot, "go.mod"), []byte("module example.com/"+child+"\n"), 0o644))
 	}
 	require.NoError(t, initializeSkillWithOptions(filepath.Join(root, "existing-child"), "en-US", domain.ModeProject, initializeSkillOptions{skillsName: "child-guide"}))
-	require.NoError(t, initializeSkillWithOptions(root, "en-US", domain.ModeWorkspace, initializeSkillOptions{skillsName: "team-guide", skillsTarget: "codex"}))
-	for _, tt := range []struct{ path, name, output string }{
-		{"", "team-guide", ".agents/skills/team-guide"},
-		{"new-child", "", ".agents/skills/new-child-dev"},
-		{"existing-child", "child-guide", ".claude/skills/child-guide"},
+	require.NoError(t, initializeSkillWithOptions(root, "en-US", domain.ModeWorkspace, initializeSkillOptions{skillsName: "team-guide", skillsDir: ".agents/skills", skillsLinks: []string{".claude/skills"}}))
+	for _, tt := range []struct {
+		path   string
+		name   string
+		output string
+		links  []string
+	}{
+		{"", "team-guide", ".agents/skills/team-guide", []string{".claude/skills"}},
+		{"new-child", "", ".agents/skills/new-child-dev", []string{".claude/skills"}},
+		{"existing-child", "child-guide", ".agents/skills/child-guide", []string{}},
 	} {
 		repo, err := config.NewRepository(filepath.Join(root, tt.path, ".skills-seed"), "en-US")
 		require.NoError(t, err)
 		require.Equal(t, tt.name, repo.GetSkillsConfig().Name)
-		require.Equal(t, tt.output, config.EffectiveSkillsPath(repo.GetSkillsConfig().Target, repo.GetSkillsConfig()))
+		require.Equal(t, tt.output, repo.GetEffectiveSkillsPath())
+		require.Equal(t, tt.links, repo.GetEffectiveSkillsLinks())
 	}
 }

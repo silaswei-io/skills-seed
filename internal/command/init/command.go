@@ -23,7 +23,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/prompts"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	resetknowledge "github.com/silaswei-io/skills-seed/internal/service/knowledge"
-	"github.com/silaswei-io/skills-seed/internal/skillgen"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 	"github.com/spf13/cobra"
@@ -37,6 +37,8 @@ type commandOptions struct {
 	model        string
 	baseURL      string
 	skills       string
+	skillsDir    string
+	skillsLinks  []string
 	skillsName   string
 	workspace    bool
 	yes          bool
@@ -67,6 +69,8 @@ func Cmd() *cobra.Command {
 	initCmd.Flags().StringVar(&opts.model, "model", "", i18n.Get("InitFlagModel"))
 	initCmd.Flags().StringVar(&opts.baseURL, "base-url", "", i18n.Get("InitFlagBaseURL"))
 	initCmd.Flags().StringVar(&opts.skills, "skills", "", i18n.Get("InitFlagSkills"))
+	initCmd.Flags().StringVar(&opts.skillsDir, "skills-dir", "", i18n.Get("InitFlagSkillsDir"))
+	initCmd.Flags().StringSliceVar(&opts.skillsLinks, "link", nil, i18n.Get("InitFlagLink"))
 	initCmd.Flags().StringVar(&opts.skillsName, "skills-name", "", i18n.Get("InitFlagSkillsName"))
 	initCmd.Flags().BoolVar(&opts.workspace, "workspace", false, i18n.Get("InitFlagWorkspace"))
 	initCmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, i18n.Get("InitFlagYes"))
@@ -147,7 +151,13 @@ func validateInitOptions(opts commandOptions) error {
 	if err := config.ValidateLLMProvider(opts.provider); err != nil {
 		return err
 	}
-	return config.ValidateSkillsName(opts.skillsName)
+	if err := config.ValidateSkillsName(opts.skillsName); err != nil {
+		return err
+	}
+	if err := config.ValidateSkillsDir(opts.skillsDir); err != nil {
+		return err
+	}
+	return config.ValidateSkillsLinks(opts.skillsLinks)
 }
 
 func effectiveInitMode(opts commandOptions) string {
@@ -195,11 +205,17 @@ func ResetCmd() *cobra.Command {
 			if !isValidLocale(opts.skillsLocale) {
 				return fmt.Errorf("%s", i18n.Get("InitLocaleInvalid"))
 			}
+			if err := config.ValidateSkillsDir(opts.skillsDir); err != nil {
+				return err
+			}
+			if err := config.ValidateSkillsLinks(opts.skillsLinks); err != nil {
+				return err
+			}
 			effectiveMode := opts.mode
 			if opts.workspace {
 				effectiveMode = domain.ModeWorkspace
 			}
-			if err := resetSkill(opts.locale, opts.skillsLocale, effectiveMode); err != nil {
+			if err := resetSkillWithOptions(opts.locale, effectiveMode, opts.initializeOptions()); err != nil {
 				return fmt.Errorf("%s", i18n.GetWithParams("InitFailed", map[string]interface{}{"Error": err.Error()}))
 			}
 			return nil
@@ -207,6 +223,8 @@ func ResetCmd() *cobra.Command {
 	}
 	resetCmd.Flags().StringVarP(&opts.locale, "locale", "l", "", i18n.Get("InitFlagLocale"))
 	resetCmd.Flags().StringVar(&opts.skillsLocale, "skills-locale", "", i18n.Get("InitFlagSkillsLocale"))
+	resetCmd.Flags().StringVar(&opts.skillsDir, "skills-dir", "", i18n.Get("InitFlagSkillsDir"))
+	resetCmd.Flags().StringSliceVar(&opts.skillsLinks, "link", nil, i18n.Get("InitFlagLink"))
 	resetCmd.Flags().StringVar(&opts.mode, "mode", domain.ModeProject, i18n.Get("InitFlagMode"))
 	resetCmd.Flags().BoolVar(&opts.workspace, "workspace", false, i18n.Get("InitFlagWorkspace"))
 	resetCmd.Flags().BoolVar(&runtimeFlag, "runtime", false, i18n.Get("ResetFlagRuntime"))
@@ -215,7 +233,7 @@ func ResetCmd() *cobra.Command {
 }
 
 func runRuntimeReset(cmd *cobra.Command, dryRun bool) error {
-	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
+	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("skills-dir") || cmd.Flags().Changed("link") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
 		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeMixedOptions"))
 	}
 	seedPath, err := projectpath.FindSeedPath()
@@ -297,7 +315,7 @@ func parseKnowledgeResetScope(args []string) (resetknowledge.Scope, error) {
 }
 
 func runKnowledgeReset(cmd *cobra.Command, scope resetknowledge.Scope) error {
-	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
+	if cmd.Flags().Changed("locale") || cmd.Flags().Changed("skills-locale") || cmd.Flags().Changed("skills-dir") || cmd.Flags().Changed("link") || cmd.Flags().Changed("mode") || cmd.Flags().Changed("workspace") {
 		return fmt.Errorf("%s", i18n.Get("ResetKnowledgeMixedOptions"))
 	}
 	seedPath, err := projectpath.FindSeedPath()
@@ -420,6 +438,8 @@ func (opts commandOptions) initializeOptions() initializeSkillOptions {
 		llmModel:        opts.model,
 		llmBaseURL:      opts.baseURL,
 		skillsTarget:    opts.skills,
+		skillsDir:       opts.skillsDir,
+		skillsLinks:     append([]string(nil), opts.skillsLinks...),
 		skillsName:      opts.skillsName,
 		skillsLocale:    opts.skillsLocale,
 	}
@@ -433,6 +453,8 @@ type initializeSkillOptions struct {
 	llmModel              string
 	llmBaseURL            string
 	skillsTarget          string
+	skillsDir             string
+	skillsLinks           []string
 	skillsName            string
 	skillsLocale          string
 	agentTotalParallelism int
@@ -446,6 +468,20 @@ func initializeSkillWithOptions(projectRoot, locale, mode string, opts initializ
 		return err
 	}
 	if err := config.ValidateSkillsName(opts.skillsName); err != nil {
+		return err
+	}
+	if err := config.ValidateSkillsDir(opts.skillsDir); err != nil {
+		return err
+	}
+	if err := config.ValidateSkillsLinks(opts.skillsLinks); err != nil {
+		return err
+	}
+	if opts.skillsDir != "" {
+		if _, err := projectpath.ResolveOutput(projectRoot, opts.skillsDir); err != nil {
+			return err
+		}
+	}
+	if err := skilloutput.ValidateLinkDirs(projectRoot, opts.skillsLinks); err != nil {
 		return err
 	}
 	if err := ensureInitProjectRoot(projectRoot, seedPath); err != nil {
@@ -597,7 +633,7 @@ func configureInitializedProject(projectRoot, mode string, configRepo *config.Re
 		logger.Error(i18n.Get("InitSetProjectNameFailed"), "error", err)
 		return "", err
 	}
-	if err := setInitializedProjectSkillsPaths(configRepo, opts.skillsName); err != nil {
+	if err := setInitializedProjectSkillsConfig(configRepo, opts); err != nil {
 		return "", err
 	}
 	if err := configRepo.SetRootPath(projectRoot); err != nil {
@@ -646,13 +682,6 @@ func applyInitLLMAndSkillsOptions(configRepo *config.Repository, opts initialize
 		if opts.llmBaseURL != "" {
 			cfg.LLM.BaseURL = strings.TrimSpace(opts.llmBaseURL)
 		}
-		if err := configRepo.Update(cfg); err != nil {
-			return err
-		}
-	}
-	if opts.skillsTarget != "" {
-		cfg := configRepo.Get()
-		ensureSkillsTarget(cfg, opts.skillsTarget)
 		if err := configRepo.Update(cfg); err != nil {
 			return err
 		}
@@ -752,48 +781,34 @@ func gitOriginRemoteFromConfig(configPath string) string {
 	return ""
 }
 
-func ensureSkillsTarget(cfg *config.Config, target string) {
-	cfg.Skills.Target = target
-	if cfg.Skills.Paths == nil {
-		cfg.Skills.Paths = map[string]string{}
-	}
-	if cfg.Skills.Paths[target] == "" {
-		cfg.Skills.Paths[target] = skillsPathForTargetAndName(target, skillgen.ConfiguredSkillName(cfg.Project, cfg.Skills))
-	}
-}
-
-func setInitializedProjectSkillsPaths(configRepo *config.Repository, name string) error {
+func setInitializedProjectSkillsConfig(configRepo *config.Repository, opts initializeSkillOptions) error {
 	cfg := configRepo.Get()
-	cfg.Skills.Name = name
-	skillName := skillgen.ConfiguredSkillName(cfg.Project, cfg.Skills)
-	if cfg.Skills.Paths == nil {
-		cfg.Skills.Paths = map[string]string{}
-	}
-	for _, target := range []string{"claude", "codex"} {
-		cfg.Skills.Paths[target] = skillsPathForTargetAndName(target, skillName)
-	}
-	if target := strings.TrimSpace(cfg.Skills.Target); target != "" {
-		cfg.Skills.Paths[target] = skillsPathForTargetAndName(target, skillName)
-	}
+	cfg.Skills.Name = opts.skillsName
+	cfg.Skills.Dir = resolveInitSkillsDir(opts)
+	cfg.Skills.Links = append([]string(nil), opts.skillsLinks...)
+	cfg.Skills.Target = ""
+	cfg.Skills.Paths = nil
 	return configRepo.Update(cfg)
 }
 
-func defaultSkillsPathForProjectTarget(target string, projectName string, mode string) string {
-	skillName := skillgen.GeneratedSkillName(projectName)
-	if mode == domain.ModeWorkspace {
-		skillName = skillgen.GeneratedWorkspaceSkillName(projectName)
+func resolveInitSkillsDir(opts initializeSkillOptions) string {
+	if strings.TrimSpace(opts.skillsDir) != "" {
+		return config.CleanSkillsRelativePath(opts.skillsDir)
 	}
-	return skillsPathForTargetAndName(target, skillName)
+	if strings.TrimSpace(opts.skillsTarget) != "" {
+		return legacySkillsDirForTarget(opts.skillsTarget)
+	}
+	return config.DefaultSkillsDir
 }
 
-func skillsPathForTargetAndName(target string, skillName string) string {
+func legacySkillsDirForTarget(target string) string {
 	switch strings.ToLower(strings.TrimSpace(target)) {
 	case "claude":
-		return filepath.ToSlash(filepath.Join(".claude", "skills", skillName))
+		return ".claude/skills"
 	case "codex":
-		return filepath.ToSlash(filepath.Join(".agents", "skills", skillName))
+		return config.DefaultSkillsDir
 	default:
-		return filepath.ToSlash(filepath.Join(".skills", skillName))
+		return ".skills"
 	}
 }
 
@@ -908,21 +923,11 @@ func initializeWorkspaceChildAt(workspaceRoot string, project config.WorkspacePr
 }
 
 func inheritWorkspaceChildSkills(childConfig *config.Config, rootSkills config.SkillsConfig, rootSkillsLocale string) {
-	childConfig.Skills.Target = rootSkills.Target
+	childConfig.Skills.Dir = config.EffectiveSkillsDir(rootSkills)
+	childConfig.Skills.Links = config.EffectiveSkillsLinks(rootSkills)
 	childConfig.Skills.Locale = rootSkillsLocale
-	if childConfig.Skills.Paths == nil {
-		childConfig.Skills.Paths = map[string]string{}
-	}
-	if rootSkills.Paths != nil {
-		for target := range rootSkills.Paths {
-			if childConfig.Skills.Paths[target] == "" {
-				childConfig.Skills.Paths[target] = defaultSkillsPathForProjectTarget(target, childConfig.Project.Name, domain.ModeProject)
-			}
-		}
-	}
-	if childConfig.Skills.Target != "" && childConfig.Skills.Paths[childConfig.Skills.Target] == "" {
-		childConfig.Skills.Paths[childConfig.Skills.Target] = defaultSkillsPathForProjectTarget(childConfig.Skills.Target, childConfig.Project.Name, domain.ModeProject)
-	}
+	childConfig.Skills.Target = ""
+	childConfig.Skills.Paths = nil
 }
 
 func reportExistingWorkspaceChild(project config.WorkspaceProjectConfig, childSeedPath, childConfigPath string, rootConfigRepo *config.Repository) error {
@@ -962,12 +967,14 @@ func reportExistingWorkspaceChild(project config.WorkspaceProjectConfig, childSe
 	return nil
 }
 
-func resetSkill(locale, skillsLocale, mode string) error {
-	return resetSkillWithOptions(locale, mode, commandOptions{skillsLocale: skillsLocale}.initializeOptions())
-}
-
 func resetSkillWithOptions(locale, mode string, opts initializeSkillOptions) error {
 	if err := config.ValidateSkillsName(opts.skillsName); err != nil {
+		return err
+	}
+	if err := config.ValidateSkillsDir(opts.skillsDir); err != nil {
+		return err
+	}
+	if err := config.ValidateSkillsLinks(opts.skillsLinks); err != nil {
 		return err
 	}
 	var projectRoot string
@@ -980,9 +987,21 @@ func resetSkillWithOptions(locale, mode string, opts initializeSkillOptions) err
 			return fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), wdErr)
 		}
 	}
+	if opts.skillsDir != "" {
+		if _, err := projectpath.ResolveOutput(projectRoot, opts.skillsDir); err != nil {
+			return err
+		}
+	}
+	if err := skilloutput.ValidateLinkDirs(projectRoot, opts.skillsLinks); err != nil {
+		return err
+	}
 
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
 	if _, err := os.Stat(seedPath); err == nil {
+		// 备份旧 .skills-seed 之前，依据 manifest 安全清理历史受管相对软链（绝不误删用户真实目录或其他技能）。
+		for _, warn := range skilloutput.CleanupAllManagedSymlinks(projectRoot, seedPath) {
+			logger.Warn(warn.Message)
+		}
 		backupRoot := filepath.Join(projectRoot, ".skills-seed.backup")
 		if err := os.MkdirAll(backupRoot, 0755); err != nil {
 			return err

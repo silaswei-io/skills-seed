@@ -503,7 +503,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		"Retired":         childTotals.PatternsRetired,
 	}))
 
-	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) || rootRulesChanged || languageHealed
+	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
+		syncManagedSymlinksOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
+		rootRulesChanged || languageHealed
 	if err := syncflow.RunAfterLearn(result, childGenerated || rootMissing, func() error {
 		return dependencies.GenerateWorkspaceRoot(cont)
 	}); err != nil {
@@ -638,12 +640,13 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 	if projectConfig.Mode == domain.ModeWorkspace {
 		return syncWorkspaceGeneratedSkillMissing(cont)
 	}
+	var manifest *skilloutput.Manifest
 	{
 		hash, err := navigation.Hash(projectConfig.RootPath)
 		if err != nil {
 			return true
 		}
-		manifest, err := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
+		manifest, err = skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
 		if err != nil || manifest == nil || manifest.NavigationHash != hash {
 			return true
 		}
@@ -653,7 +656,18 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 		}
 	}
 	outputPath := strings.TrimSpace(cont.ConfigRepo.GetEffectiveSkillsPath())
-	return syncSkillOutputMissing(projectConfig.RootPath, outputPath)
+	if syncSkillOutputMissing(projectConfig.RootPath, outputPath) {
+		return true
+	}
+	return skilloutput.ManagedSymlinksOutOfSync(projectConfig.RootPath, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest)
+}
+
+func syncManagedSymlinksOutOfSync(cont *container.Container, projectRoot, outputPath string) bool {
+	if cont == nil || cont.ConfigRepo == nil {
+		return false
+	}
+	manifest, _ := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
+	return skilloutput.ManagedSymlinksOutOfSync(projectRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest)
 }
 
 func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoot string) string {
@@ -838,6 +852,9 @@ func canonicalizeSyncFilePath(filePath string) string {
 func syncWorkspaceGeneratedSkillMissing(cont *container.Container) bool {
 	projectConfig := cont.ConfigRepo.GetProjectConfig()
 	if syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) {
+		return true
+	}
+	if syncManagedSymlinksOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) {
 		return true
 	}
 	for _, project := range cont.ConfigRepo.GetWorkspaceConfig().Projects {

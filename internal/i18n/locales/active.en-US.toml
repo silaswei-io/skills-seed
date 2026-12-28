@@ -8,7 +8,7 @@ other = "Growing project skills for AI agents"
 other = "Learn project conventions from a codebase and generate AI Agent skills."
 
 [RootExample]
-other = "  skills-seed auth\n  skills-seed init --mode project --skills claude --locale en-US\n  skills-seed init --workspace --skills claude --locale en-US\n  skills-seed workspace add ."
+other = "  skills-seed auth\n  skills-seed init --mode project --locale en-US\n  skills-seed init --workspace --link .claude/skills --locale en-US\n  skills-seed workspace add ."
 
 [CobraHelpShort]
 other = "Help about any command"
@@ -332,7 +332,7 @@ other = "Applies When|When to use|Goal|Summary|Description"
 other = "Initialize skills-seed in your project.\n\nThis command will:\n  • Create .skills-seed/ directory\n  • Generate default configuration (config.yaml)\n  • Initialize BoltDB database\n  • Prepare cross-agent compatible prompt and skills templates\n\nPlease run this command in the root directory of a Git repository."
 
 [InitExample]
-other = "  # Initialize a single-project repository with an LLM provider and skills output type\n  skills-seed init --mode project --provider openai --skills claude --locale en-US\n\n  # Initialize a workspace root and currently detected child projects\n  skills-seed init --workspace --skills claude --locale en-US"
+other = "  # Initialize a single-project repository (defaults to .agents/skills/<name>, decoupled from LLM provider)\n  skills-seed init --mode project --provider openai --locale en-US\n\n  # Initialize a workspace root with a relative symlink mirror under .claude/skills\n  skills-seed init --workspace --link .claude/skills --locale en-US"
 
 [InitStart]
 other = "Initialize skills-seed"
@@ -881,8 +881,29 @@ other = "Language for AI output, persisted learned content, and generated Skills
 [InitFlagSkillsName]
 other = "Generated Skill name; defaults to the project-derived name"
 
+[InitFlagSkillsDir]
+other = "Primary Skills output base directory (single source of truth), defaults to .agents/skills"
+
+[InitFlagLink]
+other = "Optional mirror base directories for relative symlinks (repeatable, e.g. --link .claude/skills --link .cursor/skills), defaults to empty"
+
 [SkillsNameInvalid]
 other = "Skill name must be 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or consecutive hyphens"
+
+[SkillsDirInvalid]
+other = "Skills directory must be a relative path inside the repository root (absolute paths, ~, and ../ traversal are forbidden)"
+
+[SkillsLinkInvalid]
+other = "Skills symlink mirror directory must be non-empty and a relative path inside the repository root"
+
+[SkillSymlinkSkippedConflict]
+other = "Skipped managed symlink mirror {{.LinkPath}}: unmanaged entry already exists ({{.Reason}}); existing content preserved"
+
+[SkillSymlinkSkippedDegraded]
+other = "Skipped managed symlink mirror {{.LinkPath}} -> {{.Target}}: symlink creation is not permitted or unsupported in this environment ({{.Error}}); primary output is unaffected"
+
+[SkillSymlinkCleanupSkipped]
+other = "Skipped cleaning up previously managed symlink {{.LinkPath}}: path was modified ({{.Reason}}); existing content preserved"
 
 [InitFlagProvider]
 other = "Project-level LLM provider override (openai, anthropic, or gemini; empty inherits global config or env)"
@@ -900,7 +921,7 @@ other = "Non-interactive mode; skip the first-time global API key setup prompt"
 other = "No LLM API key configured yet. Zero-LLM 'skills-seed sync' works immediately; run 'skills-seed auth' (or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY) when ready for '--semantic', 'rule', or 'workflow'."
 
 [InitFlagSkills]
-other = "Skills output type to write during initialization, for example claude or codex"
+other = "Deprecated compatibility flag: map legacy skills target to base output directory (prefer --skills-dir and --link)"
 
 [InitFlagWorkspace]
 other = "Initialize as workspace mode, equivalent to --mode workspace"
@@ -1623,7 +1644,7 @@ other = "  # Show current project or workspace status\n  skills-seed status"
 other = "Project/Workspace: {{.Name}} (mode: {{.Mode}})"
 
 [StatusRootLine]
-other = "Root: {{.Root}} | Agent: {{.Agent}} | Skills: {{.SkillsTarget}} ({{.SkillsPath}})"
+other = "Root: {{.Root}} | Agent: {{.Agent}} | Skills: {{.SkillsPath}}"
 
 [StatusGuidanceLine]
 other = "Maintained guidance: {{.Rules}} rules, {{.Workflows}} workflows"

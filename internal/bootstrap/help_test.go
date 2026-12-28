@@ -80,7 +80,7 @@ func TestRootHelpUsesConciseIntro(t *testing.T) {
 	require.NotContains(t, helpText, "profile")
 	require.Contains(t, helpText, "从代码库学习项目规范，并生成 AI Agent skills。")
 	require.Contains(t, helpText, "skills-seed auth")
-	require.Contains(t, helpText, "skills-seed init --mode project --skills claude --locale zh-CN")
+	require.Contains(t, helpText, "skills-seed init --mode project --locale zh-CN")
 	require.NotContains(t, helpText, "此工具可集成配置的 AI Agent")
 	require.NotContains(t, helpText, "初始化当前 Git 仓库")
 	require.NotContains(t, helpText, "学习当前代码并生成 skills")

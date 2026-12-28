@@ -69,8 +69,11 @@ func TestNewRepository(t *testing.T) {
 		assert.Contains(t, string(content), "provider:")
 		assert.Contains(t, string(content), "api_key_env:")
 		assert.Contains(t, string(content), "skills:")
-		assert.Contains(t, string(content), "target:")
-		assert.Contains(t, string(content), "paths:")
+		assert.Contains(t, string(content), `dir: ".agents/skills"`)
+		assert.Contains(t, string(content), "links: []")
+		assert.NotContains(t, string(content), "\n  target:")
+		skillsSection := string(content)[strings.Index(string(content), "\nskills:"):strings.Index(string(content), "\nlogging:")]
+		assert.NotContains(t, skillsSection, "\n  paths:")
 	})
 
 	t.Run("generated config uses preceding comments", func(t *testing.T) {
@@ -136,10 +139,11 @@ func TestRepository_Get(t *testing.T) {
 	assert.Empty(t, cfg.LLM.APIKeyEnv)
 	assert.Equal(t, DefaultLLMTimeout, cfg.LLM.Timeout)
 	assert.Equal(t, LearningModeNormal, cfg.Learning.Current.Mode)
-	assert.Equal(t, "claude", cfg.Skills.Target)
+	assert.Equal(t, DefaultSkillsDir, cfg.Skills.Dir)
+	assert.Empty(t, cfg.Skills.Links)
 	assert.Equal(t, "en-US", cfg.Skills.Locale)
-	assert.Equal(t, ".claude/skills/skills-seed-skills", cfg.Skills.Paths["claude"])
-	assert.Equal(t, ".agents/skills/skills-seed-skills", cfg.Skills.Paths["codex"])
+	assert.Empty(t, cfg.Skills.Target)
+	assert.Empty(t, cfg.Skills.Paths)
 	assert.Equal(t, "DEBUG", cfg.Logging.Level)
 	assert.Equal(t, "runtime/logs", cfg.Logging.LogsPath)
 	assert.True(t, cfg.Exclude.GitIgnore)
@@ -174,8 +178,10 @@ func TestRepository_EffectiveGetterDefaults(t *testing.T) {
 	assert.Equal(t, "zh-CN", repo.GetToolLocale())
 	assert.Equal(t, "en-US", repo.GetSkillsLocale())
 	assert.Empty(t, repo.GetEffectiveLLMProvider())
-	assert.Equal(t, "claude", repo.GetEffectiveSkillsTarget())
-	assert.Equal(t, ".claude/skills/skills-seed-skills", repo.GetEffectiveSkillsPath())
+	assert.Equal(t, DefaultSkillsTarget, repo.GetEffectiveSkillsTarget())
+	assert.Equal(t, DefaultSkillsDir, repo.GetEffectiveSkillsDir())
+	assert.Empty(t, repo.GetEffectiveSkillsLinks())
+	assert.Equal(t, ".agents/skills/skills-seed-skills", repo.GetEffectiveSkillsPath())
 	assert.Empty(t, repo.GetProjectConfig().Language)
 	assert.Empty(t, repo.GetWorkspaceProjects())
 }
@@ -736,7 +742,7 @@ func TestRepository_GetLLMConfig(t *testing.T) {
 }
 
 func TestEffectiveSkillsPath(t *testing.T) {
-	skills := SkillsConfig{
+	legacy := SkillsConfig{
 		Target: "beta",
 		Paths: map[string]string{
 			"alpha": "alpha/skills",
@@ -744,12 +750,20 @@ func TestEffectiveSkillsPath(t *testing.T) {
 		},
 	}
 
-	assert.Equal(t, "alpha/skills", EffectiveSkillsPath("alpha", skills))
-	assert.Equal(t, "beta/skills", EffectiveSkillsPath("beta", skills))
-	assert.Equal(t, "", EffectiveSkillsPath("gamma", skills))
-	assert.Equal(t, "", EffectiveSkillsPath("", skills))
-	assert.Equal(t, "beta", EffectiveSkillsTarget(skills))
-	assert.Equal(t, "claude", EffectiveSkillsTarget(SkillsConfig{}))
+	assert.Equal(t, "alpha/skills", EffectiveSkillsPath("alpha", legacy))
+	assert.Equal(t, "beta/skills", EffectiveSkillsPath("beta", legacy))
+	assert.Equal(t, "beta", EffectiveSkillsTarget(legacy))
+	assert.Equal(t, DefaultSkillsTarget, EffectiveSkillsTarget(SkillsConfig{}))
+	assert.Equal(t, DefaultSkillsDir, EffectiveSkillsDir(SkillsConfig{}))
+	assert.Equal(t, ".agents/skills/demo-dev", EffectiveSkillsOutputPath(ProjectConfig{Name: "demo"}, SkillsConfig{}))
+	assert.Equal(t, ".custom/skills/my-skill", EffectiveSkillsOutputPath(ProjectConfig{Name: "demo"}, SkillsConfig{
+		Dir:  ".custom/skills",
+		Name: "my-skill",
+	}))
+	assert.Equal(t, []string{".claude/skills", ".cursor/skills"}, EffectiveSkillsLinks(SkillsConfig{
+		Dir:   ".agents/skills",
+		Links: []string{".claude/skills", ".agents/skills", ".cursor/skills", ".claude/skills"},
+	}))
 }
 
 func TestRepository_GetLearningConfig(t *testing.T) {
@@ -799,7 +813,8 @@ func TestRepository_GetSkillsConfig(t *testing.T) {
 	skillsCfg := repo.GetSkillsConfig()
 
 	assert.Equal(t, "en-US", skillsCfg.Locale)
-	assert.NotEmpty(t, skillsCfg.Paths)
+	assert.Equal(t, DefaultSkillsDir, skillsCfg.Dir)
+	assert.Empty(t, skillsCfg.Links)
 }
 
 func TestRepositoryDefaultSkillsPathForTargetCompatibility(t *testing.T) {

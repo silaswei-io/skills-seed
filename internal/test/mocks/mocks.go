@@ -611,9 +611,19 @@ func (m *MockConfigReader) GetEffectiveSkillsTarget() string {
 	return config.EffectiveSkillsTarget(m.SkillsCfg)
 }
 
+// GetEffectiveSkillsDir 模拟获取有效 Skills 主输出基目录
+func (m *MockConfigReader) GetEffectiveSkillsDir() string {
+	return config.EffectiveSkillsDir(m.SkillsCfg)
+}
+
+// GetEffectiveSkillsLinks 模拟获取有效 Skills 镜像软链基目录列表
+func (m *MockConfigReader) GetEffectiveSkillsLinks() []string {
+	return config.EffectiveSkillsLinks(m.SkillsCfg)
+}
+
 // GetEffectiveSkillsPath 模拟获取有效 Skills 输出路径
 func (m *MockConfigReader) GetEffectiveSkillsPath() string {
-	return config.EffectiveSkillsPath(m.GetEffectiveSkillsTarget(), m.SkillsCfg)
+	return config.EffectiveSkillsOutputPath(m.ProjectCfg, m.SkillsCfg)
 }
 
 // GetWorkspaceProjects 模拟获取工作区子项目配置

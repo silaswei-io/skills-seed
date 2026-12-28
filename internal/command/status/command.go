@@ -117,11 +117,14 @@ func renderStatus(ctx context.Context, out io.Writer, cont *container.Container)
 			llmLabel += "/" + resolved.Model
 		}
 	}
+	skillsDisplay := cont.ConfigRepo.GetEffectiveSkillsPath()
+	if links := cont.ConfigRepo.GetEffectiveSkillsLinks(); len(links) > 0 {
+		skillsDisplay = fmt.Sprintf("%s (links: %s)", skillsDisplay, strings.Join(links, ", "))
+	}
 	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusRootLine", map[string]interface{}{
-		"Root":         projectRoot,
-		"Agent":        llmLabel,
-		"SkillsTarget": cont.ConfigRepo.GetEffectiveSkillsTarget(),
-		"SkillsPath":   cont.ConfigRepo.GetEffectiveSkillsPath(),
+		"Root":       projectRoot,
+		"Agent":      llmLabel,
+		"SkillsPath": skillsDisplay,
 	})); err != nil {
 		return err
 	}

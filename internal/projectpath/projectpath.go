@@ -195,16 +195,14 @@ func resolvePathFromExistingAncestor(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-// ConfiguredSkillOutput 根据 skills target 配置解析最终输出路径。
+// ConfiguredSkillOutput 根据 skills 配置解析最终主输出路径（默认 .agents/skills/<name>）。
 func ConfiguredSkillOutput(projectRoot string, configRepo config.Reader) (string, error) {
-	target := ""
 	outputPath := ""
 	if configRepo != nil {
-		target = configRepo.GetEffectiveSkillsTarget()
 		outputPath = configRepo.GetEffectiveSkillsPath()
 	}
 	if strings.TrimSpace(outputPath) == "" {
-		outputPath = config.DefaultSkillsPathForTarget(target)
+		outputPath = filepath.ToSlash(filepath.Join(config.DefaultSkillsDir, config.DefaultSkillsFallbackName))
 	}
 	return ResolveOutput(projectRoot, outputPath)
 }

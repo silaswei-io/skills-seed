@@ -185,8 +185,9 @@ func TestInitializeProjectWithSkillsSetsTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeProject, configRepo.GetProjectConfig().Mode)
 	require.Empty(t, configRepo.GetLLMConfig().Provider)
-	require.Equal(t, "codex", configRepo.GetSkillsConfig().Target)
-	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetSkillsConfig().Paths["codex"])
+	require.Equal(t, ".agents/skills", configRepo.GetEffectiveSkillsDir())
+	require.Empty(t, configRepo.GetEffectiveSkillsLinks())
+	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetEffectiveSkillsPath())
 }
 
 func TestInitializeProjectWithSkillsLocaleSetsAISkillsContentLanguage(t *testing.T) {
@@ -307,8 +308,8 @@ func TestInitializeProjectWithProviderAndSkillsCanDiffer(t *testing.T) {
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, "anthropic", configRepo.GetLLMConfig().Provider)
-	require.Equal(t, "codex", configRepo.GetSkillsConfig().Target)
-	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetSkillsConfig().Paths["codex"])
+	require.Equal(t, ".agents/skills", configRepo.GetEffectiveSkillsDir())
+	require.Equal(t, ".agents/skills/"+skillgen.GeneratedSkillName(filepath.Base(projectRoot)), configRepo.GetEffectiveSkillsPath())
 }
 
 func TestInitializeProjectSummaryUsesRelativeSeedPathAndDocumentationLink(t *testing.T) {
@@ -376,15 +377,15 @@ func TestInitializeWorkspaceInitializesChildProjectsWithRootSkills(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeWorkspace, rootConfig.GetProjectConfig().Mode)
 	require.Equal(t, "anthropic", rootConfig.GetLLMConfig().Provider)
-	require.Equal(t, "codex", rootConfig.GetSkillsConfig().Target)
-	require.Equal(t, ".agents/skills/"+skillgen.GeneratedWorkspaceSkillName(filepath.Base(workspaceRoot)), rootConfig.GetSkillsConfig().Paths["codex"])
+	require.Equal(t, ".agents/skills", rootConfig.GetEffectiveSkillsDir())
+	require.Equal(t, ".agents/skills/"+skillgen.GeneratedWorkspaceSkillName(filepath.Base(workspaceRoot)), rootConfig.GetEffectiveSkillsPath())
 
 	childConfig, err := config.NewRepository(filepath.Join(childRoot, ".skills-seed"), "zh-CN")
 	require.NoError(t, err)
 	require.Equal(t, domain.ModeProject, childConfig.GetProjectConfig().Mode)
 	require.Equal(t, "anthropic", childConfig.GetLLMConfig().Provider)
-	require.Equal(t, "codex", childConfig.GetSkillsConfig().Target)
-	require.Equal(t, ".agents/skills/backend-dev", childConfig.GetSkillsConfig().Paths["codex"])
+	require.Equal(t, ".agents/skills", childConfig.GetEffectiveSkillsDir())
+	require.Equal(t, ".agents/skills/backend-dev", childConfig.GetEffectiveSkillsPath())
 }
 
 func TestInitializeWorkspaceChildrenFailsForConfiguredChildWithoutGitRepository(t *testing.T) {

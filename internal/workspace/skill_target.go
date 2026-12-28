@@ -42,8 +42,13 @@ func ResolveChildSkillTarget(workspaceRoot string, project config.WorkspaceProje
 	if err != nil {
 		return ChildSkillTarget{}, err
 	}
-	if !exists && rootConfig != nil && rootConfig.GetSkillsConfig().Name != "" {
-		outputPath = filepath.Join(filepath.Dir(outputPath), skillName)
+	if !exists && rootConfig != nil {
+		rootSkills := rootConfig.GetSkillsConfig()
+		if rootSkills.Name != "" || strings.TrimSpace(rootSkills.Dir) != "" || len(rootSkills.Paths) == 0 {
+			outputPath = filepath.Join(filepath.Dir(outputPath), skillName)
+		} else {
+			outputPath = normalizeLegacySkillPath(outputPath, projectName)
+		}
 	} else if !exists || childConfig.GetSkillsConfig().Name == "" {
 		outputPath = normalizeLegacySkillPath(outputPath, projectName)
 	}

@@ -230,3 +230,33 @@ func TestStatusReportsLockedAndCorruptedStorageExplicitly(t *testing.T) {
 	require.Contains(t, out.String(), "project.db 损坏或不可读")
 	require.NotContains(t, out.String(), "共 0 条")
 }
+
+func TestStatusDisplaysPrimarySkillsPathAndConfiguredLinks(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	cfgRepo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo-app"
+	cfg.Project.Mode = domain.ModeProject
+	cfg.Project.RootPath = root
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Links = []string{".claude/skills", ".cursor/skills"}
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{
+		SeedPath:   seedPath,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+	cmd := Cmd(cont)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+
+	text := out.String()
+	require.Contains(t, text, ".agents/skills/demo-app-dev")
+	require.Contains(t, text, "links: .claude/skills, .cursor/skills")
+}

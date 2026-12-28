@@ -17,16 +17,23 @@ import (
 
 const manifestFileName = "manifest.json"
 
-// Manifest 描述一次 Skills 输出对应的已核验知识和生成文件。
+// Manifest 描述一次 Skills 输出对应的已核验知识、生成文件与受管相对软链镜像。
 type Manifest struct {
-	NavigationHash        string         `json:"navigation_hash,omitempty"` // 对应已生成的本地导航版本；扫描本身不能更新此字段。
-	SchemaVersion         int            `json:"schema_version"`
-	KnowledgeSnapshotHash string         `json:"knowledge_snapshot_hash"`
-	ProgramVersion        string         `json:"program_version"`
-	TargetAgent           string         `json:"target_agent"`
-	OutputPath            string         `json:"output_path"`
-	TemplatesHash         string         `json:"templates_hash"`
-	OutputFiles           []ManifestFile `json:"output_files"`
+	NavigationHash        string           `json:"navigation_hash,omitempty"` // 对应已生成的本地导航版本；扫描本身不能更新此字段。
+	SchemaVersion         int              `json:"schema_version"`
+	KnowledgeSnapshotHash string           `json:"knowledge_snapshot_hash"`
+	ProgramVersion        string           `json:"program_version"`
+	TargetAgent           string           `json:"target_agent,omitempty"`
+	OutputPath            string           `json:"output_path"`
+	TemplatesHash         string           `json:"templates_hash"`
+	OutputFiles           []ManifestFile   `json:"output_files"`
+	ManagedSymlinks       []ManagedSymlink `json:"managed_symlinks,omitempty"`
+}
+
+// ManagedSymlink 描述 manifest 登记的一条受管相对软链镜像。
+type ManagedSymlink struct {
+	LinkPath string `json:"link_path"` // 相对于仓库根的软链路径，如 ".claude/skills/demo-dev"
+	Target   string `json:"target"`    // 软链实际写入的相对目标，如 "../../.agents/skills/demo-dev"
 }
 
 // ManifestFile 是单个生成文件的内容摘要。
@@ -105,12 +112,22 @@ func legacyManifestPathFor(manifestPath string) string {
 	return filepath.Join(seedPath, "runtime", "generated-skills", target, manifestFileName)
 }
 
+// CollectOutputFiles 采集指定 Skills 输出目录（通常为 staging）的常规文件摘要列表。
+func CollectOutputFiles(root string) ([]ManifestFile, error) {
+	return outputFiles(root)
+}
+
 // WriteManifest 根据 Skills 输出写入受管审计清单，并清理遗留的旧版 runtime 清单。
 func WriteManifest(outputPath, manifestPath string, manifest Manifest) error {
 	files, err := outputFiles(outputPath)
 	if err != nil {
 		return err
 	}
+	return WriteManifestWithFiles(manifestPath, manifest, files)
+}
+
+// WriteManifestWithFiles 使用预采集的输出文件摘要写入受管审计清单（含受管相对软链登记），并清理遗留旧版 runtime 清单。
+func WriteManifestWithFiles(manifestPath string, manifest Manifest, files []ManifestFile) error {
 	if err := writeManifest(manifestPath, manifest, files, encodeManifest); err != nil {
 		return err
 	}
@@ -118,6 +135,62 @@ func WriteManifest(outputPath, manifestPath string, manifest Manifest) error {
 		_ = os.Remove(legacyPath)
 	}
 	return nil
+}
+
+// ReadManagedSymlinks 从受管清单读取上次登记的受管相对软链列表；清单不存在或损坏时返回 nil。
+func ReadManagedSymlinks(manifestPath string) []ManagedSymlink {
+	manifest, err := ReadManifest(manifestPath)
+	if err != nil || manifest == nil || len(manifest.ManagedSymlinks) == 0 {
+		return nil
+	}
+	out := make([]ManagedSymlink, 0, len(manifest.ManagedSymlinks))
+	for _, item := range manifest.ManagedSymlinks {
+		linkPath := strings.TrimSpace(filepath.ToSlash(item.LinkPath))
+		target := strings.TrimSpace(filepath.ToSlash(item.Target))
+		if linkPath == "" || target == "" {
+			continue
+		}
+		out = append(out, ManagedSymlink{LinkPath: linkPath, Target: target})
+	}
+	return out
+}
+
+// AllManifestPaths 枚举指定 .skills-seed 目录下全部现存的受管清单路径（含 cache 与遗留 runtime）。
+func AllManifestPaths(seedPath string) []string {
+	if strings.TrimSpace(seedPath) == "" {
+		return nil
+	}
+	seedLayout := layout.New(seedPath)
+	roots := []string{
+		seedLayout.Cache("generated-skills"),
+		seedLayout.Runtime("generated-skills"),
+	}
+	seen := make(map[string]struct{})
+	paths := make([]string, 0)
+	for _, base := range roots {
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			candidate := filepath.Join(base, entry.Name(), manifestFileName)
+			info, statErr := os.Stat(candidate)
+			if statErr != nil || info.IsDir() {
+				continue
+			}
+			cleaned := filepath.Clean(candidate)
+			if _, exists := seen[cleaned]; exists {
+				continue
+			}
+			seen[cleaned] = struct{}{}
+			paths = append(paths, cleaned)
+		}
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 type manifestEncoder func(Manifest) ([]byte, error)

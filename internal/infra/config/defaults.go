@@ -24,6 +24,12 @@ const (
 	DefaultIncludeSkillsSeedGeneratedNotice = false
 	// DefaultAnalyzeSourceFilesOnly 表示默认只把源码和构建配置纳入结构化分析。
 	DefaultAnalyzeSourceFilesOnly = true
+	// DefaultSkillsDir 是 Skills 主输出的默认单一真源基目录（与 LLM 厂商彻底解耦）。
+	DefaultSkillsDir = ".agents/skills"
+	// DefaultSkillsFallbackName 是项目名与 skills.name 均为空时的兜底 Skill 目录名。
+	DefaultSkillsFallbackName = "skills-seed-skills"
+	// DefaultSkillsTarget 表示未指定旧版 skills.target 时的统一目标键（供 manifest 等内部归档使用）。
+	DefaultSkillsTarget = "default"
 )
 
 // IsSupportedLocale 判断 CLI 或配置中的语言值是否受支持。
@@ -92,6 +98,9 @@ func DefaultHiddenExcludePatterns() []string {
 		"**/.codegraph/**",
 		"**/.agents/**",
 		"**/.claude/**",
+		"**/.cursor/**",
+		"**/.windsurf/**",
+		"**/.codex/**",
 		"**/.skills/**",
 		"**/.idea/**",
 		"**/.vscode/**",
@@ -174,6 +183,9 @@ func LearnBuiltinExcludePatterns() []string {
 		".codegraph/**",
 		".claude/**",
 		".agents/**",
+		".cursor/**",
+		".windsurf/**",
+		".codex/**",
 		".skills/**",
 		"**/.git/**",
 		"**/.skills-seed/**",
@@ -181,6 +193,9 @@ func LearnBuiltinExcludePatterns() []string {
 		"**/.codegraph/**",
 		"**/.claude/**",
 		"**/.agents/**",
+		"**/.cursor/**",
+		"**/.windsurf/**",
+		"**/.codex/**",
 		"**/.skills/**",
 	}
 }

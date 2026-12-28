@@ -243,12 +243,22 @@ func TestCommitCurrentChangesPropagatesStoreErrors(t *testing.T) {
 func TestConfiguredLearnExcludesIncludesGeneratedSkillDirectories(t *testing.T) {
 	root := t.TempDir()
 	configRepo := &mocks.MockConfigReader{
-		Exclude:   []string{"vendor/**"},
-		SkillsCfg: config.SkillsConfig{Paths: map[string]string{"codex": ".agents/skills/demo"}},
+		Exclude: []string{"vendor/**"},
+		SkillsCfg: config.SkillsConfig{
+			Dir:   "custom-skills",
+			Name:  "demo",
+			Links: []string{"mirror-skills"},
+		},
 	}
 
-	require.Contains(t, ConfiguredLearnExcludes(configRepo, root), "vendor/**")
-	require.Equal(t, []string{".agents/skills/demo"}, GeneratedSkillExcludeDirs(configRepo, root))
+	excludes := ConfiguredLearnExcludes(configRepo, root)
+	require.Contains(t, excludes, "vendor/**")
+	require.Contains(t, excludes, "custom-skills/**")
+	require.Contains(t, excludes, "mirror-skills/**")
+	dirs := GeneratedSkillExcludeDirs(configRepo, root)
+	require.Contains(t, dirs, "custom-skills")
+	require.Contains(t, dirs, "custom-skills/demo")
+	require.Contains(t, dirs, "mirror-skills")
 }
 
 func TestPrepareCurrentChangesUsesSizeModTimeFastPathUnlessForcedOrModified(t *testing.T) {

@@ -8,7 +8,7 @@ other = "为 AI 助手培育项目技能"
 other = "从代码库学习项目规范，并生成 AI Agent skills。"
 
 [RootExample]
-other = "  skills-seed auth\n  skills-seed init --mode project --skills claude --locale zh-CN\n  skills-seed init --workspace --skills claude --locale zh-CN\n  skills-seed workspace add ."
+other = "  skills-seed auth\n  skills-seed init --mode project --locale zh-CN\n  skills-seed init --workspace --link .claude/skills --locale zh-CN\n  skills-seed workspace add ."
 
 [CobraHelpShort]
 other = "查看命令帮助"
@@ -332,7 +332,7 @@ other = "适用场景|使用场景|目标|说明|简介"
 other = "在当前项目中初始化 skills-seed。\n\n此命令将：\n  • 创建 .skills-seed/ 目录\n  • 生成默认配置文件 (config.yaml)\n  • 初始化 BoltDB 数据库\n  • 准备跨 Agent 兼容的 prompt 与 skills 模板\n\n请在 Git 仓库根目录运行此命令。"
 
 [InitExample]
-other = "  # 初始化单项目仓库并指定 LLM 厂商与输出 skills 类型\n  skills-seed init --mode project --provider openai --skills claude --locale zh-CN\n\n  # 初始化 workspace 根仓，并同步初始化当前检测到的子项目\n  skills-seed init --workspace --skills claude --locale zh-CN"
+other = "  # 初始化单项目仓库（默认主输出到 .agents/skills/<name>，与 LLM 厂商解耦）\n  skills-seed init --mode project --provider openai --locale zh-CN\n\n  # 初始化 workspace 根仓并启用 .claude/skills 相对软链镜像\n  skills-seed init --workspace --link .claude/skills --locale zh-CN"
 
 [InitStart]
 other = "初始化 skills-seed"
@@ -881,8 +881,29 @@ other = "AI 输出、沉淀内容和生成 Skills 语言：zh-CN 或 en-US；不
 [InitFlagSkillsName]
 other = "生成的 Skill 名称；不指定时根据项目名生成"
 
+[InitFlagSkillsDir]
+other = "Skills 主输出基目录（单一真源），默认 .agents/skills"
+
+[InitFlagLink]
+other = "可选相对软链镜像基目录，可重复指定（如 --link .claude/skills --link .cursor/skills），默认空"
+
 [SkillsNameInvalid]
 other = "Skill 名称须为 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符"
+
+[SkillsDirInvalid]
+other = "Skills 目录必须为仓库根目录内的相对路径，禁止绝对路径、~ 或 ../ 越界"
+
+[SkillsLinkInvalid]
+other = "Skills 镜像软链目录不能为空，且必须为仓库根目录内的相对路径"
+
+[SkillSymlinkSkippedConflict]
+other = "跳过受管镜像软链 {{.LinkPath}}：目标位置已存在非受管条目（{{.Reason}}），已保留原有内容未覆盖"
+
+[SkillSymlinkSkippedDegraded]
+other = "跳过受管镜像软链 {{.LinkPath}} -> {{.Target}}：当前环境无权限或不支持创建软链（{{.Error}}），主输出目录不受影响"
+
+[SkillSymlinkCleanupSkipped]
+other = "跳过清理历史受管软链 {{.LinkPath}}：检测到路径已变更（{{.Reason}}），已保留未删除"
 
 [InitFlagProvider]
 other = "项目级 LLM 厂商覆盖（openai、anthropic 或 gemini；留空继承全局配置或环境变量）"
@@ -900,7 +921,7 @@ other = "非交互模式；跳过首次无 Key 时的全局凭据配置引导"
 other = "尚未配置 LLM API Key。零 LLM 的 'skills-seed sync' 可直接使用；需要使用 '--semantic'、'rule' 或 'workflow' 时请运行 'skills-seed auth' 或设置 OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY。"
 
 [InitFlagSkills]
-other = "初始化时写入的 skills 输出类型，例如 claude 或 codex"
+other = "兼容旧参数：按目标类型设置默认输出基目录（建议使用 --skills-dir 与 --link）"
 
 [InitFlagWorkspace]
 other = "按 workspace 模式初始化，等价于 --mode workspace"
@@ -1623,7 +1644,7 @@ other = "  # 查看当前项目或工作区状态\n  skills-seed status"
 other = "项目/工作区: {{.Name}} (模式: {{.Mode}})"
 
 [StatusRootLine]
-other = "根目录: {{.Root}} | Agent: {{.Agent}} | Skills: {{.SkillsTarget}} ({{.SkillsPath}})"
+other = "根目录: {{.Root}} | Agent: {{.Agent}} | Skills: {{.SkillsPath}}"
 
 [StatusGuidanceLine]
 other = "手工维护资源: Rules {{.Rules}} 条，Workflows {{.Workflows}} 条"

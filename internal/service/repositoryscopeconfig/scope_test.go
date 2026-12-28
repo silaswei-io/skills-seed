@@ -15,16 +15,23 @@ func TestGeneratedSkillDirsUsesConfiguredProjectRelativePaths(t *testing.T) {
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "en-US")
 	require.NoError(t, err)
 	cfg := configRepo.Get()
-	cfg.Skills.Paths = map[string]string{
-		"claude": ".claude/skills/demo",
-		"codex":  ".agents/skills/demo",
-		"empty":  "",
-		"escape": "../outside",
-	}
+	cfg.Project.Name = "demo"
+	cfg.Skills.Dir = "custom-skills"
+	cfg.Skills.Links = []string{".claude/skills", "mirrors/cursor"}
 	require.NoError(t, configRepo.Update(cfg))
 
-	require.Equal(t, []string{".agents/skills/demo", ".claude/skills/demo"}, GeneratedSkillDirs(configRepo, projectRoot))
+	dirs := GeneratedSkillDirs(configRepo, projectRoot)
+	require.Contains(t, dirs, "custom-skills")
+	require.Contains(t, dirs, "custom-skills/demo-dev")
+	require.Contains(t, dirs, ".claude/skills")
+	require.Contains(t, dirs, "mirrors/cursor")
 	require.Empty(t, GeneratedSkillDirs(nil, t.TempDir()))
+
+	// 验证扫描范围自动排除用户自定义 skills.dir 与 skills.links，防止自扫技能目录。
+	scope := KnowledgeScope(configRepo, projectRoot)
+	require.False(t, scope.AllowsKnowledge("custom-skills/demo-dev/SKILL.md"))
+	require.False(t, scope.AllowsKnowledge("mirrors/cursor/demo-dev/SKILL.md"))
+	require.True(t, scope.AllowsKnowledge("internal/app/service.go"))
 }
 
 func TestKnowledgeExcludesIncludesConfiguredAndGeneratedPaths(t *testing.T) {
@@ -33,12 +40,16 @@ func TestKnowledgeExcludesIncludesConfiguredAndGeneratedPaths(t *testing.T) {
 	require.NoError(t, err)
 	cfg := configRepo.Get()
 	cfg.Exclude.Paths = []string{"private/**"}
-	cfg.Skills.Paths = map[string]string{"codex": ".agents/skills/demo"}
+	cfg.Skills.Dir = "custom-skills"
+	cfg.Skills.Name = "demo"
+	cfg.Skills.Links = []string{"custom-links"}
 	require.NoError(t, configRepo.Update(cfg))
 
 	excludes := KnowledgeExcludes(configRepo, projectRoot)
 	require.Contains(t, excludes, "private/**")
-	require.Contains(t, excludes, ".agents/skills/demo/**")
+	require.Contains(t, excludes, "custom-skills/**")
+	require.Contains(t, excludes, "custom-skills/demo/**")
+	require.Contains(t, excludes, "custom-links/**")
 	require.NotEmpty(t, KnowledgeExcludes(nil, projectRoot))
 }
 

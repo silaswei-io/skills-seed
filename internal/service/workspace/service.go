@@ -241,6 +241,13 @@ func workspaceNameOrDefault(name string) string {
 }
 
 func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, outputPath string, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) error {
+	var linkDirs []string
+	if g.configRepo != nil {
+		linkDirs = g.configRepo.GetEffectiveSkillsLinks()
+	}
+	if err := skilloutput.ValidateLinkDirs(projectConfig.RootPath, linkDirs); err != nil {
+		return err
+	}
 	data, err := g.workspaceTemplateDataWithOutput(ctx, outputPath, projectConfig, workspaceConfig, profile, spec, opts)
 	if err != nil {
 		return err
@@ -248,7 +255,9 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 	targetAgent := g.effectiveWorkspaceTargetAgent()
 	manifestOutputPath := workspaceManifestOutputPath(projectConfig.RootPath, outputPath)
 	manifestPath := workspaceRootManifestPath(projectConfig.RootPath, targetAgent, manifestOutputPath, opts)
-	return skilloutput.SyncWithinRoot(projectConfig.RootPath, outputPath, manifestPath, func(staging string) error {
+	prevManagedSymlinks := skilloutput.ReadManagedSymlinks(manifestPath)
+	var stagedFiles []skilloutput.ManifestFile
+	if err := skilloutput.SyncWithinRoot(projectConfig.RootPath, outputPath, manifestPath, func(staging string) error {
 		rules, err := g.loadRules()
 		if err != nil {
 			return err
@@ -279,14 +288,30 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		if manifestPath == "" {
 			return nil
 		}
-		return skilloutput.WriteManifest(staging, manifestPath, skilloutput.Manifest{
-			KnowledgeSnapshotHash: workspaceKnowledgeSnapshotHash(data),
-			ProgramVersion:        data.ProgramVersion,
-			TargetAgent:           targetAgent,
-			OutputPath:            manifestOutputPath,
-			TemplatesHash:         data.SkillsTemplatesHash,
-		})
-	})
+		stagedFiles, err = skilloutput.CollectOutputFiles(staging)
+		return err
+	}); err != nil {
+		return err
+	}
+
+	symResult, err := skilloutput.SyncManagedSymlinks(projectConfig.RootPath, outputPath, linkDirs, prevManagedSymlinks)
+	if err != nil {
+		return err
+	}
+	for _, warn := range symResult.Warnings {
+		logger.Warn(warn.Message)
+	}
+	if manifestPath == "" {
+		return nil
+	}
+	return skilloutput.WriteManifestWithFiles(manifestPath, skilloutput.Manifest{
+		KnowledgeSnapshotHash: workspaceKnowledgeSnapshotHash(data),
+		ProgramVersion:        data.ProgramVersion,
+		TargetAgent:           targetAgent,
+		OutputPath:            manifestOutputPath,
+		TemplatesHash:         data.SkillsTemplatesHash,
+		ManagedSymlinks:       symResult.Managed,
+	}, stagedFiles)
 }
 
 func (g *WorkspaceGenerator) effectiveWorkspaceTargetAgent() string {
@@ -295,7 +320,7 @@ func (g *WorkspaceGenerator) effectiveWorkspaceTargetAgent() string {
 			return target
 		}
 	}
-	return "claude"
+	return config.DefaultSkillsTarget
 }
 
 func workspaceRootManifestPath(projectRoot, targetAgent, manifestOutputPath string, opts WorkspaceGenerateOptions) string {
@@ -422,7 +447,11 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		return workspaceSkillTemplateData{}, err
 	}
 	ruleReferences := generator.RuleReferences(userRules)
-	siblingSkills := workspacediscovery.DiscoverSiblingRootSkills(projectConfig.RootPath, outputPath)
+	var extraSiblingDirs []string
+	if g.configRepo != nil {
+		extraSiblingDirs = g.configRepo.GetEffectiveSkillsLinks()
+	}
+	siblingSkills := workspacediscovery.DiscoverSiblingRootSkills(projectConfig.RootPath, outputPath, extraSiblingDirs...)
 	summary := ""
 	if profile != nil {
 		summary = profile.Summary

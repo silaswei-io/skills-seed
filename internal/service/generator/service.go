@@ -100,10 +100,17 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	}
 
 	var resolvedOutputPath string
+	var linkDirs []string
+	if s.configRepo != nil {
+		linkDirs = s.configRepo.GetEffectiveSkillsLinks()
+	}
 	if err := runStep(i18n.Get("ProgressGenerateResolveOutput"), func() error {
 		var resolveErr error
 		resolvedOutputPath, resolveErr = s.resolveOutputPath(ctx, outputPath)
-		return resolveErr
+		if resolveErr != nil {
+			return resolveErr
+		}
+		return skilloutput.ValidateLinkDirs(s.projectRoot(ctx), linkDirs)
 	}); err != nil {
 		logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),
 			"operation", "generator.resolve_output_path",
@@ -226,7 +233,9 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 	}
 
 	if err := runStep(i18n.Get("ProgressGenerateWriteSkills"), func() error {
-		return skilloutput.SyncWithinRoot(projectRoot, resolvedOutputPath, manifestPath, func(staging string) error {
+		prevManagedSymlinks := skilloutput.ReadManagedSymlinks(manifestPath)
+		var stagedFiles []skilloutput.ManifestFile
+		if err := skilloutput.SyncWithinRoot(projectRoot, resolvedOutputPath, manifestPath, func(staging string) error {
 			if err := writeRuleOutputs(rules, staging); err != nil {
 				return err
 			}
@@ -262,15 +271,31 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			if manifestPath == "" {
 				return nil
 			}
-			return skilloutput.WriteManifest(staging, manifestPath, skilloutput.Manifest{
-				KnowledgeSnapshotHash: knowledgeSnapshotHash(snapshot, ruleReferences...),
-				NavigationHash:        navigationHash,
-				ProgramVersion:        metadata.ProgramVersion,
-				TargetAgent:           targetAgent,
-				OutputPath:            manifestOutputPath,
-				TemplatesHash:         templatesHash,
-			})
-		})
+			stagedFiles, err = skilloutput.CollectOutputFiles(staging)
+			return err
+		}); err != nil {
+			return err
+		}
+
+		symResult, err := skilloutput.SyncManagedSymlinks(projectRoot, resolvedOutputPath, linkDirs, prevManagedSymlinks)
+		if err != nil {
+			return err
+		}
+		for _, warn := range symResult.Warnings {
+			logger.Warn(warn.Message)
+		}
+		if manifestPath == "" {
+			return nil
+		}
+		return skilloutput.WriteManifestWithFiles(manifestPath, skilloutput.Manifest{
+			KnowledgeSnapshotHash: knowledgeSnapshotHash(snapshot, ruleReferences...),
+			NavigationHash:        navigationHash,
+			ProgramVersion:        metadata.ProgramVersion,
+			TargetAgent:           targetAgent,
+			OutputPath:            manifestOutputPath,
+			TemplatesHash:         templatesHash,
+			ManagedSymlinks:       symResult.Managed,
+		}, stagedFiles)
 	}); err != nil {
 		logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),
 			"operation", "generator.generate_skills",

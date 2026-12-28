@@ -450,8 +450,8 @@ func TestLocalScanCannotConsumePendingGeneration(t *testing.T) {
 	require.NoError(t, err)
 	value := cfg.Get()
 	value.Project.RootPath = root
+	value.Skills.Name = "demo"
 	value.Skills.Target = "codex"
-	value.Skills.Paths = map[string]string{"codex": ".agents/skills/demo"}
 	require.NoError(t, cfg.Update(value))
 	cont := &container.Container{SeedPath: seed, ConfigRepo: cfg}
 	navPath := navigation.SnapshotPath(root)

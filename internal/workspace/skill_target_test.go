@@ -35,8 +35,8 @@ func TestResolveChildSkillTargetUsesChildConfig(t *testing.T) {
 	childConfig, err := config.NewRepository(childSeedPath, "zh-CN")
 	require.NoError(t, err)
 	cfg := childConfig.Get()
-	cfg.Skills.Target = "codex"
-	cfg.Skills.Paths = map[string]string{"codex": ".agents/skills/child"}
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Name = "child"
 	require.NoError(t, childConfig.Update(cfg))
 
 	target, err := ResolveChildSkillTarget(workspaceRoot, config.WorkspaceProjectConfig{ID: "backend", Path: "backend"}, &mocks.MockConfigReader{})

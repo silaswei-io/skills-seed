@@ -79,19 +79,17 @@ learning:
 
 ########################################################################
 # Skills
-# Controls the generated Skills target type, output paths, and AI/Skills content language
+# Controls the single-source-of-truth Skills directory, optional relative symlink mirrors, and content language (decoupled from LLM provider)
 ########################################################################
 skills:
   # Explicit Skill name; empty derives it from the project; use 1–64 lowercase letters, digits, or single hyphens, with no leading/trailing hyphen
   name: ""
-  # Target Skills type (for example claude or codex); controls only generated Skills directory layout
-  target: "claude"
+  # Primary output base directory (single source of truth), default ".agents/skills"; full path is <dir>/<name>
+  dir: ".agents/skills"
+  # Optional mirror base directories for relative symlinks, default []; for example [".claude/skills", ".cursor/skills"]
+  links: []
   # Language used for AI output, persisted learned content, and generated Skills: zh-CN (Chinese) or en-US (English)
   locale: "en-US"
-  # Mapping from Skills target type to output directory; only controls where generated artifacts are saved
-  paths:
-    claude: ".claude/skills/skills-seed-skills"
-    codex: ".agents/skills/skills-seed-skills"
 
 ########################################################################
 # Logging

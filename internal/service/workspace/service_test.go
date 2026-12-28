@@ -120,7 +120,7 @@ func TestGenerateWorkspaceSkillsRebuildsGeneratedOutput(t *testing.T) {
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	outputPath := filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev")
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-workspace-dev")
 	skillPath := filepath.Join(outputPath, "SKILL.md")
 	oldTime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(skillPath, oldTime, oldTime))
@@ -165,7 +165,7 @@ func TestGenerateWorkspaceSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *te
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	outputPath := filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev")
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-workspace-dev")
 	missingPath := filepath.Join(outputPath, "references", "workspace-overview.md")
 	require.NoError(t, os.Remove(missingPath))
 
@@ -205,8 +205,8 @@ func TestGenerateWorkspaceSkillsDoesNotUseRootPatternsAsWorkspaceRules(t *testin
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
 	// 无真实跨项目规则与依赖时不应生成空壳 cross-project-rules.md，也不得把单仓模式提升为工作区内容。
-	require.NoFileExists(t, filepath.Join(projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
+	require.NoFileExists(t, filepath.Join(projectRoot, ".agents", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
 	require.NotContains(t, overview, "插件源码修改规范")
 	require.NotContains(t, overview, "改代码时应该改源插件代码")
 }
@@ -237,7 +237,7 @@ func TestGenerateWorkspaceSkillsWritesWorkspaceWorkflows(t *testing.T) {
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	outputPath := filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev")
+	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-workspace-dev")
 	skill := readGeneratedFile(t, outputPath, "SKILL.md")
 	require.Contains(t, skill, "[release](./workflows/release.md)")
 	require.FileExists(t, filepath.Join(outputPath, "workflows", "release.md"))
@@ -292,12 +292,12 @@ func TestGenerateWorkspaceSkillsUsesPersistedWorkspaceArtifacts(t *testing.T) {
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	require.Contains(t, overview, "学习阶段沉淀：backend 是私有化部署主后端，不是 SaaS。")
 	require.Contains(t, overview, "学习阶段沉淀：负责离线安装包的管理 API。")
 	require.Contains(t, overview, "`shared` - 学习阶段沉淀：离线包共享配置")
 
-	rules := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "cross-project-rules.md")
+	rules := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "cross-project-rules.md")
 	require.Contains(t, rules, "离线交付边界")
 	require.Contains(t, rules, "学习阶段沉淀：变更 backend 时必须保留离线安装包验证。")
 }
@@ -355,7 +355,7 @@ func TestGenerateWorkspaceSkillsRejectsUnknownWorkspaceProjects(t *testing.T) {
 	err := svc.GenerateWorkspaceSkills(context.Background())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `unknown project "ai-rpc"`)
-	require.NoDirExists(t, filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev"))
+	require.NoDirExists(t, filepath.Join(projectRoot, ".agents", "skills", "demo-workspace-dev"))
 }
 
 func TestGenerateWorkspaceSkillsRejectsChildOutputOutsideChildRoot(t *testing.T) {
@@ -390,10 +390,7 @@ skills:
 	err := svc.GenerateWorkspaceSkills(context.Background())
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
-		"OutputPath":  "../escaped-skill",
-		"ProjectRoot": filepath.Join(projectRoot, "backend"),
-	}))
+	assert.Contains(t, err.Error(), "skills.dir")
 	require.NoFileExists(t, filepath.Join(projectRoot, "escaped-skill", "SKILL.md"))
 }
 
@@ -424,7 +421,7 @@ hsmwebapi 是管理 API 入口，core-engine 是核心能力库。
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
 	require.NotContains(t, overview, "HSM 工作区用于管理密码设备")
 	require.NotContains(t, overview, "hsmwebapi 是管理 API 入口")
 	require.NotContains(t, overview, "私有化部署")
@@ -453,14 +450,14 @@ func TestGenerateWorkspaceSkills_DoesNotCallWorkspaceAIInGenerate(t *testing.T) 
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "hsm-workspace-dev", "references", "workspace-overview.md")
 	require.Contains(t, overview, "hsmwebapi")
 	require.Contains(t, overview, "kmip-go")
 	require.NotContains(t, overview, "HSM 工作区负责私有化密码设备管理")
 	require.NotContains(t, overview, "hsmwebapi 调用 kmip-go 实现 KMIP 能力")
 
 	// 无静态跨仓依赖或跨项目规则时不生成空壳 cross-project-rules.md。
-	require.NoFileExists(t, filepath.Join(projectRoot, ".claude", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
+	require.NoFileExists(t, filepath.Join(projectRoot, ".agents", "skills", "hsm-workspace-dev", "references", "cross-project-rules.md"))
 }
 
 func TestGenerateWorkspaceSkills_RootSkillStaysConciseAndRoutesViaOverview(t *testing.T) {
@@ -496,7 +493,7 @@ skills:
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
 
-	rootSkill := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "SKILL.md")
+	rootSkill := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "SKILL.md")
 	require.NotContains(t, rootSkill, "## 工作区地图")
 	require.NotContains(t, rootSkill, "## 路由规则")
 	require.NotContains(t, rootSkill, "## 影响范围判断")
@@ -506,7 +503,7 @@ skills:
 	require.Contains(t, rootSkill, "[工作区概览](./references/workspace-overview.md)")
 	require.NotContains(t, rootSkill, "./references/cross-project-rules.md")
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	require.NotContains(t, overview, "backend/.skills-seed/config.yaml")
 	require.Contains(t, overview, "backend/.agents/skills/custom-child-skill/SKILL.md")
 }
@@ -531,7 +528,7 @@ func TestGenerateWorkspaceSkills_RoutingTableHasNoBlankLines(t *testing.T) {
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	assertMarkdownTableHasNoBlankLines(t, overview, "## 路由表")
 }
 
@@ -552,7 +549,7 @@ func TestGenerateWorkspaceSkills_DoesNotPersistRuntimeUserContext(t *testing.T) 
 	ctx := runtimecontext.WithUserContext(context.Background(), "本次运行的一次性原文不能进入 workspace skill")
 	require.NoError(t, svc.GenerateWorkspaceSkills(ctx))
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	require.NotContains(t, overview, "本次运行的一次性原文不能进入 workspace skill")
 }
 
@@ -647,16 +644,16 @@ skills:
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
-	require.FileExists(t, filepath.Join(projectRoot, ".claude", "skills", "demo-workspace-dev", "SKILL.md"))
+	require.FileExists(t, filepath.Join(projectRoot, ".agents", "skills", "demo-workspace-dev", "SKILL.md"))
 	require.NoFileExists(t, filepath.Join(projectRoot, "backend", ".agents", "skills", "custom-child-skill", "SKILL.md"))
 	require.NoFileExists(t, filepath.Join(projectRoot, "backend", ".claude", "skills", "skills-seed-skills", "SKILL.md"))
 
-	rootSkill := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "SKILL.md")
+	rootSkill := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "SKILL.md")
 	assert.NotContains(t, rootSkill, "子项目自带 skills-seed")
 	assert.NotContains(t, rootSkill, "backend/.skills-seed/config.yaml")
 	assert.NotContains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
 
-	overview := readGeneratedFile(t, projectRoot, ".claude", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
+	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	assert.NotContains(t, overview, "backend/.skills-seed/config.yaml")
 	assert.NotContains(t, overview, "子项目自带 skills-seed")
 	assert.Contains(t, overview, "backend/.agents/skills/custom-child-skill/SKILL.md")
@@ -1075,4 +1072,38 @@ func TestGenerateWorkspaceSkillsDiscoversAndRoutesSiblingHandAuthoredRootSkills(
 			}
 		})
 	}
+}
+
+func TestGenerateWorkspaceSkillsSymlinkMirrorNotDuplicatedAsSiblingSkill(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	repo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := repo.Get()
+	cfg.Project.Name = "acme"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Links = []string{".claude/skills"}
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, repo.Update(cfg))
+
+	svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, nil, nil, nil)
+	// 首次生成建立主目录与 .claude/skills 相对软链。
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	mirrorPath := filepath.Join(root, ".claude", "skills", "acme-workspace-dev")
+	target, err := os.Readlink(mirrorPath)
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(target))
+	require.Equal(t, "../../.agents/skills/acme-workspace-dev", filepath.ToSlash(target))
+
+	// 二次生成时 .claude/skills/acme-workspace-dev 已存在且指向主目录，绝不得被重复发现为同级手写根技能。
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	overview := readGeneratedFile(t, root, ".agents", "skills", "acme-workspace-dev", "references", "workspace-overview.md")
+	require.NotContains(t, overview, "## Sibling Root Skills")
+	require.NotContains(t, overview, ".claude/skills/acme-workspace-dev")
 }

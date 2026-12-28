@@ -56,15 +56,22 @@ func TestPrepareIncrementalFileChangesExcludesGeneratedSkills(t *testing.T) {
 	writeLearnFile(t, projectRoot, "main.go", "package main\n")
 	writeLearnFile(t, projectRoot, ".agents/skills/skills-seed-skills/SKILL.md", "# generated\n")
 	writeLearnFile(t, projectRoot, ".claude/skills/skills-seed-skills/SKILL.md", "# generated\n")
+	writeLearnFile(t, projectRoot, "custom-skills/skills-seed-skills/SKILL.md", "# generated\n")
+	writeLearnFile(t, projectRoot, "mirror-links/skills-seed-skills/SKILL.md", "# mirror\n")
 	gitAddAll(t, projectRoot)
 
 	repo := newLearnTracker(t, projectRoot)
 	configRepo := newIncrementalConfig(t, projectRoot)
+	cfg := configRepo.Get()
+	cfg.Skills.Dir = "custom-skills"
+	cfg.Skills.Links = []string{"mirror-links"}
+	require.NoError(t, configRepo.Update(cfg))
 
 	changes, err := fileanalysis.PrepareCurrentChanges(ctx, repo, configRepo, projectRoot, projectRoot, domain.FileAnalysisScope{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"main.go"}, changes.AddedOrModified)
-	require.ElementsMatch(t, []string{".agents/skills/skills-seed-skills", ".claude/skills/skills-seed-skills"}, changes.ExcludedGeneratedSkillDirs)
+	require.Contains(t, changes.ExcludedGeneratedSkillDirs, "custom-skills")
+	require.Contains(t, changes.ExcludedGeneratedSkillDirs, "mirror-links")
 }
 
 func TestPrepareIncrementalFileChangesSkipsDocumentsButKeepsDocsSource(t *testing.T) {

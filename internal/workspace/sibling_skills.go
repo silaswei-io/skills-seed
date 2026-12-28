@@ -23,9 +23,9 @@ type SiblingSkill struct {
 	Description string
 }
 
-// DiscoverSiblingRootSkills 自动发现工作区根技能同级目录（如 .agents/skills/）下除自身外的手写根技能，
-// 返回稳定排序的仓内相对路径与摘要，供根工作区 workspace-overview.md 导流。
-func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string) []SiblingSkill {
+// DiscoverSiblingRootSkills 自动发现工作区根技能同级目录（如 .agents/skills/、.claude/skills/ 及自定义 skills.links）
+// 下除自身外的手写根技能，通过 EvalSymlinks 规范路径去重，确保镜像软链绝不被重复发现为手写同级技能。
+func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string, extraSkillDirs ...string) []SiblingSkill {
 	cleanRoot := strings.TrimSpace(workspaceRoot)
 	if cleanRoot == "" {
 		return nil
@@ -43,20 +43,25 @@ func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string) []S
 		}
 	}
 
-	searchDirs := make([]string, 0, 2)
-	seenSearchDirs := make(map[string]bool, 2)
+	searchDirs := make([]string, 0, 3+len(extraSkillDirs))
+	seenSearchDirs := make(map[string]bool, 3+len(extraSkillDirs))
 	addSearchDir := func(dir string) {
-		if strings.TrimSpace(dir) == "" {
+		trimmed := strings.TrimSpace(dir)
+		if trimmed == "" {
 			return
 		}
-		absDir, absErr := filepath.Abs(filepath.Clean(dir))
+		candidate := trimmed
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(canonRoot, filepath.FromSlash(trimmed))
+		}
+		absDir, absErr := filepath.Abs(filepath.Clean(candidate))
 		if absErr != nil {
 			return
 		}
 		canonDir := canonicalSiblingPath(absDir)
 		// 仅扫描工作区根目录内的技能父目录，防止越界泄露宿主机全局目录。
 		rel, relErr := filepath.Rel(canonRoot, canonDir)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			return
 		}
 		if seenSearchDirs[canonDir] {
@@ -74,6 +79,10 @@ func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string) []S
 		addSearchDir(filepath.Dir(canonSelf))
 	}
 	addSearchDir(filepath.Join(canonRoot, ".agents", "skills"))
+	addSearchDir(filepath.Join(canonRoot, ".claude", "skills"))
+	for _, extraDir := range extraSkillDirs {
+		addSearchDir(extraDir)
+	}
 
 	seenCanonSkillDirs := make(map[string]bool)
 	seenNames := make(map[string]bool)
@@ -94,6 +103,11 @@ func DiscoverSiblingRootSkills(workspaceRoot, currentSkillOutputPath string) []S
 				continue
 			}
 			canonChild := canonicalSiblingPath(childDir)
+			// 严禁软链指向工作区根目录之外的目标。
+			childRel, childRelErr := filepath.Rel(canonRoot, canonChild)
+			if childRelErr != nil || childRel == ".." || strings.HasPrefix(childRel, ".."+string(filepath.Separator)) || filepath.IsAbs(childRel) {
+				continue
+			}
 			if canonChild == canonSelf || seenCanonSkillDirs[canonChild] {
 				continue
 			}

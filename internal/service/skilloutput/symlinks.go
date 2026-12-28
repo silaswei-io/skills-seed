@@ -1,0 +1,530 @@
+package skilloutput
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+
+	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
+)
+
+// SymlinkWarning 描述单条镜像软链跳过、冲突或降级的非致命告警。
+type SymlinkWarning struct {
+	LinkPath string
+	Message  string
+	Err      error
+}
+
+// SyncSymlinksResult 汇总一次受管相对软链同步后的登记列表、清理项和告警。
+type SyncSymlinksResult struct {
+	Managed  []ManagedSymlink
+	Removed  []string
+	Warnings []SymlinkWarning
+}
+
+// symlinkCreate 允许单测注入跨平台（如 Windows 无权限）软链创建错误，默认直接调用 os.Symlink。
+var symlinkCreate = os.Symlink
+
+// ValidateLinkDirs 校验所有 skills.links 镜像基目录严格位于仓库根内，拦截 ../ 逃逸、绝对路径与软链越界。
+func ValidateLinkDirs(projectRoot string, linkDirs []string) error {
+	if len(linkDirs) == 0 {
+		return nil
+	}
+	for _, raw := range linkDirs {
+		if err := config.ValidateSkillsRelativeDir("skills.links", raw); err != nil {
+			return err
+		}
+		if strings.TrimSpace(projectRoot) == "" {
+			continue
+		}
+		resolved, err := projectpath.ResolveOutput(projectRoot, raw)
+		if err != nil {
+			return err
+		}
+		if _, err := projectpath.CanonicalWithinRoot(projectRoot, resolved); err != nil {
+			return fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+				"OutputPath":  raw,
+				"ProjectRoot": projectRoot,
+			}))
+		}
+	}
+	return nil
+}
+
+// SyncManagedSymlinks 根据主输出目录与 skills.links 安全同步相对软链镜像：
+// 1. 仅使用 filepath.Rel 相对软链，严禁绝对路径；
+// 2. 严格拦截 skills.dir 与 skills.links 越出仓库根或经软链越界；
+// 3. 严禁覆盖/删除用户真实目录、普通文件或指向他处的非受管软链，冲突时输出清晰告警跳过；
+// 4. 从 skills.links 移除某项时，仅安全清理 manifest 登记且仍指向受管目标的软链；
+// 5. Windows/受限环境无权限创建目录软链时优雅降级告警，不中断主输出生成。
+func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []string, previousManaged []ManagedSymlink) (SyncSymlinksResult, error) {
+	result := SyncSymlinksResult{
+		Managed: make([]ManagedSymlink, 0, len(linkDirs)),
+	}
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(primaryOutputPath) == "" {
+		return result, nil
+	}
+	if err := ValidateLinkDirs(projectRoot, linkDirs); err != nil {
+		return result, err
+	}
+
+	canonRoot, err := projectpath.CanonicalWithinRoot(projectRoot, projectRoot)
+	if err != nil {
+		return result, err
+	}
+	canonPrimary, err := projectpath.ResolveCanonicalOutput(projectRoot, primaryOutputPath)
+	if err != nil {
+		return result, err
+	}
+	skillName := filepath.Base(canonPrimary)
+	if skillName == "" || skillName == "." || skillName == ".." {
+		return result, fmt.Errorf("invalid skill directory name %q", skillName)
+	}
+
+	prevByPath := make(map[string]ManagedSymlink, len(previousManaged))
+	for _, prev := range previousManaged {
+		p := normalizeManifestSlashPath(prev.LinkPath)
+		t := normalizeManifestSlashPath(prev.Target)
+		if p != "" && t != "" {
+			prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
+		}
+	}
+
+	type desiredLink struct {
+		linkAbs string
+		linkRel string
+	}
+	desired := make([]desiredLink, 0, len(linkDirs))
+	desiredSet := make(map[string]bool, len(linkDirs))
+
+	for _, rawDir := range linkDirs {
+		canonBase, err := projectpath.ResolveCanonicalOutput(projectRoot, rawDir)
+		if err != nil {
+			return result, err
+		}
+		linkAbs := filepath.Join(canonBase, skillName)
+		if filepath.Clean(linkAbs) == filepath.Clean(canonPrimary) {
+			// 与主输出路径重合时直接跳过，避免自链。
+			continue
+		}
+		linkRel, err := relWithinRoot(canonRoot, linkAbs)
+		if err != nil {
+			return result, fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+				"OutputPath":  rawDir,
+				"ProjectRoot": projectRoot,
+			}))
+		}
+		if desiredSet[linkRel] {
+			continue
+		}
+		desiredSet[linkRel] = true
+		desired = append(desired, desiredLink{linkAbs: linkAbs, linkRel: linkRel})
+	}
+
+	for _, item := range desired {
+		relTarget, err := filepath.Rel(filepath.Dir(item.linkAbs), canonPrimary)
+		if err != nil {
+			return result, err
+		}
+		if filepath.IsAbs(relTarget) {
+			return result, fmt.Errorf("refusing to create absolute symlink target %q for %q", relTarget, item.linkRel)
+		}
+		relTargetSlash := filepath.ToSlash(filepath.Clean(relTarget))
+
+		managed, warn, syncErr := ensureRelativeSymlink(canonRoot, item.linkAbs, item.linkRel, relTarget, relTargetSlash, canonPrimary, prevByPath[item.linkRel])
+		if syncErr != nil {
+			return result, syncErr
+		}
+		if warn != nil {
+			result.Warnings = append(result.Warnings, *warn)
+		}
+		if managed != nil {
+			result.Managed = append(result.Managed, *managed)
+		}
+	}
+
+	// 清理已从 skills.links 移除的历史受管软链（按确定性顺序）。
+	stalePaths := make([]string, 0, len(prevByPath))
+	for linkPath := range prevByPath {
+		if !desiredSet[linkPath] {
+			stalePaths = append(stalePaths, linkPath)
+		}
+	}
+	sort.Strings(stalePaths)
+	for _, linkPath := range stalePaths {
+		removed, warn := removeManagedSymlink(canonRoot, prevByPath[linkPath], canonPrimary)
+		if warn != nil {
+			result.Warnings = append(result.Warnings, *warn)
+		}
+		if removed {
+			result.Removed = append(result.Removed, linkPath)
+		}
+	}
+
+	sort.Slice(result.Managed, func(i, j int) bool {
+		return result.Managed[i].LinkPath < result.Managed[j].LinkPath
+	})
+	return result, nil
+}
+
+// CleanupAllManagedSymlinks 读取 .skills-seed 下所有 manifest 清单并安全清理受管软链（供 reset 使用）。
+// 仅删除 manifest 登记且仍为对应受管软链的条目，绝不误删用户真实目录或其他同级技能。
+func CleanupAllManagedSymlinks(projectRoot, seedPath string) []SymlinkWarning {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(seedPath) == "" {
+		return nil
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(projectRoot, projectRoot)
+	if err != nil {
+		return nil
+	}
+	var warnings []SymlinkWarning
+	seen := make(map[string]bool)
+	for _, manifestPath := range AllManifestPaths(seedPath) {
+		manifest, readErr := ReadManifest(manifestPath)
+		if readErr != nil || manifest == nil || len(manifest.ManagedSymlinks) == 0 {
+			continue
+		}
+		prevPrimary := ""
+		if strings.TrimSpace(manifest.OutputPath) != "" {
+			if p, resolveErr := projectpath.ResolveCanonicalOutput(projectRoot, manifest.OutputPath); resolveErr == nil {
+				prevPrimary = p
+			}
+		}
+		for _, item := range manifest.ManagedSymlinks {
+			linkPath := normalizeManifestSlashPath(item.LinkPath)
+			target := normalizeManifestSlashPath(item.Target)
+			if linkPath == "" || target == "" {
+				continue
+			}
+			key := linkPath + "->" + target
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if _, warn := removeManagedSymlink(canonRoot, ManagedSymlink{LinkPath: linkPath, Target: target}, prevPrimary); warn != nil {
+				warnings = append(warnings, *warn)
+			}
+		}
+	}
+	return warnings
+}
+
+// ManagedSymlinksOutOfSync 检查当前配置的 skills.links 与 manifest 登记及磁盘软链状态是否不一致。
+// 若被用户真实目录/非受管文件阻挡则不视为缺失，避免 sync 陷入无意义重复生成。
+func ManagedSymlinksOutOfSync(projectRoot, primaryOutputPath string, linkDirs []string, manifest *Manifest) bool {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(primaryOutputPath) == "" {
+		return false
+	}
+	if err := ValidateLinkDirs(projectRoot, linkDirs); err != nil {
+		// 非法越界配置返回 true，促使 sync 阶段立刻执行并报错拦停。
+		return true
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(projectRoot, projectRoot)
+	if err != nil {
+		return false
+	}
+	canonPrimary, err := projectpath.ResolveCanonicalOutput(projectRoot, primaryOutputPath)
+	if err != nil {
+		return true
+	}
+	skillName := filepath.Base(canonPrimary)
+	if skillName == "" || skillName == "." || skillName == ".." {
+		return false
+	}
+
+	prevByPath := make(map[string]ManagedSymlink)
+	if manifest != nil {
+		for _, item := range manifest.ManagedSymlinks {
+			p := normalizeManifestSlashPath(item.LinkPath)
+			t := normalizeManifestSlashPath(item.Target)
+			if p != "" && t != "" {
+				prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
+			}
+		}
+	}
+
+	desiredSet := make(map[string]bool, len(linkDirs))
+	for _, rawDir := range linkDirs {
+		canonBase, err := projectpath.ResolveCanonicalOutput(projectRoot, rawDir)
+		if err != nil {
+			return true
+		}
+		linkAbs := filepath.Join(canonBase, skillName)
+		if filepath.Clean(linkAbs) == filepath.Clean(canonPrimary) {
+			continue
+		}
+		linkRel, err := relWithinRoot(canonRoot, linkAbs)
+		if err != nil {
+			return true
+		}
+		desiredSet[linkRel] = true
+
+		relTarget, err := filepath.Rel(filepath.Dir(linkAbs), canonPrimary)
+		if err != nil {
+			return true
+		}
+		wantTarget := filepath.ToSlash(filepath.Clean(relTarget))
+
+		info, lstatErr := os.Lstat(linkAbs)
+		if lstatErr != nil {
+			if os.IsNotExist(lstatErr) {
+				return true
+			}
+			continue
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			// 被用户真实目录或普通文件占位，跳过而非触发重复生成。
+			continue
+		}
+		existingTarget, readErr := os.Readlink(linkAbs)
+		if readErr != nil {
+			continue
+		}
+		existingSlash := filepath.ToSlash(filepath.Clean(existingTarget))
+		if existingSlash == wantTarget && !filepath.IsAbs(existingTarget) {
+			if _, recorded := prevByPath[linkRel]; !recorded {
+				return true
+			}
+			continue
+		}
+		// 仅当该软链原本受管或指向当前主目录时才需要更新。
+		if isManagedExistingSymlink(existingTarget, linkAbs, canonPrimary, prevByPath[linkRel]) {
+			return true
+		}
+	}
+
+	// 若历史受管软链已从 skills.links 移除，则触发同步进行清理。
+	for linkPath := range prevByPath {
+		if !desiredSet[linkPath] {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSlash, canonPrimary string, prev ManagedSymlink) (*ManagedSymlink, *SymlinkWarning, error) {
+	info, err := os.Lstat(linkAbs)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink == 0 {
+			return nil, &SymlinkWarning{
+				LinkPath: linkRel,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+					"LinkPath": linkRel,
+					"Reason":   describeNonSymlinkEntry(info),
+				}),
+			}, nil
+		}
+		existingTarget, readErr := os.Readlink(linkAbs)
+		if readErr != nil {
+			return nil, &SymlinkWarning{
+				LinkPath: linkRel,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+					"LinkPath": linkRel,
+					"Reason":   readErr.Error(),
+				}),
+				Err: readErr,
+			}, nil
+		}
+		if !filepath.IsAbs(existingTarget) && filepath.ToSlash(filepath.Clean(existingTarget)) == relTargetSlash {
+			return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil
+		}
+		if !isManagedExistingSymlink(existingTarget, linkAbs, canonPrimary, prev) {
+			return nil, &SymlinkWarning{
+				LinkPath: linkRel,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+					"LinkPath": linkRel,
+					"Reason":   fmt.Sprintf("unmanaged symlink -> %s", existingTarget),
+				}),
+			}, nil
+		}
+		if removeErr := os.Remove(linkAbs); removeErr != nil {
+			return nil, nil, fmt.Errorf("remove outdated managed symlink %q: %w", linkRel, removeErr)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("inspect symlink path %q: %w", linkRel, err)
+	}
+
+	parentDir := filepath.Dir(linkAbs)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("create symlink parent directory %q: %w", parentDir, err)
+	}
+	if _, err := projectpath.CanonicalWithinRoot(canonRoot, parentDir); err != nil {
+		return nil, nil, fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+			"OutputPath":  linkRel,
+			"ProjectRoot": canonRoot,
+		}))
+	}
+
+	if err := symlinkCreate(relTargetOS, linkAbs); err != nil {
+		if isSymlinkDegradableError(err) {
+			return nil, &SymlinkWarning{
+				LinkPath: linkRel,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedDegraded", map[string]interface{}{
+					"LinkPath": linkRel,
+					"Target":   relTargetSlash,
+					"Error":    err.Error(),
+				}),
+				Err: err,
+			}, nil
+		}
+		return nil, nil, fmt.Errorf("create relative symlink %q -> %q: %w", linkRel, relTargetSlash, err)
+	}
+
+	return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil
+}
+
+func removeManagedSymlink(canonRoot string, prev ManagedSymlink, prevPrimary string) (bool, *SymlinkWarning) {
+	linkRel := normalizeManifestSlashPath(prev.LinkPath)
+	if linkRel == "" {
+		return false, nil
+	}
+	if err := config.ValidateSkillsRelativeDir("skills.links", linkRel); err != nil {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   err.Error(),
+			}),
+			Err: err,
+		}
+	}
+	fullLinkPath := filepath.Join(canonRoot, filepath.FromSlash(linkRel))
+	if _, err := projectpath.CanonicalWithinRoot(canonRoot, filepath.Dir(fullLinkPath)); err != nil {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   err.Error(),
+			}),
+			Err: err,
+		}
+	}
+	info, err := os.Lstat(fullLinkPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   err.Error(),
+			}),
+			Err: err,
+		}
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   describeNonSymlinkEntry(info),
+			}),
+		}
+	}
+	currentTarget, readErr := os.Readlink(fullLinkPath)
+	if readErr != nil {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   readErr.Error(),
+			}),
+			Err: readErr,
+		}
+	}
+	if !isManagedExistingSymlink(currentTarget, fullLinkPath, prevPrimary, prev) {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   fmt.Sprintf("symlink retargeted -> %s", currentTarget),
+			}),
+		}
+	}
+	if removeErr := os.Remove(fullLinkPath); removeErr != nil && !os.IsNotExist(removeErr) {
+		return false, &SymlinkWarning{
+			LinkPath: linkRel,
+			Message: i18n.GetWithParams("SkillSymlinkCleanupSkipped", map[string]interface{}{
+				"LinkPath": linkRel,
+				"Reason":   removeErr.Error(),
+			}),
+			Err: removeErr,
+		}
+	}
+	return true, nil
+}
+
+func isManagedExistingSymlink(existingTarget, linkAbs, canonPrimary string, prev ManagedSymlink) bool {
+	if prev.Target != "" && filepath.ToSlash(filepath.Clean(existingTarget)) == filepath.ToSlash(filepath.Clean(prev.Target)) {
+		return true
+	}
+	if strings.TrimSpace(canonPrimary) == "" {
+		return false
+	}
+	resolved := existingTarget
+	if !filepath.IsAbs(resolved) {
+		resolved = filepath.Join(filepath.Dir(linkAbs), resolved)
+	}
+	resolved = filepath.Clean(resolved)
+	if eval, err := filepath.EvalSymlinks(resolved); err == nil {
+		resolved = filepath.Clean(eval)
+	}
+	return resolved == filepath.Clean(canonPrimary)
+}
+
+func describeNonSymlinkEntry(info os.FileInfo) string {
+	if info.IsDir() {
+		return "existing directory"
+	}
+	return "existing file"
+}
+
+func isSymlinkDegradableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, errors.ErrUnsupported) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.EACCES) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && errno == 1314 {
+		// Windows ERROR_PRIVILEGE_NOT_HELD (1314): 未开启开发者模式或管理员权限时创建软链失败。
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "privilege is not held") ||
+		strings.Contains(lower, "operation not supported") ||
+		strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "permission denied")
+}
+
+func relWithinRoot(canonRoot, targetAbs string) (string, error) {
+	rel, err := filepath.Rel(canonRoot, filepath.Clean(targetAbs))
+	if err != nil {
+		return "", err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("path %q outside root %q", targetAbs, canonRoot)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+func normalizeManifestSlashPath(raw string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	if trimmed == "" {
+		return ""
+	}
+	return strings.TrimPrefix(filepath.ToSlash(filepath.Clean(trimmed)), "./")
+}

@@ -1,7 +1,7 @@
 package config
 
 import (
-	"sort"
+	"path"
 	"strconv"
 	"strings"
 
@@ -48,10 +48,21 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	removeYAMLMappingKeys(doc, []string{"llm"}, "api_key")
 	removeYAMLMappingKeys(doc, nil, "agent")
 
-	setYAMLString(doc, []string{"skills", "target"}, cfg.Skills.Target)
-	setYAMLString(doc, []string{"skills", "name"}, cfg.Skills.Name)
+	skillsNameToSave := cfg.Skills.Name
+	if skillsNameToSave == "" && cfg.Skills.legacyOutputPath != "" {
+		leaf := path.Base(strings.ReplaceAll(cfg.Skills.legacyOutputPath, `\`, "/"))
+		derived := ConfiguredSkillName(cfg.Project, cfg.Skills)
+		if leaf != "" && leaf != "." && leaf != "/" && leaf != derived && ValidateSkillsName(leaf) == nil {
+			if cfg.Project.Name != "" || leaf != DefaultSkillsFallbackName {
+				skillsNameToSave = leaf
+			}
+		}
+	}
+	setYAMLString(doc, []string{"skills", "name"}, skillsNameToSave)
+	setYAMLString(doc, []string{"skills", "dir"}, EffectiveSkillsDir(cfg.Skills))
+	setYAMLStringList(doc, []string{"skills", "links"}, EffectiveSkillsLinks(cfg.Skills))
 	setYAMLString(doc, []string{"skills", "locale"}, cfg.Skills.Locale)
-	setYAMLStringMap(doc, []string{"skills", "paths"}, cfg.Skills.Paths)
+	removeYAMLMappingKeys(doc, []string{"skills"}, "target", "paths")
 
 	setYAMLBool(doc, []string{"logging", "enabled"}, cfg.Logging.Enabled)
 	setYAMLString(doc, []string{"logging", "level"}, cfg.Logging.Level)
@@ -118,21 +129,6 @@ func setYAMLBool(root *yaml.Node, path []string, value bool) {
 func setYAMLInt(root *yaml.Node, path []string, value int) {
 	node := ensureYAMLPath(root, path)
 	setScalarNode(node, "!!int", strconv.Itoa(value), 0)
-}
-
-func setYAMLStringMap(root *yaml.Node, path []string, values map[string]string) {
-	node := ensureYAMLPath(root, path)
-	comments := yamlCommentsFrom(node)
-	moveCollectionLineCommentToKey(root, path, &comments)
-	node.Kind = yaml.MappingNode
-	node.Tag = "!!map"
-	node.Value = ""
-	node.Style = 0
-	node.Content = nil
-	applyYAMLComments(node, comments)
-	for _, key := range sortedStringKeys(values) {
-		node.Content = append(node.Content, stringKeyNode(key), quotedStringNode(values[key]))
-	}
 }
 
 func setYAMLStringList(root *yaml.Node, path []string, values []string) {
@@ -431,13 +427,4 @@ func sequenceScalarComments(node *yaml.Node) map[string]yamlComments {
 		comments[item.Value] = itemComments
 	}
 	return comments
-}
-
-func sortedStringKeys(values map[string]string) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }

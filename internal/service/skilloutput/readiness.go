@@ -27,19 +27,21 @@ type ReadinessRequirements struct {
 }
 
 // AuditReadiness 在 staging 发布前校验 Skill 入口、计划文件、本地链接和关键知识投影。
+// 支持直接传入真实目录或相对软链镜像路径。
 func AuditReadiness(root string, requirements ReadinessRequirements) error {
-	if err := auditSkillFrontmatter(filepath.Join(root, "SKILL.md")); err != nil {
+	auditRoot := canonicalizeExistingPath(root)
+	if err := auditSkillFrontmatter(filepath.Join(auditRoot, "SKILL.md")); err != nil {
 		return err
 	}
 	for _, path := range cleanAuditPaths(requirements.ExpectedFiles) {
-		if err := requireRegularFile(root, path); err != nil {
+		if err := requireRegularFile(auditRoot, path); err != nil {
 			return err
 		}
 	}
-	if err := auditRequiredContent(root, requirements.RequiredContent); err != nil {
+	if err := auditRequiredContent(auditRoot, requirements.RequiredContent); err != nil {
 		return err
 	}
-	return auditMarkdownLinks(root, requirements.AllowedExternalRoots...)
+	return auditMarkdownLinks(auditRoot, requirements.AllowedExternalRoots...)
 }
 
 func auditSkillFrontmatter(path string) error {

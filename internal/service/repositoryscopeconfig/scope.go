@@ -116,7 +116,7 @@ func normalizeWorkspaceSubprojectDir(projectRoot, rawPath string) string {
 	return rel
 }
 
-// GeneratedSkillDirs 返回当前项目及子项目配置声明的 Skills 输出目录。
+// GeneratedSkillDirs 返回当前项目及子项目配置声明的 Skills 主目录、软链镜像目录与输出目录（防扫描器自扫技能目录）。
 func GeneratedSkillDirs(configRepo config.Reader, projectRoot string) []string {
 	dirs := make([]string, 0)
 	readers := []config.Reader{}
@@ -129,19 +129,33 @@ func GeneratedSkillDirs(configRepo config.Reader, projectRoot string) []string {
 			readers = append(readers, childRepo)
 		}
 	}
+	addCandidate := func(candidate string) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			return
+		}
+		resolved, err := projectpath.ResolveOutput(projectRoot, candidate)
+		if err != nil {
+			return
+		}
+		rel, err := filepath.Rel(projectRoot, resolved)
+		if err != nil {
+			return
+		}
+		relSlash := filepath.ToSlash(filepath.Clean(rel))
+		if relSlash == "" || relSlash == "." || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+			return
+		}
+		dirs = append(dirs, relSlash)
+	}
 	for _, reader := range readers {
+		addCandidate(reader.GetEffectiveSkillsDir())
+		addCandidate(reader.GetEffectiveSkillsPath())
+		for _, linkDir := range reader.GetEffectiveSkillsLinks() {
+			addCandidate(linkDir)
+		}
 		for _, outputPath := range reader.GetSkillsConfig().Paths {
-			if outputPath == "" {
-				continue
-			}
-			resolved, err := projectpath.ResolveOutput(projectRoot, outputPath)
-			if err != nil {
-				continue
-			}
-			rel, err := filepath.Rel(projectRoot, resolved)
-			if err == nil {
-				dirs = append(dirs, filepath.ToSlash(rel))
-			}
+			addCandidate(outputPath)
 		}
 	}
 	sort.Strings(dirs)
