@@ -49,7 +49,7 @@ This is the complete command reference. Every command supports `--help`. Command
 | `skills-seed codegraph node <symbol-id>` | Query local code structure and existing capabilities (no AI calls) | - | `--help, -h` = `false` |
 | `skills-seed codegraph query <search-text>` | Query local code structure and existing capabilities (no AI calls) | - | `--help, -h` = `false` |
 | `skills-seed codegraph trace <from-id> <to-id>` | Query local code structure and existing capabilities (no AI calls) | - | `--help, -h` = `false` |
-| `skills-seed init` | Initialize skills-seed project | - | `--agent-model` = ``<br>`--agent` = ``<br>`--help, -h` = `false`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--skills-locale` = ``<br>`--skills-name` = ``<br>`--skills` = ``<br>`--workspace` = `false` |
+| `skills-seed init` | Initialize skills-seed project | - | `--base-url` = ``<br>`--help, -h` = `false`<br>`--link` = `[]`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--model` = ``<br>`--provider` = ``<br>`--skills-dir` = ``<br>`--skills-locale` = ``<br>`--skills-name` = ``<br>`--workspace` = `false`<br>`--yes, -y` = `false` |
 | `skills-seed reset [all\|patterns\|rules\|workflows\|runtime]...` | Back up and reset skills-seed initialization state | - | `--dry-run` = `false`<br>`--help, -h` = `false`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--runtime` = `false`<br>`--skills-locale` = ``<br>`--workspace` = `false` |
 | `skills-seed rule` | Manage authoritative user rules | `show [rule-id]` | `--child` = ``<br>`--content` = ``<br>`--help, -h` = `false`<br>`--name` = ``<br>`--overwrite` = `false`<br>`--path` = `[]`<br>`--project` = `[]` |
 | `skills-seed rule show [rule-id]` | Show existing rule scopes or full text | - | `--child` = ``<br>`--format` = `table`<br>`--help, -h` = `false` |
@@ -70,11 +70,11 @@ Root command supporting `--help` / `-h` and `--version` / `-v` (prints binary ve
 
 ### `skills-seed init`
 
-Initialize `.skills-seed/`, default configuration, and project context templates in a Git repository root; supports `--mode project|workspace`, `--workspace`, `--agent`, `--agent-model`, `--skills`, `--skills-name`, `--locale`, and `--skills-locale`.
+Initialize `.skills-seed/`, default configuration, and project context templates in a Git repository root; supports `--mode project|workspace`, `--workspace`, `--provider`, `--model`, `--base-url`, `--skills-dir`, `--link`, `--skills-name`, `--locale`, `--skills-locale`, and `--yes`.
 
 ```bash
-skills-seed init --mode project --agent codex --skills codex --locale en-US
-skills-seed init --workspace --agent codex --skills codex --locale en-US
+skills-seed init --mode project --provider openai --skills-dir .agents/skills --link .claude/skills --locale en-US
+skills-seed init --workspace --provider anthropic --locale en-US
 ```
 
 ### `skills-seed workspace`

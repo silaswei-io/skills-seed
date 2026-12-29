@@ -63,7 +63,7 @@ func TestGenerateSkillsUsesConfiguredName(t *testing.T) {
 			require.NoError(t, err)
 			cfg := repo.Get()
 			cfg.Project = config.ProjectConfig{Name: "actual-project", RootPath: root}
-			cfg.Skills = config.SkillsConfig{Name: "team-guide", Target: target}
+			cfg.Skills = config.SkillsConfig{Name: "team-guide"}
 			require.NoError(t, repo.Update(cfg))
 			repo, err = config.NewRepository(filepath.Join(root, ".skills-seed"), "en-US")
 			require.NoError(t, err)
@@ -170,11 +170,11 @@ func TestGenerateSkillsWritesReproducibleOutputManifest(t *testing.T) {
 	}
 	svc := newGeneratorService(patternRepo, profileRepo, skills.NewLoader("zh-CN"), &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "demo", Language: "go", RootPath: projectRoot},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
+		SkillsCfg:  config.SkillsConfig{},
 	})
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
-	manifestPath := filepath.Join(projectRoot, ".skills-seed", "cache", "generated-skills", "codex", "manifest.json")
+	manifestPath := filepath.Join(projectRoot, ".skills-seed", "cache", "generated-skills", config.DefaultSkillsTarget, "manifest.json")
 	first, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.NoFileExists(t, filepath.Join(outputPath, ".skills-seed-manifest.json"))
@@ -183,7 +183,7 @@ func TestGenerateSkillsWritesReproducibleOutputManifest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first, second)
 	require.Contains(t, readGeneratedFile(t, outputPath, "SKILL.md"), "2026-01-01 00:00:00")
-	require.Contains(t, string(second), "\"target_agent\": \"codex\"")
+	require.Contains(t, string(second), "\"target_agent\": \"default\"")
 	require.Contains(t, string(second), "\"output_path\": \".agents/skills/demo-dev\"")
 	require.Contains(t, string(second), "\"knowledge_snapshot_hash\"")
 }
@@ -533,35 +533,6 @@ func TestGenerateSkills_OverwritesGeneratedSkill(t *testing.T) {
 	assert.NotContains(t, businessPattern, "```go")
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "generated-rule.md"))
 	assert.NotContains(t, readGeneratedFile(t, tmpDir, "SKILL.md"), "old generated skill")
-}
-
-func TestGenerateSkills_CodexWritesOpenAIMetadata(t *testing.T) {
-	pattern := domain.NewPattern("p1", "Business Flow", domain.CategoryBusiness)
-	pattern.Confidence = 0.9
-	pattern.SetDescription("Use the existing business flow")
-	pattern.SetRule("Reuse the documented flow")
-
-	mockPattern := &mocks.MockPatternRepository{
-		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
-			return []domain.Pattern{*pattern}, nil
-		},
-	}
-	loader := skills.NewLoaderForAgent("codex", "zh-CN")
-	cfg := &mocks.MockConfigReader{
-		ProjectCfg: config.ProjectConfig{Name: "test", Language: "go"},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
-	}
-	svc := newGeneratorService(mockPattern, &mocks.MockProjectProfileRepository{}, loader, cfg)
-
-	tmpDir := t.TempDir()
-	err := svc.GenerateSkills(context.Background(), tmpDir)
-	assert.NoError(t, err)
-
-	openAIPath := filepath.Join(tmpDir, "agents", "openai.yaml")
-	content, err := os.ReadFile(openAIPath)
-	assert.NoError(t, err)
-	assert.Contains(t, string(content), "display_name")
-	assert.Contains(t, string(content), "$test-dev")
 }
 
 func readGeneratedFile(t *testing.T, root string, parts ...string) string {

@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -20,16 +18,15 @@ import (
 
 // Config 应用配置，映射 .skills-seed/config.yaml 的顶层结构。
 type Config struct {
-	Project     ProjectConfig      `yaml:"profile"`
-	Workspace   WorkspaceConfig    `yaml:"workspace"`
-	LLM         LLMConfig          `yaml:"llm"`
-	LegacyAgent *LegacyAgentConfig `yaml:"agent,omitempty"` // 只读兼容旧仓库 agent: 字段，保存时不再写出
-	CodeGraph   CodeGraphConfig    `yaml:"codegraph"`
-	Semantic    SemanticConfig     `yaml:"semantic"`
-	Learning    LearningConfig     `yaml:"learning"`
-	Skills      SkillsConfig       `yaml:"skills"`
-	Logging     LoggingConfig      `yaml:"logging"`
-	Exclude     ExcludeConfig      `yaml:"exclude"` // 全局排除配置
+	Project   ProjectConfig   `yaml:"profile"`
+	Workspace WorkspaceConfig `yaml:"workspace"`
+	LLM       LLMConfig       `yaml:"llm"`
+	CodeGraph CodeGraphConfig `yaml:"codegraph"`
+	Semantic  SemanticConfig  `yaml:"semantic"`
+	Learning  LearningConfig  `yaml:"learning"`
+	Skills    SkillsConfig    `yaml:"skills"`
+	Logging   LoggingConfig   `yaml:"logging"`
+	Exclude   ExcludeConfig   `yaml:"exclude"` // 全局排除配置
 }
 
 // SemanticMode 控制学习与同步阶段的语义分析策略。
@@ -314,21 +311,14 @@ type LoggingConfig struct {
 
 // SkillsConfig 控制生成的 Skills 主输出基目录、可选软链镜像基目录、显式名称和 AI/Skills 内容语言。
 type SkillsConfig struct {
-	Name   string            `yaml:"name"`             // 显式 Skill 名称；留空时按项目或工作区名称生成
-	Dir    string            `yaml:"dir"`              // 主输出基目录，默认 ".agents/skills"；完整落盘路径为 <dir>/<skillName>
-	Links  []string          `yaml:"links"`            // 可选相对软链镜像基目录列表，默认空 []
-	Locale string            `yaml:"locale"`           // AI 输出、沉淀内容和生成 Skills 的语言：zh-CN, en-US
-	Target string            `yaml:"target,omitempty"` // 只读兼容旧配置 skills.target，保存时不再写出
-	Paths  map[string]string `yaml:"paths,omitempty"`  // 只读兼容旧配置 skills.paths，保存时不再写出
-
-	legacyOutputPath string `yaml:"-"` // 旧配置仅显式配置 skills.paths 且无 skills.dir 时保留的兼容输出路径
+	Name   string   `yaml:"name"`   // 显式 Skill 名称；留空时按项目或工作区名称生成
+	Dir    string   `yaml:"dir"`    // 主输出基目录，默认 ".agents/skills"；完整落盘路径为 <dir>/<skillName>
+	Links  []string `yaml:"links"`  // 可选相对软链镜像基目录列表，默认空 []
+	Locale string   `yaml:"locale"` // AI 输出、沉淀内容和生成 Skills 的语言：zh-CN, en-US
 }
 
-// EffectiveSkillsTarget 返回生成 Skills 使用的内部目标键（旧配置显式设置 target 时沿用，否则返回统一的 "default"）。
-func EffectiveSkillsTarget(skills SkillsConfig) string {
-	if strings.TrimSpace(skills.Target) != "" {
-		return strings.TrimSpace(skills.Target)
-	}
+// EffectiveSkillsTarget 返回生成 Skills 使用的内部目标键（统一返回 "default"）。
+func EffectiveSkillsTarget(_ SkillsConfig) string {
 	return DefaultSkillsTarget
 }
 
@@ -336,11 +326,6 @@ func EffectiveSkillsTarget(skills SkillsConfig) string {
 func EffectiveSkillsDir(skills SkillsConfig) string {
 	if dir := CleanSkillsRelativePath(skills.Dir); dir != "" {
 		return dir
-	}
-	if legacyPath := resolveLegacyExplicitSkillsPath(skills); legacyPath != "" {
-		if baseDir := legacyOutputBaseDir(legacyPath); baseDir != "" {
-			return baseDir
-		}
 	}
 	return DefaultSkillsDir
 }
@@ -369,23 +354,6 @@ func EffectiveSkillsLinks(skills SkillsConfig) []string {
 
 // EffectiveSkillsOutputPath 根据项目元信息与 SkillsConfig 解析主输出完整相对路径（<skills.dir>/<skillName>）。
 func EffectiveSkillsOutputPath(project ProjectConfig, skills SkillsConfig) string {
-	if skills.legacyOutputPath != "" && strings.TrimSpace(skills.Name) == "" {
-		cleanedDir := CleanSkillsRelativePath(skills.Dir)
-		expectedBase := legacyOutputBaseDir(skills.legacyOutputPath)
-		if cleanedDir == "" || cleanedDir == expectedBase || (expectedBase == "" && cleanedDir == DefaultSkillsDir) {
-			return skills.legacyOutputPath
-		}
-	}
-	if strings.TrimSpace(skills.Dir) == "" {
-		if legacyPath := resolveLegacyExplicitSkillsPath(skills); legacyPath != "" {
-			if name := strings.TrimSpace(skills.Name); name != "" {
-				if baseDir := legacyOutputBaseDir(legacyPath); baseDir != "" {
-					return joinSkillsOutputPath(baseDir, name)
-				}
-			}
-			return legacyPath
-		}
-	}
 	dir := EffectiveSkillsDir(skills)
 	name := strings.TrimSpace(skills.Name)
 	if name == "" {
@@ -396,69 +364,6 @@ func EffectiveSkillsOutputPath(project ProjectConfig, skills SkillsConfig) strin
 		}
 	}
 	return joinSkillsOutputPath(dir, name)
-}
-
-// EffectiveSkillsPath 兼容旧签名，获取指定目标类型对应的 Skills 输出路径。
-func EffectiveSkillsPath(target string, skills SkillsConfig) string {
-	if strings.TrimSpace(skills.Dir) == "" {
-		if target != "" && skills.Paths != nil {
-			if p := CleanSkillsRelativePath(skills.Paths[target]); p != "" {
-				return p
-			}
-		}
-		if legacyPath := resolveLegacyExplicitSkillsPath(skills); legacyPath != "" {
-			return legacyPath
-		}
-	}
-	return EffectiveSkillsOutputPath(ProjectConfig{}, skills)
-}
-
-func resolveLegacyExplicitSkillsPath(skills SkillsConfig) string {
-	if len(skills.Paths) == 0 {
-		return ""
-	}
-	if target := strings.TrimSpace(skills.Target); target != "" {
-		if p := CleanSkillsRelativePath(skills.Paths[target]); p != "" {
-			return p
-		}
-	}
-	for _, preferred := range []string{"claude", "codex"} {
-		if p := CleanSkillsRelativePath(skills.Paths[preferred]); p != "" {
-			return p
-		}
-	}
-	keys := make([]string, 0, len(skills.Paths))
-	for k := range skills.Paths {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if p := CleanSkillsRelativePath(skills.Paths[k]); p != "" {
-			return p
-		}
-	}
-	return ""
-}
-
-func legacyOutputBaseDir(legacyPath string) string {
-	cleaned := CleanSkillsRelativePath(legacyPath)
-	if cleaned == "" {
-		return ""
-	}
-	slash := strings.ReplaceAll(cleaned, `\`, "/")
-	if slash == "~" || strings.HasPrefix(slash, "~/") || strings.HasPrefix(slash, "/") || isWindowsDrivePath(slash) {
-		return cleaned
-	}
-	for _, seg := range strings.Split(slash, "/") {
-		if seg == ".." {
-			return cleaned
-		}
-	}
-	dir := path.Dir(slash)
-	if dir == "" || dir == "." || dir == "/" {
-		return ""
-	}
-	return dir
 }
 
 func joinSkillsOutputPath(dir, name string) string {
@@ -805,29 +710,6 @@ func normalizeLearningConfig(cfg *Config) {
 }
 
 func normalizeLLMConfig(cfg *Config) {
-	if cfg.LegacyAgent != nil {
-		legacy := cfg.LegacyAgent
-		if cfg.LLM.Timeout == 0 && legacy.Timeout > 0 {
-			cfg.LLM.Timeout = legacy.Timeout
-		}
-		if cfg.LLM.Parallelism == 0 && legacy.Parallelism > 0 {
-			cfg.LLM.Parallelism = legacy.Parallelism
-		}
-		if strings.TrimSpace(cfg.LLM.Model) == "" && strings.TrimSpace(legacy.Model) != "" {
-			cfg.LLM.Model = strings.TrimSpace(legacy.Model)
-		}
-		if cfg.LLM.Retry == (RetryConfig{}) && legacy.Retry != (RetryConfig{}) {
-			cfg.LLM.Retry = legacy.Retry
-		}
-		if strings.TrimSpace(cfg.LLM.Provider) == "" && strings.TrimSpace(legacy.Engine) != "" && !isLegacyCLIEngine(legacy.Engine) {
-			cfg.LLM.Provider = NormalizeLLMProvider(legacy.Engine)
-		}
-		if strings.TrimSpace(cfg.Skills.Target) == "" && strings.TrimSpace(cfg.Skills.Dir) == "" && len(cfg.Skills.Paths) > 0 && strings.TrimSpace(legacy.Engine) != "" {
-			cfg.Skills.Target = strings.TrimSpace(legacy.Engine)
-		}
-		cfg.LegacyAgent = nil
-	}
-
 	cfg.LLM.Provider = NormalizeLLMProvider(cfg.LLM.Provider)
 	cfg.LLM.BaseURL = strings.TrimSpace(cfg.LLM.BaseURL)
 	cfg.LLM.Model = strings.TrimSpace(cfg.LLM.Model)
@@ -851,20 +733,7 @@ func normalizeSkillsConfig(cfg *Config) {
 	cfg.Skills.Locale = normalizeSkillsLocale(cfg.Skills.Locale)
 	cfg.Skills.Name = strings.TrimSpace(cfg.Skills.Name)
 	cfg.Skills.Dir = CleanSkillsRelativePath(cfg.Skills.Dir)
-
-	if cfg.Skills.Dir != "" {
-		if cfg.Skills.Name != "" || cfg.Skills.legacyOutputPath == "" || cfg.Skills.Dir != legacyOutputBaseDir(cfg.Skills.legacyOutputPath) {
-			cfg.Skills.legacyOutputPath = ""
-		}
-	} else if legacyPath := resolveLegacyExplicitSkillsPath(cfg.Skills); legacyPath != "" {
-		cfg.Skills.legacyOutputPath = legacyPath
-		if baseDir := legacyOutputBaseDir(legacyPath); baseDir != "" {
-			cfg.Skills.Dir = baseDir
-		} else {
-			cfg.Skills.Dir = DefaultSkillsDir
-		}
-	} else {
-		cfg.Skills.legacyOutputPath = ""
+	if cfg.Skills.Dir == "" {
 		cfg.Skills.Dir = DefaultSkillsDir
 	}
 

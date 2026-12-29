@@ -33,13 +33,6 @@ func TestCodeGraphRuntimeDefault(t *testing.T) {
 	require.Equal(t, "embedded", (CodeGraphConfig{Runtime: "embedded"}).EffectiveRuntime())
 }
 
-func TestDefaultSkillsPathForTarget(t *testing.T) {
-	require.Equal(t, ".claude/skills/skills-seed-skills", DefaultSkillsPathForTarget("claude"))
-	require.Equal(t, ".agents/skills/skills-seed-skills", DefaultSkillsPathForTarget("codex"))
-	require.Equal(t, ".skills/skills-seed-skills", DefaultSkillsPathForTarget("custom"))
-	require.Equal(t, ".skills/skills-seed-skills", DefaultSkillsPathForTarget(""))
-}
-
 func TestLearnExcludePatterns(t *testing.T) {
 	excludes := LearnExcludePatterns([]string{"vendor/**"}, []string{".agents/skills/demo", ""})
 

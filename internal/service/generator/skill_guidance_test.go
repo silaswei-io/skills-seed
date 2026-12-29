@@ -109,31 +109,6 @@ func TestBuildSkillTriggerDescriptionDifferentiatesLearnedDomainsAndOpenAIMetada
 	require.Contains(t, searchDescZh, "facet-search")
 	require.Contains(t, searchDescZh, "cart-drawer")
 	require.NotContains(t, searchDescZh, "invoice")
-
-	// 验证 Codex openai.yaml 同时获得动态区分度且 YAML 合法可解析。
-	loader := skills.NewLoaderForAgent("codex", "zh-CN")
-	cfg := &mocks.MockConfigReader{
-		ProjectCfg: config.ProjectConfig{Name: "billing-engine", Language: "go"},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
-	}
-	svc := newGeneratorService(&mocks.MockPatternRepository{
-		GetAllFn: func(context.Context) ([]domain.Pattern, error) { return billingPatterns, nil },
-	}, &mocks.MockProjectProfileRepository{
-		GetFn: func(context.Context) (*domain.ProjectProfile, error) { return billingProfile, nil },
-	}, loader, cfg)
-	outDir := t.TempDir()
-	require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
-
-	rawOpenAI, err := os.ReadFile(filepath.Join(outDir, "agents", "openai.yaml"))
-	require.NoError(t, err)
-	var parsed map[string]any
-	require.NoError(t, yaml.Unmarshal(rawOpenAI, &parsed))
-	iface, ok := parsed["interface"].(map[string]any)
-	require.True(t, ok)
-	shortDesc, _ := iface["short_description"].(string)
-	require.Contains(t, shortDesc, "billing-engine")
-	require.Contains(t, shortDesc, "go/gRPC/PostgreSQL")
-	require.Contains(t, shortDesc, "invoice")
 }
 
 func TestBuildSkillTriggerDescriptionHandlesTemplateAndResourceOnlyProjectsAccurately(t *testing.T) {
@@ -197,7 +172,7 @@ func TestBuildSkillTriggerDescriptionHandlesTemplateAndResourceOnlyProjectsAccur
 	require.NoError(t, os.WriteFile(filepath.Join(root, "templates", "worker", "main.tpl"), []byte("package worker\n"), 0o644))
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "zh-CN"), &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "scaffold-templates", RootPath: root},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
+		SkillsCfg:  config.SkillsConfig{},
 	}, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "scaffold-templates-dev")
 	require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
@@ -271,7 +246,7 @@ func TestSkillFrontmatterAndPatternTOCAnchorsSurviveSpecialCharsAndMergedCollisi
 				GetFn: func(context.Context) (*domain.ProjectProfile, error) { return profile, nil },
 			}, skills.NewLoaderForAgent("codex", locale), &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "billing", Language: "go"},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			})
 			outDir := t.TempDir()
 			// GenerateSkills 内部执行 AuditReadiness（含 frontmatter YAML 解析 + 页内/跨页 #anchor 校验）。

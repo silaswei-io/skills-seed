@@ -6,7 +6,6 @@
 
 ## Internal
 
-- [AuditReadiness](./business-methods/internal.md#auditreadiness) - 生成或修改 Skill 输出后在发布前调用此入口验收；调整链接语法或投影要求时在此处同步契约 - `internal/service/skilloutput/readiness.go:31`
 - [Cmd](./business-methods/internal.md#cmd) - 新增 rule 相关子命令或修改作用域处理时应在该命令流程内扩展，复用 resolveTarget 与重试进度绑定 - `internal/command/rule/command.go:49`
 - [EnsureProjectContext](./business-methods/internal.md#ensureprojectcontext) - init 命令初始化项目级 context 文件时调用，保证模板哈希与版本信息自动注入且不覆盖已有文件。 - `internal/prompts/project.go:54`
 - [FindSymbol](./business-methods/internal.md#findsymbol) - 根据证据引用的符号名/kind/行号定位真实定义（证据锚定、模式提取）时复用，保持既定 kind 兼容语义，不要重新定义匹配规则。 - `internal/sourcecode/symbols.go:273`
@@ -23,12 +22,17 @@
 - [RunRetryingCall](./business-methods/internal.md#runretryingcall) - 任何需要带重试与进度上报的 Agent 运行时调用应复用该入口，而不是手写重试循环 - `internal/agent/retry.go:192`
 - [SafePart](./business-methods/internal.md#safepart) - 生成 runtime/归档文件名、ID slug 等需要文件名安全的场景 - `internal/runtimefiles/naming.go:65`
 - [Scan](./business-methods/internal.md#scan) - 需要生成或刷新本地导航索引时使用；读取已生成索引用 Load，只读查询用 Query - `internal/codegraph/index.go:68`
-- [SelectFiles](./business-methods/internal.md#selectfiles) - 所有需要限定在 focus/策略边界内读取项目文件做分析（学习、盘点等）的任务应复用此入口，保持统一的选择与跳过原因记录，不要另写 WalkDir。 - `internal/service/fileanalysis/selection.go:29`
-- [SkillTemplateCatalog](./business-methods/internal.md#skilltemplatecatalog) - 需要枚举或校验模板集合时复用，配合 TemplateCatalogEntry 按 ID 查询。 - `internal/templates/skills/catalog.go:96`
+- [SkillTemplateCatalog](./business-methods/internal.md#skilltemplatecatalog) - 需要枚举或校验模板集合时复用，配合 TemplateCatalogEntry 按 ID 查询。 - `internal/templates/skills/catalog.go:89`
 - [SkillsTemplatePath](./business-methods/internal.md#skillstemplatepath) - 加载或渲染内置 Skills/prompt 模板前定位其嵌入路径时复用（templates/skills Loader 与 prompts 均依赖此契约）。 - `internal/metadata/metadata.go:93`
 - [UpdateConfidence](./business-methods/internal.md#updateconfidence) - 任何需要更新模式置信度或证据的代码必须调用该方法维护指标一致性 - `internal/domain/pattern_model.go:512`
 - [VerifyProjectKnowledge](./business-methods/internal.md#verifyprojectknowledge) - 任何写入或更新 Pattern/ProjectProfile 的链路在持久化前都应调用此入口核验；能力（BusinessMethods）只从已评审 Pattern 投影，不在画像上维护第二事实源 - `internal/knowledge/verified.go:20`
 - [WithSeedPath](./business-methods/internal.md#withseedpath) - 任何需要一次性运行时输入文件定位的流程（sync、learn、generate、agent 输出保存）入口处注入，下游用 SeedPath/ProjectRoot 读取。 - `internal/runtimecontext/context.go:39`
+
+## Internal / Service
+
+- [AuditReadiness](./business-methods/internal-service.md#auditreadiness) - 生成或修改 Skill 输出后在发布前调用此入口验收；调整链接语法或投影要求时在此处同步契约 - `internal/service/skilloutput/readiness.go:31`
+- [ReplaceWithinRoot](./business-methods/internal-service.md#replacewithinroot) - Skill 输出目录的生成/更新应复用此入口以获得原子替换与路径逃逸校验，避免直接调用 fileio.ReplaceDir。 - `internal/service/skilloutput/output.go:20`
+- [SelectFiles](./business-methods/internal-service.md#selectfiles) - 所有需要限定在 focus/策略边界内读取项目文件做分析（学习、盘点等）的任务应复用此入口，保持统一的选择与跳过原因记录，不要另写 WalkDir。 - `internal/service/fileanalysis/selection.go:29`
 
 ## Internal / Terminal
 

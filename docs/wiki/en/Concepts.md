@@ -49,7 +49,7 @@ User-maintained resources live under `.skills-seed/`:
 └── runtime/
 ```
 
-The final Skill's `rules/` and `workflows/` directories are deterministic Agent-facing projections. Do not edit generated output to maintain a durable Rule; `generate skills` rebuilds it.
+The final Skill's `rules/` and `workflows/` directories are deterministic Agent-facing projections. Do not edit generated output to maintain a durable Rule; `skills-seed sync` rebuilds managed files.
 
 ## Lifecycle
 

@@ -28,12 +28,12 @@
 
 | 需求 | 主要配置或命令 |
 |---|---|
-| 使用特定分析 Agent 或模型 | `agent.engine`、`agent.model` |
-| 调整分析吞吐 | `agent.parallelism` |
+| 使用特定 LLM 提供商或模型 | `llm.provider`、`llm.model`、`llm.base_url` |
+| 调整分析并发与推理强度 | `llm.parallelism`、`llm.reasoning_effort` |
 | 排除不应学习的路径 | `exclude.paths`、`exclude.gitignore` |
-| 切换 Skills 消费目标或输出位置 | `skills.target`、`skills.paths.<target>` |
-| 只预览或只学习 | `preview files`、`learn current` |
-| 强制重新渲染 | `generate skills` |
+| 切换 Skills 主输出目录或软链镜像 | `skills.dir`、`skills.links` |
+| 只读预览变更范围 | `skills-seed sync --dry-run` |
+| 语义精炼与重新生成 | `skills-seed sync --semantic`、`skills-seed sync` |
 
 字段名、可选值和完整行为以 [配置参考](../CONFIGURATION.md) 为准。
 

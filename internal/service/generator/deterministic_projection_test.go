@@ -18,7 +18,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 func TestGenerateSkillsDeterministicIDLContractSummaryZeroLLM(t *testing.T) {
@@ -49,7 +48,7 @@ func TestGenerateSkillsDeterministicIDLContractSummaryZeroLLM(t *testing.T) {
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "commerce-api", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 
@@ -98,7 +97,7 @@ func TestGenerateSkillsZeroIndexedSymbolsHidesCodeGraphCommandsAndOmitsBusinessM
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "ops-scripts", Language: "shell", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "ops-scripts-dev")
@@ -113,21 +112,7 @@ func TestGenerateSkillsZeroIndexedSymbolsHidesCodeGraphCommandsAndOmitsBusinessM
 			require.NotContains(t, navDoc, "skills-seed codegraph trace")
 			require.Contains(t, navDoc, "AGENTS.md")
 			require.NoFileExists(t, filepath.Join(outDir, "references", "business-methods.md"))
-
-			rawOpenAI := readGeneratedFile(t, outDir, "agents", "openai.yaml")
-			var parsed map[string]any
-			require.NoError(t, yaml.Unmarshal([]byte(rawOpenAI), &parsed))
-			iface, ok := parsed["interface"].(map[string]any)
-			require.True(t, ok)
-			defaultPrompt, _ := iface["default_prompt"].(string)
-			shortDesc, _ := iface["short_description"].(string)
-			require.NotContains(t, defaultPrompt, "能力入口")
-			require.NotContains(t, defaultPrompt, "business-methods")
-			require.NotContains(t, defaultPrompt, "capability entries")
-			require.NotContains(t, defaultPrompt, "已学习的模式")
-			require.NotContains(t, defaultPrompt, "learned project patterns")
-			require.NotContains(t, shortDesc, "已学习约定")
-			require.NotContains(t, shortDesc, "learned")
+			require.NoFileExists(t, filepath.Join(outDir, "agents", "openai.yaml"))
 			assertNoBrokenMarkdownLinks(t, outDir)
 		})
 	}
@@ -162,7 +147,7 @@ func TestGenerateSkillsIndexesRepoEngineeringAndTestingDocsAndDemotesStaleRootCl
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "billing-svc", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "billing-svc-dev")
@@ -220,7 +205,7 @@ func TestGenerateSkillsSanitizesMarkdownHeadingLinksAndPassesAuditReadiness(t *t
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "portal", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "portal-dev")
@@ -272,7 +257,7 @@ func TestGenerateSkillsDoesNotFalseDemoteUpToDateRootClaudeMD(t *testing.T) {
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "billing-svc", Language: "go", RootPath: root},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
+		SkillsCfg:  config.SkillsConfig{},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "billing-svc-dev")
@@ -313,7 +298,7 @@ func TestGenerateSkillsReportsOmittedCountWhenRepoDocsExceedCap(t *testing.T) {
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "doc-heavy", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "doc-heavy-dev")
@@ -379,7 +364,7 @@ func TestGenerateSkillsSynchronouslyDemotesStaleRootClaudeMDFromCodeNavigationAn
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "payment-svc", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, tracker, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "payment-svc-dev")
@@ -480,7 +465,7 @@ func TestBuildIDLContractSummaryExcludesThirdPartySeparatesRefDocsAndDeduplicate
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "order-svc", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 			outDir := filepath.Join(root, ".agents", "skills", "order-svc-dev")

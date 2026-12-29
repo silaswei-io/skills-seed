@@ -133,8 +133,6 @@ func TestGenerateSkillsAutoDiscoversEnclosingWorkspaceRuleBacklinks(t *testing.T
 	wsCfg.Project.Name = "suite"
 	wsCfg.Project.Mode = domain.ModeWorkspace
 	wsCfg.Project.RootPath = wsRoot
-	wsCfg.Skills.Target = "codex"
-	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/suite-workspace-dev"}
 	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 		{ID: "scheduler", Path: "apps/scheduler", Type: "backend", Language: "go"},
 		{ID: "docs", Path: "apps/docs", Type: "docs", Language: "markdown"},
@@ -168,7 +166,6 @@ func TestGenerateSkillsAutoDiscoversEnclosingWorkspaceRuleBacklinks(t *testing.T
 	childCfg := childCfgRepo.Get()
 	childCfg.Project.Name = "scheduler"
 	childCfg.Project.RootPath = childRoot
-	childCfg.Skills.Target = "codex"
 	require.NoError(t, childCfgRepo.Update(childCfg))
 
 	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
@@ -193,8 +190,6 @@ func TestGenerateSkillsLinksWorkspaceRulesToLibraryRepoViaGlobalGlobAndRouteTerm
 	wsCfg.Project.Name = "suite"
 	wsCfg.Project.Mode = domain.ModeWorkspace
 	wsCfg.Project.RootPath = wsRoot
-	wsCfg.Skills.Target = "codex"
-	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/suite-workspace-dev"}
 	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 		{ID: "web-app", Path: "web-app", Type: "backend", Language: "go"},
 		{ID: "shared-sdk", Path: "shared-sdk", Type: "library", Language: "go"},
@@ -236,7 +231,6 @@ func TestGenerateSkillsLinksWorkspaceRulesToLibraryRepoViaGlobalGlobAndRouteTerm
 	libCfg := libCfgRepo.Get()
 	libCfg.Project.Name = "shared-sdk"
 	libCfg.Project.RootPath = libRoot
-	libCfg.Skills.Target = "codex"
 	require.NoError(t, libCfgRepo.Update(libCfg))
 
 	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {

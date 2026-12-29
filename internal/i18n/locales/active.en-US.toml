@@ -926,9 +926,6 @@ other = "Non-interactive mode; skip the first-time global API key setup prompt"
 [InitAuthSkippedHint]
 other = "No LLM API key configured yet. Zero-LLM 'skills-seed sync' works immediately; run 'skills-seed auth' (or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY) when ready for '--semantic', 'rule', or 'workflow'."
 
-[InitFlagSkills]
-other = "Deprecated compatibility flag: map legacy skills target to base output directory (prefer --skills-dir and --link)"
-
 [InitFlagWorkspace]
 other = "Initialize as workspace mode, equivalent to --mode workspace"
 

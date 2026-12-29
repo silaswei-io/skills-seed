@@ -28,12 +28,12 @@ This Wiki explains the operating model. The documents below are canonical for fl
 
 | Need | Main setting or command |
 |---|---|
-| Use a particular analysis Agent or model | `agent.engine`, `agent.model` |
-| Adjust analysis throughput | `agent.parallelism` |
+| Use a particular LLM provider or model | `llm.provider`, `llm.model`, `llm.base_url` |
+| Adjust concurrency or reasoning effort | `llm.parallelism`, `llm.reasoning_effort` |
 | Exclude paths from learning | `exclude.paths`, `exclude.gitignore` |
-| Change Skills target or output location | `skills.target`, `skills.paths.<target>` |
-| Preview or learn only | `preview files`, `learn current` |
-| Re-render explicitly | `generate skills` |
+| Change Skills primary directory or symlink mirrors | `skills.dir`, `skills.links` |
+| Preview sync scope (read-only) | `skills-seed sync --dry-run` |
+| Semantic refinement and re-render | `skills-seed sync --semantic`, `skills-seed sync` |
 
 Field names, accepted values, and full behavior are defined by the [configuration reference](../../CONFIGURATION.EN.md).
 

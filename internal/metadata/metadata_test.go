@@ -46,7 +46,6 @@ func TestTemplatePaths(t *testing.T) {
 	require.Equal(t, "templates/prompts/append/guard.en-US.txt.tmpl", PromptAppendTemplatePath("guard", "en-US"))
 	require.Equal(t, "templates/skills/codex/SKILL.md.tmpl", SkillsTemplatePath("codex", "SKILL", "", ""))
 	require.Equal(t, "templates/skills/codex/SKILL.en-US.txt.tmpl", SkillsTemplatePath("codex", "SKILL", "en-US", ".txt.tmpl"))
-	require.Equal(t, "templates/skills/codex/agents", SkillsAgentMetadataDir("codex"))
 }
 
 func TestTemplateTreeHashWrappers(t *testing.T) {

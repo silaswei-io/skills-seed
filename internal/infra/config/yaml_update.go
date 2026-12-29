@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path"
 	"strconv"
 	"strings"
 
@@ -50,21 +49,10 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	removeYAMLMappingKeys(doc, []string{"llm"}, "api_key")
 	removeYAMLMappingKeys(doc, nil, "agent")
 
-	skillsNameToSave := cfg.Skills.Name
-	if skillsNameToSave == "" && cfg.Skills.legacyOutputPath != "" {
-		leaf := path.Base(strings.ReplaceAll(cfg.Skills.legacyOutputPath, `\`, "/"))
-		derived := ConfiguredSkillName(cfg.Project, cfg.Skills)
-		if leaf != "" && leaf != "." && leaf != "/" && leaf != derived && ValidateSkillsName(leaf) == nil {
-			if cfg.Project.Name != "" || leaf != DefaultSkillsFallbackName {
-				skillsNameToSave = leaf
-			}
-		}
-	}
-	setYAMLString(doc, []string{"skills", "name"}, skillsNameToSave)
+	setYAMLString(doc, []string{"skills", "name"}, cfg.Skills.Name)
 	setYAMLString(doc, []string{"skills", "dir"}, EffectiveSkillsDir(cfg.Skills))
 	setYAMLStringList(doc, []string{"skills", "links"}, EffectiveSkillsLinks(cfg.Skills))
 	setYAMLString(doc, []string{"skills", "locale"}, cfg.Skills.Locale)
-	removeYAMLMappingKeys(doc, []string{"skills"}, "target", "paths")
 
 	setYAMLBool(doc, []string{"logging", "enabled"}, cfg.Logging.Enabled)
 	setYAMLString(doc, []string{"logging", "level"}, cfg.Logging.Level)

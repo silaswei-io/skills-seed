@@ -94,8 +94,6 @@ func TestCollectProjectQualityAuditAllowsEnclosingWorkspaceRuleBacklinks(t *test
 	wsCfg.Project.Name = "acme-workspace"
 	wsCfg.Project.Mode = domain.ModeWorkspace
 	wsCfg.Project.RootPath = wsRoot
-	wsCfg.Skills.Target = "codex"
-	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/acme-workspace-dev"}
 	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 		{ID: "billing", Path: "services/billing", Language: "go"},
 	}
@@ -118,8 +116,6 @@ func TestCollectProjectQualityAuditAllowsEnclosingWorkspaceRuleBacklinks(t *test
 	childCfg.Project.Name = "billing"
 	childCfg.Project.Mode = domain.ModeProject
 	childCfg.Project.RootPath = childRoot
-	childCfg.Skills.Target = "codex"
-	childCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/billing-dev"}
 	require.NoError(t, childCfgRepo.Update(childCfg))
 
 	childCont := &container.Container{

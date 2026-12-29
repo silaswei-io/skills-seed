@@ -385,7 +385,7 @@ func TestGenerateSkills_RendersCompactActionableSkillReferences(t *testing.T) {
 	loader := skills.NewLoaderForAgent("claude", "zh-CN")
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "hsmwebapi", Language: "go"},
-		SkillsCfg:  config.SkillsConfig{Target: "claude"},
+		SkillsCfg:  config.SkillsConfig{},
 	}
 	svc := newGeneratorService(mockPattern, mockProfile, loader, cfg)
 

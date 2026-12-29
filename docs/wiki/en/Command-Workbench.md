@@ -4,44 +4,40 @@
 
 ## Start With the Outcome
 
-| Outcome | First command | Calls an Agent | Changes durable state |
+| Outcome | First command | Calls an LLM | Changes durable state |
 |---|---|---:|---:|
-| Adopt a project for the first time | `init` → `sync` | `sync` does | Yes |
-| See what a run would analyze | `preview files` | No | No |
-| Refresh learned knowledge only | `learn current` | Yes | Yes |
-| Refresh knowledge and generated Skills | `sync` | Yes | Yes |
-| Rebuild generated output only | `generate skills` | No | Yes |
-| Inspect or correct knowledge | `patterns ...`, `profile show` | Depends on subcommand | Depends on subcommand |
+| Adopt a project for the first time | `init` → `sync` | No (yes with `--semantic`) | Yes |
+| Manage LLM API credentials | `auth` / `auth status` | No | Updates global credentials |
+| Preview sync scope and readiness | `sync --dry-run` | No | No |
+| Refresh knowledge and generated Skills | `sync` / `sync --semantic` | Depends on flag | Yes |
+| Query local code graph | `codegraph query/callers/callees/trace/impact` | No | No |
+| Inspect index and learned state | `status` | No | No |
 | Maintain team constraints or procedures | `rule ...`, `workflow ...` | Yes when writing | Yes |
-| Observe or recover an execution | `sync --resume`, `log`, `hook ...` | Depends on command | Depends on command |
+| Recover, reset, or update | `sync --resume`, `reset ...`, `update` | Depends on command | Yes |
 
 ## Initialize, Learn, and Generate
 
 | Command | Use it when | Common form | Next action |
 |---|---|---|---|
-| `skills-seed` / `help` | You need the version or command help | `skills-seed help learn current` | Confirm flags in help |
+| `skills-seed` / `help` | You need the version or command help | `skills-seed help sync` | Confirm flags in help |
 | `init` | Initializing a project or workspace root | `skills-seed init --mode project` | Run `sync` |
+| `auth` | Configuring or checking LLM API credentials | `skills-seed auth status` | Run `sync --semantic`, `rule`, or `workflow` |
 | `workspace add` | Registering a workspace child project | `skills-seed workspace add <path>` | Run `sync` at the root |
-| `preview files` | Confirming the learning file scope | `skills-seed sync --dry-run --focus <path>` | Correct filters or learn |
-| `learn current` | Learning source without replacing generated Skills | `skills-seed sync --focus <path>` | Inspect patterns/profile, then generate if needed |
-| `sync` | Daily end-to-end refresh | `skills-seed sync` | Review output and `log` |
-| `generate skills` | Knowledge changed and only the projection needs rebuilding | `skills-seed sync` | Review generated output |
+| `sync --dry-run` | Confirming the sync file scope and readiness | `skills-seed sync --dry-run --focus <path>` | Adjust excludes or run `sync` |
+| `sync` | Daily end-to-end refresh (zero-LLM default; optional `--semantic`) | `skills-seed sync` | Review output and `status` |
 
-`--context` and `--context-path` add background only to one learning run. They do not persist as a Rule, Workflow, or Pattern. Use Rules and Workflows for durable constraints and procedures.
+`--context` and `--context-path` add background only to one sync run. They do not persist as a Rule, Workflow, or Pattern. Use Rules and Workflows for durable constraints and procedures.
 
-## Inspect and Correct Knowledge
+## Status and CodeGraph Inspection
 
 | Command | Use it when | Common form | Effect |
 |---|---|---|---|
-| `patterns show` | Reading all summaries or one complete pattern | `skills-seed patterns show <id> --format json` | Read only |
-| `patterns stats` | Checking quality, category, or score distribution | `skills-seed patterns stats` | Read only |
-| `patterns add` | Adding a user pattern that source cannot establish | `skills-seed patterns add --content "<description>"` | Agent normalizes and writes |
-| `patterns update` | Revising a pattern while retaining its ID | `skills-seed patterns update <id> --content "<correction>"` | Agent normalizes and writes |
-| `patterns delete` | Removing an incorrect, obsolete, or unwanted pattern | `skills-seed patterns delete <id>` | Deletes persisted pattern |
-| `patterns compact` | Consolidating semantically similar patterns | `skills-seed patterns compact --dry-run` | `--dry-run` previews only |
-| `profile show` | Reading the project-profile and project-map summary | `skills-seed status` | Read only |
+| `status` | Inspecting index, semantic baseline, patterns, and workspace summary | `skills-seed status` | Read only |
+| `codegraph query` | Searching local symbol definitions | `skills-seed codegraph query <name>` | Read only |
+| `codegraph callers` / `callees` | Inspecting callers and callees | `skills-seed codegraph callers <symbol-id>` | Read only |
+| `codegraph trace` / `impact` | Tracing call paths or change impact | `skills-seed codegraph impact <symbol-id>` | Read only |
 
-Run `skills-seed sync` after a correction. When a quality issue comes from changed source rather than the pattern text, use `sync` to relearn it instead of masking source facts with a manual pattern.
+When learned patterns go stale after source changes, re-run `skills-seed sync` (or `skills-seed sync --semantic`) rather than manually editing generated output.
 
 ## Rules and Workflows
 
@@ -52,7 +48,7 @@ Run `skills-seed sync` after a correction. When a quality issue comes from chang
 | `workflow` | Creating or incrementally refining a task procedure | `skills-seed workflow --name <name> --content "<procedure>"` | Same name refines by default; conflicts remain to confirm |
 | `workflow show` | Viewing a workflow summary or full content | `skills-seed workflow show <id> --format json` | Read only |
 
-At a workspace root, a Rule's `--child`, `--project`, and `--path` must express a real, explicit scope. Do not let the tool or an Agent infer scope from prose. Run `generate skills` after saving either resource; see [Knowledge Maintenance](Knowledge-Maintenance.md) for the full process.
+At a workspace root, a Rule's `--child`, `--project`, and `--path` must express a real, explicit scope. Do not let the tool or an Agent infer scope from prose. Run `skills-seed sync` after saving either resource; see [Knowledge Maintenance](Knowledge-Maintenance.md) for the full process.
 
 ## Automation, Recovery, and Reset
 

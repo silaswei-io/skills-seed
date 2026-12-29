@@ -64,7 +64,7 @@ lint:
 		golangci-lint run --timeout=5m; \
 	else \
 		echo "golangci-lint 未安装"; \
-		echo "安装: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b \$$(go env GOPATH)/bin v1.59.1"; \
+		echo "安装: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
 	fi
 
 # 运行命令（用于本地自检）

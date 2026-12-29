@@ -28,8 +28,6 @@ func TestSkillsNamePersistenceAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	cfg := *repo.Get()
 	cfg.Skills.Name = "team-guide"
-	cfg.Skills.Target = "codex"
-	cfg.Skills.Paths = nil
 	require.NoError(t, repo.Update(&cfg))
 
 	loaded, err := NewRepository(seedPath, "en-US")

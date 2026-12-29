@@ -74,17 +74,6 @@ func TemplateLocaleSuffix(locale string) string {
 	return locale
 }
 
-func DefaultSkillsPathForTarget(target string) string {
-	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "claude":
-		return filepath.ToSlash(filepath.Join(".claude", "skills", "skills-seed-skills"))
-	case "codex":
-		return filepath.ToSlash(filepath.Join(".agents", "skills", "skills-seed-skills"))
-	default:
-		return filepath.ToSlash(filepath.Join(".skills", "skills-seed-skills"))
-	}
-}
-
 // DefaultHiddenExcludePatterns 返回新版安全隐藏元目录与根隐藏配置文件排除集，
 // 用于初始化默认排除规则，以及在加载存量配置时原地替换历史遗留的宽泛条目 ".*"，
 // 既阻断常见工具/IDE/缓存/沙箱隐藏目录，又保留 */.template/ 等嵌套源码模板或契约目录。

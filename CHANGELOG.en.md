@@ -11,6 +11,14 @@
 - **Zero-LLM deterministic projection & CodeGraph 1.6.7**: Rebuilt semantic learning around CodeGraph module-level structure packs and upgraded bundled CodeGraph to `1.6.7` with smaller binary footprints. Added multilingual function-skeleton summaries, universal IDL contract indexing, cross-subproject static dependency extraction, adaptive module partitioning, sparse micro-file merging, strict GFM anchors, and workspace language self-healing.
 - **Streamlined CLI & modern terminal output**: Consolidated the CLI to 9 core commands and removed Charmbracelet TUI dependencies; rebuilt console rendering and progress tracking with `TERM=dumb` support, monotonic concurrent progress, multi-repo failure summaries, and Unicode grapheme-safe truncation.
 
+### Breaking Changes & Legacy Removals
+
+- **Removed pre-1.0 legacy compatibility paths** (existing 0.x repositories should re-run `skills-seed init` or migrate `.skills-seed/config.yaml` to `llm:` with `skills.dir` and `skills.links`):
+  - Removed the deprecated `init --skills <claude|codex>` flag (use `--skills-dir` and `--link` instead).
+  - Removed read-only migration for legacy `agent:`, `skills.target`, and `skills.paths` config keys.
+  - Removed legacy `codex-agent-openai` (`agents/openai.yaml`) metadata template rendering.
+  - Removed legacy `.skills-seed/runtime/generated-skills/*/manifest.json` migration and 64/16-char hash-fragment reference cleanup.
+
 ### Quality Gates & Reliability
 
 - Introduced four universal quality gates (primary source evidence priority, shared library protection, core-referenced demo allowlisting, and render denoising) with anti-regression targeted self-healing.

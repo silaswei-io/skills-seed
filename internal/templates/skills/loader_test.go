@@ -530,23 +530,6 @@ func TestLoader_RenderAllSkillTemplates(t *testing.T) {
 	}
 }
 
-func TestLoader_RenderAgentMetadata(t *testing.T) {
-	loader := NewLoaderForAgent("codex", "en-US")
-
-	files, err := loader.RenderAgentMetadataFiles(fullSkillData())
-	require.NoError(t, err)
-	require.Len(t, files, 1)
-	content := files[0].Content
-	require.Equal(t, "agents/openai.yaml", files[0].Path)
-	require.Contains(t, content, "display_name")
-	require.Contains(t, content, "$demo-dev")
-
-	claudeLoader := NewLoaderForAgent("claude", "en-US")
-	files, err = claudeLoader.RenderAgentMetadataFiles(fullSkillData())
-	require.NoError(t, err)
-	require.Empty(t, files)
-}
-
 func TestSkillTemplates_DoNotKeepDuplicateOrRetiredReferenceTemplates(t *testing.T) {
 	for _, path := range []string{
 		"../../../embedfs/templates/skills/common/references/examples",
@@ -620,12 +603,6 @@ func TestSkillTemplateCatalogMapsLogicalIDsToNormalizedOutputs(t *testing.T) {
 	require.Equal(t, "workspace/skill", workspaceSkill.RelativeName)
 	require.Equal(t, "SKILL.md", workspaceSkill.OutputPath)
 	require.ElementsMatch(t, []string{"common"}, workspaceSkill.Providers)
-
-	openAI, ok := TemplateCatalogEntry("codex-agent-openai")
-	require.True(t, ok)
-	require.Equal(t, "project/agents/codex-agent-openai", openAI.RelativeName)
-	require.Equal(t, "agents/openai.yaml", openAI.OutputPath)
-	require.Equal(t, ".yaml.tmpl", openAI.Ext)
 }
 
 func TestSkillTemplateCatalogFilesExistAndUsePrefixNames(t *testing.T) {

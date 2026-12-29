@@ -178,7 +178,6 @@ func TestInitializeProjectWithSkillsSetsTarget(t *testing.T) {
 	require.NoError(t, initializeSkillWithOptions(projectRoot, "zh-CN", domain.ModeProject, initializeSkillOptions{
 		initLogger:      true,
 		showUserSummary: true,
-		skillsTarget:    "codex",
 	}))
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
@@ -302,7 +301,6 @@ func TestInitializeProjectWithProviderAndSkillsCanDiffer(t *testing.T) {
 		initLogger:      true,
 		showUserSummary: true,
 		llmProvider:     "anthropic",
-		skillsTarget:    "codex",
 	}))
 
 	configRepo, err := config.NewRepository(filepath.Join(projectRoot, ".skills-seed"), "zh-CN")
@@ -370,7 +368,6 @@ func TestInitializeWorkspaceInitializesChildProjectsWithRootSkills(t *testing.T)
 		initLogger:      true,
 		showUserSummary: true,
 		llmProvider:     "anthropic",
-		skillsTarget:    "codex",
 	}))
 
 	rootConfig, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
@@ -595,49 +592,4 @@ func captureInitStdout(t *testing.T, fn func()) string {
 func stripANSI(s string) string {
 	replacer := strings.NewReplacer("\033[37m", "", "\033[33m", "", "\033[31m", "", "\033[0m", "")
 	return replacer.Replace(s)
-}
-
-func TestResetRuntimeCommandMigratesLegacyManifestInWorkspaceAndDryRunDoesNotMutate(t *testing.T) {
-	workspaceRoot, childRoot := initWorkspaceWithInitializedChild(t, "codex", "codex")
-	rootSeed := filepath.Join(workspaceRoot, ".skills-seed")
-	childSeed := filepath.Join(childRoot, ".skills-seed")
-
-	rootLegacy := filepath.Join(rootSeed, "runtime", "generated-skills", "codex", "manifest.json")
-	childLegacy := filepath.Join(childSeed, "runtime", "generated-skills", "codex", "manifest.json")
-	rootCache := filepath.Join(rootSeed, "cache", "generated-skills", "codex", "manifest.json")
-	childCache := filepath.Join(childSeed, "cache", "generated-skills", "codex", "manifest.json")
-
-	payload := `{"schema_version":2,"target_agent":"codex","output_files":[{"path":"rules/old-deleted-rule.md","sha256":"deadbeef"}]}` + "\n"
-	require.NoError(t, os.MkdirAll(filepath.Dir(rootLegacy), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(childLegacy), 0o755))
-	require.NoError(t, os.WriteFile(rootLegacy, []byte(payload), 0o644))
-	require.NoError(t, os.WriteFile(childLegacy, []byte(payload), 0o644))
-
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(workspaceRoot))
-	t.Cleanup(func() {
-		_ = os.Chdir(wd)
-	})
-
-	// 1. --dry-run 只读预览，不提前写盘或删除 runtime。
-	var dryOut strings.Builder
-	dryCmd := ResetCmd()
-	dryCmd.SetOut(&dryOut)
-	dryCmd.SetArgs([]string{"--runtime", "--dry-run"})
-	require.NoError(t, dryCmd.Execute())
-	require.FileExists(t, rootLegacy)
-	require.NoFileExists(t, rootCache)
-
-	// 2. 真实执行 reset --runtime：根工作区与子项目的旧清单均在删除 runtime/ 前原子迁入 cache/。
-	var out strings.Builder
-	cmd := ResetCmd()
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--runtime"})
-	require.NoError(t, cmd.Execute())
-
-	require.NoDirExists(t, filepath.Join(rootSeed, "runtime"))
-	require.NoDirExists(t, filepath.Join(childSeed, "runtime"))
-	require.FileExists(t, rootCache)
-	require.FileExists(t, childCache)
 }

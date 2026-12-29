@@ -1,7 +1,0 @@
-interface:
-  display_name: {{yamlQuote (printf "%s 开发技能" .ProjectName)}}
-  short_description: {{yamlQuote .SkillShortDescription}}
-  default_prompt: {{yamlQuote (printf "使用 $%s 处理这个仓库（%s）。" .SkillName .SkillShortDescription)}}
-
-policy:
-  allow_implicit_invocation: true

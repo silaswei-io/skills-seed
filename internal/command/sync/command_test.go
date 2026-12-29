@@ -115,8 +115,7 @@ func TestSyncGeneratedSkillMissing(t *testing.T) {
 	require.NoError(t, err)
 	cfg := configRepo.Get()
 	cfg.Project.RootPath = projectRoot
-	cfg.Skills.Target = "codex"
-	cfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", "demo")}
+	cfg.Skills.Name = "demo"
 	require.NoError(t, configRepo.Update(cfg))
 	cont := &container.Container{
 		Config:     configRepo.Get(),
@@ -140,8 +139,7 @@ func TestSyncGeneratedSkillMissingInWorkspaceChecksChildSkills(t *testing.T) {
 	rootCfg.Project.Name = "demo"
 	rootCfg.Project.Mode = domain.ModeWorkspace
 	rootCfg.Project.RootPath = workspaceRoot
-	rootCfg.Skills.Target = "codex"
-	rootCfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", "demo-workspace-dev")}
+	rootCfg.Skills.Dir = ".agents/skills"
 	rootCfg.Workspace.Projects = []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}}
 	require.NoError(t, rootConfigRepo.Update(rootCfg))
 
@@ -153,8 +151,7 @@ func TestSyncGeneratedSkillMissingInWorkspaceChecksChildSkills(t *testing.T) {
 	childCfg.Project.Name = "backend"
 	childCfg.Project.Mode = domain.ModeProject
 	childCfg.Project.RootPath = childRoot
-	childCfg.Skills.Target = "codex"
-	childCfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", "backend-dev")}
+	childCfg.Skills.Dir = ".agents/skills"
 	require.NoError(t, childConfigRepo.Update(childCfg))
 
 	require.NoError(t, os.MkdirAll(filepath.Join(workspaceRoot, ".agents", "skills", "demo-workspace-dev"), 0755))
@@ -247,8 +244,7 @@ func newSyncWorkspaceFlowTestContainer(t *testing.T, workspaceRoot string, proje
 	cfg.LLM.Provider = "mock"
 	cfg.LLM.Parallelism = 1
 	cfg.Workspace.Projects = projects
-	cfg.Skills.Target = "codex"
-	cfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", "demo-workspace-dev")}
+	cfg.Skills.Dir = ".agents/skills"
 	require.NoError(t, configRepo.Update(cfg))
 	return &container.Container{
 		SeedPath:   seedPath,
@@ -270,8 +266,7 @@ func initSyncWorkspaceFlowChild(t *testing.T, workspaceRoot string, project conf
 	cfg.Project.RootPath = childRoot
 	cfg.Project.Language = project.Language
 	cfg.LLM.Provider = "mock"
-	cfg.Skills.Target = "codex"
-	cfg.Skills.Paths = map[string]string{"codex": filepath.Join(".agents", "skills", project.ID+"-dev")}
+	cfg.Skills.Dir = ".agents/skills"
 	require.NoError(t, configRepo.Update(cfg))
 }
 
@@ -459,7 +454,7 @@ func TestLocalScanCannotConsumePendingGeneration(t *testing.T) {
 	value := cfg.Get()
 	value.Project.RootPath = root
 	value.Skills.Name = "demo"
-	value.Skills.Target = "codex"
+	value.Skills.Dir = ".agents/skills"
 	require.NoError(t, cfg.Update(value))
 	cont := &container.Container{SeedPath: seed, ConfigRepo: cfg}
 	navPath := navigation.SnapshotPath(root)
@@ -470,7 +465,7 @@ func TestLocalScanCannotConsumePendingGeneration(t *testing.T) {
 	output := filepath.Join(root, ".agents/skills/demo")
 	require.NoError(t, os.MkdirAll(output, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(output, "SKILL.md"), []byte("skill"), 0600))
-	manifestPath := skilloutput.RuntimeManifestPath(seed, "codex")
+	manifestPath := skilloutput.RuntimeManifestPath(seed, config.DefaultSkillsTarget)
 	require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0700))
 	require.NoError(t, skilloutput.WriteManifest(output, manifestPath, skilloutput.Manifest{NavigationHash: hash}))
 	require.False(t, syncGeneratedSkillMissing(cont))
@@ -898,7 +893,7 @@ func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t 
 			Locale:   "zh-CN",
 		}
 		childCfg.LLM.Provider = "mock"
-		childCfg.Skills.Target = "codex"
+		childCfg.Skills.Dir = ".agents/skills"
 		require.NoError(t, childRepo.Update(childCfg))
 		// 预先准备子项目 SKILL.md 与最新 manifest，使 NoFileChanges 时子项目无需重生成。
 		childSkillOut := filepath.Join(childRoot, ".agents", "skills", id+"-dev")
@@ -935,7 +930,7 @@ func TestSyncWorkspaceLearnAutoHealsStaleUnknownLanguagesAndTriggersRootRegen(t 
 		Locale:   "zh-CN",
 	}
 	wsCfg.LLM.Provider = "mock"
-	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Dir = ".agents/skills"
 	wsCfg.Skills.Name = "heal-ws-workspace-dev"
 	wsCfg.Workspace = config.WorkspaceConfig{
 		Projects: []config.WorkspaceProjectConfig{
@@ -1039,7 +1034,7 @@ func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) 
 		Locale:   "zh-CN",
 	}
 	childCfg.LLM.Provider = "mock"
-	childCfg.Skills.Target = "codex"
+	childCfg.Skills.Dir = ".agents/skills"
 	require.NoError(t, childRepo.Update(childCfg))
 
 	wsRepo, err := config.NewRepository(wsSeed, "zh-CN")
@@ -1052,7 +1047,7 @@ func TestSyncWorkspaceDryRunDoesNotMutateStaleUnknownConfigOnDisk(t *testing.T) 
 		Locale:   "zh-CN",
 	}
 	wsCfg.LLM.Provider = "mock"
-	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Dir = ".agents/skills"
 	wsCfg.Workspace = config.WorkspaceConfig{
 		Projects: []config.WorkspaceProjectConfig{
 			{ID: "py-svc", Path: "py-svc", Type: "backend", Language: "unknown"},

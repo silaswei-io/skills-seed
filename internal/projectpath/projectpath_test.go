@@ -96,18 +96,14 @@ profile:
   name: "test-project"
   language: "go"
   locale: "zh-CN"
-agent:
-  engine: "claude"
-  commands:
-    claude: "claude"
+llm:
+  provider: "anthropic"
   timeout: 300
 learning:
-  max_commits: 50
-  batch_size: 5
+  current:
+    mode: "normal"
 skills:
-  target: "claude"
-  paths:
-    claude: ".claude/skills"
+  dir: ".agents/skills"
 logging:
   level: "INFO"
 `)

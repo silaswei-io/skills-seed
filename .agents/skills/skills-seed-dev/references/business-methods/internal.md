@@ -1,27 +1,5 @@
 # Internal 能力入口
 
-## AuditReadiness
-
-- **当前位置**: `internal/service/skilloutput/readiness.go:31`
-- **位置状态**: `valid`
-- **归属模块**: `internal/service/skilloutput`
-- **类型**: domain
-- **功能**: 在 staging 发布前对 Skill 输出做确定性交付审计：ExpectedFiles 必须为普通文件、RequiredContent 投影片段必须出现、本地链接不得逃逸 skill 根目录（AllowedExternalRoots 提供受控放行）且指向存在的普通文件
-
-**入口签名**
-
-```go
-func AuditReadiness(root string, requirements ReadinessRequirements) error
-```
-
-**前置条件**: root 可为真实目录或相对软链镜像目录；requirements 声明期望文件、必需内容与允许的外部回链根目录
-
-**返回值**: 满足全部就绪条件返回 nil，否则返回描述具体缺口的 error
-
-**使用场景**: 生成或修改 Skill 输出后在发布前调用此入口验收；调整链接语法或投影要求时在此处同步契约
-
----
-
 ## Cmd
 
 - **当前位置**: `internal/command/rule/command.go:49`
@@ -374,31 +352,9 @@ func Scan(ctx context.Context, root string, paths []string, runtime string) (*In
 
 ---
 
-## SelectFiles
-
-- **当前位置**: `internal/service/fileanalysis/selection.go:29`
-- **位置状态**: `valid`
-- **归属模块**: `internal/service/fileanalysis`
-- **类型**: domain
-- **功能**: 以 root 为边界 WalkDir 收集文件：排除路径（目录级 SkipDir）、不可读、逃逸 root（ResolveWithinRoot 失败）、不在 focus 路径集合内（空集合=全选，精确或 path/ 前缀匹配）以及 Policy.Decide 拒绝的条目均记入 Skipped 及原因，最终 Files 与 Skipped 按 Path 升序返回。
-
-**入口签名**
-
-```go
-func SelectFiles(opts SelectOptions) (*FileSelection, error)
-```
-
-**前置条件**: opts.Root 可遍历；opts.Policy 提供 IsExcluded/Decide；FocusAbsPaths 为绝对路径，内部转换为相对路径。
-
-**返回值**: (*FileSelection, error)：Files 与 Skipped 均按 Path 升序；仅 root 本身出错才返回 error。
-
-**使用场景**: 所有需要限定在 focus/策略边界内读取项目文件做分析（学习、盘点等）的任务应复用此入口，保持统一的选择与跳过原因记录，不要另写 WalkDir。
-
----
-
 ## SkillTemplateCatalog
 
-- **当前位置**: `internal/templates/skills/catalog.go:96`
+- **当前位置**: `internal/templates/skills/catalog.go:89`
 - **位置状态**: `valid`
 - **归属模块**: `internal/templates/skills`
 - **类型**: domain

@@ -177,52 +177,6 @@ func (l *Loader) RenderRelative(relativeName string, data interface{}) (string, 
 	return normalizeMarkdown(buf.String()), nil
 }
 
-// RenderAgentMetadataFiles 渲染 agents/ 下所有可选元数据模板
-func (l *Loader) RenderAgentMetadataFiles(data interface{}) ([]RenderedFile, error) {
-	entries := l.agentMetadataEntries()
-	files := make([]RenderedFile, 0, len(entries))
-	for _, entry := range entries {
-		templatePath, err := l.catalogTemplatePath(entry)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		templateData, err := embedfs.FS.ReadFile(templatePath)
-		if err != nil {
-			return nil, err
-		}
-
-		tmpl, err := template.New(entry.ID).Option("missingkey=error").Funcs(funcMap()).Parse(string(templateData))
-		if err != nil {
-			return nil, err
-		}
-
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, data); err != nil {
-			return nil, err
-		}
-
-		files = append(files, RenderedFile{
-			Path:    entry.OutputPath,
-			Content: buf.String(),
-		})
-	}
-
-	return files, nil
-}
-
-func (l *Loader) agentMetadataEntries() []TemplateEntry {
-	var entries []TemplateEntry
-	for _, entry := range skillTemplateCatalog {
-		if strings.HasPrefix(entry.OutputPath, "agents/") && l.entryAllowsProvider(entry, l.agentName) {
-			entries = append(entries, entry)
-		}
-	}
-	return entries
-}
-
 func (l *Loader) catalogTemplatePath(entry TemplateEntry) (string, error) {
 	var lastErr error
 	for _, agentName := range l.templateAgentNames() {

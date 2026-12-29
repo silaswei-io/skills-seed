@@ -6,13 +6,10 @@
 
 | Finding | Maintain this | Do not |
 |---|---|---|
-| Source changed and an old conclusion is stale | Relearn with `sync` | Mask source facts with a user pattern |
-| A pattern is wrong, too broad, or missing a boundary | `patterns update` | Edit a generated reference |
-| A pattern should not exist | `patterns delete` | Delete only its generated file |
-| Several patterns express the same thing | `patterns compact --dry-run`, then compact | Edit the database or runtime directly |
+| Source changed and an old conclusion is stale | Re-sync with `skills-seed sync` or `sync --semantic` | Edit generated output directly |
 | A long-lived team prohibition or contract | `rule` | Assume source can derive it |
 | Release, acceptance, deployment, or other task steps | `workflow` | Let source learning infer it as fact |
-| Saved knowledge or generated navigation changed | `skills-seed sync` | Regenerate the projection |
+| Saved knowledge or generated navigation changed | `skills-seed sync` | Edit generated artifacts manually |
 
 ## Reset Knowledge Before Relearning
 
@@ -22,32 +19,18 @@ When incorrect or stale knowledge affects a whole set of resources and individua
 |---|---|---|
 | Relearn everything from clean knowledge | `skills-seed reset all` | `skills-seed sync` |
 | Relearn only source patterns, profiles, and analysis state | `skills-seed reset patterns` | `skills-seed sync` |
-| Remove only team Rules | `skills-seed reset rules` | Add needed `rule` resources again, then `generate skills` |
-| Remove only task Workflows | `skills-seed reset workflows` | Add needed `workflow` resources again, then `generate skills` |
+| Remove only team Rules | `skills-seed reset rules` | Add needed `rule` resources again, then `skills-seed sync` |
+| Remove only task Workflows | `skills-seed reset workflows` | Add needed `workflow` resources again, then `skills-seed sync` |
 
 `patterns` also clears project profiles, resumable checkpoints, and learning history so the next `sync` cannot reuse stale analysis. Scopes can be combined, such as `skills-seed reset patterns rules`; `all` must stand alone, and a selective reset cannot be combined with `--mode`, `--workspace`, `--locale`, or `--skills-locale`.
 
-For one pattern, prefer `patterns update`; for interrupted learning, prefer `sync --resume`. Full `skills-seed reset` without a scope is for reinitializing or switching between project and workspace modes.
+For interrupted learning, prefer `sync --resume`. Full `skills-seed reset` without a scope is for reinitializing or switching between project and workspace modes.
 
-`patterns update` is project-scoped and must run from an initialized project or workspace directory. To read its help without opening project runtime state, use `skills-seed patterns update --help`.
+## Inspecting and Refreshing Learned Patterns
 
-## Manual Pattern-Maintenance Loop
-
-1. Run `skills-seed patterns stats` to inspect count, categories, and quality indicators.
-2. Use `skills-seed patterns show --sort score` to find important entries, then `patterns show <id> --format json` to read full evidence, scope, and wording.
-3. Choose `add`, `update`, `delete`, or `compact --dry-run` based on the finding.
-4. If the preview is correct, rerun `compact` without `--dry-run`.
-5. Run `skills-seed sync` and inspect the entry routing and the corresponding reference projection.
-
-For an overreaching pattern, clearly state the proven fact to preserve, the scope to narrow, and the unknown to leave open:
-
-```bash
-skills-seed patterns update <pattern-id> \
-  --content "Keep the proven implementation fact; limit scope to evidenced locations; mark unknown guarantees for source verification."
-skills-seed sync
-```
-
-`patterns add` and `patterns update` call an Agent to normalize natural language, so review the saved result. `patterns compact` is local and deterministic, making `--dry-run` the appropriate first review step.
+1. Run `skills-seed status` to inspect index, semantic baseline, learned patterns, and quality summary.
+2. For targeted semantic refinement on a specific path, run `skills-seed sync --semantic --focus <path>`.
+3. To discard stale learned patterns and relearn cleanly, run `skills-seed reset patterns` followed by `skills-seed sync --semantic`.
 
 ## Maintain Rules and Workflows
 
@@ -70,7 +53,7 @@ Use `--overwrite` only when the old body and scope must genuinely be discarded. 
 
 ## Project Profile and Durable Background
 
-Use `profile show` to inspect the current project profile. Inspect the saved profile directly when navigation needs checking:
+Use `skills-seed status` to inspect the current index and learned state:
 
 ```bash
 skills-seed status
@@ -83,7 +66,7 @@ Maintain durable business background, terminology, and external-system facts tha
 
 - `.skills-seed/runtime/`: diagnostics, checkpoints, Agent output, and generated manifests; changing it breaks recovery and audit evidence.
 - The database and profile files under `.skills-seed/store/`: use the CLI to preserve consistency and provenance.
-- Generated output directories such as `.agents/skills/` and `.claude/skills/`: `generate skills` rebuilds them completely.
+- Generated output directories such as `.agents/skills/` and `.claude/skills/`: `skills-seed sync` incrementally syncs managed files.
 
 For failure states, Agent output, or a recovery plan, continue to [Learning Failures and Manual Repair](Learning-Failures-and-Manual-Repair.md). See [Command Workbench](Command-Workbench.md) and the [command reference](../../COMMANDS.EN.md) for all command paths and flags.
 

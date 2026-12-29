@@ -154,9 +154,6 @@ func GeneratedSkillDirs(configRepo config.Reader, projectRoot string) []string {
 		for _, linkDir := range reader.GetEffectiveSkillsLinks() {
 			addCandidate(linkDir)
 		}
-		for _, outputPath := range reader.GetSkillsConfig().Paths {
-			addCandidate(outputPath)
-		}
 	}
 	sort.Strings(dirs)
 	return stringx.UniqueNonEmpty(dirs)

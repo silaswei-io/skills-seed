@@ -563,7 +563,7 @@ func lookupOptionalField(data interface{}, name string) interface{} {
 		return nil
 	}
 	v := reflect.ValueOf(data)
-	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return nil
 		}

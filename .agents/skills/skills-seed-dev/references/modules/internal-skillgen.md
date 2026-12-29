@@ -1,7 +1,7 @@
 # internal/skillgen
 
 **分类**: business
-**最后更新**: 2026-12-29 15:34:48
+**最后更新**: 2026-12-29 19:06:20
 
 本页记录已审查的业务判断。按需求和证据入口核对当前实现及适用边界。
 
@@ -25,7 +25,7 @@
 
 - `internal/skillgen/renderer.go:23` - Render
 - `internal/skillgen/plan.go:20` - Plan
-- `internal/skillgen/renderer.go:67` - renderFile
+- `internal/skillgen/renderer.go:62` - renderFile
 
 **已验证入口**: `internal/skillgen/renderer.go:23` - Render
 

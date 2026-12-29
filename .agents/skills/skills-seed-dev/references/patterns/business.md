@@ -1,7 +1,7 @@
 # 业务模式地图
 
-**模式数量**: 22
-**最后更新**: 2026-12-29 18:48:22
+**模式数量**: 26
+**最后更新**: 2026-12-29 19:06:20
 
 本页是按模块聚合的业务模式路由。按需求中的模块目录、业务动作或改动路径定位对应模块页，只读取相关模块参考，再回到当前源码确认边界。
 
@@ -28,6 +28,12 @@
 ### [internal/command](../modules/internal-command.md)（1）
 
 - [rule 命令作用域解析与重试进度绑定流程](../modules/internal-command.md#rule-命令作用域解析与重试进度绑定流程)：`internal/command/rule/command.go:49`
+
+### [internal/command/init](../modules/internal-command-init.md)（3）
+
+- [agent 并行度在 project 与 workspace 模式下的不同分配规则](../modules/internal-command-init.md#agent-并行度在-project-与-workspace-模式下的不同分配规则)：`internal/command/init/command.go:703`
+- [reset 命令的知识范围解析与备份语义](../modules/internal-command-init.md#reset-命令的知识范围解析与备份语义)：`internal/command/init/command.go:286`
+- [初始化 .skills-seed 的前置校验与失败回滚](../modules/internal-command-init.md#初始化-skills-seed-的前置校验与失败回滚)：`internal/command/init/command.go:470`
 
 ### [internal/domain](../modules/internal-domain.md)（3）
 
@@ -60,6 +66,10 @@
 ### [internal/service/rule](../modules/internal-service-rule.md)（1）
 
 - [Rule 落库前必须经 optimizer 优化并按非覆盖模式合并既有元数据](../modules/internal-service-rule.md#rule-落库前必须经-optimizer-优化并按非覆盖模式合并既有元数据)：`internal/service/rule/service.go:44`
+
+### [internal/service/skilloutput](../modules/internal-service-skilloutput.md)（1）
+
+- [Skill 输出目录的受限根目录原子替换](../modules/internal-service-skilloutput.md#skill-输出目录的受限根目录原子替换)：`internal/service/skilloutput/output.go:20`
 
 ### [internal/service/workflow](../modules/internal-service-workflow.md)（2）
 

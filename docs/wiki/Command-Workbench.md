@@ -4,44 +4,40 @@
 
 ## 先按目标选择
 
-| 目标 | 首选命令 | 是否调用 Agent | 是否修改长期状态 |
+| 目标 | 首选命令 | 是否调用 LLM | 是否修改长期状态 |
 |---|---|---:|---:|
-| 首次接入一个项目 | `init` → `sync` | `sync` 是 | 是 |
-| 查看本轮会分析什么 | `preview files` | 否 | 否 |
-| 只更新学习知识 | `learn current` | 是 | 是 |
-| 更新知识并生成 Skills | `sync` | 是 | 是 |
-| 只重建生成目录 | `generate skills` | 否 | 是 |
-| 查看或修正知识 | `patterns ...`、`profile show` | 视子命令而定 | 视子命令而定 |
+| 首次接入一个项目 | `init` → `sync` | 否（`--semantic` 时是） | 是 |
+| 管理 LLM API 凭据 | `auth` / `auth status` | 否 | 写入本机全局凭据 |
+| 预览本轮变更与生成范围 | `sync --dry-run` | 否 | 否 |
+| 更新知识并生成 Skills | `sync` / `sync --semantic` | 视模式而定 | 是 |
+| 查询本地代码图谱 | `codegraph query/callers/callees/trace/impact` | 否 | 否 |
+| 查看索引与已学模式状态 | `status` | 否 | 否 |
 | 维护团队约束或任务过程 | `rule ...`、`workflow ...` | 写入时是 | 是 |
-| 恢复或观察运行 | `sync --resume`、`log`、`hook ...` | 视命令而定 | 视命令而定 |
+| 恢复、重置或升级 | `sync --resume`、`reset ...`、`update` | 视命令而定 | 是 |
 
 ## 初始化、学习与生成
 
 | 命令 | 何时使用 | 常用形式 | 后续动作 |
 |---|---|---|---|
-| `skills-seed` / `help` | 查询版本或命令帮助 | `skills-seed help learn current` | 按帮助确认参数 |
+| `skills-seed` / `help` | 查询版本或命令帮助 | `skills-seed help sync` | 按帮助确认参数 |
 | `init` | 首次初始化单项目或工作区根 | `skills-seed init --mode project` | 执行 `sync` |
+| `auth` | 配置或检查 LLM API 凭据 | `skills-seed auth status` | 运行 `sync --semantic`、`rule` 或 `workflow` |
 | `workspace add` | 为 workspace 登记子项目 | `skills-seed workspace add <path>` | 在根目录执行 `sync` |
-| `preview files` | 学习前确认文件范围 | `skills-seed sync --dry-run --focus <path>` | 修正过滤或继续学习 |
-| `learn current` | 只学习源码，不替换生成 Skill | `skills-seed sync --focus <path>` | 检查 pattern/profile，再按需生成 |
-| `sync` | 日常完整更新 | `skills-seed sync` | 查看生成目录与 `log` |
-| `generate skills` | 已修改知识资源，只需重新投影 | `skills-seed sync` | 评审生成目录 |
+| `sync --dry-run` | 学习前确认文件范围与产物状态 | `skills-seed sync --dry-run --focus <path>` | 修正过滤或继续同步 |
+| `sync` | 日常完整更新（默认零 LLM，可选 `--semantic`） | `skills-seed sync` | 查看生成目录与 `status` |
 
-`--context` 和 `--context-path` 只补充当前一次学习的背景，不会保存为 Rule、Workflow 或 Pattern。需要长期生效的约束或过程，应分别使用 Rule 和 Workflow。
+`--context` 和 `--context-path` 只补充当前一次同步的背景，不会保存为 Rule、Workflow 或 Pattern。需要长期生效的约束或过程，应分别使用 Rule 和 Workflow。
 
-## 知识检查与修正
+## 状态与代码图谱查询
 
 | 命令 | 何时使用 | 常用形式 | 影响 |
 |---|---|---|---|
-| `patterns show` | 查看全部摘要或一条完整模式 | `skills-seed patterns show <id> --format json` | 只读 |
-| `patterns stats` | 判断质量、分类或分数分布 | `skills-seed patterns stats` | 只读 |
-| `patterns add` | 补充源码无法得出的用户模式 | `skills-seed patterns add --content "<说明>"` | Agent 整理并写入 |
-| `patterns update` | 修订已有模式，保留其 ID | `skills-seed patterns update <id> --content "<修正>"` | Agent 整理并写入 |
-| `patterns delete` | 删除错误、失效或不应沉淀的模式 | `skills-seed patterns delete <id>` | 删除已保存模式 |
-| `patterns compact` | 合并语义相近的模式 | `skills-seed patterns compact --dry-run` | `--dry-run` 只预览 |
-| `profile show` | 查看项目画像与项目地图摘要 | `skills-seed status` | 只读 |
+| `status` | 查看索引、语义基线、已学模式与工作区概况 | `skills-seed status` | 只读 |
+| `codegraph query` | 检索本地符号定义 | `skills-seed codegraph query <name>` | 只读 |
+| `codegraph callers` / `callees` | 查看调用方与被调用方 | `skills-seed codegraph callers <symbol-id>` | 只读 |
+| `codegraph trace` / `impact` | 追踪调用链或变更影响面 | `skills-seed codegraph impact <symbol-id>` | 只读 |
 
-修正后执行 `skills-seed sync`。如果质量问题来自当前源码变化，而不是模式正文，应通过 `learn current` 或 `sync` 重新学习，而不是用手工 Pattern 覆盖事实。
+如果已学模式因源码变化而过时，通过 `skills-seed sync`（或 `skills-seed sync --semantic`）重新同步刷新，而不是手动编辑生成目录。
 
 ## Rule 与 Workflow
 
@@ -52,7 +48,7 @@
 | `workflow` | 新增或增量优化任务过程 | `skills-seed workflow --name <name> --content "<过程>"` | 同名默认合并优化；冲突保留待确认项 |
 | `workflow show` | 查看工作流摘要或全文 | `skills-seed workflow show <id> --format json` | 只读 |
 
-在 workspace 根目录，Rule 的 `--child`、`--project`、`--path` 必须表达真实、明确的影响范围；不要让工具或 Agent 从描述猜测范围。Rule 或 Workflow 写入后均需执行 `generate skills`，详情见 [知识维护](Knowledge-Maintenance.md)。
+在 workspace 根目录，Rule 的 `--child`、`--project`、`--path` 必须表达真实、明确的影响范围；不要让工具或 Agent 从描述猜测范围。Rule 或 Workflow 写入后均需执行 `skills-seed sync`，详情见 [知识维护](Knowledge-Maintenance.md)。
 
 ## 自动化、恢复与重置
 

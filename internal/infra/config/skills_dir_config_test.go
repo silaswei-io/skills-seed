@@ -31,86 +31,10 @@ func TestSkillsDirAndLinksDefaultDecoupledFromLLMProvider(t *testing.T) {
 	require.NotContains(t, string(raw), "\n  target:")
 }
 
-func TestLegacySkillsTargetAndPathsBackwardCompatibility(t *testing.T) {
-	t.Run("explicit legacy paths is preserved", func(t *testing.T) {
-		seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-		require.NoError(t, os.MkdirAll(seedPath, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
-profile:
-  name: "legacy-app"
-  locale: "zh-CN"
-skills:
-  target: "claude"
-  locale: "en-US"
-  paths:
-    claude: ".claude/skills/legacy-app-dev"
-    codex: ".agents/skills/legacy-app-dev"
-`), 0o644))
-
-		repo, err := NewRepository(seedPath, "zh-CN")
-		require.NoError(t, err)
-		require.Equal(t, ".claude/skills", repo.GetEffectiveSkillsDir())
-		require.Equal(t, ".claude/skills/legacy-app-dev", repo.GetEffectiveSkillsPath())
-		require.Empty(t, repo.GetEffectiveSkillsLinks())
-
-		// 保存迁移后仍保持兼容路径。
-		require.NoError(t, repo.Update(repo.Get()))
-		reloaded, err := NewRepository(seedPath, "zh-CN")
-		require.NoError(t, err)
-		require.Equal(t, ".claude/skills", reloaded.GetEffectiveSkillsDir())
-		require.Equal(t, ".claude/skills/legacy-app-dev", reloaded.GetEffectiveSkillsPath())
-	})
-
-	t.Run("explicit legacy paths with custom leaf survives save and reload", func(t *testing.T) {
-		seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-		require.NoError(t, os.MkdirAll(seedPath, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
-profile:
-  name: "demo"
-  locale: "en-US"
-skills:
-  target: "claude"
-  paths:
-    claude: ".claude/skills/custom-leaf"
-`), 0o644))
-
-		repo, err := NewRepository(seedPath, "en-US")
-		require.NoError(t, err)
-		require.Equal(t, ".claude/skills", repo.GetEffectiveSkillsDir())
-		require.Equal(t, ".claude/skills/custom-leaf", repo.GetEffectiveSkillsPath())
-
-		require.NoError(t, repo.Update(repo.Get()))
-		reloaded, err := NewRepository(seedPath, "en-US")
-		require.NoError(t, err)
-		require.Equal(t, ".claude/skills", reloaded.GetEffectiveSkillsDir())
-		require.Equal(t, ".claude/skills/custom-leaf", reloaded.GetEffectiveSkillsPath())
-		require.Equal(t, "custom-leaf", reloaded.GetSkillsConfig().Name)
-	})
-
-	t.Run("legacy target without explicit paths defaults to .agents/skills", func(t *testing.T) {
-		seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-		require.NoError(t, os.MkdirAll(seedPath, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
-profile:
-  name: "modern-app"
-  locale: "zh-CN"
-agent:
-  engine: "claude"
-skills:
-  target: "claude"
-`), 0o644))
-
-		repo, err := NewRepository(seedPath, "zh-CN")
-		require.NoError(t, err)
-		require.Equal(t, DefaultSkillsDir, repo.GetEffectiveSkillsDir())
-		require.Equal(t, ".agents/skills/modern-app-dev", repo.GetEffectiveSkillsPath())
-		require.Empty(t, repo.GetEffectiveSkillsLinks())
-	})
-
-	t.Run("explicit skills.dir overrides legacy target and paths", func(t *testing.T) {
-		seedPath := filepath.Join(t.TempDir(), ".skills-seed")
-		require.NoError(t, os.MkdirAll(seedPath, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+func TestSkillsDirAndLinksDeduplicateAndOverrideDefault(t *testing.T) {
+	seedPath := filepath.Join(t.TempDir(), ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
 profile:
   name: "demo"
 skills:
@@ -119,17 +43,13 @@ skills:
     - ".claude/skills"
     - "team-skills"
     - ".cursor/skills"
-  target: "claude"
-  paths:
-    claude: ".claude/skills/old"
 `), 0o644))
 
-		repo, err := NewRepository(seedPath, "en-US")
-		require.NoError(t, err)
-		require.Equal(t, "team-skills", repo.GetEffectiveSkillsDir())
-		require.Equal(t, "team-skills/demo-dev", repo.GetEffectiveSkillsPath())
-		require.Equal(t, []string{".claude/skills", ".cursor/skills"}, repo.GetEffectiveSkillsLinks())
-	})
+	repo, err := NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	require.Equal(t, "team-skills", repo.GetEffectiveSkillsDir())
+	require.Equal(t, "team-skills/demo-dev", repo.GetEffectiveSkillsPath())
+	require.Equal(t, []string{".claude/skills", ".cursor/skills"}, repo.GetEffectiveSkillsLinks())
 }
 
 func TestValidateSkillsDirAndLinksRejectsEscapes(t *testing.T) {

@@ -78,7 +78,7 @@ func internalHelper() {}
 			}
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "native-sdk", Language: "go", RootPath: root},
-				SkillsCfg:  config.SkillsConfig{Target: "codex"},
+				SkillsCfg:  config.SkillsConfig{},
 			}
 			svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", locale), cfg, nil, nil)
 
@@ -121,7 +121,7 @@ func internalHelper() {}
 			require.Contains(t, navDoc, "./bindings-summary.md")
 
 			// manifest 明确托管 references/bindings-summary.md。
-			manifestPath := filepath.Join(root, ".skills-seed", "cache", "generated-skills", "codex", "manifest.json")
+			manifestPath := filepath.Join(root, ".skills-seed", "cache", "generated-skills", config.DefaultSkillsTarget, "manifest.json")
 			rawManifest, err := os.ReadFile(manifestPath)
 			require.NoError(t, err)
 			var manifest skilloutput.Manifest
@@ -151,7 +151,7 @@ func TestGenerateSkillsPureBindingsRepoWithZeroIndexedFilesStillEmitsSummaryAndD
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "pure-cwrap", Language: "", RootPath: root},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
+		SkillsCfg:  config.SkillsConfig{},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "pure-cwrap-dev")
@@ -242,7 +242,7 @@ func TestBindingsSummaryHandlesX8664ArchDedupAndStructTagBackticksSafely(t *test
 	}
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "tag-wrap", Language: "go", RootPath: root},
-		SkillsCfg:  config.SkillsConfig{Target: "codex"},
+		SkillsCfg:  config.SkillsConfig{},
 	}
 	svc := NewGeneratorService(&mocks.MockPatternRepository{}, nil, profileRepo, skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil)
 	outDir := filepath.Join(root, ".agents", "skills", "tag-wrap-dev")

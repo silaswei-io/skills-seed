@@ -142,8 +142,6 @@ func TestRepository_Get(t *testing.T) {
 	assert.Equal(t, DefaultSkillsDir, cfg.Skills.Dir)
 	assert.Empty(t, cfg.Skills.Links)
 	assert.Equal(t, "en-US", cfg.Skills.Locale)
-	assert.Empty(t, cfg.Skills.Target)
-	assert.Empty(t, cfg.Skills.Paths)
 	assert.Equal(t, "DEBUG", cfg.Logging.Level)
 	assert.Equal(t, "runtime/logs", cfg.Logging.LogsPath)
 	assert.True(t, cfg.Exclude.GitIgnore)
@@ -194,16 +192,14 @@ func TestRepository_NormalizesMissingSkillsLocaleToEnglish(t *testing.T) {
 profile:
   language: "go"
   locale: "zh-CN"
-agent:
-  engine: "codex"
-  commands:
-    codex: "codex"
+llm:
+  provider: "openai"
 learning:
-  max_commits: 50
+  current:
+    mode: "normal"
 skills:
-  target: "codex"
-  paths:
-    codex: ".agents/skills/demo"
+  name: "demo"
+  dir: ".agents/skills"
 logging:
   level: "DEBUG"
 exclude:
@@ -277,11 +273,8 @@ func TestRepository_RenderWorkspaceConfigPreservesTemplateStyle(t *testing.T) {
 			Timeout:  1800,
 		},
 		Learning: defaultLearningConfig(),
-		Skills: SkillsConfig{Target: "codex", Paths: map[string]string{
-			"claude": ".claude/skills/skills-seed-skills",
-			"codex":  ".agents/skills/skills-seed-skills",
-		}, Locale: "en-US"},
-		Logging: LoggingConfig{Level: "DEBUG", LogsPath: "runtime/logs", MaxLogFiles: 30},
+		Skills:   SkillsConfig{Dir: DefaultSkillsDir, Locale: "en-US"},
+		Logging:  LoggingConfig{Level: "DEBUG", LogsPath: "runtime/logs", MaxLogFiles: 30},
 		Exclude: ExcludeConfig{
 			GitIgnore: true,
 			Paths:     []string{"dist/**", "*.log"},
@@ -742,17 +735,6 @@ func TestRepository_GetLLMConfig(t *testing.T) {
 }
 
 func TestEffectiveSkillsPath(t *testing.T) {
-	legacy := SkillsConfig{
-		Target: "beta",
-		Paths: map[string]string{
-			"alpha": "alpha/skills",
-			"beta":  "beta/skills",
-		},
-	}
-
-	assert.Equal(t, "alpha/skills", EffectiveSkillsPath("alpha", legacy))
-	assert.Equal(t, "beta/skills", EffectiveSkillsPath("beta", legacy))
-	assert.Equal(t, "beta", EffectiveSkillsTarget(legacy))
 	assert.Equal(t, DefaultSkillsTarget, EffectiveSkillsTarget(SkillsConfig{}))
 	assert.Equal(t, DefaultSkillsDir, EffectiveSkillsDir(SkillsConfig{}))
 	assert.Equal(t, ".agents/skills/demo-dev", EffectiveSkillsOutputPath(ProjectConfig{Name: "demo"}, SkillsConfig{}))
@@ -815,12 +797,6 @@ func TestRepository_GetSkillsConfig(t *testing.T) {
 	assert.Equal(t, "en-US", skillsCfg.Locale)
 	assert.Equal(t, DefaultSkillsDir, skillsCfg.Dir)
 	assert.Empty(t, skillsCfg.Links)
-}
-
-func TestRepositoryDefaultSkillsPathForTargetCompatibility(t *testing.T) {
-	assert.Equal(t, ".claude/skills/skills-seed-skills", DefaultSkillsPathForTarget("claude"))
-	assert.Equal(t, ".agents/skills/skills-seed-skills", DefaultSkillsPathForTarget("codex"))
-	assert.Equal(t, ".skills/skills-seed-skills", DefaultSkillsPathForTarget("custom"))
 }
 
 func TestRepository_GetLoggingConfig(t *testing.T) {

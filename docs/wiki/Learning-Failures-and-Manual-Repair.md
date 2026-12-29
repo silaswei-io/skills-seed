@@ -6,7 +6,7 @@
 
 ```text
 出现异常或质量问题
-  -> 文件范围不对？先 preview files
+  -> 文件范围不对？先运行 sync --dry-run
   -> 调用失败或结构校验失败？阅读 runtime 归档
   -> 已保存知识不准确？用 patterns / rule / workflow 修正事实源
   -> 已完成 checkpoint 仍可信？sync --resume
@@ -24,7 +24,7 @@ skills-seed sync --dry-run
 skills-seed sync --dry-run --focus <path>
 ```
 
-检查 `exclude.paths`、`exclude.gitignore`、focus 路径与 Git 工作区状态。修正范围后再次预览；范围正确再启动 `learn current` 或 `sync`。不要用无关 Context 去弥补一个本应进入分析的源码文件。
+检查 `exclude.paths`、`exclude.gitignore`、focus 路径与 Git 工作区状态。修正范围后再次预览；范围正确再启动 `skills-seed sync`。不要用无关 Context 去弥补一个本应进入分析的源码文件。
 
 ## Agent、网络与结构化输出失败
 
@@ -64,7 +64,7 @@ Agent CLI 报告成功后，Skills Seed 仍会使用动态 JSON Schema 和业务
 | 模式把当前实现说成保证 | `patterns update <id>`，收窄为已证实事实并标出未知边界 |
 | 模式完全错误或已废弃 | `patterns delete <id>` |
 | 多条模式相近 | 先 `patterns compact --dry-run`，确认后执行整理 |
-| 规则或工作流投影缺失 | 用 `rule show` / `workflow show` 检查事实源，再 `generate skills` |
+| 规则或工作流投影缺失 | 用 `rule show` / `workflow show` 检查事实源，再 `skills-seed sync` |
 
 修正模式、Rule 或 Workflow 后，始终执行 `skills-seed sync`。详细维护过程见 [知识维护](Knowledge-Maintenance.md)。
 
@@ -89,9 +89,9 @@ Agent CLI 报告成功后，Skills Seed 仍会使用动态 JSON Schema 和业务
 
 生成失败或输出不符合预期时，按来源逆向检查：
 
-1. `profile show`、`patterns show`、`rule show`、`workflow show` 是否已有正确事实。
+1. `skills-seed status`、`rule show`、`workflow show` 是否已有正确事实。
 2. 生成目录中的入口、references、rules 与 workflows 是否对应这些事实。
-3. 输入正确而投影错误时，修复生成模板或实现后执行 `generate skills`。
+3. 输入正确而投影错误时，修复生成模板或实现后执行 `skills-seed sync`。
 4. 生成目录中的手工编辑不属于修正方案，因为完整生成会覆盖它。
 
 所有命令选择见 [命令工作台](Command-Workbench.md)；runtime 结构与配置位置见 [运行、恢复与排障](Operations.md)。

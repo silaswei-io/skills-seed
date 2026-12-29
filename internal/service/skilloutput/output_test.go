@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -224,29 +223,16 @@ func TestRemoveDeletesConfiguredDirectory(t *testing.T) {
 	require.NoError(t, Remove(root))
 }
 
-func TestReplaceWithinRootIncrementalUpdateAndCleansOrphanHashFiles(t *testing.T) {
+func TestReplaceWithinRootIncrementalUpdatePreservesUserFilesAndMtime(t *testing.T) {
 	projectRoot := t.TempDir()
 	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
 
-	// 预置旧版 64 位 SHA256 item 文件、16 位 group 哈希文件、用户自定义文件以及未变更文件。
-	legacyItemDir := filepath.Join(outputPath, "references", "patterns", "business", "items")
-	legacyGroupDir := filepath.Join(outputPath, "references", "patterns", "business", "groups")
-	legacyMethodDir := filepath.Join(outputPath, "references", "business-methods")
 	userCustomDir := filepath.Join(outputPath, "custom")
-	require.NoError(t, os.MkdirAll(legacyItemDir, 0o755))
-	require.NoError(t, os.MkdirAll(legacyGroupDir, 0o755))
-	require.NoError(t, os.MkdirAll(legacyMethodDir, 0o755))
 	require.NoError(t, os.MkdirAll(userCustomDir, 0o755))
 
-	legacyItem := filepath.Join(legacyItemDir, strings.Repeat("a", 64)+".md")
-	legacyGroup := filepath.Join(legacyGroupDir, strings.Repeat("b", 16)+".md")
-	legacyMethod := filepath.Join(legacyMethodDir, strings.Repeat("c", 64)+".md")
 	userCustomFile := filepath.Join(userCustomDir, "team-notes.md")
 	userRootFile := filepath.Join(outputPath, "USER_README.md")
 	unchangedPath := filepath.Join(outputPath, "SKILL.md")
-	require.NoError(t, os.WriteFile(legacyItem, []byte("legacy item\n"), 0o644))
-	require.NoError(t, os.WriteFile(legacyGroup, []byte("legacy group\n"), 0o644))
-	require.NoError(t, os.WriteFile(legacyMethod, []byte("legacy method\n"), 0o644))
 	require.NoError(t, os.WriteFile(userCustomFile, []byte("user owned note\n"), 0o644))
 	require.NoError(t, os.WriteFile(userRootFile, []byte("keep me\n"), 0o644))
 	require.NoError(t, os.WriteFile(unchangedPath, []byte("same skill content\n"), 0o644))
@@ -270,16 +256,7 @@ func TestReplaceWithinRootIncrementalUpdateAndCleansOrphanHashFiles(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, past.Unix(), info.ModTime().Unix())
 
-	// 新稳定模块文件存在，旧孤立哈希文件与空目录均被平滑清理。
 	require.FileExists(t, filepath.Join(outputPath, "references", "modules", "order-service.md"))
-	require.NoFileExists(t, legacyItem)
-	require.NoFileExists(t, legacyGroup)
-	require.NoFileExists(t, legacyMethod)
-	require.NoDirExists(t, legacyItemDir)
-	require.NoDirExists(t, legacyGroupDir)
-	require.NoDirExists(t, legacyMethodDir)
-
-	// 用户自定义文件必须完好保留，严禁被无差别删除（P1-4）。
 	require.FileExists(t, userCustomFile)
 	require.FileExists(t, userRootFile)
 }
@@ -375,73 +352,6 @@ func TestSyncWithinRootPreservesCleanupAfterRuntimeResetAndWorktreeMove(t *testi
 
 	require.NoFileExists(t, filepath.Join(movedOutput, "rules", "old-rule.md"))
 	require.FileExists(t, filepath.Join(movedOutput, "rules", "user-manual-rule.md"))
-}
-
-func TestRuntimeResetBeforeFirstSyncMigratesLegacyRuntimeManifestAndCleansOrphans(t *testing.T) {
-	projectRoot := t.TempDir()
-	seedPath := filepath.Join(projectRoot, ".skills-seed")
-	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
-	legacyManifest := LegacyRuntimeManifestPath(seedPath, "codex")
-	cacheManifest := ManifestPath(seedPath, "codex")
-
-	// 1. 模拟旧版仓库：受管清单仅存在于 .skills-seed/runtime/generated-skills/codex/manifest.json，cache 下尚无清单。
-	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "rules"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "references"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "SKILL.md"), []byte("v1\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "rules", "old-deleted-rule.md"), []byte("legacy managed rule\n"), 0o644))
-	require.NoError(t, WriteManifest(outputPath, legacyManifest, Manifest{TargetAgent: "codex"}))
-	require.NoFileExists(t, cacheManifest)
-
-	// 用户后来手工新增了非受管笔记文件。
-	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "references", "my-handwritten-note.md"), []byte("handwritten\n"), 0o644))
-
-	// 2. 用户升级后先执行 reset --runtime（runtimeclean.Clear），再执行 sync。
-	require.NoError(t, runtimeclean.Clear(seedPath))
-	require.NoDirExists(t, filepath.Join(seedPath, "runtime"))
-	require.FileExists(t, cacheManifest, "reset --runtime 删除 runtime/ 前必须将遗留 manifest.json 原子迁入 cache/")
-
-	// 3. 随后执行首次 sync（不再生成 rules/old-deleted-rule.md）：旧受管孤儿文件必须被清理，且用户手写文件保留。
-	require.NoError(t, SyncWithinRoot(projectRoot, outputPath, cacheManifest, func(staging string) error {
-		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
-		return WriteManifest(staging, cacheManifest, Manifest{TargetAgent: "codex"})
-	}))
-
-	require.NoFileExists(t, filepath.Join(outputPath, "rules", "old-deleted-rule.md"))
-	require.FileExists(t, filepath.Join(outputPath, "references", "my-handwritten-note.md"))
-}
-
-func TestReadManifestMigratesLegacyRuntimeManifest(t *testing.T) {
-	projectRoot := t.TempDir()
-	seedPath := filepath.Join(projectRoot, ".skills-seed")
-	legacyPath := LegacyRuntimeManifestPath(seedPath, "codex")
-	newPath := ManifestPath(seedPath, "codex")
-
-	outputPath := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
-	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "references"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "SKILL.md"), []byte("v1\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "references", "legacy-ref.md"), []byte("legacy\n"), 0o644))
-
-	// 模拟升级前遗留在 runtime/generated-skills/codex/manifest.json 的旧版清单。
-	require.NoError(t, WriteManifest(outputPath, legacyPath, Manifest{TargetAgent: "codex", NavigationHash: "nav-1"}))
-	require.FileExists(t, legacyPath)
-	require.NoFileExists(t, newPath)
-
-	// 迁移到新工作目录后直接按新路径 SyncWithinRoot，应自动读取并迁移旧版清单，精准清理 legacy-ref.md。
-	movedRoot := filepath.Join(t.TempDir(), "moved-repo")
-	require.NoError(t, os.Rename(projectRoot, movedRoot))
-	movedSeed := filepath.Join(movedRoot, ".skills-seed")
-	movedOutput := filepath.Join(movedRoot, ".agents", "skills", "demo-dev")
-	movedNewManifest := ManifestPath(movedSeed, "codex")
-	movedLegacyManifest := LegacyRuntimeManifestPath(movedSeed, "codex")
-
-	require.NoError(t, SyncWithinRoot(movedRoot, movedOutput, movedNewManifest, func(staging string) error {
-		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("v2\n"), 0o644))
-		return WriteManifest(staging, movedNewManifest, Manifest{TargetAgent: "codex", NavigationHash: "nav-2"})
-	}))
-
-	require.NoFileExists(t, filepath.Join(movedOutput, "references", "legacy-ref.md"))
-	require.FileExists(t, movedNewManifest)
-	require.NoFileExists(t, movedLegacyManifest)
 }
 
 type controlledOutputFS struct {

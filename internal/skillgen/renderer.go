@@ -49,11 +49,6 @@ func (r *Renderer) Render(ctx context.Context, plan *Plan) error {
 			return err
 		}
 	}
-	if plan.AgentMetadataData != nil {
-		if err := r.renderAgentMetadata(ctx, plan.OutputPath, plan.AgentMetadataData); err != nil {
-			return err
-		}
-	}
 
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticOperationComplete"),
 		"operation", "skill_renderer.render",
@@ -99,29 +94,4 @@ func (r *Renderer) renderContent(file File) (string, error) {
 	default:
 		return "", fmt.Errorf("%s: %s", i18n.Get("SkillRendererTemplateKindUnsupported"), file.Kind)
 	}
-}
-
-func (r *Renderer) renderAgentMetadata(ctx context.Context, outputPath string, data any) error {
-	files, err := r.loader.RenderAgentMetadataFiles(data)
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		targetPath := filepath.Join(outputPath, file.Path)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(targetPath, []byte(file.Content), 0644); err != nil {
-			return err
-		}
-		logger.Diagnostic(i18n.Get("LoggerDiagnosticOperationComplete"),
-			"operation", "skill_renderer.render_agent_metadata",
-			"path", targetPath,
-			"content_length", len(file.Content),
-		)
-	}
-	return nil
 }

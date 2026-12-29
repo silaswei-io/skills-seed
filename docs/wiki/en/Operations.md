@@ -12,7 +12,7 @@ By default, `sync` scan locally with CodeGraph (external first, bundled fallback
 | Agenda or source-analysis failure | Runtime inputs, rendered prompt, Agent-output archive | Correct Agent, model, Schema, or input boundary, then resume |
 | Independent-review failure | Current focus candidates and evidence archive | Check whether output violates structure or evidence scope |
 | Generation failure | Stored profile, rules, patterns, and templates | Correct data or template, then regenerate |
-| Child-project Skill output reported outside the project | Child `profile.root_path`, `skills.paths`, and target symlinks | Relative paths resolve from the child root; confirm the real target still lies inside it |
+| Child-project Skill output reported outside the project | Child `profile.root_path`, `skills.dir`, `skills.links`, and target symlinks | Relative paths resolve from the child root; confirm the real target still lies inside it |
 | Incompatible command state | Runtime and command-state diagnostic | Restart explicitly; do not silently clear state |
 
 ## Runtime Archives
@@ -55,8 +55,6 @@ Use this order:
 
 ```bash
 skills-seed sync --dry-run
-skills-seed status
-skills-seed patterns stats
 skills-seed status
 ```
 

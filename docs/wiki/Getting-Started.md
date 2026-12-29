@@ -10,7 +10,7 @@
 
 - 当前目录是 Git 项目，或可从当前子目录找到 Git 根目录。
 - 已安装 `skills-seed`。
-- 已安装并可运行用于学习的 Agent CLI。分析 Agent 与生成 Skills 的目标可以不同。
+- 若需要启用 `--semantic` 语义精炼、`rule` 或 `workflow` 优化，配置对应 LLM 厂商（OpenAI / Anthropic / Gemini）的 API Key（可通过 `skills-seed auth` 或环境变量）。默认零 LLM 模式的 `skills-seed sync` 无需 API Key。
 
 从[最新发布](https://github.com/silaswei-io/skills-seed/releases/latest)下载当前系统和架构对应的压缩包，解压后将 `skills-seed`（Windows 为 `skills-seed.exe`）放入 `PATH`，再验证：
 
@@ -39,21 +39,21 @@ go build -o skills-seed ./cmd/skills-seed
 skills-seed init
 ```
 
-交互式初始化会选择项目模式、分析 Agent、生成目标、语言、并发和基础配置。脚本环境可显式给出这些选择：
+交互式初始化会选择项目模式、LLM 提供商、Skills 输出目录/软链、语言和基础配置。脚本环境可显式给出这些选择：
 
 ```bash
-skills-seed init --mode project --agent codex --skills codex --locale zh-CN --no-interactive
+skills-seed init --mode project --provider openai --skills-dir .agents/skills --link .claude/skills --locale zh-CN --yes
 ```
 
-可用 `skills-seed init --skills-name team-guide` 指定生成的 Skill 名称，交互式初始化也可填写。名称原样用于 `SKILL.md` 的 `name` 和目标目录末级，例如 `.claude/skills/team-guide/`；不会自动追加 `-dev`。名称限 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符。不指定时仍按项目名生成。
+可用 `skills-seed init --skills-name team-guide` 指定生成的 Skill 名称。名称原样用于 `SKILL.md` 的 `name` 和目标目录末级，例如 `.agents/skills/team-guide/`；不会自动追加 `-dev`。名称限 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符。不指定时仍按项目名生成。
 
 初始化后，`.skills-seed/` 是项目知识的本地工作区。它保存配置、用户资源、学习状态、运行归档和本地数据；是否提交其中的可协作内容由团队 Git 策略决定。
 
-## 选择分析 Agent 与产物目标
+## 配置 LLM 与产物目录
 
-`agent.engine` 选择执行分析和学习的 Agent CLI，`skills.target` 选择最终 Skills 的消费目标。两者可以不同，例如用一个 Agent 学习项目，同时生成另一种 Agent 可加载的 Skills。
+`llm.provider` 与 `llm.model` 选择语义精炼与资源优化使用的官方 SDK（OpenAI / Anthropic / Gemini，凭据通过 `skills-seed auth` 或环境变量管理）；`skills.dir`（默认 `.agents/skills`）指定单一真源输出目录，`skills.links` 可选维护指向 `.claude/skills`、`.cursor/skills` 等目录的相对软链镜像。
 
-日常同步优先选择速度和成本合适的模型；只有在项目复杂、证据判断不足或生成质量需要更强推理时，再提高模型能力。模型名称、目标路径和所有配置字段以 [配置参考](Reference.md) 链接的权威文档为准。
+日常同步默认零 LLM 运行；需要语义精炼时使用 `skills-seed sync --semantic`。完整配置字段以 [配置参考](Reference.md) 链接的权威文档为准。
 
 ## 第一次学习并生成
 
@@ -61,20 +61,15 @@ skills-seed init --mode project --agent codex --skills codex --locale zh-CN --no
 skills-seed sync
 ```
 
-`sync` 是推荐的日常入口：它先学习当前变更，成功后再生成 Skills。首次运行通常会分析较多文件，后续运行优先使用增量状态。
+`sync` 是推荐的日常入口：它先用 CodeGraph 本地扫描并生成模块化 Skills。首次运行通常会索引全部源码，后续运行优先使用增量状态。
 
-生成目标由 `skills.target` 决定，常见入口为：
-
-| 目标 | 默认入口 |
-|---|---|
-| Codex | `.agents/skills/<project>-dev/SKILL.md` |
-| Claude Code | `.claude/skills/<project>-dev/SKILL.md` |
+主输出目录由 `skills.dir` 决定，默认入口为 `.agents/skills/<project>-dev/SKILL.md`（如配置了 `skills.links`，例如 `.claude/skills`，会自动维护对应相对软链）。
 
 ## 验证结果
 
 1. 查看终端的学习和生成完成摘要。
 2. 打开生成的 `SKILL.md`，确认它能将任务路由到项目 references、用户 rules 和 workflows。
-3. 使用 `skills-seed status`、`skills-seed patterns stats` 或 `skills-seed status` 检查学习状态。
+3. 使用 `skills-seed status` 检查索引、语义基线与已学模式状态。
 4. 让目标 Agent 在真实改动前加载入口 Skill，并确认它能定位正确模块和约束。
 
 若第一次学习中断，不要先删除 `.skills-seed`；按 [运行、恢复与排障](Operations.md) 判断能否 `sync --resume`。

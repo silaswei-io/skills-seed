@@ -37,7 +37,6 @@ type commandOptions struct {
 	provider     string
 	model        string
 	baseURL      string
-	skills       string
 	skillsDir    string
 	skillsLinks  []string
 	skillsName   string
@@ -69,7 +68,6 @@ func Cmd() *cobra.Command {
 	initCmd.Flags().StringVar(&opts.provider, "provider", "", i18n.Get("InitFlagProvider"))
 	initCmd.Flags().StringVar(&opts.model, "model", "", i18n.Get("InitFlagModel"))
 	initCmd.Flags().StringVar(&opts.baseURL, "base-url", "", i18n.Get("InitFlagBaseURL"))
-	initCmd.Flags().StringVar(&opts.skills, "skills", "", i18n.Get("InitFlagSkills"))
 	initCmd.Flags().StringVar(&opts.skillsDir, "skills-dir", "", i18n.Get("InitFlagSkillsDir"))
 	initCmd.Flags().StringSliceVar(&opts.skillsLinks, "link", nil, i18n.Get("InitFlagLink"))
 	initCmd.Flags().StringVar(&opts.skillsName, "skills-name", "", i18n.Get("InitFlagSkillsName"))
@@ -448,7 +446,6 @@ func (opts commandOptions) initializeOptions() initializeSkillOptions {
 		llmProvider:     opts.provider,
 		llmModel:        opts.model,
 		llmBaseURL:      opts.baseURL,
-		skillsTarget:    opts.skills,
 		skillsDir:       opts.skillsDir,
 		skillsLinks:     append([]string(nil), opts.skillsLinks...),
 		skillsName:      opts.skillsName,
@@ -463,7 +460,6 @@ type initializeSkillOptions struct {
 	llmProvider           string
 	llmModel              string
 	llmBaseURL            string
-	skillsTarget          string
 	skillsDir             string
 	skillsLinks           []string
 	skillsName            string
@@ -798,8 +794,6 @@ func setInitializedProjectSkillsConfig(configRepo *config.Repository, opts initi
 	cfg.Skills.Name = opts.skillsName
 	cfg.Skills.Dir = resolveInitSkillsDir(opts)
 	cfg.Skills.Links = append([]string(nil), opts.skillsLinks...)
-	cfg.Skills.Target = ""
-	cfg.Skills.Paths = nil
 	return configRepo.Update(cfg)
 }
 
@@ -807,21 +801,7 @@ func resolveInitSkillsDir(opts initializeSkillOptions) string {
 	if strings.TrimSpace(opts.skillsDir) != "" {
 		return config.CleanSkillsRelativePath(opts.skillsDir)
 	}
-	if strings.TrimSpace(opts.skillsTarget) != "" {
-		return legacySkillsDirForTarget(opts.skillsTarget)
-	}
 	return config.DefaultSkillsDir
-}
-
-func legacySkillsDirForTarget(target string) string {
-	switch strings.ToLower(strings.TrimSpace(target)) {
-	case "claude":
-		return ".claude/skills"
-	case "codex":
-		return config.DefaultSkillsDir
-	default:
-		return ".skills"
-	}
 }
 
 func relativeSeedPath(projectRoot, seedPath string) string {
@@ -938,8 +918,6 @@ func inheritWorkspaceChildSkills(childConfig *config.Config, rootSkills config.S
 	childConfig.Skills.Dir = config.EffectiveSkillsDir(rootSkills)
 	childConfig.Skills.Links = config.EffectiveSkillsLinks(rootSkills)
 	childConfig.Skills.Locale = rootSkillsLocale
-	childConfig.Skills.Target = ""
-	childConfig.Skills.Paths = nil
 }
 
 func reportExistingWorkspaceChild(project config.WorkspaceProjectConfig, childSeedPath, childConfigPath string, rootConfigRepo *config.Repository) error {

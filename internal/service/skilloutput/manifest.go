@@ -48,68 +48,25 @@ func ManifestPath(seedPath, targetAgent string) string {
 	return layout.New(seedPath).Cache("generated-skills", target, manifestFileName)
 }
 
-// LegacyRuntimeManifestPath 返回旧版位于 .skills-seed/runtime 下的受管清单路径，仅用于兼容读取与迁移清理。
-func LegacyRuntimeManifestPath(seedPath, targetAgent string) string {
-	target := runtimefiles.SafePart(targetAgent, "agent")
-	return layout.New(seedPath).Runtime("generated-skills", target, manifestFileName)
-}
-
 // RuntimeManifestPath 返回指定 Skills 目标的当前受管清单路径。
 func RuntimeManifestPath(seedPath, targetAgent string) string {
 	return ManifestPath(seedPath, targetAgent)
 }
 
-// ReadManifest 读取指定路径的受管清单；若新路径不存在但存在旧 runtime 清单，则自动兼容读取并迁移至新路径。
+// ReadManifest 读取指定路径的受管清单。
 func ReadManifest(manifestPath string) (*Manifest, error) {
 	if strings.TrimSpace(manifestPath) == "" {
 		return nil, os.ErrNotExist
 	}
 	data, err := os.ReadFile(manifestPath)
-	fromLegacy := false
-	legacyPath := ""
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, err
-		}
-		legacyPath = legacyManifestPathFor(manifestPath)
-		if legacyPath == "" {
-			return nil, err
-		}
-		data, err = os.ReadFile(legacyPath)
-		if err != nil {
-			return nil, err
-		}
-		fromLegacy = true
+		return nil, err
 	}
 	var manifest Manifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, err
 	}
-	if fromLegacy {
-		if writeErr := fileio.WriteFileAtomic(manifestPath, data, 0o644); writeErr == nil {
-			_ = os.Remove(legacyPath)
-		}
-	}
 	return &manifest, nil
-}
-
-func legacyManifestPathFor(manifestPath string) string {
-	cleaned := filepath.Clean(manifestPath)
-	if filepath.Base(cleaned) != manifestFileName {
-		return ""
-	}
-	targetDir := filepath.Dir(cleaned)
-	genDir := filepath.Dir(targetDir)
-	cacheDir := filepath.Dir(genDir)
-	if filepath.Base(genDir) != "generated-skills" || filepath.Base(cacheDir) != "cache" {
-		return ""
-	}
-	seedPath := filepath.Dir(cacheDir)
-	target := filepath.Base(targetDir)
-	if seedPath == "" || target == "" || target == "." {
-		return ""
-	}
-	return filepath.Join(seedPath, "runtime", "generated-skills", target, manifestFileName)
 }
 
 // CollectOutputFiles 采集指定 Skills 输出目录（通常为 staging）的常规文件摘要列表。
@@ -117,7 +74,7 @@ func CollectOutputFiles(root string) ([]ManifestFile, error) {
 	return outputFiles(root)
 }
 
-// WriteManifest 根据 Skills 输出写入受管审计清单，并清理遗留的旧版 runtime 清单。
+// WriteManifest 根据 Skills 输出写入受管审计清单。
 func WriteManifest(outputPath, manifestPath string, manifest Manifest) error {
 	files, err := outputFiles(outputPath)
 	if err != nil {
@@ -126,15 +83,9 @@ func WriteManifest(outputPath, manifestPath string, manifest Manifest) error {
 	return WriteManifestWithFiles(manifestPath, manifest, files)
 }
 
-// WriteManifestWithFiles 使用预采集的输出文件摘要写入受管审计清单（含受管相对软链登记），并清理遗留旧版 runtime 清单。
+// WriteManifestWithFiles 使用预采集的输出文件摘要写入受管审计清单（含受管相对软链登记）。
 func WriteManifestWithFiles(manifestPath string, manifest Manifest, files []ManifestFile) error {
-	if err := writeManifest(manifestPath, manifest, files, encodeManifest); err != nil {
-		return err
-	}
-	if legacyPath := legacyManifestPathFor(manifestPath); legacyPath != "" {
-		_ = os.Remove(legacyPath)
-	}
-	return nil
+	return writeManifest(manifestPath, manifest, files, encodeManifest)
 }
 
 // ReadManagedSymlinks 从受管清单读取上次登记的受管相对软链列表；清单不存在或损坏时返回 nil。
@@ -155,39 +106,27 @@ func ReadManagedSymlinks(manifestPath string) []ManagedSymlink {
 	return out
 }
 
-// AllManifestPaths 枚举指定 .skills-seed 目录下全部现存的受管清单路径（含 cache 与遗留 runtime）。
+// AllManifestPaths 枚举指定 .skills-seed 目录下全部现存的受管清单路径。
 func AllManifestPaths(seedPath string) []string {
 	if strings.TrimSpace(seedPath) == "" {
 		return nil
 	}
-	seedLayout := layout.New(seedPath)
-	roots := []string{
-		seedLayout.Cache("generated-skills"),
-		seedLayout.Runtime("generated-skills"),
+	base := layout.New(seedPath).Cache("generated-skills")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
 	}
-	seen := make(map[string]struct{})
-	paths := make([]string, 0)
-	for _, base := range roots {
-		entries, err := os.ReadDir(base)
-		if err != nil {
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			candidate := filepath.Join(base, entry.Name(), manifestFileName)
-			info, statErr := os.Stat(candidate)
-			if statErr != nil || info.IsDir() {
-				continue
-			}
-			cleaned := filepath.Clean(candidate)
-			if _, exists := seen[cleaned]; exists {
-				continue
-			}
-			seen[cleaned] = struct{}{}
-			paths = append(paths, cleaned)
+		candidate := filepath.Join(base, entry.Name(), manifestFileName)
+		info, statErr := os.Stat(candidate)
+		if statErr != nil || info.IsDir() {
+			continue
 		}
+		paths = append(paths, filepath.Clean(candidate))
 	}
 	sort.Strings(paths)
 	return paths

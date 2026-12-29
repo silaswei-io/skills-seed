@@ -1,7 +1,0 @@
-interface:
-  display_name: {{yamlQuote (printf "%s Dev Skill" .ProjectName)}}
-  short_description: {{yamlQuote .SkillShortDescription}}
-  default_prompt: {{yamlQuote (printf "Use $%s for this repository (%s)." .SkillName .SkillShortDescription)}}
-
-policy:
-  allow_implicit_invocation: true

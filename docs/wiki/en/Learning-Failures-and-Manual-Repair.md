@@ -6,7 +6,7 @@
 
 ```text
 An error or quality issue appears
-  -> File scope is wrong? Start with preview files
+  -> File scope is wrong? Start with sync --dry-run
   -> Invocation or structural validation failed? Read runtime archives
   -> Persisted knowledge is inaccurate? Correct its source with patterns / rules / workflows
   -> Completed checkpoints remain trustworthy? sync --resume
@@ -64,7 +64,7 @@ Learning success does not mean every pattern belongs in durable knowledge. These
 | A pattern describes an implementation as a guarantee | `patterns update <id>` to narrow it to evidence and leave unknown boundaries open |
 | A pattern is entirely wrong or obsolete | `patterns delete <id>` |
 | Several patterns overlap | Run `patterns compact --dry-run`, confirm, then compact |
-| A Rule or Workflow projection is missing | Inspect with `rule show` / `workflow show`, then `generate skills` |
+| A Rule or Workflow projection is missing | Inspect with `rule show` / `workflow show`, then `skills-seed sync` |
 
 Always run `skills-seed sync` after correcting a pattern, Rule, or Workflow. See [Knowledge Maintenance](Knowledge-Maintenance.md) for the detailed maintenance loop.
 
@@ -89,9 +89,9 @@ Do not treat `--restart` as automatic retry, and do not use `reset all` for one 
 
 When generation fails or output is unexpected, trace back through sources:
 
-1. Verify that `profile show`, `patterns show`, `rule show`, and `workflow show` contain the correct facts.
+1. Verify that `skills-seed status`, `rule show`, and `workflow show` contain the correct facts.
 2. Verify that the entry, references, rules, and workflows in the output correspond to those facts.
-3. When inputs are correct but the projection is wrong, repair the generator template or implementation, then run `generate skills`.
+3. When inputs are correct but the projection is wrong, repair the generator template or implementation, then run `skills-seed sync`.
 4. Editing generated output is not a repair because complete generation overwrites it.
 
 See [Command Workbench](Command-Workbench.md) for command selection, and [Operations and Recovery](Operations.md) for runtime structure and configuration locations.

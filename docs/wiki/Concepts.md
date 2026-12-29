@@ -49,7 +49,7 @@ Agent 处理项目改动时，应按以下顺序理解冲突：
 └── runtime/
 ```
 
-最终 Skill 中的 `rules/` 与 `workflows/` 是面向 Agent 的确定性投影。不要直接编辑生成目录来维护长期规则，因为下一次 `generate skills` 会重建产物。
+最终 Skill 中的 `rules/` 与 `workflows/` 是面向 Agent 的确定性投影。不要直接编辑生成目录来维护长期规则，因为下一次 `skills-seed sync` 会重建受管产物。
 
 ## 生命周期
 

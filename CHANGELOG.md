@@ -11,6 +11,14 @@
 - **零 LLM 确定性投影与 CodeGraph 1.6.7 升级**：将语义学习引擎重构为 CodeGraph 模块级结构包合成，升级内置 CodeGraph 至 `1.6.7` 并完成体积瘦身；支持多语言全函数骨架摘要、通用 IDL 契约索引、跨子项目静态依赖提取、自适应模块划分、稀疏微文件归并、严格 GFM 锚点与工作区语言自愈。
 - **CLI 命令收敛与现代化终端输出系统**：将 CLI 收敛至 9 个核心命令并移除 Charmbracelet TUI 依赖；重构终端输出与进度渲染系统，完善 `TERM=dumb` 兼容、并发单调性、多仓失败态汇总与 Unicode 字素簇安全截断。
 
+### 破坏性变更与旧兼容清理
+
+- **彻底移除 0.x 历史兼容路径**（从 0.x 升级的旧仓库请重新执行 `skills-seed init` 或将 `.skills-seed/config.yaml` 迁移为 `llm:` 与 `skills.dir`/`skills.links`）：
+  - 移除已废弃的 `init --skills <claude|codex>` 参数（改用 `--skills-dir` 与 `--link`）。
+  - 移除旧配置 `agent:`、`skills.target`、`skills.paths` 只读迁移逻辑。
+  - 移除旧版 `codex-agent-openai`（`agents/openai.yaml`）模板渲染逻辑。
+  - 移除旧 `.skills-seed/runtime/generated-skills/*/manifest.json` 迁移与旧版 64/16 位哈希碎片参考文件清理逻辑。
+
 ### 质量门禁与稳定性
 
 - 落地四项通用质量门禁（业务主证据源码优先级、公共库保护、核心引用 demo 放行与渲染去噪）及定向自愈防退化机制。

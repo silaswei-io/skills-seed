@@ -189,10 +189,6 @@ func newIncrementalConfig(t *testing.T, root string) *config.Repository {
 	cfg := repo.Get()
 	cfg.Project.RootPath = root
 	cfg.LLM.Provider = "openai"
-	cfg.Skills.Paths = map[string]string{
-		"claude": ".claude/skills/skills-seed-skills",
-		"codex":  ".agents/skills/skills-seed-skills",
-	}
 	require.NoError(t, repo.Update(cfg))
 	return repo
 }

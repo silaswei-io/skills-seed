@@ -6,13 +6,10 @@
 
 | 发现的问题 | 应维护的对象 | 不应做的事 |
 |---|---|---|
-| 源码已变化，旧结论失效 | 重新学习：`learn current` 或 `sync` | 用用户模式掩盖源码事实 |
-| 一条模式表述错误、范围太大或缺少边界 | `patterns update` | 编辑生成目录中的 reference |
-| 一条模式不应存在 | `patterns delete` | 只在生成目录删文件 |
-| 多条模式语义重复 | `patterns compact --dry-run` 后执行整理 | 直接编辑数据库或 runtime |
+| 源码已变化，旧结论失效 | 重新同步：`skills-seed sync` 或 `sync --semantic` | 手动编辑生成目录掩盖源码事实 |
 | 团队明确的长期禁止项或契约 | `rule` | 假设源码能自动推导 |
 | 发布、验收、部署等任务步骤 | `workflow` | 让源码学习把过程推断为事实 |
-| 已保存知识或生成导航已变化 | `skills-seed sync` | 运行生成命令重新投影 |
+| 已保存知识或生成导航已变化 | `skills-seed sync` | 手动修改生成产物 |
 
 ## 重新学习前重置知识
 
@@ -22,32 +19,18 @@
 |---|---|---|
 | 从干净知识状态完整重新学习 | `skills-seed reset all` | `skills-seed sync` |
 | 仅重学源码模式、画像和分析状态 | `skills-seed reset patterns` | `skills-seed sync` |
-| 仅移除团队 Rule | `skills-seed reset rules` | 按需要重新添加 `rule`，再 `generate skills` |
-| 仅移除任务 Workflow | `skills-seed reset workflows` | 按需要重新添加 `workflow`，再 `generate skills` |
+| 仅移除团队 Rule | `skills-seed reset rules` | 按需要重新添加 `rule`，再 `skills-seed sync` |
+| 仅移除任务 Workflow | `skills-seed reset workflows` | 按需要重新添加 `workflow`，再 `skills-seed sync` |
 
 `patterns` 会连带清理项目画像、可恢复 checkpoint 和学习历史，确保下一次 `sync` 不会复用旧的分析结果。范围可组合，例如 `skills-seed reset patterns rules`；`all` 必须单独使用，且选择性重置不能与 `--mode`、`--workspace`、`--locale` 或 `--skills-locale` 同时使用。
 
-只需要修订一条模式时，优先使用 `patterns update`；只需要继续被中断的学习时，优先使用 `sync --resume`。完整 `skills-seed reset`（不带范围）用于重新初始化或切换 project/workspace 模式。
+只需要继续被中断的学习时，优先使用 `sync --resume`。完整 `skills-seed reset`（不带范围）用于重新初始化或切换 project/workspace 模式。
 
-`patterns update` 是项目范围命令，必须在已初始化的项目或工作区目录中执行；如果只需要查看帮助，可直接使用 `skills-seed patterns update --help`，不会打开项目运行时。
+## 模式状态检查与刷新
 
-## 模式的人工维护闭环
-
-1. 用 `skills-seed patterns stats` 查看数量、分类和质量指标。
-2. 用 `skills-seed patterns show --sort score` 定位重点，再用 `patterns show <id> --format json` 阅读完整证据、范围和表述。
-3. 根据问题选择 `add`、`update`、`delete` 或 `compact --dry-run`。
-4. 若整理预览符合预期，执行同一条 `compact` 命令但移除 `--dry-run`。
-5. 运行 `skills-seed sync`，检查入口路由和对应 reference 投影。
-
-示例：修订一条过度推断的模式，应明确写出保留的事实、需要收窄的范围与未知项：
-
-```bash
-skills-seed patterns update <pattern-id> \
-  --content "保留已证实的实现事实；将适用范围限制为有证据的位置；未知保证必须标为待源码确认。"
-skills-seed sync
-```
-
-`patterns add` 与 `patterns update` 会调用 Agent 整理自然语言，因此写入后必须复查结果。`patterns compact` 不调用 Agent，适合先用 `--dry-run` 审核确定性整理结果。
+1. 用 `skills-seed status` 查看索引、语义基线、已学模式概况与质量摘要。
+2. 如需针对特定目录做语义精炼，执行 `skills-seed sync --semantic --focus <path>`。
+3. 如需丢弃旧模式并全量重学，执行 `skills-seed reset patterns` 后再运行 `skills-seed sync --semantic`。
 
 ## 规则与工作流的维护闭环
 
@@ -70,7 +53,7 @@ skills-seed sync
 
 ## 项目画像与长期背景
 
-`profile show` 用于检查当前项目画像。需要检查当前导航时直接查看已保存画像：
+使用 `skills-seed status` 检查当前项目索引与学习概况：
 
 ```bash
 skills-seed status
@@ -83,7 +66,7 @@ skills-seed sync
 
 - `.skills-seed/runtime/`：仅保存诊断、checkpoint、Agent 输出和生成清单；删改会破坏恢复或审计线索。
 - `.skills-seed/store/` 的数据库与画像文件：通过 CLI 维护，避免破坏一致性和来源记录。
-- `.agents/skills/`、`.claude/skills/` 等生成输出目录：下次 `generate skills` 会完整重建。
+- `.agents/skills/`、`.claude/skills/` 等生成输出目录：下次 `skills-seed sync` 会增量同步受管文件。
 
 若需要处理失败状态、Agent 输出或恢复计划，转到 [学习失败与人工修正](Learning-Failures-and-Manual-Repair.md)。所有子命令与参数见 [命令工作台](Command-Workbench.md) 和 [命令参考](../COMMANDS.md)。
 

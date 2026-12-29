@@ -268,64 +268,6 @@ llm:
 	require.Contains(t, err.Error(), "plaintext llm.api_key")
 }
 
-func TestLegacyAgentConfigBackwardCompatibility(t *testing.T) {
-	seedPath := t.TempDir()
-	cfgPath := filepath.Join(seedPath, "config.yaml")
-	require.NoError(t, os.WriteFile(cfgPath, []byte(`
-profile:
-  name: "legacy-repo"
-  language: "go"
-  locale: "zh-CN"
-agent:
-  engine: "claude"
-  commands:
-    claude: "claude"
-    codex: "codex"
-  timeout: 900
-  max_turns: 80
-  allow_user_plugins: false
-  parallelism: 3
-  model: "legacy-model"
-  retry:
-    max_retries: 5
-    initial_interval: 10
-    max_interval: 60
-skills:
-  locale: "en-US"
-  paths:
-    claude: ".claude/skills/legacy-repo-dev"
-logging:
-  level: "DEBUG"
-exclude:
-  gitignore: true
-  paths: []
-`), 0o644))
-
-	repo, err := NewRepository(seedPath, "zh-CN")
-	require.NoError(t, err)
-	cfg := repo.Get()
-
-	// 历史 CLI engine "claude" 被静默忽略，llm.provider 保持空值自动接管到全局/环境变量。
-	require.Empty(t, cfg.LLM.Provider)
-	require.Equal(t, 900, cfg.LLM.Timeout)
-	require.Equal(t, 3, cfg.LLM.Parallelism)
-	require.Equal(t, "legacy-model", cfg.LLM.Model)
-	require.Equal(t, 5, cfg.LLM.Retry.MaxRetries)
-	require.Equal(t, 10, cfg.LLM.Retry.InitialInterval)
-	require.Equal(t, 60, cfg.LLM.Retry.MaxInterval)
-	// skills.target 未显式设置时仍兼容沿用旧 agent.engine，保持输出目录不变。
-	require.Equal(t, "claude", repo.GetEffectiveSkillsTarget())
-
-	// 保存更新后应迁移为 llm: 并清理废弃的 agent: 区块。
-	require.NoError(t, repo.Update(cfg))
-	saved, err := os.ReadFile(cfgPath)
-	require.NoError(t, err)
-	require.Contains(t, string(saved), "llm:")
-	require.NotContains(t, string(saved), "\nagent:")
-	require.NotContains(t, string(saved), "commands:")
-	require.NotContains(t, string(saved), "api_key:")
-}
-
 func TestMaskAPIKey(t *testing.T) {
 	require.Equal(t, "", MaskAPIKey(""))
 	require.Equal(t, "****", MaskAPIKey("short"))

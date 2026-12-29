@@ -926,9 +926,6 @@ other = "非交互模式；跳过首次无 Key 时的全局凭据配置引导"
 [InitAuthSkippedHint]
 other = "尚未配置 LLM API Key。零 LLM 的 'skills-seed sync' 可直接使用；需要使用 '--semantic'、'rule' 或 'workflow' 时请运行 'skills-seed auth' 或设置 OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY。"
 
-[InitFlagSkills]
-other = "兼容旧参数：按目标类型设置默认输出基目录（建议使用 --skills-dir 与 --link）"
-
 [InitFlagWorkspace]
 other = "按 workspace 模式初始化，等价于 --mode workspace"
 

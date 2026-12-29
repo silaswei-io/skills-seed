@@ -4,13 +4,13 @@ description: "处理 skills-seed 项目的需求实现、问题排查、代码�
 ---
 
 <!-- generated-by: skills-seed v1.0.0 -->
-<!-- skills-template-sha256: 837a18435d70f4de31e93713bd3968a8dae70d09affdb98cffd08854f944940f -->
+<!-- skills-template-sha256: f25cdf919f53829b8578ae15b5e67860f6ea88cad87f90a6e26589a3a023dce9 -->
 
 # skills-seed 开发技能
 
 **语言**: go
-**最后更新**: 2026-12-29 18:48:22
-**已学习模式**: 37
+**最后更新**: 2026-12-29 19:06:20
+**已学习模式**: 41
 
 这是项目入口 skill，只负责按任务路由到最小必要参考。用户规则、产品/领域规则、架构细节和代码证据进入对应 reference 后再决策。
 

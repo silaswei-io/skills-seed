@@ -49,7 +49,7 @@
 | `skills-seed codegraph node <symbol-id>` | 查询本地代码结构与已有能力（不调用 AI） | - | `--help, -h` = `false` |
 | `skills-seed codegraph query <search-text>` | 查询本地代码结构与已有能力（不调用 AI） | - | `--help, -h` = `false` |
 | `skills-seed codegraph trace <from-id> <to-id>` | 查询本地代码结构与已有能力（不调用 AI） | - | `--help, -h` = `false` |
-| `skills-seed init` | 初始化 skills-seed 项目 | - | `--agent-model` = ``<br>`--agent` = ``<br>`--help, -h` = `false`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--skills-locale` = ``<br>`--skills-name` = ``<br>`--skills` = ``<br>`--workspace` = `false` |
+| `skills-seed init` | 初始化 skills-seed 项目 | - | `--base-url` = ``<br>`--help, -h` = `false`<br>`--link` = `[]`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--model` = ``<br>`--provider` = ``<br>`--skills-dir` = ``<br>`--skills-locale` = ``<br>`--skills-name` = ``<br>`--workspace` = `false`<br>`--yes, -y` = `false` |
 | `skills-seed reset [all\|patterns\|rules\|workflows\|runtime]...` | 备份并重置 skills-seed 初始化状态 | - | `--dry-run` = `false`<br>`--help, -h` = `false`<br>`--locale, -l` = ``<br>`--mode` = `project`<br>`--runtime` = `false`<br>`--skills-locale` = ``<br>`--workspace` = `false` |
 | `skills-seed rule` | 管理用户权威规则 | `show [rule-id]` | `--child` = ``<br>`--content` = ``<br>`--help, -h` = `false`<br>`--name` = ``<br>`--overwrite` = `false`<br>`--path` = `[]`<br>`--project` = `[]` |
 | `skills-seed rule show [rule-id]` | 查看已有规则的范围或完整原文 | - | `--child` = ``<br>`--format` = `table`<br>`--help, -h` = `false` |
@@ -70,11 +70,11 @@
 
 ### `skills-seed init`
 
-在 Git 仓库根目录初始化 `.skills-seed/`、默认配置与项目上下文模板；支持 `--mode project|workspace`、`--workspace`、`--agent`、`--agent-model`、`--skills`、`--skills-name`、`--locale`、`--skills-locale`。
+在 Git 仓库根目录初始化 `.skills-seed/`、默认配置与项目上下文模板；支持 `--mode project|workspace`、`--workspace`、`--provider`、`--model`、`--base-url`、`--skills-dir`、`--link`、`--skills-name`、`--locale`、`--skills-locale`、`--yes`。
 
 ```bash
-skills-seed init --mode project --agent codex --skills codex --locale zh-CN
-skills-seed init --workspace --agent codex --skills codex --locale zh-CN
+skills-seed init --mode project --provider openai --skills-dir .agents/skills --link .claude/skills --locale zh-CN
+skills-seed init --workspace --provider anthropic --locale zh-CN
 ```
 
 ### `skills-seed workspace`

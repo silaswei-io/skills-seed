@@ -83,13 +83,6 @@ var skillTemplateCatalog = []TemplateEntry{
 		OutputPath:   "references/cross-project-rules.md",
 		Providers:    []string{"common"},
 	},
-	{
-		ID:           "codex-agent-openai",
-		RelativeName: "project/agents/codex-agent-openai",
-		Ext:          ".yaml.tmpl",
-		OutputPath:   "agents/openai.yaml",
-		Providers:    []string{"codex"},
-	},
 }
 
 // SkillTemplateCatalog 返回所有逻辑 Skills 模板条目。

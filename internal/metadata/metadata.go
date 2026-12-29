@@ -105,11 +105,6 @@ func templateLocaleSuffix(locale string) string {
 	return config.TemplateLocaleSuffix(locale)
 }
 
-// SkillsAgentMetadataDir 返回 Agent 元数据模板目录
-func SkillsAgentMetadataDir(provider string) string {
-	return filepath.ToSlash(filepath.Join(SkillsTemplatesRoot, provider, "agents"))
-}
-
 // PromptTemplatesHash 计算提示词模板树哈希
 func PromptTemplatesHash(fsys fs.FS) (string, error) {
 	return EmbeddedTreeHash(fsys, PromptTemplatesRoot)

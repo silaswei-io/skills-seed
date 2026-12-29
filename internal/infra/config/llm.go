@@ -47,19 +47,6 @@ type LLMConfig struct {
 	Retry           RetryConfig `yaml:"retry"`                      // 重试配置
 }
 
-// LegacyAgentConfig 仅用于向后兼容反序列化旧仓库 .skills-seed/config.yaml 中的 agent: 历史字段。
-// 新配置保存时不再写出该字段。
-type LegacyAgentConfig struct {
-	Engine           string            `yaml:"engine,omitempty"`
-	Commands         map[string]string `yaml:"commands,omitempty"`
-	Timeout          int               `yaml:"timeout,omitempty"`
-	MaxTurns         int               `yaml:"max_turns,omitempty"`
-	AllowUserPlugins bool              `yaml:"allow_user_plugins,omitempty"`
-	Parallelism      int               `yaml:"parallelism,omitempty"`
-	Model            string            `yaml:"model,omitempty"`
-	Retry            RetryConfig       `yaml:"retry,omitempty"`
-}
-
 // NormalizeLLMProvider 将 provider 名称归一化为规范值（支持 google -> gemini 别名）。
 func NormalizeLLMProvider(provider string) string {
 	normalized := strings.ToLower(strings.TrimSpace(provider))
@@ -157,15 +144,5 @@ func ProviderBaseURLEnvVar(provider string) string {
 		return "GEMINI_BASE_URL"
 	default:
 		return ""
-	}
-}
-
-// isLegacyCLIEngine 判断旧配置 agent.engine 是否为已移除的本机 CLI 引擎名。
-func isLegacyCLIEngine(engine string) bool {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case "claude", "codex", "agent":
-		return true
-	default:
-		return false
 	}
 }

@@ -34,7 +34,7 @@ func TestGenerateWorkspaceSkills_RendersOnlyWorkspaceRoot(t *testing.T) {
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "codex"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -52,14 +52,14 @@ func TestGenerateWorkspaceSkillsUsesRootAndChildNames(t *testing.T) {
 	require.NoError(t, err)
 	childCfg := childRepo.Get()
 	childCfg.Project.Name = "actual-backend"
-	childCfg.Skills = config.SkillsConfig{Name: "backend-guide", Target: "codex"}
+	childCfg.Skills = config.SkillsConfig{Name: "backend-guide"}
 	require.NoError(t, childRepo.Update(childCfg))
 	cfg := &mocks.MockConfigReader{
 		ProjectCfg: config.ProjectConfig{Name: "actual-workspace", Mode: domain.ModeWorkspace, RootPath: root},
 		WorkspaceCfg: config.WorkspaceConfig{Projects: []config.WorkspaceProjectConfig{
 			{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 		}},
-		SkillsCfg: config.SkillsConfig{Name: "team-guide", Target: "codex", Paths: map[string]string{"codex": ".agents/skills/team-guide"}},
+		SkillsCfg: config.SkillsConfig{Name: "team-guide", Dir: ".agents/skills"},
 	}
 	svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "en-US"), cfg, nil, nil, nil, nil)
 	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
@@ -86,7 +86,7 @@ func TestGenerateWorkspaceSkillsWithOptionsUsesRootOutputOverride(t *testing.T) 
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "codex"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -114,7 +114,7 @@ func TestGenerateWorkspaceSkillsRebuildsGeneratedOutput(t *testing.T) {
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -159,7 +159,7 @@ func TestGenerateWorkspaceSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *te
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -198,7 +198,7 @@ func TestGenerateWorkspaceSkillsDoesNotUseRootPatternsAsWorkspaceRules(t *testin
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "hsmwebapi", Path: "hsmwebapi", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -231,7 +231,7 @@ func TestGenerateWorkspaceSkillsWritesWorkspaceWorkflows(t *testing.T) {
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, workflowRepo, nil)
 
@@ -286,7 +286,7 @@ func TestGenerateWorkspaceSkillsUsesPersistedWorkspaceArtifacts(t *testing.T) {
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, profileRepo, specRepo, nil, nil)
 
@@ -348,7 +348,7 @@ func TestGenerateWorkspaceSkillsRejectsUnknownWorkspaceProjects(t *testing.T) {
 				{ID: "front", Path: "front", Type: "frontend", Language: "typescript"},
 			},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, profileRepo, specRepo, nil, nil)
 
@@ -363,17 +363,13 @@ func TestGenerateWorkspaceSkillsRejectsChildOutputOutsideChildRoot(t *testing.T)
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "backend", ".skills-seed"), 0755))
 
 	childConfig := strings.TrimSpace(`
-project:
+profile:
   name: backend
   mode: project
   root_path: ` + filepath.Join(projectRoot, "backend") + `
   language: go
-agent:
-  engine: codex
 skills:
-  target: codex
-  paths:
-    codex: "../escaped-skill"
+  dir: "../escaped-skill"
 `)
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "backend", ".skills-seed", "config.yaml"), []byte(childConfig), 0644))
 
@@ -383,7 +379,7 @@ skills:
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "codex"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -408,7 +404,7 @@ func TestGenerateWorkspaceSkillsDoesNotPersistRuntimeContextInWorkspaceReference
 				{ID: "core-engine", Path: "core-engine", Type: "library", Language: "go"},
 			},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 	ctx := runtimecontext.WithUserContext(context.Background(), strings.TrimSpace(`
@@ -443,7 +439,7 @@ func TestGenerateWorkspaceSkills_DoesNotCallWorkspaceAIInGenerate(t *testing.T) 
 				{ID: "kmip-go", Path: "kmip-go", Type: "backend", Language: "go"},
 			},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 	ctx := runtimecontext.WithUserContext(context.Background(), "hsmwebapi 为主后端，它调用 kmip-go 实现 KMIP 的能力。")
@@ -470,14 +466,9 @@ profile:
   language: "go"
   locale: "zh-CN"
   root_path: ""
-agent:
-  engine: "codex"
-  commands:
-    codex: "codex"
 skills:
-  target: "codex"
-  paths:
-    codex: ".agents/skills/custom-child-skill"
+  name: "custom-child-skill"
+  dir: ".agents/skills"
 `
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "backend", ".skills-seed", "config.yaml"), []byte(childConfig), 0644))
 
@@ -487,7 +478,7 @@ skills:
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -522,7 +513,7 @@ func TestGenerateWorkspaceSkills_RoutingTableHasNoBlankLines(t *testing.T) {
 				{ID: "frontend", Path: "frontend", Type: "frontend", Language: "typescript"},
 			},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -542,7 +533,7 @@ func TestGenerateWorkspaceSkills_DoesNotPersistRuntimeUserContext(t *testing.T) 
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -564,11 +555,7 @@ func TestGenerateWorkspaceSkills_UsesConfiguredTargetOnly(t *testing.T) {
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
 		SkillsCfg: config.SkillsConfig{
-			Target: "claude",
-			Paths: map[string]string{
-				"claude": ".claude/skills/skills-seed-skills",
-				"codex":  ".agents/skills/skills-seed-skills",
-			},
+			Dir: ".claude/skills",
 		},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
@@ -597,10 +584,7 @@ func TestGenerateWorkspaceSkills_NormalizesLegacyChildSkillPath(t *testing.T) {
 		ProjectCfg:   config.ProjectConfig{Name: "hsm-workspace", Mode: domain.ModeWorkspace, RootPath: projectRoot, Language: "go"},
 		WorkspaceCfg: config.WorkspaceConfig{Projects: []config.WorkspaceProjectConfig{{ID: "hsmwebapi", Path: "hsmwebapi", Type: "backend", Language: "go"}}},
 		SkillsCfg: config.SkillsConfig{
-			Target: "codex",
-			Paths: map[string]string{
-				"codex": ".agents/skills/skills-seed-skills",
-			},
+			Dir: ".agents/skills",
 		},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
@@ -622,14 +606,9 @@ profile:
   language: "go"
   locale: "zh-CN"
   root_path: ""
-agent:
-  engine: "codex"
-  commands:
-    codex: "codex"
 skills:
-  target: "codex"
-  paths:
-    codex: ".agents/skills/custom-child-skill"
+  name: "custom-child-skill"
+  dir: ".agents/skills"
 `
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "backend", ".skills-seed", "config.yaml"), []byte(childConfig), 0644))
 
@@ -639,7 +618,7 @@ skills:
 		WorkspaceCfg: config.WorkspaceConfig{
 			Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "claude"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 	svc := NewWorkspaceGenerator(loader, cfg, nil, nil, nil, nil)
 
@@ -679,13 +658,13 @@ func TestGenerateWorkspaceSkillsWritesManifestAndCleansExpiredWorkflowAcrossMove
 			WorkspaceCfg: config.WorkspaceConfig{
 				Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 			},
-			SkillsCfg: config.SkillsConfig{Target: "codex"},
+			SkillsCfg: config.SkillsConfig{},
 		}
 		return NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil, repo, nil)
 	}
 
 	require.NoError(t, makeSvc(originRoot, wfRepo).GenerateWorkspaceSkills(ctx))
-	originManifest := filepath.Join(originRoot, ".skills-seed", "cache", "generated-skills", "codex", "manifest.json")
+	originManifest := filepath.Join(originRoot, ".skills-seed", "cache", "generated-skills", config.DefaultSkillsTarget, "manifest.json")
 	require.FileExists(t, originManifest)
 	originOut := filepath.Join(originRoot, ".agents", "skills", "demo-workspace-dev")
 	require.FileExists(t, filepath.Join(originOut, "workflows", "deploy-all.md"))
@@ -734,7 +713,7 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 						{ID: "full", Path: "full", Type: "backend", Language: "go"},
 					},
 				},
-				SkillsCfg: config.SkillsConfig{Target: "codex"},
+				SkillsCfg: config.SkillsConfig{},
 			}
 			svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", locale), cfg, nil, nil, nil, nil)
 			require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
@@ -860,7 +839,7 @@ func TestGenerateWorkspaceSkillsExtractsStaticDependenciesAndDeduplicatesOvervie
 				{ID: "admin-web", Path: "admin-web", Type: "frontend", Language: "typescript"},
 			},
 		},
-		SkillsCfg: config.SkillsConfig{Target: "codex"},
+		SkillsCfg: config.SkillsConfig{},
 	}
 
 	svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", "zh-CN"), cfg, nil, nil, nil, nil)
@@ -898,7 +877,7 @@ func TestGenerateWorkspaceSkillsQuotesWorkspaceNameInFrontmatterWithoutYAMLTrunc
 				WorkspaceCfg: config.WorkspaceConfig{
 					Projects: []config.WorkspaceProjectConfig{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
 				},
-				SkillsCfg: config.SkillsConfig{Name: "suite-workspace-dev", Target: "codex"},
+				SkillsCfg: config.SkillsConfig{Name: "suite-workspace-dev"},
 			}
 			svc := NewWorkspaceGenerator(skills.NewLoaderForAgent("codex", locale), cfg, nil, nil, nil, nil)
 			outDir := filepath.Join(root, "out-"+locale)
@@ -949,7 +928,6 @@ func TestGenerateWorkspaceSkillsAutoHealsStaleUnknownLanguagesAcrossEcosystems(t
 		RootPath: root,
 		Locale:   "zh-CN",
 	}
-	cfgData.Skills.Target = "codex"
 	cfgData.Workspace = config.WorkspaceConfig{
 		Projects: []config.WorkspaceProjectConfig{
 			{ID: "py-svc", Path: "py-svc", Type: "backend", Language: "unknown"},
@@ -1041,7 +1019,6 @@ func TestGenerateWorkspaceSkillsDiscoversAndRoutesSiblingHandAuthoredRootSkills(
 			require.NoError(t, err)
 			cfg := repo.Get()
 			cfg.Project = config.ProjectConfig{Name: "acme", Mode: domain.ModeWorkspace, RootPath: root, Locale: locale}
-			cfg.Skills.Target = "codex"
 			cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
 				{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
 			}

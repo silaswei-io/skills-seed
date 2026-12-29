@@ -180,119 +180,58 @@ exclude:
 
 ### `learning.current`
 
-`learning.current` 控制 `learn current` 的文件范围和结构化上下文。
+`learning.current` 控制 `skills-seed sync --semantic` 语义学习阶段的文件探索策略。
 
 #### 字段
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
 | `mode` | `normal` | 学习策略均以高精准率准入：`fast` 缩小证据探索范围；`normal` 为默认；`deep` 扩大证据探索范围，但不降低模式准入标准 |
-| `structural.enabled` | `true` | 是否启用结构化上下文；即使开启，也只会在存在焦点、源码样本或入口文件时运行 |
-| `structural.provider` | `auto` | 结构化上下文与符号校验来源：`auto` 优先 CodeGraph 并在不可用时回退 tree-sitter；`codegraph` 强制使用 CodeGraph；`treesitter` 显式选择内嵌 parser |
-| `structural.max_symbols` | `30` | 输出到结构化上下文的最大符号数 |
-| `structural.max_file_size` | `512` | 单个源码文件大小上限，单位 KB；超过时跳过该文件 |
 
-#### `structural`
-
-结构化 provider 同时用于给 Agent 提供符号、导入、入口点和模块线索，以及校验 AI 返回的源码符号。默认 `provider: auto` 优先使用 CodeGraph；如果目标项目未初始化会自动执行初始化，索引同步或状态检查异常时会尝试自动修复；当 CodeGraph 命令或索引不可用时，会回退到内嵌 tree-sitter。`provider: codegraph` 表示强制使用 CodeGraph，失败会直接暴露错误；`provider: treesitter` 表示只使用内嵌 parser。
-
-0.7.1 起，结构化预扫描、`learn current` 和 `preview` 共用同一套文件过滤策略：默认只纳入源码、构建配置和依赖配置；文档、生成产物、全局 `exclude` 命中的路径以及已生成 Skills 输出目录会被跳过。
-
-0.9.0 起，项目结构摘要、样例文件收集和结构化预扫描都统一使用同一套配置化文件过滤策略。除 `.git`、`.skills-seed` 和已配置的 skills 输出目录等内置安全边界外，不再在 analyzer 内额外维护目录名关键字；需要排除依赖、构建产物或项目自定义目录时，应写入 `exclude`。
-
-当前版本中，`learn current` 在本地文件过滤后会保留全部范围内候选，不再用路径词表或模型猜测删减源码文件。候选路径、焦点文件和结构化上下文等大块输入会写入 runtime 输入文件，prompt 通过路径引用它们。
-
-文件过滤策略默认叠加 Git ignore 规则；如需分析被 `.gitignore` 忽略的文件，可将 `exclude.gitignore` 设为 `false`。增量状态由持久化文件指纹判定，不保存源码快照；AI 对照当前源码证据与已保存知识判断语义变化。打开已有项目时会移除旧版本留下的 `.skills-seed/cache/snapshots/`。
-
-#### 建议
-
-1. 大多数项目保持默认值即可；没有边界输入时不会运行结构化上下文。
-2. 明确不需要结构化上下文时，把 `structural.enabled` 设为 `false`。
-3. 大型仓库显式使用 tree-sitter 时可降低 `structural.max_file_size`，避免解析生成文件、bundle 或异常大文件。
-4. 结构化上下文只消费已有边界输入，不在没有 seed 时全仓扫描。
+文件过滤策略由全局 `exclude` 与 `exclude.gitignore` 统一控制，默认纳入源码、构建配置和依赖配置，跳过文档、生成产物、全局 `exclude` 命中的路径以及已生成 Skills 输出目录。增量状态由持久化文件指纹与 CodeGraph 签名基线判定，不保存源码快照。
 
 ### Prompt 运行时调试
 
 项目背景层从 `.skills-seed/context/` 读取，渲染时会过滤默认元数据、空脚手架和未填写占位内容，只保留用户实际写入的背景信息。它不能创建或覆盖 Rule、命令权限、Workflow 步骤或源码证据。
 
-渲染后的 prompt 默认保存在 `.skills-seed/runtime/rendered-prompts/`，并生成同名 `.manifest.json`。manifest 会记录内置模板、context 片段和输出契约等片段是否参与合并、原始长度和最终长度，方便排查 Agent 实际收到的上下文。候选文件、焦点文件和结构化上下文等大块输入会优先保存到 `.skills-seed/runtime/` 下的 prompt input 目录，渲染后的 prompt 通过路径引用它们。最终输出契约由独立的 append 模板追加，并对 JSON 型 prompt 强制要求最终响应只能是单个可解析 JSON 对象，同时要求相同输入下保持语义稳定和确定性排序。
+渲染后的 prompt 与 LLM 输出归档按需保存在 `.skills-seed/runtime/` 下（`rendered-prompts/`、`agent-outputs/`），并附带 `.manifest.json` 便于排查。所有结构化 LLM 调用（OpenAI、Anthropic、Gemini 官方 Go SDK）首轮同步内嵌严格 JSON Schema 约束并稳健剥离代码围栏；解析层使用 `jsonrepair-go` 修复 JSON 语法，修复结果仍必须通过严格 DTO 解码，不会放行未知字段或错误结构。
 
-0.10.5 起，`learn current` 焦点分析不会再把已有模式库写入每个焦点 prompt；如果需要查看已有模式，请读取本地模式库或使用 `patterns show` / `patterns stats`。Claude 和 Codex 调用统一使用 DTO 生成的 Schema 约束原生结构化输出；全量与增量焦点分析会把本批焦点 ID 传入实际运行时 Schema，同时约束焦点枚举与结果数量。解析层使用 `jsonrepair-go` 修复 JSON 语法，修复结果仍必须通过严格 DTO 解码，不会放行未知字段或错误结构。
+`skills-seed sync` 默认零 LLM 极速同步并生成模块化 Skills；需要语义精炼时使用 `skills-seed sync --semantic`，查看索引、语义基线与模式概况请使用 `skills-seed status`。
 
-0.11.0 起，`learning.current.mode` 可设置为 `fast`、`normal` 或 `deep`，用于在学习速度和模式覆盖质量之间选择策略；该配置会进入续跑状态指纹。生成 skills 时会输出相关参考路由、重要性分层和分组入口索引，并在渲染前校验证据路径是否存在。测试、部署和验收流程不从源码学习，其步骤、命令和顺序由用户维护的 Workflow 提供，并随最终 Skills 一起生成。
-
-学习焦点没有可配置分类。规划阶段根据源码责任、能力、资源动作、状态转换、契约、集成和横切机制，自动形成验证未来开发决策所需的最小证据集。焦点只服务于本次取证，不会成为 Workflow、工作步骤或生成 Skill 的固定分类。模型输出解析会额外修复证据行号范围表达式，将 `"line": 29-43` 这类非法 JSON 归一为单个行号。
-
-当前版本按证据容量动态组批，相关焦点可以共用一次分析调用；独立批次并发受 `agent.parallelism` 控制。分析结果逐项保存后，相应焦点的独立知识审查即可与其他批次的分析或审查并行执行；同一运行的 checkpoint 由主流程逐项保存。增量分析提出的候选若未通过本地证据准入，该焦点在没有其他合格决策时会降级为唯一的 `no_change` 回执，区分“已分析但无可入库模式”和“Agent 遗漏焦点”。生成 skills 时，低频或局部证据不会进入强约束层，避免把偶发现象误写成必须遵守的项目标准。
-
-独立审查中的能力入口以完整 `business_method` 表示设置或替换，省略即移除，不再使用与对象重复表达状态的判定字段。审查 Agent 必须打开候选证据直接调用或引用的精确定义，记录完整声明、项目相对位置、前置条件和结果/错误语义；本地层仅校验结构化契约和路径安全，不以调用方与定义文件必须相同来替代语义审查。
-
-候选准备只做范围、排除规则和路径规范化，不根据文件名、目录名、语言或框架词汇判断知识价值。所有范围内候选都进入议程规划，规划结果必须用焦点或带理由的跳过回执完整覆盖输入路径。后续源码分析与独立知识审查负责语义判断；本地代码只校验证据、范围、结构化契约和覆盖完整性。
-
-初始化交互中的“Agent 总并发数”会写入 `agent.parallelism`。workspace 根配置用它控制子项目并发和共享 Agent 调用额度；普通 project 配置用它控制独立证据批次的并发。当前代码学习本地规划证据批次，只在关键语义缺口处调用 Agent。`learning.current.pattern_admission` 控制候选进入合并与入库链路所需的置信度。
-
-0.8.0 起，Agent 输出默认单独保存在 `.skills-seed/runtime/agent-outputs/`，包含最终内容、原始 CLI 输出、stderr 和 manifest。运行日志只记录长度和归档路径，不再输出模型回复预览或 stdout/stderr 明文。0.10.3 起，最终内容如果是合法 JSON，会在 `.md` 归档中格式化为可读的 `json` 代码块。
-
-可重试的 Agent 调用会在终端和运行日志中以 `ERROR` 记录本地化失败原因、调用耗时和下次重试等待时间；原始 stdout 与 stderr 仍通过归档路径提供，避免把大段模型输出写入日志。
-
-0.9.6 起，`.skills-seed/runtime` 下的调试记录使用 `YYYYMMDD-HHMMSS[-NNN]-<kind>-<name>` 文件名前缀；同一秒内生成多个 runtime ID 时追加递增序号避免覆盖。`rendered-prompts/` 与对应的 `agent-outputs/` 共享同一个日期时间 ID 和语义名，Agent 输出文件只额外包含 Agent 名称，方便把同一次调用中的 prompt 和输出一一对应。0.10.3 起，合法 JSON 输出会在 `.md` 归档中格式化为可读的 `json` 代码块。
-
-模式库入库前会执行候选规范化。当前 `learn current` 的候选模式来自证据包分析结果，并先经过独立知识审查；本地服务再按配置的证据与置信度门槛准入，AI 只对新旧模式提出语义合并建议。本地服务负责校验来源 ID、从来源传播受控知识标志、确定性处理重复归属、补回遗漏的合格候选并一次性写入。学习摘要中的“发现候选模式”表示本轮审查后的候选数，“规范化写入”表示包含相关既有 Pattern 在内的最终 upsert 数，因此后者可能大于前者。本轮源码候选统一以自己的 Pattern ID 建立输入身份，既有 `MergedFrom` 只表示历史输出谱系，不参与本轮来源归属；同 ID 当前候选表示该 Pattern 的当前有效版本，会覆盖已有记录后再参与校验和水合，不同 ID 才作为独立来源判断是否允许合并。重复校验已水合结果时，无歧义的历史谱系只回指其当前有效 Pattern 并按主 ID 去重；同一谱系存在多个所有者时仍拒绝入库。`generate skills` 只读取已保存数据，不执行模式合并或 Agent 调用。
-
-当前版本不再维护 skills dirty state。`sync` 完成学习后仅在本轮有学习变化时生成 skills。workspace `sync` 会分别展示各子项目的学习变化、生成跳过或缺失 Skills 补全状态，并在学习阶段末汇总所有子项目的文件变化、候选模式、规范化写入和移除数量；工作区关系输入未变化不代表子项目没有学习产出。显式执行 `skills-seed sync` 会删除旧的 skills-seed 生成目录并完整重建；手动添加用户模式后应显式运行该命令刷新产物。
-
-### 生成标记
-
-Skills 模板中的 skills-seed 生成说明现在受内部默认值控制，默认不写入最终文件，减少生成内容对后续学习的干扰。需要确认产物来源时，可通过文件头部的 `generated-by` 元数据或运行时日志排查。
-
-### `agent`
+### `llm`
 
 #### 字段
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
-| `engine` | `claude` | 执行分析、学习和生成摘要的 Agent 引擎，对应 `commands` 的 key |
-| `commands` | `claude: claude`、`codex: codex` | engine 到 CLI 命令的映射 |
-| `timeout` | `1800` | 单个 Agent 阶段的总预算，单位秒；包含排队、执行、退避和结构修复，重试不重置截止时间 |
-| `max_turns` | `80` | 单次 Agent 调用允许的最大探索轮数；达到上限后结束调用，避免上下文无限增长；当前由 Claude CLI 使用 |
-| `allow_user_plugins` | `false` | 是否允许 Agent 加载用户插件；默认关闭，避免批处理被用户插件影响 |
-| `parallelism` | `0` | Agent 并发上限；workspace 根配置同时限制子项目数和共享 Agent 调用数，子项目配置不能放大共享额度。分析与独立审查共享额度；项目模式下 `0` 按本机 CPU 自动分配，最多 6 个并行调用 |
-| `model` | 空 | skills-seed 调用 Agent CLI 时使用的模型名；空值不传模型参数，继承本机 Agent CLI 默认配置 |
-| `retry.max_retries` | `3` | 可重试错误的最大重试次数；配置为 `0` 时使用默认值 `3` |
-| `retry.initial_interval` | `15` | 首次重试等待秒数；配置为 `0` 时使用默认值 `15` |
-| `retry.max_interval` | `120` | 指数退避最大等待秒数；配置为 `0` 时使用默认值 `120` |
+| `provider` | 空 | LLM 厂商：`openai`、`anthropic` 或 `gemini`；留空继承全局配置（`~/.skills-seed/config.yaml`）或环境变量 |
+| `base_url` | 空 | 可选自定义 API Base URL（用于 DeepSeek、Qwen、Ollama、OpenRouter 或兼容网关） |
+| `model` | 空 | 模型名；留空继承全局配置或厂商默认值 |
+| `api_key_env` | 空 | 自定义读取 API Key 的环境变量名；支持通过 `skills-seed auth` 管理三层凭据 |
+| `timeout` | `1800` | 单次 LLM 阶段总预算（秒），包含排队、执行、退避和结构修复 |
+| `parallelism` | `0` | 并发上限；`0` 表示按默认两档信号量自动控制 |
+| `max_tokens` | `0` | 单次 LLM 输出 token 上限；`0` 表示自适应默认值（`16384`） |
+| `reasoning_effort` | `off` | 推理/思考强度：`off`、`low`、`medium`、`high`、`auto`；三家 SDK 遇 400/422 自动降级重试 |
+| `retry.max_retries` | `3` | 可重试错误（如 429 / 529 / overloaded）的最大重试次数 |
+| `retry.initial_interval` | `15` | 首次重试等待秒数 |
+| `retry.max_interval` | `120` | 指数退避最大等待秒数 |
 
-`max_turns` 由 Claude CLI 用于限制单次调用的 Agent 探索轮数。学习调用默认使用严格 MCP 配置，只允许提示词声明的只读工具；未声明或被拒绝的工具不会被反复尝试。Codex 不接收该 Claude 专用参数。
-
-#### `parallelism` 说明
-
-1. `project` 模式下，`agent.parallelism > 1` 时，`learn current` 会并发分析独立证据焦点批次，已保存分析结果的审查可与其他批次交错执行；每个结果回到主流程后逐项 checkpoint，最终知识按议程顺序排列。
-2. `workspace` 模式下，自动值为子项目数，上限 `6`。
-3. 设置为大于 `0` 的数字时，使用该数字作为并发上限。
-4. workspace 子项目任务通过 goroutine worker 池执行；子项目配置控制其焦点调度，但所有真实 Agent 调用仍受根配置的共享额度约束。独立分析与审查可以交错运行，同一运行状态的检查点仍串行提交。
-
-#### `retry` 说明
-
-1. 当前会对 429 / 529 / overloaded 等可重试 Agent CLI 错误进行指数退避重试。
-2. 等待时间从 `initial_interval` 开始，每次翻倍，并受 `max_interval` 限制。
-   结构校验失败不使用服务退避：最多执行一次附带前次结果与错误的结构修复，仍计入 `max_retries`。所有尝试共享阶段 `timeout`，超时后不发起新尝试。
-3. `learn current` 等长耗时步骤会在进度行实时显示 Agent 错误、本次调用耗时和退避等待；同时终端会输出一条稳定的重试提示，包含等待时间和提取到的 API 原因。
-4. 等待结束并进入下一次调用时，进度行会切换为“第 N 次尝试”；只有重试耗尽或不可重试错误才会显示最终 CLI 调用失败。
-
-#### 切换 Agent
+#### 配置示例
 
 ```yaml
-agent:
-  engine: "claude"
+llm:
+  provider: "openai"
+  base_url: ""
   model: ""
-  commands:
-    claude: "claude"
-    codex: "codex"
+  reasoning_effort: "off"
 
 skills:
-  target: "codex"
+  name: ""
+  dir: ".agents/skills"
+  links:
+    - ".claude/skills"
   locale: "en-US"
-  paths:
+```
     claude: ".claude/skills/<project-name>-dev"
     codex: ".agents/skills/<project-name>-dev"
 ```
@@ -345,7 +284,7 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 
 这些文件会与内置 prompt 合并，不会替换内置 prompt。合并后还会追加一个内置最终输出契约，保护 AI 返回的 JSON / Markdown 格式，避免用户上下文破坏解析。
 
-`--context` 和 `--context-path` 是学习阶段的一次性背景说明，只影响当前 `learn current` 运行，不会写入 `.skills-seed/context/`，也不会传给 `generate skills`。长期规则使用 `skills-seed rule` 维护；任务流程使用 `skills-seed workflow` 维护；临时背景使用 `sync --context` 或 `sync --context-path`。
+`--context` 和 `--context-path` 是单次 `skills-seed sync` 的一次性背景说明，不会写入 `.skills-seed/context/`。长期规则使用 `skills-seed rule` 维护；任务流程使用 `skills-seed workflow` 维护。
 
 ### `skills`
 
@@ -353,31 +292,20 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
-| `target` | `agent.engine` | 生成的 Skills 目标类型；可与 `agent.engine` 不同 |
-| `name` | 空 | 显式 Skill 名称；为空时使用项目默认名，workspace 根使用工作区默认名 |
-| `locale` | `en-US` | AI 学习输出、沉淀内容和生成 Skills 使用的语言 |
-| `paths.claude` | `.claude/skills/<project-name>-dev` | Claude Code skills 输出目录；workspace 根默认为 `<workspace-name>-workspace-dev` |
-| `paths.codex` | `.agents/skills/<project-name>-dev` | Codex skills 输出目录；workspace 根默认为 `<workspace-name>-workspace-dev` |
+| `name` | 空 | 显式 Skill 名称；为空时使用 `<project-name>-dev`，workspace 根使用 `<workspace-name>-workspace-dev` |
+| `dir` | `.agents/skills` | 单一真源主输出基目录；完整落盘路径为 `<skills.dir>/<skill-name>` |
+| `links` | `[]` | 可选相对软链镜像基目录列表（如 `[".claude/skills", ".cursor/skills"]`） |
+| `locale` | `en-US` | AI 学习输出、沉淀内容和生成 Skills 使用的语言（`zh-CN` 或 `en-US`） |
 
 #### 说明
 
-1. `generate skills` 默认使用 `skills.target` 对应的 `skills.paths`。
-2. 可通过 `skills-seed sync --output <path>` 临时指定输出目录。
-3. `skills.locale` 支持 `zh-CN` 和 `en-US`，默认英文；它统一控制运行时 AI 自然语言输出、沉淀内容以及 `generate skills` 产物语言。
-4. 新增自定义 engine 或 target 时，应分别添加 `agent.commands.<engine>` 和 `skills.paths.<target>`。
-5. 相对 `skills.paths` 和 `--output` 按当前项目根目录解析；workspace 子项目使用各自的根目录。输出目标必须留在该项目内，包括经过符号链接解析后的真实路径。
+1. `skills-seed sync` 默认将产物写入 `<skills.dir>/<skill-name>`，并为 `skills.links` 中的每个目录创建受管相对软链。
+2. `skills.locale` 支持 `zh-CN` 和 `en-US`，默认英文；它统一控制运行时 AI 自然语言输出、沉淀内容以及生成 Skills 的语言。
+3. `skills.dir` 与 `skills.links` 均按当前项目根目录解析，且必须留在项目目录内（含符号链接解析后的真实路径）。
 
-初始化时用 `skills-seed init --skills-name team-guide` 同时设置 `skills.name` 和各目标输出路径。显式名称原样使用，不追加 `-dev`，限 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符。名称不会改变 `profile.name` 或项目归属，也不会由工作区根传给子项目。初始化后手动改名时，应同时调整 `skills.paths` 的目录名；修改配置不会迁移已有产物。
+初始化时可用 `skills-seed init --skills-name team-guide --skills-dir .agents/skills --link .claude/skills` 设置 Skill 名称、主输出目录与软链镜像。显式名称原样使用，不追加 `-dev`，限 1–64 个小写字母、数字或连字符，不能以连字符开头、结尾或包含连续连字符。
 
 运行时 AI prompt 模板统一维护为英文单源模板，最终输出契约跟随 `skills.locale`；`profile.locale` 只影响工具输出、配置模板和 seed context 模板语言。
-
-### `runtime`
-
-#### 字段
-
-| 字段 | 默认值 | 说明 |
-|---|---:|---|
-| `cleanup_before_reanalysis` | `true` | 在重新分析前清理 `.skills-seed/runtime/`；`resume` 流程不会触发 |
 
 ### `logging`
 
@@ -429,4 +357,4 @@ skills-seed workflow --name release --content "# 发布流程\n\n- 发布前检�
 
 1. `exclude.paths` 使用 glob 风格匹配，不是正则。不含 `/` 的模式（如 `*.log`）会同时对文件基名和完整路径匹配。
 2. 排除规则会影响学习、预览、项目结构摘要、样例文件收集和结构化预扫描；默认还会叠加 `exclude.gitignore`。
-3. 生成的 skills 目录默认也会排除，包括配置中的 `skills.paths`、`.claude/skills/**` 和 `.agents/skills/**`。
+3. 生成的 skills 目录默认也会排除，包括配置中的 `skills.dir`、`skills.links`、`.claude/skills/**` 和 `.agents/skills/**`。

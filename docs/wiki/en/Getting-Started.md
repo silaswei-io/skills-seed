@@ -10,7 +10,7 @@ This page sets up one project. For a multi-repository root, see [Workspace](Work
 
 - Work inside a Git project, or a subdirectory from which its Git root is discoverable.
 - Install `skills-seed`.
-- Install an Agent CLI that can perform learning. The analysis Agent and the generated-Skills target may differ.
+- Configure an API key for OpenAI, Anthropic, or Gemini (via `skills-seed auth` or environment variables) if you plan to use `--semantic`, `rule`, or `workflow`. Zero-LLM `skills-seed sync` works without any API key.
 
 Download the archive for the current system and architecture from the [latest release](https://github.com/silaswei-io/skills-seed/releases/latest), extract `skills-seed` (`skills-seed.exe` on Windows), and place it on `PATH`. Then verify it:
 
@@ -39,21 +39,21 @@ Run this at the project root:
 skills-seed init
 ```
 
-Interactive initialization selects project mode, analysis Agent, Skills target, locale, parallelism, and base configuration. In automation, provide those choices explicitly:
+Interactive initialization selects project mode, LLM provider, Skills output directory/symlinks, locale, and base configuration. In automation, provide those choices explicitly:
 
 ```bash
-skills-seed init --mode project --agent codex --skills codex --locale en-US --no-interactive
+skills-seed init --mode project --provider openai --skills-dir .agents/skills --link .claude/skills --locale en-US --yes
 ```
 
-Use `skills-seed init --skills-name team-guide` to choose the generated Skill name, or enter it during interactive initialization. The exact name is used in `SKILL.md` frontmatter and the final output directory, such as `.claude/skills/team-guide/`; no `-dev` suffix is appended. Names must contain 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or consecutive hyphens. Omit it to keep the project-derived default.
+Use `skills-seed init --skills-name team-guide` to choose the generated Skill name. The exact name is used in `SKILL.md` frontmatter and the final output directory, such as `.agents/skills/team-guide/`; no `-dev` suffix is appended. Names must contain 1–64 lowercase letters, digits, or hyphens, with no leading, trailing, or consecutive hyphens. Omit it to keep the project-derived default.
 
 After initialization, `.skills-seed/` is the local working area for project knowledge. It holds configuration, user resources, learning state, runtime archives, and local data. Teams decide which collaborative files belong in version control.
 
-## Choose an Analysis Agent and Output Target
+## Configure LLM and Output Directory
 
-`agent.engine` selects the Agent CLI that performs analysis and learning. `skills.target` selects the consumer for generated Skills. They may differ, for example when one Agent learns the project and another Agent consumes the generated Skills.
+`llm.provider` and `llm.model` select the official SDK (OpenAI, Anthropic, or Gemini; credentials managed via `skills-seed auth` or environment variables). `skills.dir` (default `.agents/skills`) sets the single-source primary output directory, and `skills.links` optionally maintains relative symlink mirrors such as `.claude/skills` or `.cursor/skills`.
 
-For routine sync, prefer a model with suitable speed and cost. Increase model capability only when the project is complex, evidence judgment is insufficient, or generated quality needs stronger reasoning. The [configuration reference](Reference.md) remains canonical for model names, output paths, and every field.
+Routine sync runs in fast zero-LLM mode by default; use `skills-seed sync --semantic` when you want semantic refinement. The [configuration reference](Reference.md) remains canonical for all fields.
 
 ## Learn and Generate for the First Time
 
@@ -61,20 +61,15 @@ For routine sync, prefer a model with suitable speed and cost. Increase model ca
 skills-seed sync
 ```
 
-`sync` is the normal entry point: it learns current code first, then generates Skills after learning succeeds. The first run can inspect many files; later runs prefer incremental state.
+`sync` is the normal entry point: it scans locally with CodeGraph and renders modular Skills. The first run indexes all source files; later runs prefer incremental state.
 
-The output target follows `skills.target`. Common entry paths are:
-
-| Target | Default entry |
-|---|---|
-| Codex | `.agents/skills/<project>-dev/SKILL.md` |
-| Claude Code | `.claude/skills/<project>-dev/SKILL.md` |
+The primary output directory follows `skills.dir` (default `.agents/skills/<project>-dev/SKILL.md`), with optional relative symlink mirrors configured via `skills.links`.
 
 ## Verify the Result
 
 1. Check the terminal summary for successful learning and generation.
 2. Open the generated `SKILL.md` and confirm that it routes work to project references, user Rules, and Workflows.
-3. Use `skills-seed status`, `skills-seed patterns stats`, or `skills-seed status` to inspect learned state.
+3. Use `skills-seed status` to inspect index, semantic baseline, and learned state.
 4. In a real change, verify that the target Agent loads the entry Skill and finds the correct module and constraints.
 
 If the first run stops, do not delete `.skills-seed` first. Use [Operations and Recovery](Operations.md) to decide whether `sync --resume` is appropriate.

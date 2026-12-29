@@ -12,7 +12,7 @@
 | 议程或源码分析失败 | runtime 输入、渲染 prompt、Agent 输出归档 | 修正 Agent、模型、Schema 或输入边界后续跑 |
 | 独立审查失败 | 当前焦点的候选与证据归档 | 确认返回是否违反结构或证据范围 |
 | 生成失败 | 已保存 profile、rules、patterns 与模板 | 修正数据或模板后重新生成 |
-| 子项目 Skills 输出路径越界 | 子项目 `profile.root_path`、`skills.paths` 和目标符号链接 | 相对路径按子项目根目录解析；确认目标真实路径仍在子项目内 |
+| 子项目 Skills 输出路径越界 | 子项目 `profile.root_path`、`skills.dir`、`skills.links` 和目标符号链接 | 相对路径按子项目根目录解析；确认目标真实路径仍在子项目内 |
 | 命令状态不兼容 | runtime / command state 版本诊断 | 按报错显式重来，不应静默清除状态 |
 
 ## Runtime 归档
@@ -55,8 +55,6 @@ skills-seed sync --resume
 
 ```bash
 skills-seed sync --dry-run
-skills-seed status
-skills-seed patterns stats
 skills-seed status
 ```
 

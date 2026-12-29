@@ -124,7 +124,6 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 
 	p := skillgen.NewPlan(outputPath)
 	p.AddFile("SKILL.md", skillgen.CatalogTemplate, "project-skill", data)
-	p.AgentMetadataData = data
 	if hasNavigation {
 		var methods []domain.BusinessMethod
 		if hasKnowledge {

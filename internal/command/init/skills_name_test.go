@@ -19,8 +19,6 @@ func TestInitCommandCustomSkillsName(t *testing.T) {
 	}{
 		{name: "default", args: []string{"--skills-name", "team-guide"}, wantDir: ".agents/skills", wantPath: ".agents/skills/team-guide"},
 		{name: "custom-dir", args: []string{"--skills-name", "team-guide", "--skills-dir", ".custom/skills"}, wantDir: ".custom/skills", wantPath: ".custom/skills/team-guide"},
-		{name: "legacy-claude", args: []string{"--skills-name", "team-guide", "--skills", "claude"}, wantDir: ".claude/skills", wantPath: ".claude/skills/team-guide"},
-		{name: "legacy-codex", args: []string{"--skills-name", "team-guide", "--skills", "codex"}, wantDir: ".agents/skills", wantPath: ".agents/skills/team-guide"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()

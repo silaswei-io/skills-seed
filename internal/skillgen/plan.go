@@ -18,9 +18,8 @@ type File struct {
 }
 
 type Plan struct {
-	OutputPath        string
-	Files             []File
-	AgentMetadataData any
+	OutputPath string
+	Files      []File
 }
 
 func NewPlan(outputPath string) *Plan {
