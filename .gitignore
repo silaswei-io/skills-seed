@@ -27,7 +27,7 @@ Thumbs.db
 
 # Project specific
 /.skills-seed/
-/.agents/skills/skills-seed-dev/
+/.codegraph/
 /.claude/skills/skills-seed-dev/
 *.db
 *.log
