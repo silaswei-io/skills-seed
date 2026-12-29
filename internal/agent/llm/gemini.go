@@ -35,8 +35,10 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSche
 
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
 
+	effectiveMaxTokens := a.effectiveMaxOutputTokens(maxOutputTokens)
 	cfg := &genai.GenerateContentConfig{
-		MaxOutputTokens: int32(a.effectiveMaxOutputTokens(maxOutputTokens)),
+		MaxOutputTokens: int32(effectiveMaxTokens),
+		ThinkingConfig:  geminiThinkingConfig(a.cfg.EffectiveReasoningEffort(), effectiveMaxTokens),
 	}
 	nativeSchema := strings.TrimSpace(outputSchema)
 	if nativeSchema == "" {
@@ -53,6 +55,11 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSche
 	}
 
 	resp, err := client.Models.GenerateContent(ctx, a.effectiveModel(), genai.Text(effectivePrompt), cfg)
+	if err != nil && cfg.ThinkingConfig != nil && isGeminiThinkingUnsupported(err) {
+		// 兼容不支持 thinkingConfig 或禁止 budget=0 的 Gemini 模型/代理：自动剥离 ThinkingConfig 重试。
+		cfg.ThinkingConfig = nil
+		resp, err = client.Models.GenerateContent(ctx, a.effectiveModel(), genai.Text(effectivePrompt), cfg)
+	}
 	if err != nil {
 		return geminiErrorResponse(err)
 	}
@@ -130,6 +137,92 @@ func isGeminiResponseTruncated(resp *genai.GenerateContentResponse) bool {
 	default:
 		return false
 	}
+}
+
+func geminiThinkingConfig(effort string, maxOutputTokens int64) *genai.ThinkingConfig {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "auto":
+		return nil
+	case "", "off":
+		return &genai.ThinkingConfig{
+			ThinkingBudget: genai.Ptr(int32(0)),
+		}
+	case "low":
+		return geminiBudgetThinkingConfig(1024, maxOutputTokens)
+	case "medium":
+		return geminiBudgetThinkingConfig(4096, maxOutputTokens)
+	case "high":
+		return geminiBudgetThinkingConfig(8192, maxOutputTokens)
+	default:
+		return &genai.ThinkingConfig{
+			ThinkingBudget: genai.Ptr(int32(0)),
+		}
+	}
+}
+
+func geminiBudgetThinkingConfig(desiredBudget, maxOutputTokens int64) *genai.ThinkingConfig {
+	if maxOutputTokens > 0 && maxOutputTokens <= 128 {
+		return nil
+	}
+	budget := desiredBudget
+	if maxOutputTokens > 128 {
+		maxAllowed := maxOutputTokens / 2
+		if maxAllowed < 128 {
+			maxAllowed = 128
+		}
+		if budget > maxAllowed {
+			budget = maxAllowed
+		}
+	}
+	return &genai.ThinkingConfig{
+		ThinkingBudget: genai.Ptr(int32(budget)),
+	}
+}
+
+func isGeminiThinkingUnsupported(err error) bool {
+	var (
+		code   int
+		status string
+		msg    string
+	)
+	var apiErr genai.APIError
+	var apiErrPtr *genai.APIError
+	switch {
+	case errors.As(err, &apiErr):
+		code = apiErr.Code
+		status = apiErr.Status
+		msg = apiErr.Message
+	case errors.As(err, &apiErrPtr) && apiErrPtr != nil:
+		code = apiErrPtr.Code
+		status = apiErrPtr.Status
+		msg = apiErrPtr.Message
+	default:
+		return false
+	}
+	if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+		return false
+	}
+	raw := status + " " + msg
+	if isMaxTokensRejectedError(code, raw, err.Error()) {
+		return false
+	}
+	lower := strings.ToLower(raw + " " + err.Error())
+	for _, marker := range []string{
+		"thinking",
+		"thinkingbudget",
+		"thinking_budget",
+		"thinkingconfig",
+		"thinking_config",
+		"budget",
+		"unknown name",
+		"not supported",
+		"unsupported",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func geminiErrorResponse(err error) (providerResponse, error) {

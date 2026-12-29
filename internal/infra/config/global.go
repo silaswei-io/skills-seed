@@ -25,14 +25,15 @@ type GlobalConfig struct {
 	LLM GlobalLLMConfig `yaml:"llm"`
 }
 
-// GlobalLLMConfig 保存用户全局默认 LLM 厂商、端点、模型、并发上限、输出上限及 API Key。
+// GlobalLLMConfig 保存用户全局默认 LLM 厂商、端点、模型、并发上限、输出上限、推理强度及 API Key。
 type GlobalLLMConfig struct {
-	Provider    string `yaml:"provider,omitempty"`
-	BaseURL     string `yaml:"base_url,omitempty"`
-	Model       string `yaml:"model,omitempty"`
-	APIKey      string `yaml:"api_key,omitempty"`
-	Parallelism int    `yaml:"parallelism,omitempty"`
-	MaxTokens   int    `yaml:"max_tokens,omitempty"`
+	Provider        string `yaml:"provider,omitempty"`
+	BaseURL         string `yaml:"base_url,omitempty"`
+	Model           string `yaml:"model,omitempty"`
+	APIKey          string `yaml:"api_key,omitempty"`
+	Parallelism     int    `yaml:"parallelism,omitempty"`
+	MaxTokens       int    `yaml:"max_tokens,omitempty"`
+	ReasoningEffort string `yaml:"reasoning_effort,omitempty"`
 }
 
 // GlobalConfigDir 返回用户全局配置目录（优先 SKILLS_SEED_HOME，否则 ~/.skills-seed）。
@@ -82,6 +83,7 @@ func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
 	cfg.LLM.BaseURL = strings.TrimSpace(cfg.LLM.BaseURL)
 	cfg.LLM.Model = strings.TrimSpace(cfg.LLM.Model)
 	cfg.LLM.APIKey = strings.TrimSpace(cfg.LLM.APIKey)
+	cfg.LLM.ReasoningEffort = NormalizeLLMReasoningEffort(cfg.LLM.ReasoningEffort)
 	if cfg.LLM.Parallelism < 0 {
 		cfg.LLM.Parallelism = 0
 	}
@@ -115,15 +117,19 @@ func SaveGlobalConfigTo(path string, cfg *GlobalConfig) error {
 	}
 	normalized := GlobalConfig{
 		LLM: GlobalLLMConfig{
-			Provider:    NormalizeLLMProvider(cfg.LLM.Provider),
-			BaseURL:     strings.TrimSpace(cfg.LLM.BaseURL),
-			Model:       strings.TrimSpace(cfg.LLM.Model),
-			APIKey:      strings.TrimSpace(cfg.LLM.APIKey),
-			Parallelism: parallelism,
-			MaxTokens:   maxTokens,
+			Provider:        NormalizeLLMProvider(cfg.LLM.Provider),
+			BaseURL:         strings.TrimSpace(cfg.LLM.BaseURL),
+			Model:           strings.TrimSpace(cfg.LLM.Model),
+			APIKey:          strings.TrimSpace(cfg.LLM.APIKey),
+			Parallelism:     parallelism,
+			MaxTokens:       maxTokens,
+			ReasoningEffort: NormalizeLLMReasoningEffort(cfg.LLM.ReasoningEffort),
 		},
 	}
 	if err := ValidateLLMProvider(normalized.LLM.Provider); err != nil {
+		return err
+	}
+	if err := ValidateLLMReasoningEffort(normalized.LLM.ReasoningEffort); err != nil {
 		return err
 	}
 

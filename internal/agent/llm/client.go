@@ -196,6 +196,7 @@ func (a *Agent) doCall(
 		"agent", a.Name(),
 		"provider", a.cfg.Provider,
 		"model", a.effectiveModel(),
+		"reasoning_effort", a.cfg.EffectiveReasoningEffort(),
 		"operation", operation,
 		"timeout", a.timeout,
 		"prompt_length", len(prompt),

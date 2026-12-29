@@ -16,6 +16,7 @@ const (
 	EnvSkillsSeedModel                = "SKILLS_SEED_MODEL"
 	EnvSkillsSeedLLMParallelism       = "SKILLS_SEED_LLM_PARALLELISM"
 	EnvSkillsSeedMaxTokens            = "SKILLS_SEED_MAX_TOKENS"
+	EnvSkillsSeedLLMReasoningEffort   = "SKILLS_SEED_LLM_REASONING_EFFORT"
 	EnvSkillsSeedWorkspaceParallelism = "SKILLS_SEED_WORKSPACE_PARALLELISM"
 )
 
@@ -34,6 +35,8 @@ type ResolvedLLMConfig struct {
 	ParallelismSource       string
 	MaxTokens               int
 	MaxTokensSource         string
+	ReasoningEffort         string
+	ReasoningEffortSource   string
 	Retry                   RetryConfig
 	CrossHostKeyBlocked     bool
 	CrossHostKeyBlockReason string
@@ -53,6 +56,14 @@ func (r ResolvedLLMConfig) EffectiveMaxTokens() int {
 		return r.MaxTokens
 	}
 	return DefaultLLMMaxTokens
+}
+
+// EffectiveReasoningEffort 返回解析后的有效推理/思考强度（未显式配置或非法值时回落至默认 off）。
+func (r ResolvedLLMConfig) EffectiveReasoningEffort() string {
+	if v := NormalizeLLMReasoningEffort(r.ReasoningEffort); IsSupportedLLMReasoningEffort(v) {
+		return v
+	}
+	return DefaultLLMReasoningEffort
 }
 
 // HasCredentials 判断当前解析结果是否具备发起 LLM 调用的凭据。
@@ -277,6 +288,21 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	} else {
 		res.MaxTokens = DefaultLLMMaxTokens
 		res.MaxTokensSource = "default"
+	}
+
+	// 7. 推理/思考强度解析：SKILLS_SEED_LLM_REASONING_EFFORT > project.reasoning_effort > global.reasoning_effort > 默认 "off"
+	if v := NormalizeLLMReasoningEffort(getEnv(EnvSkillsSeedLLMReasoningEffort)); IsSupportedLLMReasoningEffort(v) {
+		res.ReasoningEffort = v
+		res.ReasoningEffortSource = "env:" + EnvSkillsSeedLLMReasoningEffort
+	} else if v := NormalizeLLMReasoningEffort(project.ReasoningEffort); IsSupportedLLMReasoningEffort(v) {
+		res.ReasoningEffort = v
+		res.ReasoningEffortSource = "project"
+	} else if v := NormalizeLLMReasoningEffort(g.ReasoningEffort); IsSupportedLLMReasoningEffort(v) {
+		res.ReasoningEffort = v
+		res.ReasoningEffortSource = "global"
+	} else {
+		res.ReasoningEffort = DefaultLLMReasoningEffort
+		res.ReasoningEffortSource = "default"
 	}
 
 	return res

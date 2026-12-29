@@ -1859,6 +1859,18 @@ other = "Concurrency:   {{.Value}}"
 [AuthWizardParallelismPrompt]
 other = "LLM concurrency [{{.Default}}]: "
 
+[AuthFlagReasoningEffort]
+other = "Global default reasoning/thinking effort: off, low, medium, high, or auto (default off; pass '' or '-' to reset to default)"
+
+[AuthReasoningEffortInvalid]
+other = "Reasoning effort must be one of: off, low, medium, high, auto"
+
+[AuthStatusReasoningEffortLine]
+other = "Reasoning:     {{.Value}}"
+
+[AuthWizardReasoningEffortPrompt]
+other = "Reasoning effort (off/low/medium/high/auto) [{{.Default}}]: "
+
 [SyncFlagProjectParallelism]
 other = "Workspace project learning/scanning concurrency (1 for serial, 0 uses config/default 4; decoupled from LLM concurrency)"
 

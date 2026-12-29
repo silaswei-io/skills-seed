@@ -832,6 +832,7 @@ func normalizeLLMConfig(cfg *Config) {
 	cfg.LLM.BaseURL = strings.TrimSpace(cfg.LLM.BaseURL)
 	cfg.LLM.Model = strings.TrimSpace(cfg.LLM.Model)
 	cfg.LLM.APIKeyEnv = strings.TrimSpace(cfg.LLM.APIKeyEnv)
+	cfg.LLM.ReasoningEffort = NormalizeLLMReasoningEffort(cfg.LLM.ReasoningEffort)
 	if cfg.LLM.Timeout <= 0 {
 		cfg.LLM.Timeout = DefaultLLMTimeout
 	}

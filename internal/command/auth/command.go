@@ -60,12 +60,13 @@ func NewCmd(wizardOpts WizardOptions) *cobra.Command {
 
 func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeResult, error)) *cobra.Command {
 	var (
-		provider    string
-		apiKey      string
-		baseURL     string
-		model       string
-		parallelism int
-		verify      bool
+		provider        string
+		apiKey          string
+		baseURL         string
+		model           string
+		parallelism     int
+		reasoningEffort string
+		verify          bool
 	)
 	cmd := &cobra.Command{
 		Use:     "set",
@@ -97,6 +98,16 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 				}
 				next.LLM.Parallelism = parallelism
 			}
+			if cmd.Flags().Changed("reasoning-effort") {
+				normalized := config.NormalizeLLMReasoningEffort(reasoningEffort)
+				if normalized == "-" {
+					normalized = ""
+				}
+				if err := config.ValidateLLMReasoningEffort(normalized); err != nil {
+					return fmt.Errorf("%s", i18n.Get("AuthReasoningEffortInvalid"))
+				}
+				next.LLM.ReasoningEffort = normalized
+			}
 
 			if strings.TrimSpace(next.LLM.Provider) == "" {
 				return fmt.Errorf("%s", i18n.Get("AuthProviderRequired"))
@@ -105,10 +116,12 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 				return err
 			}
 			resolvedCandidate := config.ResolvedLLMConfig{
-				Provider: next.LLM.Provider,
-				APIKey:   next.LLM.APIKey,
-				BaseURL:  next.LLM.BaseURL,
-				Model:    next.LLM.Model,
+				Provider:        next.LLM.Provider,
+				APIKey:          next.LLM.APIKey,
+				BaseURL:         next.LLM.BaseURL,
+				Model:           next.LLM.Model,
+				MaxTokens:       next.LLM.MaxTokens,
+				ReasoningEffort: next.LLM.ReasoningEffort,
 			}
 			if resolvedCandidate.Model == "" {
 				resolvedCandidate.Model = config.DefaultModelForProvider(resolvedCandidate.Provider)
@@ -164,6 +177,7 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 	cmd.Flags().StringVar(&baseURL, "base-url", "", i18n.Get("AuthFlagBaseURL"))
 	cmd.Flags().StringVar(&model, "model", "", i18n.Get("AuthFlagModel"))
 	cmd.Flags().IntVar(&parallelism, "parallelism", 0, i18n.Get("AuthFlagParallelism"))
+	cmd.Flags().StringVar(&reasoningEffort, "reasoning-effort", "", i18n.Get("AuthFlagReasoningEffort"))
 	cmd.Flags().BoolVar(&verify, "verify", false, i18n.Get("AuthFlagVerify"))
 	return cmd
 }
@@ -253,12 +267,14 @@ func renderAuthStatus(out io.Writer) error {
 	}
 
 	parallelismDisplay := formatValueWithSource(strconv.Itoa(resolved.EffectiveParallelism()), resolved.ParallelismSource, "")
+	reasoningEffortDisplay := formatValueWithSource(resolved.EffectiveReasoningEffort(), resolved.ReasoningEffortSource, "")
 	lines := []string{
 		i18n.GetWithParams("AuthStatusGlobalFileLine", map[string]interface{}{"Path": globalPath, "State": fileState}),
 		i18n.GetWithParams("AuthStatusProviderLine", map[string]interface{}{"Value": providerDisplay}),
 		i18n.GetWithParams("AuthStatusModelLine", map[string]interface{}{"Value": modelDisplay}),
 		i18n.GetWithParams("AuthStatusAPIKeyLine", map[string]interface{}{"Value": keyDisplay}),
 		i18n.GetWithParams("AuthStatusParallelismLine", map[string]interface{}{"Value": parallelismDisplay}),
+		i18n.GetWithParams("AuthStatusReasoningEffortLine", map[string]interface{}{"Value": reasoningEffortDisplay}),
 	}
 	if resolved.BaseURL != "" {
 		lines = append(lines, i18n.GetWithParams("AuthStatusBaseURLLine", map[string]interface{}{
@@ -402,6 +418,24 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 		parallelism = parsed
 	}
 
+	defaultReasoningEffort := config.NormalizeLLMReasoningEffort(existing.LLM.ReasoningEffort)
+	if !config.IsSupportedLLMReasoningEffort(defaultReasoningEffort) {
+		defaultReasoningEffort = config.DefaultLLMReasoningEffort
+	}
+	reasoningEffortInput, err := promptLine(reader, out, i18n.GetWithParams("AuthWizardReasoningEffortPrompt", map[string]interface{}{
+		"Default": defaultReasoningEffort,
+	}))
+	if err != nil {
+		return false, err
+	}
+	reasoningEffort := defaultReasoningEffort
+	if trimmed := config.NormalizeLLMReasoningEffort(reasoningEffortInput); trimmed != "" {
+		if !config.IsSupportedLLMReasoningEffort(trimmed) {
+			return false, fmt.Errorf("%s", i18n.Get("AuthReasoningEffortInvalid"))
+		}
+		reasoningEffort = trimmed
+	}
+
 	apiKey, err := promptSecret(in, reader, out, i18n.Get("AuthWizardAPIKeyPrompt"))
 	if err != nil {
 		return false, err
@@ -412,10 +446,12 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 	}
 
 	candidate := config.ResolvedLLMConfig{
-		Provider: provider,
-		APIKey:   apiKey,
-		BaseURL:  baseURL,
-		Model:    model,
+		Provider:        provider,
+		APIKey:          apiKey,
+		BaseURL:         baseURL,
+		Model:           model,
+		MaxTokens:       existing.LLM.MaxTokens,
+		ReasoningEffort: reasoningEffort,
 	}
 	if !candidate.HasCredentials() {
 		return false, fmt.Errorf("%s", i18n.Get("AuthAPIKeyRequired"))
@@ -457,11 +493,13 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 
 	globalCfg := &config.GlobalConfig{
 		LLM: config.GlobalLLMConfig{
-			Provider:    provider,
-			BaseURL:     baseURL,
-			Model:       model,
-			APIKey:      apiKey,
-			Parallelism: parallelism,
+			Provider:        provider,
+			BaseURL:         baseURL,
+			Model:           model,
+			APIKey:          apiKey,
+			Parallelism:     parallelism,
+			MaxTokens:       existing.LLM.MaxTokens,
+			ReasoningEffort: reasoningEffort,
 		},
 	}
 	if err := config.SaveGlobalConfig(globalCfg); err != nil {

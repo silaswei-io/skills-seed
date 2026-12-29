@@ -58,12 +58,44 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 		}
 	}
 
+	hasThinking := false
+	if thinkingParam, ok := anthropicThinkingParam(a.cfg.EffectiveReasoningEffort(), maxTokens); ok {
+		params.Thinking = thinkingParam
+		hasThinking = true
+	}
+
 	msg, err := client.Messages.New(ctx, params)
-	if err != nil && hasSchema && isAnthropicOutputConfigUnsupported(err) {
-		// 兼容旧版 Anthropic 代理或未开放 output_config 的模型：去掉 output_config，
-		// 保留已内嵌完整严格 Schema 的提示词与客户端严格校验重新请求。
-		params.OutputConfig = anthropic.OutputConfigParam{}
-		msg, err = client.Messages.New(ctx, params)
+	for err != nil {
+		if hasThinking && isAnthropicThinkingUnsupported(err) {
+			// 兼容不支持 thinking 参数的 Anthropic 模型或代理：仅剥离 thinking 重试，保留 output_config。
+			params.Thinking = anthropic.ThinkingConfigParamUnion{}
+			hasThinking = false
+			msg, err = client.Messages.New(ctx, params)
+			continue
+		}
+		if hasSchema && isAnthropicOutputConfigUnsupported(err) {
+			// 兼容旧版 Anthropic 代理或未开放 output_config 的模型：去掉 output_config，
+			// 保留已内嵌完整严格 Schema 的提示词与客户端严格校验重新请求。
+			params.OutputConfig = anthropic.OutputConfigParam{}
+			hasSchema = false
+			msg, err = client.Messages.New(ctx, params)
+			continue
+		}
+		if isAnthropicGenericParamUnsupported(err) {
+			if hasThinking {
+				params.Thinking = anthropic.ThinkingConfigParamUnion{}
+				hasThinking = false
+				msg, err = client.Messages.New(ctx, params)
+				continue
+			}
+			if hasSchema {
+				params.OutputConfig = anthropic.OutputConfigParam{}
+				hasSchema = false
+				msg, err = client.Messages.New(ctx, params)
+				continue
+			}
+		}
+		break
 	}
 	if err != nil {
 		return anthropicErrorResponse(err)
@@ -134,19 +166,99 @@ func anthropicErrorResponse(err error) (providerResponse, error) {
 	}, err
 }
 
-func isAnthropicOutputConfigUnsupported(err error) bool {
+func anthropicThinkingParam(effort string, maxTokens int64) (anthropic.ThinkingConfigParamUnion, bool) {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "auto":
+		return anthropic.ThinkingConfigParamUnion{}, false
+	case "", "off":
+		disabled := anthropic.NewThinkingConfigDisabledParam()
+		return anthropic.ThinkingConfigParamUnion{OfDisabled: &disabled}, true
+	case "low":
+		return anthropicEnabledThinkingParam(2048, maxTokens)
+	case "medium":
+		return anthropicEnabledThinkingParam(4096, maxTokens)
+	case "high":
+		return anthropicEnabledThinkingParam(8192, maxTokens)
+	default:
+		disabled := anthropic.NewThinkingConfigDisabledParam()
+		return anthropic.ThinkingConfigParamUnion{OfDisabled: &disabled}, true
+	}
+}
+
+func anthropicEnabledThinkingParam(desiredBudget, maxTokens int64) (anthropic.ThinkingConfigParamUnion, bool) {
+	// Anthropic extended thinking 要求 1024 <= budget_tokens < max_tokens；
+	// 当 max_tokens <= 1024（例如轻量探针）时不启用 thinking。
+	if maxTokens <= 1024 {
+		return anthropic.ThinkingConfigParamUnion{}, false
+	}
+	budget := desiredBudget
+	maxAllowed := maxTokens / 2
+	if maxAllowed < 1024 {
+		maxAllowed = 1024
+	}
+	if budget > maxAllowed {
+		budget = maxAllowed
+	}
+	if budget < 1024 {
+		budget = 1024
+	}
+	return anthropic.ThinkingConfigParamOfEnabled(budget), true
+}
+
+func anthropic4xxErrorLower(err error) (string, bool) {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) {
-		return false
+		return "", false
 	}
 	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
-		return false
+		return "", false
 	}
 	if isMaxTokensRejectedError(apiErr.StatusCode, apiErr.RawJSON(), apiErr.Error()) {
+		return "", false
+	}
+	return strings.ToLower(apiErr.RawJSON() + " " + apiErr.Error()), true
+}
+
+func isAnthropicThinkingUnsupported(err error) bool {
+	lower, ok := anthropic4xxErrorLower(err)
+	if !ok {
 		return false
 	}
-	lower := strings.ToLower(apiErr.RawJSON() + " " + apiErr.Error())
-	for _, marker := range []string{"output_config", "json_schema", "format", "extra inputs are not permitted", "unsupported"} {
+	for _, marker := range []string{"thinking", "budget_tokens", "reasoning"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAnthropicOutputConfigUnsupported(err error) bool {
+	lower, ok := anthropic4xxErrorLower(err)
+	if !ok {
+		return false
+	}
+	for _, marker := range []string{"output_config", "json_schema", "format", "structured output"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAnthropicGenericParamUnsupported(err error) bool {
+	lower, ok := anthropic4xxErrorLower(err)
+	if !ok {
+		return false
+	}
+	for _, marker := range []string{
+		"extra inputs are not permitted",
+		"unsupported",
+		"not supported",
+		"unknown field",
+		"unrecognized",
+		"unexpected field",
+		"invalid parameter",
+	} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

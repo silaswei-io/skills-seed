@@ -52,6 +52,9 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		Messages:            []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
 		MaxCompletionTokens: openai.Int(a.effectiveMaxOutputTokens(maxOutputTokens)),
 	}
+	if effort, ok := openAIReasoningEffort(a.cfg.EffectiveReasoningEffort(), a.effectiveModel()); ok {
+		params.ReasoningEffort = effort
+	}
 
 	schemaStr := strictSchema
 	if strings.TrimSpace(schemaStr) == "" {
@@ -76,19 +79,65 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		}
 	}
 
+	schemaStage := 0
+	if hasSchema {
+		schemaStage = 2 // 2=json_schema, 1=json_object, 0=none
+	}
+	hasReasoning := params.ReasoningEffort != ""
+	triedMinimalFallback := false
+
 	completion, err := client.Chat.Completions.New(ctx, params)
-	if err != nil && hasSchema && isOpenAISchemaFormatUnsupported(err) {
-		// 部分 OpenAI 兼容网关（如 DeepSeek、旧版代理或自托管网关）不支持 json_schema/strict，
-		// 自动降级为 json_object 并继续复用已内嵌完整严格 Schema 的提示词与客户端严格校验。
-		jsonObj := shared.NewResponseFormatJSONObjectParam()
-		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
-			OfJSONObject: &jsonObj,
-		}
-		completion, err = client.Chat.Completions.New(ctx, params)
-		if err != nil && isOpenAISchemaFormatUnsupported(err) {
-			params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
+	for err != nil {
+		if hasReasoning && isOpenAIReasoningEffortUnsupported(err) {
+			if params.ReasoningEffort == shared.ReasoningEffortNone && !triedMinimalFallback && isOpenAIReasoningValueUnsupported(err) {
+				params.ReasoningEffort = shared.ReasoningEffortMinimal
+				triedMinimalFallback = true
+			} else {
+				params.ReasoningEffort = ""
+				hasReasoning = false
+			}
 			completion, err = client.Chat.Completions.New(ctx, params)
+			continue
 		}
+		if schemaStage > 0 && isOpenAISchemaFormatUnsupported(err) {
+			// 部分 OpenAI 兼容网关（如 DeepSeek、旧版代理或自托管网关）不支持 json_schema/strict，
+			// 自动降级为 json_object 并继续复用已内嵌完整严格 Schema 的提示词与客户端严格校验。
+			if schemaStage == 2 {
+				jsonObj := shared.NewResponseFormatJSONObjectParam()
+				params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
+					OfJSONObject: &jsonObj,
+				}
+				schemaStage = 1
+			} else {
+				params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
+				schemaStage = 0
+			}
+			completion, err = client.Chat.Completions.New(ctx, params)
+			continue
+		}
+		if isOpenAIGenericParamUnsupported(err) {
+			if hasReasoning {
+				params.ReasoningEffort = ""
+				hasReasoning = false
+				completion, err = client.Chat.Completions.New(ctx, params)
+				continue
+			}
+			if schemaStage > 0 {
+				if schemaStage == 2 {
+					jsonObj := shared.NewResponseFormatJSONObjectParam()
+					params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
+						OfJSONObject: &jsonObj,
+					}
+					schemaStage = 1
+				} else {
+					params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
+					schemaStage = 0
+				}
+				completion, err = client.Chat.Completions.New(ctx, params)
+				continue
+			}
+		}
+		break
 	}
 	if err != nil {
 		return openAIErrorResponse(err)
@@ -213,26 +262,122 @@ func openAIErrorResponse(err error) (providerResponse, error) {
 	}, err
 }
 
-func isOpenAISchemaFormatUnsupported(err error) bool {
+func openAIReasoningEffort(effort, model string) (shared.ReasoningEffort, bool) {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "auto":
+		return "", false
+	case "low":
+		return shared.ReasoningEffortLow, true
+	case "medium":
+		return shared.ReasoningEffortMedium, true
+	case "high":
+		return shared.ReasoningEffortHigh, true
+	case "", "off":
+		return openAIOffReasoningEffortForModel(model)
+	default:
+		return openAIOffReasoningEffortForModel(model)
+	}
+}
+
+// openAIOffReasoningEffortForModel 在 reasoning_effort="off" 时仅为已知推理模型发送最低推理档位，
+// 避免对 gpt-4o-mini / deepseek-chat 等标准非推理模型产生无意义的 400 往返。
+func openAIOffReasoningEffortForModel(model string) (shared.ReasoningEffort, bool) {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(m, "/"); idx >= 0 && idx+1 < len(m) {
+		m = m[idx+1:]
+	}
+	switch {
+	case m == "o1" || strings.HasPrefix(m, "o1-") ||
+		m == "o3" || strings.HasPrefix(m, "o3-") ||
+		m == "o4" || strings.HasPrefix(m, "o4-"):
+		return shared.ReasoningEffortLow, true
+	case strings.HasPrefix(m, "gpt-5."):
+		return shared.ReasoningEffortNone, true
+	case m == "gpt-5" || strings.HasPrefix(m, "gpt-5-"):
+		return shared.ReasoningEffortMinimal, true
+	case strings.Contains(m, "reasoner") ||
+		strings.Contains(m, "thinking") ||
+		strings.HasPrefix(m, "qwq") ||
+		strings.HasPrefix(m, "qwen3") ||
+		strings.Contains(m, "-r1") ||
+		m == "r1":
+		return shared.ReasoningEffortNone, true
+	default:
+		return "", false
+	}
+}
+
+func openAI4xxErrorLower(err error) (string, bool) {
 	var apiErr *openai.Error
 	if !errors.As(err, &apiErr) {
-		return false
+		return "", false
 	}
 	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
-		return false
+		return "", false
 	}
 	if isMaxTokensRejectedError(apiErr.StatusCode, apiErr.RawJSON(), apiErr.Message+" "+apiErr.Error()) {
+		return "", false
+	}
+	return strings.ToLower(apiErr.Message + " " + apiErr.RawJSON() + " " + apiErr.Error()), true
+}
+
+func isOpenAIReasoningEffortUnsupported(err error) bool {
+	lower, ok := openAI4xxErrorLower(err)
+	if !ok {
 		return false
 	}
-	lower := strings.ToLower(apiErr.Message + " " + apiErr.RawJSON() + " " + apiErr.Error())
+	for _, marker := range []string{"reasoning_effort", "reasoning effort", "reasoning"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOpenAIReasoningValueUnsupported(err error) bool {
+	lower, ok := openAI4xxErrorLower(err)
+	if !ok {
+		return false
+	}
+	for _, marker := range []string{"unsupported value", "supported values", "invalid value", "must be one of", "expected one of"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOpenAISchemaFormatUnsupported(err error) bool {
+	lower, ok := openAI4xxErrorLower(err)
+	if !ok {
+		return false
+	}
 	for _, marker := range []string{
 		"response_format",
 		"json_schema",
 		"structured output",
 		"strict",
+		"invalid schema",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOpenAIGenericParamUnsupported(err error) bool {
+	lower, ok := openAI4xxErrorLower(err)
+	if !ok {
+		return false
+	}
+	for _, marker := range []string{
 		"unsupported",
 		"not supported",
-		"invalid schema",
+		"unrecognized",
+		"unknown field",
+		"extra inputs are not permitted",
+		"unexpected field",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

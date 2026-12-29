@@ -409,7 +409,7 @@ func TestResolveWorkspaceParallelismAndTemplatePersistence(t *testing.T) {
 		EnvSkillsSeedWorkspaceParallelism: "3",
 	})))
 
-	// 验证中英默认配置模板均显式写出 workspace.parallelism、llm.max_tokens 与 5 次默认重试，且 Update 正确持久化。
+	// 验证中英默认配置模板均显式写出 workspace.parallelism、llm.max_tokens、llm.reasoning_effort 与 5 次默认重试，且 Update 正确持久化。
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		seedPath := t.TempDir()
 		repo, err := NewRepository(seedPath, locale)
@@ -417,15 +417,101 @@ func TestResolveWorkspaceParallelismAndTemplatePersistence(t *testing.T) {
 		cfg := repo.Get()
 		require.Equal(t, 0, cfg.Workspace.Parallelism)
 		require.Equal(t, 0, cfg.LLM.MaxTokens)
+		require.Equal(t, "", cfg.LLM.ReasoningEffort)
 		require.Equal(t, 5, cfg.LLM.Retry.EffectiveMaxRetries())
 
 		cfg.Workspace.Parallelism = 3
 		cfg.LLM.MaxTokens = 24576
+		cfg.LLM.ReasoningEffort = ReasoningEffortMedium
 		require.NoError(t, repo.Update(cfg))
 
 		reloaded, err := NewRepository(seedPath, locale)
 		require.NoError(t, err)
 		require.Equal(t, 3, reloaded.GetWorkspaceConfig().Parallelism)
 		require.Equal(t, 24576, reloaded.GetLLMConfig().MaxTokens)
+		require.Equal(t, ReasoningEffortMedium, reloaded.GetLLMConfig().ReasoningEffort)
 	}
+}
+
+func TestResolveLLMReasoningEffortThreeLayerPrecedenceAndValidation(t *testing.T) {
+	envFromMap := func(m map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			v, ok := m[key]
+			return v, ok
+		}
+	}
+
+	// 1. 合法与非法取值校验。
+	for _, valid := range []string{"", "off", "LOW", " Medium ", "high", "auto"} {
+		require.NoError(t, ValidateLLMReasoningEffort(valid))
+	}
+	for _, invalid := range []string{"none", "minimal", "ultra", "true", "0"} {
+		require.Error(t, ValidateLLMReasoningEffort(invalid))
+	}
+
+	// 2. 全局配置文件持久化校验：合法值归一化保存，非法值拒绝保存。
+	homeDir := filepath.Join(t.TempDir(), "home")
+	t.Setenv(EnvSkillsSeedHome, homeDir)
+	require.Error(t, SaveGlobalConfig(&GlobalConfig{
+		LLM: GlobalLLMConfig{
+			Provider:        ProviderAnthropic,
+			APIKey:          "sk-ant-test",
+			ReasoningEffort: "invalid-level",
+		},
+	}))
+	require.NoError(t, SaveGlobalConfig(&GlobalConfig{
+		LLM: GlobalLLMConfig{
+			Provider:        ProviderAnthropic,
+			APIKey:          "sk-ant-test",
+			ReasoningEffort: "  HIGH ",
+		},
+	}))
+	loaded, err := LoadGlobalConfig()
+	require.NoError(t, err)
+	require.Equal(t, ReasoningEffortHigh, loaded.LLM.ReasoningEffort)
+
+	// 3. 全部未配置时默认 "off"。
+	def := ResolveLLMConfig(LLMConfig{}, nil, envFromMap(nil))
+	require.Equal(t, ReasoningEffortOff, def.ReasoningEffort)
+	require.Equal(t, ReasoningEffortOff, def.EffectiveReasoningEffort())
+	require.Equal(t, "default", def.ReasoningEffortSource)
+
+	// 4. 全局配置生效（即使项目切换了 provider，全局 reasoning_effort 仍作为运行默认值生效）。
+	global := &GlobalConfig{
+		LLM: GlobalLLMConfig{
+			Provider:        ProviderAnthropic,
+			APIKey:          "sk-ant-global",
+			ReasoningEffort: ReasoningEffortLow,
+		},
+	}
+	fromGlobal := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI}, global, envFromMap(nil))
+	require.Equal(t, ReasoningEffortLow, fromGlobal.ReasoningEffort)
+	require.Equal(t, "global", fromGlobal.ReasoningEffortSource)
+
+	// 5. 项目配置覆盖全局配置。
+	fromProject := ResolveLLMConfig(LLMConfig{ReasoningEffort: " Medium "}, global, envFromMap(nil))
+	require.Equal(t, ReasoningEffortMedium, fromProject.ReasoningEffort)
+	require.Equal(t, "project", fromProject.ReasoningEffortSource)
+
+	// 6. 环境变量最高优先级覆盖项目与全局配置。
+	fromEnv := ResolveLLMConfig(LLMConfig{ReasoningEffort: ReasoningEffortMedium}, global, envFromMap(map[string]string{
+		EnvSkillsSeedLLMReasoningEffort: "AUTO",
+	}))
+	require.Equal(t, ReasoningEffortAuto, fromEnv.ReasoningEffort)
+	require.Equal(t, "env:"+EnvSkillsSeedLLMReasoningEffort, fromEnv.ReasoningEffortSource)
+
+	// 7. 非法环境变量值自动忽略并回退至项目/全局/默认值。
+	invalidEnv := ResolveLLMConfig(LLMConfig{ReasoningEffort: ReasoningEffortHigh}, global, envFromMap(map[string]string{
+		EnvSkillsSeedLLMReasoningEffort: "bogus",
+	}))
+	require.Equal(t, ReasoningEffortHigh, invalidEnv.ReasoningEffort)
+	require.Equal(t, "project", invalidEnv.ReasoningEffortSource)
+
+	invalidAll := ResolveLLMConfig(LLMConfig{ReasoningEffort: "bad"}, &GlobalConfig{
+		LLM: GlobalLLMConfig{ReasoningEffort: "also-bad"},
+	}, envFromMap(map[string]string{
+		EnvSkillsSeedLLMReasoningEffort: "invalid",
+	}))
+	require.Equal(t, ReasoningEffortOff, invalidAll.ReasoningEffort)
+	require.Equal(t, "default", invalidAll.ReasoningEffortSource)
 }

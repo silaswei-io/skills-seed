@@ -43,6 +43,7 @@ func applyConfigNodeValues(root *yaml.Node, cfg *Config) {
 	setYAMLInt(doc, []string{"llm", "timeout"}, cfg.LLM.Timeout)
 	setYAMLInt(doc, []string{"llm", "parallelism"}, cfg.LLM.Parallelism)
 	setYAMLInt(doc, []string{"llm", "max_tokens"}, cfg.LLM.MaxTokens)
+	setYAMLString(doc, []string{"llm", "reasoning_effort"}, cfg.LLM.ReasoningEffort)
 	setYAMLInt(doc, []string{"llm", "retry", "max_retries"}, cfg.LLM.Retry.EffectiveMaxRetries())
 	setYAMLInt(doc, []string{"llm", "retry", "initial_interval"}, int(cfg.LLM.Retry.EffectiveInitialInterval().Seconds()))
 	setYAMLInt(doc, []string{"llm", "retry", "max_interval"}, int(cfg.LLM.Retry.EffectiveMaxInterval().Seconds()))

@@ -1859,6 +1859,18 @@ other = "LLM 并发: {{.Value}}"
 [AuthWizardParallelismPrompt]
 other = "LLM 并发数 [{{.Default}}]: "
 
+[AuthFlagReasoningEffort]
+other = "全局默认推理/思考强度：off、low、medium、high 或 auto（默认 off；传 '' 或 '-' 恢复默认）"
+
+[AuthReasoningEffortInvalid]
+other = "推理强度仅支持 off、low、medium、high 或 auto"
+
+[AuthStatusReasoningEffortLine]
+other = "推理强度: {{.Value}}"
+
+[AuthWizardReasoningEffortPrompt]
+other = "推理强度 (off/low/medium/high/auto) [{{.Default}}]: "
+
 [SyncFlagProjectParallelism]
 other = "工作区同时并行学习/扫描的子项目数（1 表示串行，0 使用配置或默认值 4；与 LLM 并发解耦）"
 

@@ -24,6 +24,8 @@ func clearAllLLMEnv(t *testing.T) {
 	t.Setenv(config.EnvSkillsSeedProvider, "")
 	t.Setenv(config.EnvSkillsSeedBaseURL, "")
 	t.Setenv(config.EnvSkillsSeedModel, "")
+	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
@@ -115,7 +117,7 @@ func TestInitPromptsInTTYWhenMissingKeyAndSupportsSkipOrSave(t *testing.T) {
 
 		var out bytes.Buffer
 		cmd := Cmd()
-		cmd.SetIn(strings.NewReader("y\n1\n\ngpt-4o-mini\n3\nsk-init-wizard-key-123456\n"))
+		cmd.SetIn(strings.NewReader("y\n1\n\ngpt-4o-mini\n3\nlow\nsk-init-wizard-key-123456\n"))
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--locale", "en-US"})
 		require.NoError(t, cmd.Execute())
@@ -125,13 +127,15 @@ func TestInitPromptsInTTYWhenMissingKeyAndSupportsSkipOrSave(t *testing.T) {
 		require.Equal(t, config.ProviderOpenAI, globalCfg.LLM.Provider)
 		require.Equal(t, "sk-init-wizard-key-123456", globalCfg.LLM.APIKey)
 		require.Equal(t, 3, globalCfg.LLM.Parallelism)
+		require.Equal(t, config.ReasoningEffortLow, globalCfg.LLM.ReasoningEffort)
 
-		// 确保仓库 .skills-seed/config.yaml 绝对不包含明文 Key，且显式写出 workspace.parallelism 与 llm.max_tokens。
+		// 确保仓库 .skills-seed/config.yaml 绝对不包含明文 Key，且显式写出 workspace.parallelism、llm.max_tokens 与 llm.reasoning_effort。
 		repoCfgData, err := os.ReadFile(filepath.Join(projectRoot, ".skills-seed", "config.yaml"))
 		require.NoError(t, err)
 		require.NotContains(t, string(repoCfgData), "sk-init-wizard-key-123456")
 		require.Contains(t, string(repoCfgData), "parallelism: 0")
 		require.Contains(t, string(repoCfgData), "max_tokens: 0")
+		require.Contains(t, string(repoCfgData), `reasoning_effort: ""`)
 	})
 }
 

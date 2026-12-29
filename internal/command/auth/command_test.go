@@ -26,6 +26,7 @@ func TestAuthSetStatusClearAnd0600Perm(t *testing.T) {
 	t.Setenv(config.EnvSkillsSeedBaseURL, "")
 	t.Setenv(config.EnvSkillsSeedModel, "")
 	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
@@ -99,13 +100,14 @@ func TestAuthInteractiveWizardWithProbe(t *testing.T) {
 			return llm.ProbeResult{Provider: cfg.Provider, Model: cfg.Model, Duration: 42 * time.Millisecond}, nil
 		},
 	})
-	cmd.SetIn(strings.NewReader("2\n\nclaude-sonnet-4-5\n4\nsk-ant-wizard-key-556677\n"))
+	cmd.SetIn(strings.NewReader("2\n\nclaude-sonnet-4-5\n4\nlow\nsk-ant-wizard-key-556677\n"))
 	cmd.SetOut(&out)
 	cmd.SetArgs(nil)
 
 	require.NoError(t, cmd.Execute())
 	require.Equal(t, config.ProviderAnthropic, probed.Provider)
 	require.Equal(t, "sk-ant-wizard-key-556677", probed.APIKey)
+	require.Equal(t, config.ReasoningEffortLow, probed.ReasoningEffort)
 	require.Contains(t, out.String(), "连通性测试通过")
 	require.NotContains(t, out.String(), "sk-ant-wizard-key-556677")
 
@@ -114,6 +116,7 @@ func TestAuthInteractiveWizardWithProbe(t *testing.T) {
 	require.Equal(t, config.ProviderAnthropic, loaded.LLM.Provider)
 	require.Equal(t, "sk-ant-wizard-key-556677", loaded.LLM.APIKey)
 	require.Equal(t, 4, loaded.LLM.Parallelism)
+	require.Equal(t, config.ReasoningEffortLow, loaded.LLM.ReasoningEffort)
 }
 
 func TestAuthInteractiveWizardProbeFailureCancel(t *testing.T) {
@@ -123,7 +126,7 @@ func TestAuthInteractiveWizardProbeFailureCancel(t *testing.T) {
 
 	var out bytes.Buffer
 	saved, err := RunInteractiveWizard(context.Background(),
-		strings.NewReader("1\n\n\n\nsk-bad-key-123456\nn\n"),
+		strings.NewReader("1\n\n\n\n\nsk-bad-key-123456\nn\n"),
 		&out,
 		WizardOptions{
 			IsTTY: func(io.Reader) bool { return true },
@@ -163,6 +166,7 @@ func TestAuthStatusReportsGlobalSourceOutsideProjectAndUnderHome(t *testing.T) {
 	t.Setenv(config.EnvSkillsSeedBaseURL, "")
 	t.Setenv(config.EnvSkillsSeedModel, "")
 	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
@@ -237,6 +241,7 @@ func TestAuthSetParallelismAndThreeLayerStatusPrecedence(t *testing.T) {
 	t.Setenv(config.EnvSkillsSeedBaseURL, "")
 	t.Setenv(config.EnvSkillsSeedModel, "")
 	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
@@ -319,4 +324,159 @@ llm:
 	cmd.SetArgs([]string{"status"})
 	require.NoError(t, cmd.Execute())
 	require.Contains(t, out.String(), "1 (env:SKILLS_SEED_LLM_PARALLELISM)")
+}
+
+func TestAuthSetReasoningEffortPartialUpdateAndThreeLayerPrecedence(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	homeDir := filepath.Join(t.TempDir(), "home")
+	t.Setenv(config.EnvSkillsSeedHome, homeDir)
+	t.Setenv(config.EnvSkillsSeedAPIKey, "")
+	t.Setenv(config.EnvSkillsSeedProvider, "")
+	t.Setenv(config.EnvSkillsSeedBaseURL, "")
+	t.Setenv(config.EnvSkillsSeedModel, "")
+	t.Setenv(config.EnvSkillsSeedLLMParallelism, "")
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+
+	projDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(projDir, ".skills-seed"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, ".skills-seed", "config.yaml"), []byte(`
+profile:
+  name: "demo"
+llm:
+  reasoning_effort: ""
+`), 0o644))
+	origDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(projDir))
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	// 1. 写入完整全局配置（含 max_tokens 等扩展字段）。
+	require.NoError(t, config.SaveGlobalConfig(&config.GlobalConfig{
+		LLM: config.GlobalLLMConfig{
+			Provider:    config.ProviderAnthropic,
+			BaseURL:     "https://gateway.example.com/anthropic",
+			Model:       "claude-sonnet-4-5",
+			APIKey:      "sk-ant-keep-me-99887766",
+			Parallelism: 2,
+			MaxTokens:   24576,
+		},
+	}))
+
+	// 未设置 reasoning_effort 时 auth status 默认展示 off (default)。
+	var out bytes.Buffer
+	cmd := NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "Reasoning:")
+	require.Contains(t, out.String(), "off (default)")
+
+	// 2. 仅更新 --reasoning-effort low：不得清空既有 api_key / base_url / model / provider / parallelism / max_tokens。
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"set", "--reasoning-effort", "low"})
+	require.NoError(t, cmd.Execute())
+
+	loaded, err := config.LoadGlobalConfig()
+	require.NoError(t, err)
+	require.Equal(t, config.ProviderAnthropic, loaded.LLM.Provider)
+	require.Equal(t, "https://gateway.example.com/anthropic", loaded.LLM.BaseURL)
+	require.Equal(t, "claude-sonnet-4-5", loaded.LLM.Model)
+	require.Equal(t, "sk-ant-keep-me-99887766", loaded.LLM.APIKey)
+	require.Equal(t, 2, loaded.LLM.Parallelism)
+	require.Equal(t, 24576, loaded.LLM.MaxTokens)
+	require.Equal(t, config.ReasoningEffortLow, loaded.LLM.ReasoningEffort)
+
+	// 3. 仅更新 --parallelism 4：同样保留 reasoning_effort 与全部既有字段。
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"set", "--parallelism", "4"})
+	require.NoError(t, cmd.Execute())
+
+	loaded, err = config.LoadGlobalConfig()
+	require.NoError(t, err)
+	require.Equal(t, "https://gateway.example.com/anthropic", loaded.LLM.BaseURL)
+	require.Equal(t, "claude-sonnet-4-5", loaded.LLM.Model)
+	require.Equal(t, "sk-ant-keep-me-99887766", loaded.LLM.APIKey)
+	require.Equal(t, 4, loaded.LLM.Parallelism)
+	require.Equal(t, config.ReasoningEffortLow, loaded.LLM.ReasoningEffort)
+
+	// 4. 非法 --reasoning-effort 被拒绝且不破坏既有文件。
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"set", "--reasoning-effort", "ultra"})
+	require.Error(t, cmd.Execute())
+	loaded, err = config.LoadGlobalConfig()
+	require.NoError(t, err)
+	require.Equal(t, config.ReasoningEffortLow, loaded.LLM.ReasoningEffort)
+
+	// 5. 三层优先级在 auth status 中正确展示：global -> project -> env。
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "low (global)")
+
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, ".skills-seed", "config.yaml"), []byte(`
+profile:
+  name: "demo"
+llm:
+  reasoning_effort: "medium"
+`), 0o644))
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "medium (project)")
+
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "high")
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "high (env:SKILLS_SEED_LLM_REASONING_EFFORT)")
+
+	// 6. 中文 locale 展示「推理强度」。
+	require.NoError(t, i18n.Init("zh-CN"))
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "推理强度: high (env:SKILLS_SEED_LLM_REASONING_EFFORT)")
+
+	// 7. 传 "-" 清除全局 reasoning_effort（回退默认）且保留凭据。
+	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, ".skills-seed", "config.yaml"), []byte(`
+profile:
+  name: "demo"
+llm:
+  reasoning_effort: ""
+`), 0o644))
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"set", "--reasoning-effort", "-"})
+	require.NoError(t, cmd.Execute())
+	loaded, err = config.LoadGlobalConfig()
+	require.NoError(t, err)
+	require.Empty(t, loaded.LLM.ReasoningEffort)
+	require.Equal(t, "sk-ant-keep-me-99887766", loaded.LLM.APIKey)
+
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "推理强度: off (default)")
 }

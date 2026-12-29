@@ -21,19 +21,30 @@ const (
 	DefaultLLMMaxTokens = 16384
 	// DefaultWorkspaceParallelism 是工作区未显式配置时的默认子项目并发学习/扫描数。
 	DefaultWorkspaceParallelism = 4
+
+	// ReasoningEffortOff 默认关闭模型深度思考以大幅加速结构化学习（400/422 时自动剥离参数降级重试）。
+	ReasoningEffortOff    = "off"
+	ReasoningEffortLow    = "low"
+	ReasoningEffortMedium = "medium"
+	ReasoningEffortHigh   = "high"
+	ReasoningEffortAuto   = "auto"
+
+	// DefaultLLMReasoningEffort 是未显式配置时的默认推理/思考强度。
+	DefaultLLMReasoningEffort = ReasoningEffortOff
 )
 
 // LLMConfig 控制项目级 LLM 提供商、模型、端点、超时、并发与重试策略。
 // 出于安全边界要求，项目配置严禁持久化明文 api_key；凭据通过全局 ~/.skills-seed/config.yaml 或环境变量提供。
 type LLMConfig struct {
-	Provider    string      `yaml:"provider"`              // openai / anthropic / gemini（google 别名）；留空继承环境变量或全局配置
-	BaseURL     string      `yaml:"base_url,omitempty"`    // 可选自定义 API Base URL（兼容网关、自托管代理等）
-	Model       string      `yaml:"model"`                 // 可选项目级模型覆盖；留空继承环境变量、全局配置或厂商默认模型
-	APIKeyEnv   string      `yaml:"api_key_env,omitempty"` // 可选自定义读取 API Key 的环境变量名，禁止填明文密钥
-	Timeout     int         `yaml:"timeout"`               // 单阶段总预算（秒），包含排队、执行、退避和结构修复
-	Parallelism int         `yaml:"parallelism"`           // 并发 LLM 调用数，0 表示继承全局配置或使用默认值 2
-	MaxTokens   int         `yaml:"max_tokens,omitempty"`  // 单次 LLM 调用默认输出 token 上限，0 表示继承全局配置或使用默认值 16384
-	Retry       RetryConfig `yaml:"retry"`                 // 重试配置
+	Provider        string      `yaml:"provider"`                   // openai / anthropic / gemini（google 别名）；留空继承环境变量或全局配置
+	BaseURL         string      `yaml:"base_url,omitempty"`         // 可选自定义 API Base URL（兼容网关、自托管代理等）
+	Model           string      `yaml:"model"`                      // 可选项目级模型覆盖；留空继承环境变量、全局配置或厂商默认模型
+	APIKeyEnv       string      `yaml:"api_key_env,omitempty"`      // 可选自定义读取 API Key 的环境变量名，禁止填明文密钥
+	Timeout         int         `yaml:"timeout"`                    // 单阶段总预算（秒），包含排队、执行、退避和结构修复
+	Parallelism     int         `yaml:"parallelism"`                // 并发 LLM 调用数，0 表示继承全局配置或使用默认值 2
+	MaxTokens       int         `yaml:"max_tokens,omitempty"`       // 单次 LLM 调用默认输出 token 上限，0 表示继承全局配置或使用默认值 16384
+	ReasoningEffort string      `yaml:"reasoning_effort,omitempty"` // 推理/思考强度：off / low / medium / high / auto；留空继承全局配置或默认 off
+	Retry           RetryConfig `yaml:"retry"`                      // 重试配置
 }
 
 // LegacyAgentConfig 仅用于向后兼容反序列化旧仓库 .skills-seed/config.yaml 中的 agent: 历史字段。
@@ -76,6 +87,33 @@ func ValidateLLMProvider(provider string) error {
 	}
 	if !IsSupportedLLMProvider(trimmed) {
 		return fmt.Errorf("unsupported LLM provider %q (supported: openai, anthropic, gemini)", trimmed)
+	}
+	return nil
+}
+
+// NormalizeLLMReasoningEffort 将 reasoning_effort 归一化为小写去空白字符串。
+func NormalizeLLMReasoningEffort(effort string) string {
+	return strings.ToLower(strings.TrimSpace(effort))
+}
+
+// IsSupportedLLMReasoningEffort 判断给定推理/思考强度是否为受支持取值（off/low/medium/high/auto）。
+func IsSupportedLLMReasoningEffort(effort string) bool {
+	switch NormalizeLLMReasoningEffort(effort) {
+	case ReasoningEffortOff, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortAuto:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateLLMReasoningEffort 校验显式指定的 reasoning_effort（允许空值，表示继承全局或默认值 off）。
+func ValidateLLMReasoningEffort(effort string) error {
+	trimmed := strings.TrimSpace(effort)
+	if trimmed == "" {
+		return nil
+	}
+	if !IsSupportedLLMReasoningEffort(trimmed) {
+		return fmt.Errorf("unsupported LLM reasoning_effort %q (supported: off, low, medium, high, auto)", trimmed)
 	}
 	return nil
 }

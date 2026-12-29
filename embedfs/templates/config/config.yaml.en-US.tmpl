@@ -63,6 +63,8 @@ llm:
   parallelism: 0
   # Default output token limit per structured LLM call; 0 inherits global config or defaults to 16384 (auto-escalates on truncation, auto-downgrades to 8192 on 400 limit errors)
   max_tokens: 0
+  # Reasoning/thinking intensity: off, low, medium, high, or auto; empty inherits global config or defaults to "off" (disables extended thinking to speed up structured learning; auto-strips parameter on 400/422)
+  reasoning_effort: ""
   # Retry configuration for retryable errors such as 429 and 529 overloaded
   retry:
     # Maximum retry attempts; 0 uses default (5)
