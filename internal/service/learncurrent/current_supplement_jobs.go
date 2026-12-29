@@ -581,7 +581,7 @@ func executeModuleBatchOnce(
 				return moduleBatchAttemptResult{}, fmt.Errorf("review module %s knowledge: %w", pack.Module.Path, err)
 			}
 		}
-		verified := verifySupplementPatterns(reviewed, supplement)
+		verified := verifySupplementPatternsWithIndex(reviewed, supplement, sourcecode.IndexFromContext(ctx))
 		verified = analyzer.FilterPatternsAgainstRuleProhibitions(ctx, root, verified)
 		verifiedByFocus[pack.Focus.ID] = verified
 		allVerified = append(allVerified, verified...)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/knowledge"
@@ -27,11 +28,16 @@ const (
 
 // verifySupplementPatterns 校验候选模式的语义价值、证据路径/行号覆盖及能力入口签名，执行业务主证据源码优先级门禁，并回填内容指纹。
 func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSupplement) []domain.Pattern {
+	return verifySupplementPatternsWithIndex(patterns, input, nil)
+}
+
+// verifySupplementPatternsWithIndex 结合 CodeGraph 索引执行补充模式校验，使 Stage 2 与 Stage 3 对纯示例仓及核心引用 demo 目录口径完全一致。
+func verifySupplementPatternsWithIndex(patterns []domain.Pattern, input *agent.LearningSupplement, index *codegraph.Index) []domain.Pattern {
 	if input == nil {
 		return patterns
 	}
-	fallbacks := sameModuleSourceFallbacksFromSupplement(input)
-	evidenceOpts := supplementBusinessEvidenceOptions(input)
+	evidenceOpts := supplementBusinessEvidenceOptions(index, input)
+	fallbacks := sameModuleSourceFallbacksFromSupplement(input, evidenceOpts)
 	verified := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
@@ -80,7 +86,7 @@ func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSu
 	return verified
 }
 
-func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []domain.PatternEvidenceLocation {
+func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement, opts knowledge.BusinessEvidenceOptions) []domain.PatternEvidenceLocation {
 	if input == nil {
 		return nil
 	}
@@ -92,7 +98,7 @@ func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		if knowledge.EvidencePriorityTier(p) != 0 || input.SourceHashes[p] == "" {
+		if knowledge.EvidencePriorityTierWithOptions(p, opts) != 0 || input.SourceHashes[p] == "" {
 			continue
 		}
 		for _, sym := range input.Symbols[p] {
@@ -115,7 +121,7 @@ func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []
 	}
 	sort.Strings(hashPaths)
 	for _, p := range hashPaths {
-		if seenFile[p] || knowledge.EvidencePriorityTier(p) != 0 || input.SourceHashes[p] == "" {
+		if seenFile[p] || knowledge.EvidencePriorityTierWithOptions(p, opts) != 0 || input.SourceHashes[p] == "" {
 			continue
 		}
 		out = append(out, domain.PatternEvidenceLocation{
@@ -127,29 +133,36 @@ func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []
 	return out
 }
 
-func supplementBusinessEvidenceOptions(input *agent.LearningSupplement) knowledge.BusinessEvidenceOptions {
-	if input == nil || len(input.SourceHashes) == 0 {
+func supplementBusinessEvidenceOptions(index *codegraph.Index, input *agent.LearningSupplement) knowledge.BusinessEvidenceOptions {
+	indexMatcher := knowledge.NewDemoPathAllowMatcher(index)
+	allInputDemo := false
+	if input != nil && len(input.SourceHashes) > 0 {
+		count := 0
+		allDemo := true
+		for p := range input.SourceHashes {
+			clean := normalizeModuleRelPath(p)
+			if clean == "" || sourcecode.IsDocument(clean) || sourcecode.IsProcedureSource(clean) {
+				continue
+			}
+			count++
+			if !sourcecode.IsDemoOrPlaceholderPath(clean) {
+				allDemo = false
+				break
+			}
+		}
+		allInputDemo = count > 0 && allDemo
+	}
+	if indexMatcher == nil && !allInputDemo {
 		return knowledge.BusinessEvidenceOptions{}
 	}
-	count := 0
-	allDemo := true
-	for p := range input.SourceHashes {
-		clean := normalizeModuleRelPath(p)
-		if clean == "" || sourcecode.IsDocument(clean) || sourcecode.IsProcedureSource(clean) {
-			continue
-		}
-		count++
-		if !sourcecode.IsDemoOrPlaceholderPath(clean) {
-			allDemo = false
-			break
-		}
+	return knowledge.BusinessEvidenceOptions{
+		IsAllowedDemoPath: func(path string) bool {
+			if indexMatcher != nil && indexMatcher(path) {
+				return true
+			}
+			return allInputDemo
+		},
 	}
-	if count > 0 && allDemo {
-		return knowledge.BusinessEvidenceOptions{
-			IsAllowedDemoPath: func(string) bool { return true },
-		}
-	}
-	return knowledge.BusinessEvidenceOptions{}
 }
 
 // verifiedSupplementMethod 用本轮 CodeGraph 符号事实覆盖 AI 声明的入口签名。

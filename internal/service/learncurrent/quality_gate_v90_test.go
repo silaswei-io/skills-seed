@@ -12,6 +12,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/require"
 )
@@ -779,4 +780,235 @@ func LoadInitSQL() ([]byte, error) { return EmbeddedSQL.ReadFile("sqls/app_v1.0.
 		map[string][]domain.Pattern{"mod-store": {pat}},
 	)
 	require.True(t, report.Passed, "Tier 1 migration sql evidence must not trip contract_primary_evidence gate")
+}
+
+func TestStage2PreservesCoreReferencedDemoAndBlocksUnreferencedHello(t *testing.T) {
+	root := t.TempDir()
+	writeLearnFile(t, root, "src/app/boot.go", "package app\n\nfunc Boot() error { return nil }\n")
+	writeLearnFile(t, root, "src/demo/runner.go", "package demo\n\nfunc RunDemo() error { return nil }\n")
+	writeLearnFile(t, root, "plugins/hello/routes.go", "package hello\n\nfunc AddRoutes() {}\n")
+
+	idx := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "src/app/boot.go", Language: "go"},
+			{Path: "src/demo/runner.go", Language: "go"},
+			{Path: "plugins/hello/routes.go", Language: "go"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "n1", Path: "src/app/boot.go", Name: "Boot", Kind: "function", Exported: true, Line: 3},
+			{ID: "n2", Path: "src/demo/runner.go", Name: "RunDemo", Kind: "function", Exported: true, Line: 3},
+			{ID: "n3", Path: "plugins/hello/routes.go", Name: "AddRoutes", Kind: "function", Exported: true, Line: 3},
+		},
+		Dependencies: []codegraph.Dependency{
+			{Source: "src/app/boot.go", Target: "src/demo/runner.go"},
+		},
+	}
+
+	packApp := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-app", Path: "src/app", Files: []string{"src/app/boot.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-app", Name: "src/app", EntryPaths: []string{"src/app/boot.go"}},
+	}
+	packDemo := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-demo", Path: "src/demo", Files: []string{"src/demo/runner.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-demo", Name: "src/demo", EntryPaths: []string{"src/demo/runner.go"}},
+	}
+	packHello := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-hello", Path: "plugins/hello", Files: []string{"plugins/hello/routes.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-hello", Name: "plugins/hello", EntryPaths: []string{"plugins/hello/routes.go"}},
+	}
+
+	job := moduleBatchJob{
+		number: 1,
+		mode:   analyzer.FocusAnalysisModeFull,
+		packs:  []*moduleStructuralPack{packApp, packDemo, packHello},
+		input: &agent.LearningSupplement{
+			Focus:    packApp.Focus,
+			Evidence: `{"mode":"module_synthesis"}`,
+			SourceHashes: map[string]string{
+				"src/app/boot.go":         "h-app",
+				"src/demo/runner.go":      "h-demo",
+				"plugins/hello/routes.go": "h-hello",
+			},
+			SourceRanges: map[string][]agent.SourceRange{
+				"src/app/boot.go":         {{Start: 1, End: 5}},
+				"src/demo/runner.go":      {{Start: 1, End: 5}},
+				"plugins/hello/routes.go": {{Start: 1, End: 5}},
+			},
+			Symbols: map[string][]agent.SupplementSymbol{
+				"src/app/boot.go":         {{Name: "Boot", Line: 3, Signature: "func Boot() error"}},
+				"src/demo/runner.go":      {{Name: "RunDemo", Line: 3, Signature: "func RunDemo() error"}},
+				"plugins/hello/routes.go": {{Name: "AddRoutes", Line: 3, Signature: "func AddRoutes()"}},
+			},
+		},
+	}
+
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	mockAgent := cont.Agent.(*mocks.MockAgent)
+	mockAgent.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		return &agent.AnalyzeCurrentCodebaseBatchResult{
+			Focuses: []agent.AnalyzeCurrentEvidenceResult{
+				{
+					FocusID:   packApp.Focus.ID,
+					FocusName: packApp.Focus.Name,
+					Patterns: []domain.Pattern{{
+						ID:          "app-boot",
+						Name:        "应用启动编排",
+						Category:    domain.CategoryBusiness,
+						Description: "Boot 负责初始化应用依赖并调用 demo 运行器执行内置诊断任务。",
+						Rule:        "启动流程必须统一经由 src/app/boot.go 的 Boot 入口编排。",
+						GoodExample: "func Boot() error",
+						Confidence:  0.9,
+						ScopePath:   "src/app",
+						EvidenceLocations: []domain.PatternEvidenceLocation{
+							{Path: "src/app/boot.go", Line: 3, Symbol: "Boot", Kind: "function"},
+						},
+					}},
+				},
+				{
+					FocusID:   packDemo.Focus.ID,
+					FocusName: packDemo.Focus.Name,
+					Patterns: []domain.Pattern{{
+						ID:          "demo-runner",
+						Name:        "核心引用的内置演示运行器",
+						Category:    domain.CategoryBusiness,
+						Description: "RunDemo 由 src/app/boot.go 直接依赖调用，提供内置演示运行流程。",
+						Rule:        "调整内置演示流程时保持 RunDemo 签名与启动链路兼容。",
+						GoodExample: "func RunDemo() error",
+						Confidence:  0.9,
+						ScopePath:   "src/demo",
+						EvidenceLocations: []domain.PatternEvidenceLocation{
+							{Path: "src/demo/runner.go", Line: 3, Symbol: "RunDemo", Kind: "function"},
+						},
+					}},
+				},
+				{
+					FocusID:   packHello.Focus.ID,
+					FocusName: packHello.Focus.Name,
+					Patterns: []domain.Pattern{{
+						ID:          "hello-plugin",
+						Name:        "未引用 hello 占位插件",
+						Category:    domain.CategoryBusiness,
+						Description: "AddRoutes 为未被引用的 hello 演示插件挂载示例路由。",
+						Rule:        "示例插件路由注册。",
+						GoodExample: "func AddRoutes()",
+						Confidence:  0.85,
+						ScopePath:   "plugins/hello",
+						EvidenceLocations: []domain.PatternEvidenceLocation{
+							{Path: "plugins/hello/routes.go", Line: 3, Symbol: "AddRoutes", Kind: "function"},
+						},
+					}},
+				},
+			},
+		}, nil
+	}
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mockAgent, cont.ConfigRepo)
+
+	ctxWithIdx := sourcecode.WithIndex(context.Background(), idx)
+	patterns, _, _, _, err := executeModuleBatch(ctxWithIdx, cont, learnCurrentProjectOptions{}, root, job)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		ids = append(ids, p.ID)
+	}
+	require.ElementsMatch(t, []string{"app-boot", "demo-runner"}, ids, "core-referenced demo must be preserved in Stage 2 while unreferenced plugins/hello is blocked")
+}
+
+func TestBatchCitationCollapseRecoveryReportsRecoveredTrueAndKeepsAll3Patterns(t *testing.T) {
+	root := t.TempDir()
+	longSrc := func(pkg, fn string) string {
+		return fmt.Sprintf("package %s\n\nfunc %s() error {\n\treturn nil\n}\n\n\n\n\n\n\nfunc Extra%s() error { return nil }\n", pkg, fn, pkg)
+	}
+	writeLearnFile(t, root, "internal/a/svc.go", longSrc("a", "HandleA"))
+	writeLearnFile(t, root, "internal/b/svc.go", longSrc("b", "HandleB"))
+	writeLearnFile(t, root, "internal/c/svc.go", longSrc("c", "HandleC"))
+
+	packA := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-a", Path: "internal/a", Files: []string{"internal/a/svc.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-a", Name: "internal/a", EntryPaths: []string{"internal/a/svc.go"}},
+	}
+	packB := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-b", Path: "internal/b", Files: []string{"internal/b/svc.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-b", Name: "internal/b", EntryPaths: []string{"internal/b/svc.go"}},
+	}
+	packC := &moduleStructuralPack{
+		Module: candidateModule{ID: "mod-c", Path: "internal/c", Files: []string{"internal/c/svc.go"}},
+		Focus:  domain.EvidenceFocus{ID: "mod-c", Name: "internal/c", EntryPaths: []string{"internal/c/svc.go"}},
+	}
+
+	job := moduleBatchJob{
+		number: 1,
+		mode:   analyzer.FocusAnalysisModeFull,
+		packs:  []*moduleStructuralPack{packA, packB, packC},
+		input: &agent.LearningSupplement{
+			Focus:    packA.Focus,
+			Evidence: `{"mode":"module_synthesis"}`,
+			SourceHashes: map[string]string{
+				"internal/a/svc.go": "ha",
+				"internal/b/svc.go": "hb",
+				"internal/c/svc.go": "hc",
+			},
+			SourceRanges: map[string][]agent.SourceRange{
+				"internal/a/svc.go": {{Start: 1, End: 5}},
+				"internal/b/svc.go": {{Start: 1, End: 5}},
+				"internal/c/svc.go": {{Start: 1, End: 5}},
+			},
+			Symbols: map[string][]agent.SupplementSymbol{
+				"internal/a/svc.go": {{Name: "HandleA", Line: 3, Signature: "func HandleA() error"}},
+				"internal/b/svc.go": {{Name: "HandleB", Line: 3, Signature: "func HandleB() error"}},
+				"internal/c/svc.go": {{Name: "HandleC", Line: 3, Signature: "func HandleC() error"}},
+			},
+		},
+	}
+
+	makePat := func(id, name, path, sym string, line int) domain.Pattern {
+		return domain.Pattern{
+			ID:          id,
+			Name:        name,
+			Category:    domain.CategoryBusiness,
+			Description: sym + " 承担所属子域的核心状态校验与业务执行链路。",
+			Rule:        "修改对应子域业务时必须经由 " + path + " 的 " + sym + " 入口。",
+			GoodExample: "func " + sym + "() error",
+			Confidence:  0.9,
+			ScopePath:   path[:len(path)-len("/svc.go")],
+			EvidenceLocations: []domain.PatternEvidenceLocation{
+				{Path: path, Line: line, Symbol: sym, Kind: "function"},
+			},
+		}
+	}
+
+	var calls int32
+	cont := newLearnCurrentTestContainer(t, domain.ModeProject, nil)
+	mockAgent := cont.Agent.(*mocks.MockAgent)
+	mockAgent.AnalyzeCurrentBatchFn = func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n == 1 {
+			// 首轮 3 focus 分别产出 1 条候选：mod-a/mod-b 因行号越界校验淘汰（0/1, 0/1），mod-c 合法（1/1）
+			// 触发纯批次级 batch_citation_collapse（1/3 < 50%），而单焦点 fReport0 均未触发单焦点红线。
+			return &agent.AnalyzeCurrentCodebaseBatchResult{
+				Focuses: []agent.AnalyzeCurrentEvidenceResult{
+					{FocusID: packA.Focus.ID, FocusName: packA.Focus.Name, Patterns: []domain.Pattern{makePat("pat-a", "A 域处理", "internal/a/svc.go", "Extraa", 12)}},
+					{FocusID: packB.Focus.ID, FocusName: packB.Focus.Name, Patterns: []domain.Pattern{makePat("pat-b", "B 域处理", "internal/b/svc.go", "Extrab", 12)}},
+					{FocusID: packC.Focus.ID, FocusName: packC.Focus.Name, Patterns: []domain.Pattern{makePat("pat-c", "C 域处理", "internal/c/svc.go", "HandleC", 3)}},
+				},
+			}, nil
+		}
+		// 重试后 3 个 focus 全部修复为准确行号（3/3）
+		return &agent.AnalyzeCurrentCodebaseBatchResult{
+			Focuses: []agent.AnalyzeCurrentEvidenceResult{
+				{FocusID: packA.Focus.ID, FocusName: packA.Focus.Name, Patterns: []domain.Pattern{makePat("pat-a", "A 域处理", "internal/a/svc.go", "HandleA", 3)}},
+				{FocusID: packB.Focus.ID, FocusName: packB.Focus.Name, Patterns: []domain.Pattern{makePat("pat-b", "B 域处理", "internal/b/svc.go", "HandleB", 3)}},
+				{FocusID: packC.Focus.ID, FocusName: packC.Focus.Name, Patterns: []domain.Pattern{makePat("pat-c", "C 域处理", "internal/c/svc.go", "HandleC", 3)}},
+			},
+		}, nil
+	}
+	cont.AnalyzerSvc = analyzer.NewAnalyzerService(mockAgent, cont.ConfigRepo)
+
+	patterns, _, retried, recovered, err := executeModuleBatch(context.Background(), cont, learnCurrentProjectOptions{}, root, job)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), atomic.LoadInt32(&calls))
+	require.True(t, retried)
+	require.True(t, recovered, "batch-level citation collapse recovery must accurately report recovered=true")
+	require.Len(t, patterns, 3)
+	ids := []string{patterns[0].ID, patterns[1].ID, patterns[2].ID}
+	require.ElementsMatch(t, []string{"pat-a", "pat-b", "pat-c"}, ids)
 }

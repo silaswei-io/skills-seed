@@ -341,6 +341,7 @@ func mergeQualityRetryAttempt(
 		preGateByFocus:  make(map[string][]domain.Pattern, len(packs)),
 		verifiedByFocus: make(map[string][]domain.Pattern, len(packs)),
 	}
+	switchedAny := false
 	switchedAnyFailed := false
 	for _, pack := range packs {
 		fid := pack.Focus.ID
@@ -366,6 +367,7 @@ func mergeQualityRetryAttempt(
 		}
 
 		if useAttempt1 {
+			switchedAny = true
 			if !fReport0.Passed {
 				switchedAnyFailed = true
 			}
@@ -381,7 +383,7 @@ func mergeQualityRetryAttempt(
 
 	// 合并淘汰 ID：若重试保留或补充了合法淘汰集合则合并，避免丢失首轮已识别的淘汰决策。
 	merged.retiredIDs = appendUniquePatternIDs(nil, attempt0.retiredIDs...)
-	if switchedAnyFailed {
+	if switchedAny {
 		merged.retiredIDs = appendUniquePatternIDs(merged.retiredIDs, attempt1.retiredIDs...)
 	}
 
@@ -390,13 +392,14 @@ func mergeQualityRetryAttempt(
 	}
 
 	mergedReport := evaluateModuleBatchQuality(packs, input, merged.preGateByFocus, merged.verifiedByFocus)
-	if !switchedAnyFailed && mergedReport.Score <= report0.Score {
+	if !switchedAny && mergedReport.Score <= report0.Score {
 		return attempt0, false
 	}
 	if !mergedReport.Passed && mergedReport.Score < report0.Score {
 		return attempt0, false
 	}
-	return merged, switchedAnyFailed && mergedReport.Passed && len(merged.verified) > 0
+	recovered = (switchedAnyFailed || (!report0.Passed && switchedAny)) && mergedReport.Passed && len(merged.verified) > 0
+	return merged, recovered
 }
 
 // countFilteredDeadModules 统计前置去死/孤立资源筛查过滤的独立死模块目录数与文件数。

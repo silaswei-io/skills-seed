@@ -26,6 +26,11 @@ func EvidencePriorityTier(path string) int {
 	return evidencePriorityTierWithOptions(path, BusinessEvidenceOptions{})
 }
 
+// EvidencePriorityTierWithOptions 结合上下文演示放行策略计算证据路径优先级。
+func EvidencePriorityTierWithOptions(path string, opts BusinessEvidenceOptions) int {
+	return evidencePriorityTierWithOptions(path, opts)
+}
+
 func evidencePriorityTierWithOptions(path string, opts BusinessEvidenceOptions) int {
 	clean := pathx.CleanEvidenceLocationPath(path)
 	if clean == "" {
@@ -350,6 +355,12 @@ func sameModuleSourceFallbacksFromIndexWithOptions(index *codegraph.Index, patte
 		})
 	}
 	return out
+}
+
+// NewDemoPathAllowMatcher 基于 CodeGraph 索引构建演示/示例目录放行判定器（纯示例仓或被核心非 demo 代码依赖/调用的演示目录），
+// 供 Stage 2（learncurrent）与 Stage 3（VerifyProjectKnowledge）共享同一放行口径。
+func NewDemoPathAllowMatcher(index *codegraph.Index) func(string) bool {
+	return newDemoPathAllowMatcher(nil, nil, index)
 }
 
 // newDemoPathAllowMatcher 保持下游校验与上游学习筛查对两类合法演示路径的完全一致：
