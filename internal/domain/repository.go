@@ -67,21 +67,6 @@ type ProjectProfileRepository interface {
 	Save(ctx context.Context, profile *ProjectProfile) error
 }
 
-// ScopedProjectProfileRepository 保存指定工作区子项目的画像
-type ScopedProjectProfileRepository interface {
-	GetForProject(ctx context.Context, projectID string) (*ProjectProfile, error)
-	SaveForProject(ctx context.Context, projectID string, profile *ProjectProfile) error
-}
-
-// RuntimeStateRepository 保存初始化后需要锁定的运行状态
-type RuntimeStateRepository interface {
-	Get(ctx context.Context) (*RuntimeState, error)
-	Save(ctx context.Context, state *RuntimeState) error
-	LockMode(ctx context.Context, mode string) (*RuntimeState, error)
-	MarkLearned(ctx context.Context, mode string) error
-	MarkSkillsGenerated(ctx context.Context, mode string) error
-}
-
 // WorkspaceProfileRepository 保存工作区画像
 type WorkspaceProfileRepository interface {
 	Get(ctx context.Context) (*WorkspaceProfile, error)

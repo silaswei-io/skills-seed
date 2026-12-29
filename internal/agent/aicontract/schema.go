@@ -12,38 +12,25 @@ import (
 
 // AI 输出契约名称统一绑定 DTO，供提示词和 Agent CLI 复用同一份 Schema。
 const (
-	ContractProjectProfile              = "ProjectProfileOutput"
-	ContractAuthorityExtraction         = "AuthorityExtractionOutput"
 	ContractAnalyzeCurrentCodebaseBatch = "AnalyzeCurrentCodebaseBatchOutput"
 	ContractAnalyzeCurrentDeltaBatch    = "AnalyzeCurrentDeltaBatchOutput"
 	ContractNormalizePatterns           = "NormalizePatternsOutput"
-	ContractWorkspaceProfile            = "WorkspaceProfileOutput"
-	ContractWorkspaceSpec               = "WorkspaceSpecOutput"
 	ContractOptimizeWorkflow            = "OptimizeWorkflowOutput"
 	ContractOptimizeRule                = "OptimizeRuleOutput"
 )
 
 var outputTypes = map[string]reflect.Type{
-	ContractProjectProfile:              reflect.TypeOf(ProjectProfileOutput{}),
-	ContractAuthorityExtraction:         reflect.TypeOf(AuthorityExtractionOutput{}),
 	ContractAnalyzeCurrentCodebaseBatch: reflect.TypeOf(AnalyzeCurrentCodebaseBatchOutput{}),
 	ContractAnalyzeCurrentDeltaBatch:    reflect.TypeOf(AnalyzeCurrentDeltaBatchOutput{}),
 	ContractNormalizePatterns:           reflect.TypeOf(NormalizePatternsOutput{}),
-	ContractWorkspaceProfile:            reflect.TypeOf(WorkspaceProfileOutput{}),
-	ContractWorkspaceSpec:               reflect.TypeOf(WorkspaceSpecOutput{}),
 	ContractOptimizeWorkflow:            reflect.TypeOf(OptimizedContentOutput{}),
 	ContractOptimizeRule:                reflect.TypeOf(OptimizedContentOutput{}),
 }
 
 // StructuredOutputOptions 表示一次 Agent 调用可动态收窄的输出契约。
 type StructuredOutputOptions struct {
-	// ProjectIDs 是工作区模式下配置声明的唯一合法子项目 ID。
-	ProjectIDs []string
 	// FocusIDs 是一次增量分析必须逐一返回的证据焦点 ID。
 	FocusIDs []string
-	// AuthoritySectionIDs 是权威知识提取或复核本次调用必须逐一返回的章节 ID。
-	// 非 nil 时会将权威章节结果收窄为一对一的章节回执。
-	AuthoritySectionIDs []string
 }
 
 // JSONSchema 返回指定 AI 输出 DTO 的 JSON Schema。
@@ -133,20 +120,11 @@ func reflectSchema(name string) (*jsonschema.Schema, error) {
 }
 
 func constrainStructuredOutputSchema(name, data string, opts StructuredOutputOptions) (string, error) {
-	projectIDs := cleanSchemaEnumValues(opts.ProjectIDs)
 	focusIDs := cleanSchemaEnumValues(opts.FocusIDs)
 	var schema map[string]any
-	if len(projectIDs) > 0 && (name == ContractWorkspaceProfile || name == ContractWorkspaceSpec) {
+	if len(focusIDs) > 0 && name == ContractAnalyzeCurrentDeltaBatch {
 		if err := json.Unmarshal([]byte(data), &schema); err != nil {
 			return "", err
-		}
-		applyProjectIDEnum(schema, projectIDs)
-	}
-	if len(focusIDs) > 0 && name == ContractAnalyzeCurrentDeltaBatch {
-		if schema == nil {
-			if err := json.Unmarshal([]byte(data), &schema); err != nil {
-				return "", err
-			}
 		}
 		applyDeltaBatchConstraints(schema, focusIDs)
 	}
@@ -158,15 +136,6 @@ func constrainStructuredOutputSchema(name, data string, opts StructuredOutputOpt
 		}
 		applyCodebaseBatchConstraints(schema, focusIDs)
 	}
-	authoritySectionIDs := cleanSchemaEnumValues(opts.AuthoritySectionIDs)
-	if name == ContractAuthorityExtraction && opts.AuthoritySectionIDs != nil {
-		if schema == nil {
-			if err := json.Unmarshal([]byte(data), &schema); err != nil {
-				return "", err
-			}
-		}
-		applyAuthoritySectionConstraints(schema, authoritySectionIDs)
-	}
 	if schema == nil {
 		return data, nil
 	}
@@ -175,31 +144,6 @@ func constrainStructuredOutputSchema(name, data string, opts StructuredOutputOpt
 		return "", err
 	}
 	return string(constrained), nil
-}
-
-func applyAuthoritySectionConstraints(schema map[string]any, sectionIDs []string) {
-	properties := schemaProperties(schema)
-	sections, ok := properties["authority_sections"].(map[string]any)
-	if !ok {
-		return
-	}
-	count := len(sectionIDs)
-	sections["minItems"] = count
-	sections["maxItems"] = count
-	sections["uniqueItems"] = true
-	if count == 0 {
-		return
-	}
-	items, ok := sections["items"].(map[string]any)
-	if !ok {
-		return
-	}
-	sectionProperties := schemaProperties(items)
-	sectionID, ok := sectionProperties["section_id"].(map[string]any)
-	if !ok {
-		return
-	}
-	sectionID["enum"] = schemaEnumValues(sectionIDs)
 }
 
 func applyDeltaBatchConstraints(schema map[string]any, focusIDs []string) {
@@ -250,27 +194,6 @@ func applyCodebaseBatchConstraints(schema map[string]any, focusIDs []string) {
 		return
 	}
 	focusID["enum"] = schemaEnumValues(focusIDs)
-}
-
-func applyProjectIDEnum(schema map[string]any, projectIDs []string) {
-	for name, property := range schemaProperties(schema) {
-		prop, ok := property.(map[string]any)
-		if !ok {
-			continue
-		}
-		switch name {
-		case "project_id", "from_project_id":
-			prop["enum"] = schemaEnumValues(projectIDs)
-		case "consumers", "producers", "affected_projects", "project_ids":
-			if items, ok := prop["items"].(map[string]any); ok {
-				items["enum"] = schemaEnumValues(projectIDs)
-			}
-		}
-		applyProjectIDEnum(prop, projectIDs)
-	}
-	if items, ok := schema["items"].(map[string]any); ok {
-		applyProjectIDEnum(items, projectIDs)
-	}
 }
 
 func schemaProperties(schema map[string]any) map[string]any {

@@ -2,7 +2,7 @@
 
 **分类**: utils
 **模式数量**: 9
-**最后更新**: 2026-12-29 15:34:48
+**最后更新**: 2026-12-29 18:48:22
 
 ---
 
@@ -52,8 +52,8 @@
 
 **证据**: 2 个已验证源码符号，来源 learned_current
 **位置**
-- `internal/utils/pathx/pathx.go:57` - CleanEvidenceLocationPath（function）
-- `internal/utils/pathx/pathx.go:67` - CleanEvidenceLocation（function）
+- `internal/utils/pathx/pathx.go:45` - CleanEvidenceLocationPath（function）
+- `internal/utils/pathx/pathx.go:55` - CleanEvidenceLocation（function）
 
 ---
 

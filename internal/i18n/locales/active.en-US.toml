@@ -1452,7 +1452,7 @@ other = "Update Skills Seed from official release assets"
 other = "Download and verify the official release asset for the current platform, then replace the current Skills Seed executable.\n\nUpdates to the latest stable version by default; use --version to select a release. This command does not require Go and does not read or modify project .skills-seed state. It downloads from GitHub Releases and uses the system HTTPS_PROXY, HTTP_PROXY, and NO_PROXY environment variables; each network request waits for at most two minutes. The current executable directory must be writable."
 
 [UpdateExample]
-other = "skills-seed update\nskills-seed update --version v0.20.7"
+other = "skills-seed update\nskills-seed update --version v1.0.0"
 
 [UpdateFlagVersion]
 other = "Release version to install; defaults to latest"

@@ -65,7 +65,8 @@ jobs:
             mkdir -p "dist/${name}"
             python3 scripts/bundle-codegraph.py "$goos" "$goarch"
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
-              -ldflags="-s -w" \
+              -trimpath \
+              -ldflags="-s -w -X github.com/silaswei-io/skills-seed/internal/metadata.ProgramVersion=${version}" \
               -o "dist/${name}/${binary}" \
               ./cmd/skills-seed
 

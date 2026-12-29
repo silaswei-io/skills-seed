@@ -1,7 +1,7 @@
 # internal/knowledge
 
 **分类**: business
-**最后更新**: 2026-12-29 15:34:19
+**最后更新**: 2026-12-29 18:48:22
 
 本页记录已审查的业务判断。按需求和证据入口核对当前实现及适用边界。
 
@@ -35,7 +35,7 @@
 **已验证源码**
 
 - `internal/knowledge/verified.go:20` - VerifyProjectKnowledge
-- `internal/knowledge/business_primary_evidence.go:69` - EnforceBusinessPrimaryEvidenceWithOptions
+- `internal/knowledge/business_primary_evidence.go:64` - EnforceBusinessPrimaryEvidenceWithOptions
 
 **已验证入口**: `internal/knowledge/verified.go:20` - VerifyProjectKnowledge
 

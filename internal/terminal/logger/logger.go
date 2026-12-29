@@ -200,15 +200,6 @@ func InfoAfterProgress(msg string, args ...any) {
 	}
 }
 
-// ErrorAfterProgress 记录错误；终端输出至 stderr 并等待当前进度刷新结束，文件使用 ERROR 级别。
-func ErrorAfterProgress(msg string, args ...any) {
-	progress.PrintConsoleLineAfterProgress(formatErrorConsole(msg))
-
-	if logger := currentLogger(); logger != nil {
-		logger.Error(msg, args...)
-	}
-}
-
 // WarnAfterProgress 记录警告；终端输出至 stderr 并等待当前进度刷新结束，文件使用 WARN 级别。
 func WarnAfterProgress(msg string, args ...any) {
 	progress.PrintConsoleLineAfterProgress(formatWarnConsole(msg))
@@ -252,17 +243,6 @@ func CurrentLogPath() string {
 	defer mu.Unlock()
 
 	return logPath
-}
-
-// CurrentScopedLogPath 返回当前 goroutine 绑定的 scoped log 路径。
-func CurrentScopedLogPath() string {
-	mu.Lock()
-	defer mu.Unlock()
-
-	if scoped := scopedLogs[currentGoroutineID()]; scoped != nil {
-		return scoped.logPath
-	}
-	return ""
 }
 
 // CurrentLevel 返回当前日志级别

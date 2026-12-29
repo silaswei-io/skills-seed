@@ -16,8 +16,6 @@ func TestValidateContractResultSupportsEveryOutputContract(t *testing.T) {
 		contract string
 		output   string
 	}{
-		{aicontract.ContractProjectProfile, `{}`},
-		{aicontract.ContractAuthorityExtraction, `{}`},
 		{aicontract.ContractAnalyzeCurrentCodebaseBatch, `{"focuses":[]}`},
 		{aicontract.ContractAnalyzeCurrentDeltaBatch, `{"knowledge_changes":[],"profile_refresh_recommended":{"needed":false}}`},
 		{aicontract.ContractNormalizePatterns, `{}`},

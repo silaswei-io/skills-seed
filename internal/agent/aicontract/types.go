@@ -54,58 +54,6 @@ type PatternOutput struct {
 	BusinessMethod    *BusinessMethodOutput    `json:"business_method,omitempty" jsonschema_description:"legacy field name for a canonical reusable capability entry with verified name, repository-relative location, complete signature or concrete declaration, prerequisites, return/error/result semantics, and source-backed usage; include for product/domain behavior, UI/CLI/system actions, orchestration, adapters, jobs/tasks, resolvers, declarative entries, or common utilities when directly verified, otherwise null"`
 }
 
-type AuthorityRuleOutput struct {
-	Title         string   `json:"title" jsonschema_description:"concise authoritative rule title"`
-	Rule          string   `json:"rule" jsonschema_description:"exact actionable constraint supported by the authoritative source"`
-	AppliesTo     []string `json:"applies_to,omitempty" jsonschema_description:"concrete task, path, command family, module, or operation scopes governed by this rule"`
-	CommandPolicy string   `json:"command_policy,omitempty" jsonschema:"enum=forbidden,enum=describe_only,enum=requires_authorization,enum=allowed" jsonschema_description:"set only when the source explicitly governs whether matching commands may be executed"`
-}
-
-type AuthoritySectionOutput struct {
-	SectionID    string                `json:"section_id" jsonschema_description:"exact immutable section_id from the authority section catalog"`
-	Rules        []AuthorityRuleOutput `json:"rules" jsonschema_description:"all explicit constraints owned by this catalog section; empty only when no_rule_reason explains why the section has no constraint"`
-	NoRuleReason string                `json:"no_rule_reason,omitempty" jsonschema_description:"concrete reason only when rules is empty; omit when rules is non-empty; never use N/A, none, or another placeholder"`
-}
-
-// AuthorityExtractionOutput 是独立权威知识提取阶段的输出契约。
-type AuthorityExtractionOutput struct {
-	AuthoritySections []AuthoritySectionOutput `json:"authority_sections" jsonschema_description:"exactly one result for every immutable section_id in the authority section catalog"`
-}
-
-type ArchitectureLayerOutput struct {
-	Name             string   `json:"name" jsonschema_description:"real responsibility layer name"`
-	Description      string   `json:"description" jsonschema_description:"layer responsibility"`
-	Responsibilities []string `json:"responsibilities" jsonschema_description:"specific responsibilities"`
-	Files            []string `json:"files" jsonschema_description:"relative files owned by this layer"`
-}
-
-type ModuleOutput struct {
-	Name             string   `json:"name" jsonschema_description:"module name"`
-	Path             string   `json:"path" jsonschema_description:"real repository-relative directory or file path; omit the module if no concrete path is confirmed"`
-	Description      string   `json:"description" jsonschema_description:"module responsibility"`
-	Responsibilities []string `json:"responsibilities" jsonschema_description:"specific responsibilities"`
-	Dependencies     []string `json:"dependencies" jsonschema_description:"concrete module names or paths directly evidenced by imports, calls, registration, configuration, or an existing still-supported profile"`
-	Dependents       []string `json:"dependents" jsonschema_description:"concrete dependent module names or paths supported by the same direct evidence"`
-	KeyMethods       []string `json:"key_methods" jsonschema_description:"real methods or entries"`
-}
-
-// ProjectProfileOutput 是完整项目画像的 AI 输出契约。
-type ProjectProfileOutput struct {
-	ProjectName       string                    `json:"project_name" jsonschema_description:"project name"`
-	Language          string                    `json:"language" jsonschema_description:"primary language"`
-	Frameworks        []string                  `json:"frameworks" jsonschema_description:"framework or runtime names supported by evidence"`
-	Architecture      string                    `json:"architecture" jsonschema_description:"concrete architecture description"`
-	Layers            []ArchitectureLayerOutput `json:"layers" jsonschema_description:"architecture layers"`
-	DependencyGraph   string                    `json:"dependency_graph" jsonschema_description:"dependency direction using real module names"`
-	DataFlow          string                    `json:"data_flow" jsonschema_description:"data flow using real processing stages"`
-	FrameworkPatterns []string                  `json:"framework_patterns" jsonschema_description:"concrete framework usage patterns"`
-	Structure         string                    `json:"structure" jsonschema_description:"concrete project structure summary"`
-	KeyModules        []ModuleOutput            `json:"key_modules" jsonschema_description:"key modules"`
-	ConfigPatterns    []string                  `json:"config_patterns" jsonschema_description:"configuration conventions"`
-	Dependencies      []string                  `json:"dependencies" jsonschema_description:"important dependencies"`
-	Summary           string                    `json:"summary" jsonschema_description:"specific project overview"`
-}
-
 type ProfileRefreshRecommendationOutput struct {
 	Needed bool   `json:"needed" jsonschema_description:"true only when broad structure or technology changes require full refresh"`
 	Reason string `json:"reason,omitempty" jsonschema_description:"reason when refresh is needed"`
@@ -140,18 +88,6 @@ type AnalyzeCurrentDeltaBatchOutput struct {
 	ProfileRefreshRecommended *ProfileRefreshRecommendationOutput `json:"profile_refresh_recommended" jsonschema_description:"true only when broad structure or technology changes require full refresh"`
 }
 
-type EvidenceFocusOutput struct {
-	ID            string   `json:"id" jsonschema_description:"kebab-case-id"`
-	Name          string   `json:"name" jsonschema_description:"specific source responsibility or behavior boundary name; never a work procedure, developer instruction, or generic workflow/process label"`
-	RouteTerms    []string `json:"route_terms,omitempty" jsonschema_description:"requirement, state, action, resource, or external system terms"`
-	Attributes    []string `json:"attributes,omitempty" jsonschema_description:"applicable focus attributes chosen from product_behavior, stateful, contract, cross_module, generated_boundary, security_sensitive, operational, external_effect"`
-	RiskSignals   []string `json:"risk_signals,omitempty" jsonschema_description:"concrete evidence cues that justify careful or critical analysis; empty for standard focus"`
-	AnalysisDepth string   `json:"analysis_depth" jsonschema:"enum=standard,enum=careful,enum=critical" jsonschema_description:"standard for a direct bounded chain; careful for state, contract, generated, or cross-module boundaries; critical for security-sensitive, privileged, destructive, or externally visible behavior"`
-	EntryPaths    []string `json:"entry_paths,omitempty" jsonschema_description:"paths relative to project root from the allowed file list"`
-	RelatedPaths  []string `json:"related_paths,omitempty" jsonschema_description:"paths relative to project root from the allowed file list"`
-	ScopeReason   string   `json:"scope_reason,omitempty" jsonschema_description:"why these files belong together"`
-}
-
 type PatternNormalizationOutput struct {
 	ID          string   `json:"id" jsonschema_description:"stable kebab-case canonical pattern id; prefer an existing id when updating or replacing related existing knowledge"`
 	Name        string   `json:"name" jsonschema_description:"short canonical pattern name"`
@@ -171,75 +107,6 @@ type PatternDropOutput struct {
 type NormalizePatternsOutput struct {
 	Patterns []PatternNormalizationOutput `json:"patterns" jsonschema_description:"canonical merged patterns"`
 	Dropped  []PatternDropOutput          `json:"dropped" jsonschema_description:"candidate patterns intentionally dropped"`
-}
-
-type WorkspaceProjectAnalysisOutput struct {
-	ProjectID      string   `json:"project_id" jsonschema_description:"exact configured project id"`
-	Responsibility string   `json:"responsibility,omitempty" jsonschema_description:"specific responsibility"`
-	Frameworks     []string `json:"frameworks,omitempty" jsonschema_description:"frameworks or runtimes supported by evidence"`
-}
-
-type WorkspacePathOutput struct {
-	Path             string   `json:"path" jsonschema_description:"concrete existing workspace-root file or directory; not a glob pattern, child-project-local path, platform name, registry name, URL, Jenkins job, or external endpoint"`
-	Description      string   `json:"description,omitempty" jsonschema_description:"path responsibility"`
-	Consumers        []string `json:"consumers,omitempty" jsonschema_description:"consumer project ids from the configured child project id set"`
-	Producers        []string `json:"producers,omitempty" jsonschema_description:"producer project ids from the configured child project id set"`
-	AffectedProjects []string `json:"affected_projects,omitempty" jsonschema_description:"affected project ids from the configured child project id set"`
-}
-
-type WorkspaceDependencyOutput struct {
-	FromProjectID string                   `json:"from_project_id" jsonschema_description:"exact configured source child project id"`
-	To            WorkspaceReferenceOutput `json:"to" jsonschema_description:"typed target; use project for configured child projects and path only for declared shared, contract, or infrastructure paths"`
-	Reason        string                   `json:"reason" jsonschema_description:"evidenced dependency reason"`
-}
-
-type WorkspaceReferenceOutput struct {
-	Kind  string `json:"kind" jsonschema:"enum=project,enum=role,enum=path" jsonschema_description:"project|role|path"`
-	Value string `json:"value" jsonschema_description:"exact configured project id, configured role, or declared workspace-relative path/pattern; do not include project: or path: helper prefixes"`
-}
-
-type WorkspaceRouteOutput struct {
-	PathPattern string   `json:"path_pattern" jsonschema_description:"path glob relative to workspace root"`
-	ProjectIDs  []string `json:"project_ids" jsonschema_description:"affected project ids from the configured child project id set"`
-	Reason      string   `json:"reason" jsonschema_description:"why this path affects those projects"`
-}
-
-type WorkspaceProfileOutput struct {
-	Summary      string                           `json:"summary,omitempty" jsonschema_description:"workspace-level factual summary"`
-	Projects     []WorkspaceProjectAnalysisOutput `json:"projects" jsonschema_description:"analysis fields keyed by exact configured project id; identity fields come only from config"`
-	Shared       []WorkspacePathOutput            `json:"shared,omitempty" jsonschema_description:"shared paths"`
-	Contracts    []WorkspacePathOutput            `json:"contracts,omitempty" jsonschema_description:"contract paths"`
-	Infra        []WorkspacePathOutput            `json:"infra,omitempty" jsonschema_description:"infrastructure paths"`
-	Dependencies []WorkspaceDependencyOutput      `json:"dependencies,omitempty" jsonschema_description:"workspace dependencies"`
-	ImpactRoutes []WorkspaceRouteOutput           `json:"impact_routes,omitempty" jsonschema_description:"impact routes"`
-}
-
-type WorkspaceRuleOutput struct {
-	Title       string                     `json:"title" jsonschema_description:"rule title"`
-	Description string                     `json:"description" jsonschema_description:"actionable workspace rule"`
-	AppliesTo   []WorkspaceReferenceOutput `json:"applies_to,omitempty" jsonschema_description:"typed project, role, or path scopes"`
-	Source      string                     `json:"source" jsonschema_description:"workspace_profile, user_context only when this run provides one, or a repository-relative authoritative source path"`
-	Evidence    []string                   `json:"evidence,omitempty" jsonschema_description:"repository-relative files supporting the rule"`
-}
-
-type WorkspaceParallelGuidanceOutput struct {
-	Scope     WorkspaceReferenceOutput `json:"scope" jsonschema_description:"typed project, role, or path scope"`
-	Allowed   bool                     `json:"allowed" jsonschema_description:"true when concurrent work is allowed"`
-	Condition string                   `json:"condition" jsonschema_description:"condition for safe parallelism"`
-}
-
-type WorkspaceLoadMultipleSkillOutput struct {
-	Condition  string   `json:"condition" jsonschema_description:"when multiple child skills are needed"`
-	ProjectIDs []string `json:"project_ids" jsonschema_description:"configured child project ids to load"`
-	Reason     string   `json:"reason" jsonschema_description:"why these skills are needed together"`
-}
-
-type WorkspaceSpecOutput struct {
-	Routing                []WorkspaceRouteOutput             `json:"routing" jsonschema_description:"routing rules"`
-	Rules                  []WorkspaceRuleOutput              `json:"rules" jsonschema_description:"workspace-level rules"`
-	ChangeOrder            []string                           `json:"change_order,omitempty" jsonschema_description:"ordered step text without numeric or list prefixes; presentation adds numbering"`
-	ParallelAgentGuidance  []WorkspaceParallelGuidanceOutput  `json:"parallel_agent_guidance,omitempty" jsonschema_description:"parallel agent boundaries"`
-	LoadMultipleSkillsWhen []WorkspaceLoadMultipleSkillOutput `json:"load_multiple_skills_when,omitempty" jsonschema_description:"when to load multiple child skills"`
 }
 
 // OptimizedContentOutput 是用户维护资源经 Agent 整理后的输出契约。

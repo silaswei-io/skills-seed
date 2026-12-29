@@ -322,16 +322,6 @@ func EvidenceReferences(values []domain.PatternEvidenceLocation) []Reference {
 	return refs
 }
 
-// UtilityReferences 返回工具函数中的符号引用。
-func UtilityReferences(values []domain.UtilityFunction) []Reference {
-	refs := make([]Reference, 0, len(values))
-	for _, value := range values {
-		path, line := splitLocation(value.File)
-		refs = append(refs, Reference{Path: path, Line: line, Name: value.Name, Kind: "function"})
-	}
-	return refs
-}
-
 // BusinessMethodReferences 返回能力入口中的符号引用。
 func BusinessMethodReferences(values []domain.BusinessMethod) []Reference {
 	refs := make([]Reference, 0, len(values))

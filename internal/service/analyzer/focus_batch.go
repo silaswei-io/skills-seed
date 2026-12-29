@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
-	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 )
 
@@ -15,14 +14,6 @@ const (
 	FocusAnalysisModeFull  = agent.FocusAnalysisModeFull
 	FocusAnalysisModeDelta = agent.FocusAnalysisModeDelta
 )
-
-// SelectFocusAnalysisMode 根据是否启用增量 diff 分析返回统一模式枚举。
-func SelectFocusAnalysisMode(useDelta bool) FocusAnalysisMode {
-	if useDelta {
-		return FocusAnalysisModeDelta
-	}
-	return FocusAnalysisModeFull
-}
 
 // AnalyzeCurrentFocusBatchOptions 是编排层调用统一焦点分析的参数。
 type AnalyzeCurrentFocusBatchOptions struct {
@@ -94,16 +85,4 @@ func (s *AnalyzerService) AnalyzeCurrentFocusBatch(ctx context.Context, projectR
 		}
 		return out, nil
 	}
-}
-
-// PatternsFromFocusBatch 从统一结果中提取 full 模式候选模式（delta 返回 nil）。
-func PatternsFromFocusBatch(result *AnalyzeCurrentFocusBatchResult) []domain.Pattern {
-	if result == nil || result.Full == nil {
-		return nil
-	}
-	patterns := make([]domain.Pattern, 0)
-	for _, focus := range result.Full.Focuses {
-		patterns = append(patterns, focus.Patterns...)
-	}
-	return patterns
 }

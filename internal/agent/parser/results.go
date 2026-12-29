@@ -42,25 +42,6 @@ func ParseNormalizePatternsResult(output string) (*agent.NormalizePatternsResult
 	return result, nil
 }
 
-// ParseAnalyzeProjectResult 解析项目分析结果。
-func ParseAnalyzeProjectResult(output string) (*agent.AnalyzeProjectResult, error) {
-	var result aicontract.ProjectProfileOutput
-	if err := parseJSONPayload(output, &result); err != nil {
-		return nil, err
-	}
-
-	return projectProfileToAnalyzeProjectResult(result), nil
-}
-
-// ParseExtractAuthorityResult 解析独立权威知识提取结果。
-func ParseExtractAuthorityResult(output string) (*agent.ExtractAuthorityResult, error) {
-	var result aicontract.AuthorityExtractionOutput
-	if err := parseJSONPayload(output, &result); err != nil {
-		return nil, err
-	}
-	return authorityExtractionToResult(result), nil
-}
-
 // ParseAnalyzeCurrentCodebaseBatchResult 解析当前代码库批量分析结果。
 func ParseAnalyzeCurrentCodebaseBatchResult(output string) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
 	var payload aicontract.AnalyzeCurrentCodebaseBatchOutput

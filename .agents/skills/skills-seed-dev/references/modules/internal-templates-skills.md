@@ -1,7 +1,7 @@
 # internal/templates/skills
 
 **分类**: business
-**最后更新**: 2026-12-29 15:33:29
+**最后更新**: 2026-12-29 18:48:22
 
 本页记录已审查的业务判断。按需求和证据入口核对当前实现及适用边界。
 
@@ -24,8 +24,8 @@
 **已验证源码**
 
 - `internal/templates/skills/loader.go:45` - NewLoader
-- `internal/templates/skills/loader.go:171` - RenderRelative
+- `internal/templates/skills/loader.go:166` - RenderRelative
 
-**已验证入口**: `internal/templates/skills/loader.go:171` - RenderRelative
+**已验证入口**: `internal/templates/skills/loader.go:166` - RenderRelative
 
 ---

@@ -2,6 +2,25 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.0.0]
+
+### Major Changes & Architecture
+
+- **Removed local Claude/Codex CLI dependencies in favor of official Go SDKs**: Semantic refinement and resource optimization now call OpenAI, Anthropic, and Gemini directly via their official SDKs. Added `skills-seed auth` three-tier credential management, three-tier configurable `reasoning_effort` (default `off`) with automatic 400/422 downgrade retries, two-tier process concurrency semaphores, 429 cooldown backoff, and adaptive `max_tokens`.
+- **Single-source Skills output with managed relative symlinks**: Decoupled generated Skills output directories from the LLM engine, writing to a single source of truth while managing relative mirror symlinks (such as `.claude/skills`) via `skills.links` and `init --link`.
+- **Zero-LLM deterministic projection & CodeGraph 1.6.7**: Rebuilt semantic learning around CodeGraph module-level structure packs and upgraded bundled CodeGraph to `1.6.7` with smaller binary footprints. Added multilingual function-skeleton summaries, universal IDL contract indexing, cross-subproject static dependency extraction, adaptive module partitioning, sparse micro-file merging, strict GFM anchors, and workspace language self-healing.
+- **Streamlined CLI & modern terminal output**: Consolidated the CLI to 9 core commands and removed Charmbracelet TUI dependencies; rebuilt console rendering and progress tracking with `TERM=dumb` support, monotonic concurrent progress, multi-repo failure summaries, and Unicode grapheme-safe truncation.
+
+### Quality Gates & Reliability
+
+- Introduced four universal quality gates (primary source evidence priority, shared library protection, core-referenced demo allowlisting, and render denoising) with anti-regression targeted self-healing.
+- Embedded strict JSON Schemas on the first structured LLM call with resilient code-fence stripping and expanded multilingual adversarial regression tests.
+- Removed obsolete pre-v0.21 AI contracts (`ProjectProfile`, `AuthorityExtraction`, `WorkspaceProfile`, `WorkspaceSpec`), legacy parsers, unused prompt builders, and dead helper symbols.
+
+### Release Engineering
+
+- Bumped `metadata.ProgramVersion` to `v1.0.0` with build-time `-ldflags -X` injection; updated the Release workflow to inject the Git tag version with `-trimpath`.
+
 ## [v0.21.1]
 
 ### Improvements

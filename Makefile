@@ -12,7 +12,8 @@ GOTEST := $(GOCMD) test
 GOGET := $(GOCMD) get
 GOMOD := $(GOCMD) mod
 GOFLAGS := -trimpath
-LDFLAGS := -s -w
+VERSION ?=
+LDFLAGS := -s -w $(if $(VERSION),-X github.com/silaswei-io/skills-seed/internal/metadata.ProgramVersion=$(VERSION),)
 
 # 构建目录
 BUILD_DIR := build

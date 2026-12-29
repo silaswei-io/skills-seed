@@ -16,18 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAllNineAIContractsSanitizeForOpenAIStrictSchema(t *testing.T) {
+func TestAllAIContractsSanitizeForOpenAIStrictSchema(t *testing.T) {
 	contracts := []struct {
 		name string
 		opts aicontract.StructuredOutputOptions
 	}{
-		{name: aicontract.ContractProjectProfile},
-		{name: aicontract.ContractAuthorityExtraction, opts: aicontract.StructuredOutputOptions{AuthoritySectionIDs: []string{"sec-1", "sec-2"}}},
 		{name: aicontract.ContractAnalyzeCurrentCodebaseBatch, opts: aicontract.StructuredOutputOptions{FocusIDs: []string{"focus-1", "focus-2"}}},
 		{name: aicontract.ContractAnalyzeCurrentDeltaBatch, opts: aicontract.StructuredOutputOptions{FocusIDs: []string{"focus-1"}}},
 		{name: aicontract.ContractNormalizePatterns},
-		{name: aicontract.ContractWorkspaceProfile, opts: aicontract.StructuredOutputOptions{ProjectIDs: []string{"api", "web"}}},
-		{name: aicontract.ContractWorkspaceSpec, opts: aicontract.StructuredOutputOptions{ProjectIDs: []string{"api", "web"}}},
 		{name: aicontract.ContractOptimizeWorkflow},
 		{name: aicontract.ContractOptimizeRule},
 	}

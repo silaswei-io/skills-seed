@@ -167,30 +167,6 @@ func canonicalEvidenceLocationParts(raw string) (normLoc string, normFile string
 	return normLoc, normFile, hasLine
 }
 
-// StrongestPatterns 按 confidence 和 frequency 排序后取 top N
-func StrongestPatterns(patterns []Pattern, limit int) []Pattern {
-	filtered := make([]Pattern, 0, len(patterns))
-	for _, pattern := range patterns {
-		if pattern.Name == "" {
-			continue
-		}
-		filtered = append(filtered, pattern)
-	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		if filtered[i].Confidence == filtered[j].Confidence {
-			if filtered[i].Frequency == filtered[j].Frequency {
-				return filtered[i].Name < filtered[j].Name
-			}
-			return filtered[i].Frequency > filtered[j].Frequency
-		}
-		return filtered[i].Confidence > filtered[j].Confidence
-	})
-	if limit > 0 && len(filtered) > limit {
-		return filtered[:limit]
-	}
-	return filtered
-}
-
 // PatternNames 提取模式名称列表
 func PatternNames(patterns []Pattern) []string {
 	names := make([]string, 0, len(patterns))

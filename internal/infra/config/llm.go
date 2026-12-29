@@ -146,20 +146,6 @@ func DefaultModelForProvider(provider string) string {
 	}
 }
 
-// ProviderAPIKeyEnvVar 返回厂商默认读取 API Key 的环境变量名。
-func ProviderAPIKeyEnvVar(provider string) string {
-	switch NormalizeLLMProvider(provider) {
-	case ProviderOpenAI:
-		return "OPENAI_API_KEY"
-	case ProviderAnthropic:
-		return "ANTHROPIC_API_KEY"
-	case ProviderGemini:
-		return "GEMINI_API_KEY"
-	default:
-		return ""
-	}
-}
-
 // ProviderBaseURLEnvVar 返回厂商可选的 Base URL 环境变量名。
 func ProviderBaseURLEnvVar(provider string) string {
 	switch NormalizeLLMProvider(provider) {

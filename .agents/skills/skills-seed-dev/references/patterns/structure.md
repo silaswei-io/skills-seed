@@ -2,7 +2,7 @@
 
 **分类**: structure
 **模式数量**: 3
-**最后更新**: 2026-12-29 15:33:35
+**最后更新**: 2026-12-29 18:48:22
 
 ---
 
@@ -34,7 +34,7 @@
 
 - **Container 应用容器统一装配依赖**: internal/container.NewContainer 按固定顺序装配全部运行时依赖：config.NewRepository 加载配置并清理过期 snapshots 缓存，i18n.Init 初始化本地化，newLazyPatternStore 延迟打开 Pattern 库，随后构造 profile/state/workspace/workflow/rule 仓储、解析 LLM 配置、创建 promptLoader 与 skillsLoader，最后构建 analyzer/workspace/workflow/rule 服务；失败路径逐一关闭已建资源。
   - 证据：1 个源码文件，范围 `internal/container`
-  - 位置：`internal/container/container.go:115 - NewContainer` `internal/container/container.go:34 - Container` 
+  - 位置：`internal/container/container.go:105 - NewContainer` `internal/container/container.go:34 - Container` 
 
 - **逻辑模板目录与 provider fallback 契约**: catalog.go 以 TemplateEntry（ID、RelativeName、Ext、OutputPath、Providers）声明所有逻辑 Skills 模板及其输出路径与 provider 优先级，SkillTemplateCatalog/TemplateCatalogEntry 提供目录查询。
   - 证据：1 个源码文件，范围 `internal/templates/skills`

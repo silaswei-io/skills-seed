@@ -37,12 +37,6 @@ func (v *ContractValidator) Validate(output string) error {
 // 只把下游确定能够解析的结果交出重试边界。
 func ValidateContractResult(contract string, opts aicontract.StructuredOutputOptions, output string) error {
 	switch contract {
-	case aicontract.ContractProjectProfile:
-		_, err := ParseAnalyzeProjectResult(output)
-		return err
-	case aicontract.ContractAuthorityExtraction:
-		_, err := ParseExtractAuthorityResult(output)
-		return err
 	case aicontract.ContractAnalyzeCurrentCodebaseBatch:
 		_, err := ParseAnalyzeCurrentCodebaseBatchResult(output)
 		return err

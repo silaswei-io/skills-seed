@@ -245,17 +245,6 @@ func mergeStringLists(base, next []string) []string {
 	return FilterGeneratedPlaceholders(values)
 }
 
-// ValidBusinessMethods 过滤掉无效的能力入口。
-func ValidBusinessMethods(methods []*BusinessMethod) []*BusinessMethod {
-	valid := make([]*BusinessMethod, 0, len(methods))
-	for _, method := range methods {
-		if IsUsableBusinessMethod(method) {
-			valid = append(valid, method)
-		}
-	}
-	return valid
-}
-
 // IsUsableBusinessMethod 判断能力入口是否可用。
 func IsUsableBusinessMethod(method *BusinessMethod) bool {
 	return method != nil &&

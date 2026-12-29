@@ -11,11 +11,11 @@
 - [EnsureProjectContext](./business-methods/internal.md#ensureprojectcontext) - init 命令初始化项目级 context 文件时调用，保证模板哈希与版本信息自动注入且不覆盖已有文件。 - `internal/prompts/project.go:54`
 - [FindSymbol](./business-methods/internal.md#findsymbol) - 根据证据引用的符号名/kind/行号定位真实定义（证据锚定、模式提取）时复用，保持既定 kind 兼容语义，不要重新定义匹配规则。 - `internal/sourcecode/symbols.go:273`
 - [GetWithParams](./business-methods/internal.md#getwithparams) - 需要输出带动态参数（路径、名称等）的用户可见文案时复用此入口，key 来自翻译资源文件。 - `internal/i18n/i18n.go:67`
-- [NewContainer](./business-methods/internal.md#newcontainer) - bootstrap 与 commandutil.OpenWorkspaceChildContainer 等需要项目运行时的入口统一通过此函数获取依赖 - `internal/container/container.go:115`
-- [RegisterAgentFactoryForTest](./business-methods/internal.md#registeragentfactoryfortest) - 测试中替换指定 engine 的 Agent 实现 - `internal/container/container.go:94`
+- [NewContainer](./business-methods/internal.md#newcontainer) - bootstrap 与 commandutil.OpenWorkspaceChildContainer 等需要项目运行时的入口统一通过此函数获取依赖 - `internal/container/container.go:105`
+- [RegisterAgentFactoryForTest](./business-methods/internal.md#registeragentfactoryfortest) - 测试中替换指定 engine 的 Agent 实现 - `internal/container/container.go:84`
 - [Render](./business-methods/internal.md#render) - 任何需要把 Skill 生成计划落盘的改动都应通过 Plan.AddFile 声明文件并调用 Renderer.Render，不要另写落盘逻辑。 - `internal/skillgen/renderer.go:23`
 - [RenderForRuntimeTask](./business-methods/internal.md#renderforruntimetask) - agent 运行时（structuredtask.Runner、llm.Agent.optimizeContent）渲染任务提示词时调用，确保结构化输出约束与项目 context 片段一致。 - `internal/prompts/loader.go:143`
-- [RenderRelative](./business-methods/internal.md#renderrelative) - skillgen、workflow 输出等需要渲染任意相对模板时调用此入口。 - `internal/templates/skills/loader.go:171`
+- [RenderRelative](./business-methods/internal.md#renderrelative) - skillgen、workflow 输出等需要渲染任意相对模板时调用此入口。 - `internal/templates/skills/loader.go:166`
 - [ResolveChildSkillTarget](./business-methods/internal.md#resolvechildskilltarget) - 任何需要确定 workspace 子项目生成 Skill 的名称、输出目录或应读取哪份配置（子项目覆盖 vs 根配置）的改动都复用此入口；生成 Skill 名一律复用 skillgen.ConfiguredSkillName/GeneratedSkillName/GeneratedWorkspaceSkillName。 - `internal/workspace/skill_target.go:22`
 - [ResolveLLMConfig](./business-methods/internal.md#resolvellmconfig) - 任何需要发起 LLM 调用或展示有效 LLM 配置的场景都应复用此入口（或其包装 ResolveCurrentLLMConfig），不要自行实现优先级合并；并发数用 ResolveCurrentLLMParallelism/ResolveWorkspaceParallelism 单独解析 - `internal/infra/config/llm_resolve.go:176`
 - [ResolveOutput](./business-methods/internal.md#resolveoutput) - 任何解析或写入 Skill 输出位置的需求都应复用 ResolveOutput/ResolveCanonicalOutput/ConfiguredSkillOutput，禁止自行拼接路径或仅做字符串前缀判断 - `internal/projectpath/projectpath.go:136`
@@ -38,6 +38,6 @@
 
 ## Internal / Utils
 
-- [CleanEvidenceLocationPath](./business-methods/internal-utils.md#cleanevidencelocationpath) - 需要对证据位置做路径级分组、匹配或去重时调用。 - `internal/utils/pathx/pathx.go:57`
+- [CleanEvidenceLocationPath](./business-methods/internal-utils.md#cleanevidencelocationpath) - 需要对证据位置做路径级分组、匹配或去重时调用。 - `internal/utils/pathx/pathx.go:45`
 - [UniqueNonEmpty](./business-methods/internal-utils.md#uniquenonempty) - 合并来源列表、工作区目录、规则路径等需要稳定去重时调用。 - `internal/utils/stringx/stringx.go:50`
 - [UnmarshalFromTextStrict](./business-methods/internal-utils.md#unmarshalfromtextstrict) - 解析 Agent 结构化输出（如 parser.parseJSONPayload 场景）时复用。 - `internal/utils/jsonx/jsonx.go:21`

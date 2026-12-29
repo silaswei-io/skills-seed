@@ -7,11 +7,6 @@ import (
 	"unicode"
 )
 
-// NormalizeIndexWithSource 结合源码声明头与语言可见性规则归一化索引导出性元数据。
-func NormalizeIndexWithSource(root string, index *Index) {
-	normalizeIndex(root, index)
-}
-
 func normalizeIndex(root string, index *Index) {
 	if index == nil || len(index.Nodes) == 0 {
 		return

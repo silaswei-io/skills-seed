@@ -49,11 +49,6 @@ func evidencePriorityTierWithOptions(path string, opts BusinessEvidenceOptions) 
 	return 1
 }
 
-// IsPrimarySourceEvidence 判断一条证据位置是否指向真实非演示实现源码。
-func IsPrimarySourceEvidence(loc domain.PatternEvidenceLocation) bool {
-	return EvidencePriorityTier(loc.Path) == 0
-}
-
 // EnforceBusinessPrimaryEvidence 执行业务模式主证据源码优先级门禁（零 LLM）：
 //  1. 业务模式存在真实实现源码证据时，将实现源码自动重排至主证据首位（EvidenceLocations[0]），
 //     并清理指向契约/生成/演示文件的 BusinessMethod；

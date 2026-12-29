@@ -13,27 +13,12 @@ type RuntimeTask struct {
 	PromptOnly bool
 }
 
-// NewPromptOnlyRuntimeTask 创建不需要仓库读取工具的自包含任务。
-func NewPromptOnlyRuntimeTask(slug string) RuntimeTask {
-	task := NewRuntimeTask(slug)
-	task.PromptOnly = true
-	return task
-}
-
 // NewRuntimeTask 创建 prompt 与 agent 输出共用的 runtime 任务标识。
 func NewRuntimeTask(slug string) RuntimeTask {
 	return RuntimeTask{
 		ID:   runtimefiles.NewID(),
 		Slug: strings.TrimSpace(slug),
 	}
-}
-
-// FirstRuntimeTask 返回可选任务列表中的首个任务。
-func FirstRuntimeTask(tasks []RuntimeTask) RuntimeTask {
-	if len(tasks) == 0 {
-		return RuntimeTask{}
-	}
-	return tasks[0]
 }
 
 // RuntimeSlug 合并模板名和业务标签，生成可读语义名。

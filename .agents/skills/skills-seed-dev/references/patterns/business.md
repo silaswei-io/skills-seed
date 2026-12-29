@@ -1,7 +1,7 @@
 # 业务模式地图
 
-**模式数量**: 21
-**最后更新**: 2026-12-29 15:34:48
+**模式数量**: 22
+**最后更新**: 2026-12-29 18:48:22
 
 本页是按模块聚合的业务模式路由。按需求中的模块目录、业务动作或改动路径定位对应模块页，只读取相关模块参考，再回到当前源码确认边界。
 
@@ -69,6 +69,10 @@
 ### [internal/skillgen](../modules/internal-skillgen.md)（1）
 
 - [Renderer 按 Plan 声明式执行 Skill 落盘渲染](../modules/internal-skillgen.md#renderer-按-plan-声明式执行-skill-落盘渲染)：`internal/skillgen/renderer.go:23`
+
+### [internal/sourcecode](../modules/internal-sourcecode.md)（1）
+
+- [证据摘要以文件 sha256 计算并强制路径不能逃逸项目根](../modules/internal-sourcecode.md#证据摘要以文件-sha256-计算并强制路径不能逃逸项目根)：`internal/sourcecode/resolver.go:383`
 
 ### [internal/templates/skills](../modules/internal-templates-skills.md)（1）
 

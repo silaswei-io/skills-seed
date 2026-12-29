@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
 	"github.com/silaswei-io/skills-seed/internal/runtimefiles"
 )
 
@@ -20,6 +23,15 @@ type PromptInputSession struct {
 // NewPromptInputSession 准备临时提示词输入文件会话，首次写入时才创建目录。
 func NewPromptInputSession(prefix string) (*PromptInputSession, error) {
 	return &PromptInputSession{prefix: prefix}, nil
+}
+
+// NewPromptInputSessionForContext 在已知当前 seed 路径时，把提示词输入文件创建到 .skills-seed/runtime 下。
+func NewPromptInputSessionForContext(ctx context.Context, prefix string) (*PromptInputSession, error) {
+	seedPath := runtimecontext.SeedPath(ctx)
+	if seedPath == "" {
+		return NewPromptInputSession(prefix)
+	}
+	return newPromptInputSessionIn(layout.New(seedPath).Runtime(), prefix)
 }
 
 func newPromptInputSessionIn(baseDir, prefix string) (*PromptInputSession, error) {

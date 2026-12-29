@@ -2,7 +2,7 @@
 
 ## CleanEvidenceLocationPath
 
-- **当前位置**: `internal/utils/pathx/pathx.go:57`
+- **当前位置**: `internal/utils/pathx/pathx.go:45`
 - **位置状态**: `valid`
 - **归属模块**: `internal/utils/pathx`
 - **类型**: common

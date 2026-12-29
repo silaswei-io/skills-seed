@@ -41,18 +41,6 @@ func CleanRelativeList(paths []string) []string {
 	return out
 }
 
-// CleanRelativeSet 返回规范化后的项目相对路径集合。
-func CleanRelativeSet(paths []string) map[string]bool {
-	set := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		path = CleanRelative(path)
-		if path != "" {
-			set[path] = true
-		}
-	}
-	return set
-}
-
 // CleanEvidenceLocationPath 从证据位置中提取项目相对路径，支持 path:line 格式。
 func CleanEvidenceLocationPath(value string) string {
 	value = strings.Trim(strings.TrimSpace(value), "` ")

@@ -2,6 +2,25 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.0.0]
+
+### 重大变更与架构升级
+
+- **移除本机 Claude/Codex CLI 依赖，接入多厂商官方 Go SDK**：语义精炼与资源优化统一通过 OpenAI、Anthropic、Gemini 官方 SDK 直连，新增 `skills-seed auth` 三层凭据管理（环境变量、本机凭据存储、配置），支持三层可配 `reasoning_effort`（默认 `off`）与 400/422 参数自动降级重试，以及两档并发信号量、429 冷却退避和自适应 `max_tokens`。
+- **技能输出单一真源与受管相对软链镜像**：解耦技能输出目录与 LLM 引擎，默认输出到单一真源目录，并通过 `skills.links` 与 `init --link` 维护指向 `.claude/skills` 等 Agent 目录的受管相对软链。
+- **零 LLM 确定性投影与 CodeGraph 1.6.7 升级**：将语义学习引擎重构为 CodeGraph 模块级结构包合成，升级内置 CodeGraph 至 `1.6.7` 并完成体积瘦身；支持多语言全函数骨架摘要、通用 IDL 契约索引、跨子项目静态依赖提取、自适应模块划分、稀疏微文件归并、严格 GFM 锚点与工作区语言自愈。
+- **CLI 命令收敛与现代化终端输出系统**：将 CLI 收敛至 9 个核心命令并移除 Charmbracelet TUI 依赖；重构终端输出与进度渲染系统，完善 `TERM=dumb` 兼容、并发单调性、多仓失败态汇总与 Unicode 字素簇安全截断。
+
+### 质量门禁与稳定性
+
+- 落地四项通用质量门禁（业务主证据源码优先级、公共库保护、核心引用 demo 放行与渲染去噪）及定向自愈防退化机制。
+- 结构化 LLM 调用首轮同步内嵌严格 JSON Schema 并稳健剥离代码围栏，补齐多语言对抗回归单测。
+- 清理 v0.21 之前的废弃 AI 契约（`ProjectProfile`、`AuthorityExtraction`、`WorkspaceProfile`、`WorkspaceSpec`）、废弃解析器、旧提示词构造器与未引用辅助函数。
+
+### 发布工程
+
+- `metadata.ProgramVersion` 升级为 `v1.0.0` 并支持构建期 `-ldflags -X` 版本注入；Release 工作流自动注入 tag 版本号与 `-trimpath`。
+
 ## [v0.21.1]
 
 ### 优化

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -37,15 +36,4 @@ func FormatDuration(d time.Duration) string {
 		return fmt.Sprintf("%dh%dm%ds", hours, remMins, secs)
 	}
 	return fmt.Sprintf("%dm%ds", mins, secs)
-}
-
-// CompactJoin 使用指定分隔符拼接所有非空（TrimSpace 后）片段。
-func CompactJoin(sep string, parts ...string) string {
-	filtered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			filtered = append(filtered, trimmed)
-		}
-	}
-	return strings.Join(filtered, sep)
 }

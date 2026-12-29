@@ -85,11 +85,6 @@ func (l *Loader) LoadReference(dir, category string) (*template.Template, error)
 	return nil, err
 }
 
-// LoadPattern 加载模式模板（便捷方法）
-func (l *Loader) LoadPattern(category string) (*template.Template, error) {
-	return l.LoadReference("patterns", category)
-}
-
 // LoadProjectOverview 加载项目概览模板（特殊处理）
 func (l *Loader) LoadProjectOverview() (*template.Template, error) {
 	return l.Load("project-reference-overview")
@@ -278,11 +273,6 @@ func (l *Loader) TemplateExists(name string) bool {
 // GetLocale 获取当前语言设置
 func (l *Loader) GetLocale() string {
 	return l.locale
-}
-
-// GetAgentName 获取当前 Agent 名称
-func (l *Loader) GetAgentName() string {
-	return l.agentName
 }
 
 func (l *Loader) loadTemplate(key, relativeName, ext string) (*template.Template, error) {

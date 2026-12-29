@@ -2,7 +2,7 @@
 
 **分类**: api
 **模式数量**: 1
-**最后更新**: 2026-12-29 15:32:58
+**最后更新**: 2026-12-29 18:48:22
 
 ---
 
@@ -30,4 +30,4 @@
 
 - **Agent 工厂注册表（含测试注入）**: RegisterAgentFactory 以互斥锁保护的 engine→AgentFactory 映射注册自定义 LLM Provider Agent 工厂；RegisterAgentFactoryForTest 在注册测试工厂的同时返回清理函数，可恢复先前注册，便于测试隔离替换 Agent 实现。
   - 证据：1 个源码文件，范围 `internal/container`
-  - 位置：`internal/container/container.go:94 - RegisterAgentFactoryForTest` `internal/container/container.go:84 - RegisterAgentFactory` 
+  - 位置：`internal/container/container.go:84 - RegisterAgentFactoryForTest` 

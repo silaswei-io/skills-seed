@@ -80,16 +80,6 @@ var (
 	}
 )
 
-// RegisterAgentFactory 注册自定义 Agent 工厂
-func RegisterAgentFactory(engine string, factory AgentFactory) {
-	if engine == "" || factory == nil {
-		return
-	}
-	agentFactoriesMu.Lock()
-	defer agentFactoriesMu.Unlock()
-	agentFactories[engine] = factory
-}
-
 // RegisterAgentFactoryForTest 注册测试 Agent 工厂，并返回清理函数。
 func RegisterAgentFactoryForTest(engine string, factory AgentFactory) func() {
 	if engine == "" || factory == nil {
@@ -232,11 +222,6 @@ func (c *Container) Close() error {
 		return c.PatternRepo.Close()
 	}
 	return nil
-}
-
-// GetPatternRepository 获取 Pattern 仓储
-func (c *Container) GetPatternRepository() patternStore {
-	return c.PatternRepo
 }
 
 // GetLoggingConfig 获取日志配置

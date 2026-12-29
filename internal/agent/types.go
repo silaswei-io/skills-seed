@@ -9,90 +9,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
 )
 
-// AnalyzeProjectRequest 项目分析请求
-type AnalyzeProjectRequest struct {
-	ProjectName           string   // 项目名称
-	RootPath              string   // 项目根路径
-	Language              string   // 主要语言
-	Structure             string   // 目录结构（tree 输出）
-	StructurePath         string   // 目录结构文件路径
-	StructuralContext     string   // 结构化分析上下文
-	StructuralContextPath string   // 结构化分析上下文文件路径
-	ReadmePath            string   // README 文件路径（如果存在）
-	MainFiles             []string // 主要入口文件路径
-	ExistingProfileJSON   string   // 已有项目画像 JSON
-	ExistingProfilePath   string   // 已有项目画像 JSON 文件路径
-	FocusPaths            []string // 指定增量分析范围
-	UserContext           string   // 本次学习传入的一次性用户上下文
-	UserContextPath       string   // 本次学习传入的一次性用户上下文文件路径
-	MaintainedGuidance    maintained.Snapshot
-}
-
-// AnalyzeProjectResult 项目分析结果
-type AnalyzeProjectResult struct {
-	ProjectName       string              // 项目名称
-	Language          string              // 主要编程语言
-	Frameworks        []string            // 使用的框架
-	Architecture      string              // 架构描述
-	Structure         string              // 目录结构说明
-	KeyModules        []domain.ModuleInfo // 关键模块
-	ConfigPatterns    []string            // 配置模式
-	Dependencies      []string            // 主要依赖
-	Layers            []domain.ArchitectureLayer
-	DependencyGraph   string
-	DataFlow          string
-	FrameworkPatterns []string
-	Summary           string // 项目总结
-}
-
-// ExtractAuthorityRequest 描述一次独立的权威知识提取输入。
-type ExtractAuthorityRequest struct {
-	ProjectName          string
-	RootPath             string
-	EngineeringKnowledge []string
-	AuthoritySections    []AuthoritySection
-	UserContext          string
-	UserContextPath      string
-	MaintainedGuidance   maintained.Snapshot
-}
-
-// ExtractAuthorityResult 描述逐章节提取的权威知识结果。
-type ExtractAuthorityResult struct {
-	AuthoritySections []AuthoritySectionResult `json:"authority_sections"`
-}
-
-// ReviewAuthorityRequest 描述对权威规则候选的独立完整性复核输入。
-// 复核必须返回完整章节结果，而不是增量补丁，确保后续校验只面对一个事实集。
-type ReviewAuthorityRequest struct {
-	ExtractAuthorityRequest
-	Candidate ExtractAuthorityResult
-}
-
-// AuthoritySection 是由程序确定性生成的权威章节目录项。
-type AuthoritySection struct {
-	ID      string `json:"section_id"`
-	Source  string `json:"source"`
-	Section string `json:"section,omitempty"`
-}
-
-// AuthoritySectionResult 是 Agent 在指定权威章节下提取的规则，不携带归属字段。
-type AuthoritySectionResult struct {
-	SectionID    string                   `json:"section_id"`
-	Rules        []domain.EngineeringRule `json:"rules"`
-	NoRuleReason string                   `json:"no_rule_reason,omitempty"`
-}
-
-// AuthoritySectionIDs 返回权威章节目录中的稳定 ID 列表，供运行时 Schema 收窄回执范围。
-func AuthoritySectionIDs(sections []AuthoritySection) []string {
-	ids := make([]string, 0, len(sections))
-	for _, section := range sections {
-		if section.ID != "" {
-			ids = append(ids, section.ID)
-		}
-	}
-	return ids
-}
-
 // SampleFile 示例文件路径
 type SampleFile struct {
 	Path string // 文件路径
@@ -355,25 +271,6 @@ type NormalizePatternsResult struct {
 type ProfileRefreshRecommendation struct {
 	Needed bool   `json:"needed"`
 	Reason string `json:"reason,omitempty"`
-}
-
-// AnalyzeWorkspaceProfileRequest 请求生成工作区事实画像
-type AnalyzeWorkspaceProfileRequest struct {
-	WorkspaceName      string   // 工作区名称
-	WorkspaceRoot      string   // 工作区根路径
-	WorkspaceInputPath string   // 本次工作区生成输入文件路径
-	UserContextPath    string   // 本次学习传入的一次性用户上下文文件路径
-	ProjectIDs         []string // 配置声明的唯一合法子项目 ID
-}
-
-// AnalyzeWorkspaceSpecRequest 请求生成工作区开发规范
-type AnalyzeWorkspaceSpecRequest struct {
-	WorkspaceName        string   // 工作区名称
-	WorkspaceRoot        string   // 工作区根路径
-	WorkspaceInputPath   string   // 本次工作区生成输入文件路径
-	WorkspaceProfilePath string   // 本次工作区画像文件路径
-	UserContextPath      string   // 本次学习传入的一次性用户上下文文件路径
-	ProjectIDs           []string // 配置声明的唯一合法子项目 ID
 }
 
 // ProjectContext 描述资源优化时可读取的当前项目边界。

@@ -267,16 +267,6 @@ func (l *Loader) Clear() {
 	l.templates = make(map[string]*template.Template)
 }
 
-// Preload 预加载多个提示词模板
-func (l *Loader) Preload(names []string) error {
-	for _, name := range names {
-		if err := l.Load(name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (l *Loader) readPromptFile(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -561,9 +551,6 @@ func funcMap(locale, agentName string) template.FuncMap {
 		},
 		"jsonContract": func(name string) (string, error) {
 			return renderJSONContract(agentName, name, aicontract.StructuredOutputOptions{})
-		},
-		"jsonContractWithProjectIDs": func(name string, projectIDs []string) (string, error) {
-			return renderJSONContract(agentName, name, aicontract.StructuredOutputOptions{ProjectIDs: projectIDs})
 		},
 		"jsonContractWithFocusIDs": func(name string, focusIDs []string) (string, error) {
 			return renderJSONContract(agentName, name, aicontract.StructuredOutputOptions{FocusIDs: focusIDs})

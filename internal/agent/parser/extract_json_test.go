@@ -66,7 +66,7 @@ func TestParseOptimizeContentResultTrimsMarkdown(t *testing.T) {
 func TestParseSimpleResultsRejectInvalidJSON(t *testing.T) {
 	for name, parse := range map[string]func(string) error{
 		"optimize":  func(output string) error { _, err := ParseOptimizeContentResult(output); return err },
-		"authority": func(output string) error { _, err := ParseExtractAuthorityResult(output); return err },
+		"normalize": func(output string) error { _, err := ParseNormalizePatternsResult(output); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Error(t, parse("not json"))
@@ -74,93 +74,29 @@ func TestParseSimpleResultsRejectInvalidJSON(t *testing.T) {
 	}
 }
 
-func TestParseAnalyzeProjectResult_FullSchema(t *testing.T) {
+func TestParseOptimizeContentResultRepairsNonstandardJSON(t *testing.T) {
 	output := `{
-	  "project_name": "demo",
-  "language": "go",
-  "frameworks": ["cobra"],
-  "architecture": "layered",
-  "layers": [{"name":"service","description":"business","responsibilities":["orchestrate"],"files":["internal/service/demo.go"]}],
-  "dependency_graph": "command -> service -> domain",
-  "data_flow": "request -> service -> repository",
-  "framework_patterns": ["cobra command wiring"],
-  "structure": "internal/",
-  "key_modules": [{"name":"service","path":"internal/service","description":"business layer","responsibilities":["orchestrate"],"dependencies":["domain"],"dependents":["command"],"key_methods":["Run()"]}],
-  "config_patterns": ["yaml config"],
-  "dependencies": ["bbolt"],
-  "summary": "demo project"
+  // optimize result returned by model
+  content: '# Rule',
+  summary: 'Keep boundary',
+  route_terms: ['boundary',],
 }`
 
-	result, err := ParseAnalyzeProjectResult(output)
-	assert.NoError(t, err)
-	assert.Equal(t, "demo", result.ProjectName)
-	assert.Equal(t, "go", result.Language)
-	assert.Equal(t, "command -> service -> domain", result.DependencyGraph)
-	assert.Len(t, result.Layers, 1)
-	assert.Len(t, result.KeyModules, 1)
-	assert.Equal(t, []string{"domain"}, result.KeyModules[0].Dependencies)
-}
-
-func TestParseExtractAuthorityResult(t *testing.T) {
-	result, err := ParseExtractAuthorityResult(`{
-		"authority_sections": [{
-			"section_id":"authority-contracts",
-			"rules":[{"title":"Preserve contract","rule":"Keep public interfaces compatible.","applies_to":["public interfaces"]}]
-		}]
-	}`)
+	result, err := ParseOptimizeContentResult(output)
 
 	require.NoError(t, err)
-	require.Len(t, result.AuthoritySections, 1)
-	assert.Equal(t, "authority-contracts", result.AuthoritySections[0].SectionID)
-	require.Len(t, result.AuthoritySections[0].Rules, 1)
-	assert.Equal(t, "Preserve contract", result.AuthoritySections[0].Rules[0].Title)
-	assert.Empty(t, result.AuthoritySections[0].Rules[0].Source)
+	require.Equal(t, "# Rule", result.Content)
+	require.Equal(t, "Keep boundary", result.Summary)
+	require.Equal(t, []string{"boundary"}, result.RouteTerms)
 }
 
-func TestParseAnalyzeProjectResultRepairsNonstandardJSON(t *testing.T) {
+func TestParseOptimizeContentResultRejectsUnknownField(t *testing.T) {
 	output := `{
-  // project profile returned by model
-  project_name: 'demo',
-  language: 'go',
-  frameworks: ['cobra',],
-  architecture: 'layered',
-  layers: [],
-  dependency_graph: 'command -> service',
-  data_flow: 'request -> response',
-  framework_patterns: [],
-  structure: 'internal/',
-  key_modules: [],
-  config_patterns: [],
-  dependencies: [],
-  summary: 'demo project',
+  "content": "# Rule",
+  "unknown_field": ["unexpected"]
 }`
 
-	result, err := ParseAnalyzeProjectResult(output)
-
-	require.NoError(t, err)
-	require.Equal(t, "demo", result.ProjectName)
-	require.Equal(t, []string{"cobra"}, result.Frameworks)
-}
-
-func TestParseAnalyzeProjectResultRejectsUnknownProfileField(t *testing.T) {
-	output := `{
-  "project_name": "demo",
-  "language": "go",
-  "frameworks": ["cobra"],
-  "architecture": "layered",
-  "layers": [],
-  "dependency_graph": "command -> service",
-  "data_flow": "request -> response",
-  "framework_patterns": [],
-  "structure": "internal/",
-  "key_modules": [],
-  "config_patterns": [],
-  "dependencies": [],
-  "unknown_field": ["unexpected"],
-  "summary": "demo project"
-}`
-
-	result, err := ParseAnalyzeProjectResult(output)
+	result, err := ParseOptimizeContentResult(output)
 
 	require.Error(t, err)
 	require.Nil(t, result)

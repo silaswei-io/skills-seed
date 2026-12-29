@@ -76,20 +76,6 @@ func (p Palette) IconDot() string {
 	return p.Dim("-")
 }
 
-func (p Palette) IconArrow() string {
-	if p.Caps.UnicodeEnabled {
-		return "→"
-	}
-	return "->"
-}
-
-func (p Palette) IconPointer() string {
-	if p.Caps.UnicodeEnabled {
-		return p.Accent("▸")
-	}
-	return p.Accent(">")
-}
-
 func (p Palette) SpinnerFrames() []string {
 	if p.Caps.UnicodeEnabled {
 		return []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -135,15 +121,6 @@ func PadRight(s string, width int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", padding)
-}
-
-// PadLeft 使用 ANSI-aware 终端显示宽度在左侧补齐空格。
-func PadLeft(s string, width int) string {
-	padding := width - DisplayWidth(s)
-	if padding <= 0 {
-		return s
-	}
-	return strings.Repeat(" ", padding) + s
 }
 
 // Truncate 按终端显示列宽与 Unicode UAX #29 字素簇（grapheme cluster）边界安全截断文本：

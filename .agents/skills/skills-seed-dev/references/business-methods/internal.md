@@ -112,7 +112,7 @@ func GetWithParams(key string, params map[string]interface{}) string
 
 ## NewContainer
 
-- **当前位置**: `internal/container/container.go:115`
+- **当前位置**: `internal/container/container.go:105`
 - **位置状态**: `valid`
 - **归属模块**: `internal/container`
 - **类型**: domain
@@ -134,7 +134,7 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error)
 
 ## RegisterAgentFactoryForTest
 
-- **当前位置**: `internal/container/container.go:94`
+- **当前位置**: `internal/container/container.go:84`
 - **位置状态**: `valid`
 - **归属模块**: `internal/container`
 - **类型**: common
@@ -200,7 +200,7 @@ func (l *Loader) RenderForRuntimeTask(name string, data interface{}, task Runtim
 
 ## RenderRelative
 
-- **当前位置**: `internal/templates/skills/loader.go:171`
+- **当前位置**: `internal/templates/skills/loader.go:166`
 - **位置状态**: `valid`
 - **归属模块**: `internal/templates/skills`
 - **类型**: domain

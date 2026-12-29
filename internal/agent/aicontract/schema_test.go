@@ -55,12 +55,12 @@ func TestStrictStructuredOutputSchemaRequiresEveryObjectProperty(t *testing.T) {
 }
 
 func TestStrictStructuredOutputSchemaAllowsNullForOptionalEnums(t *testing.T) {
-	authority := decodeStrictSchema(t, ContractAuthorityExtraction)
-	commandPolicy, container, ok := findSchemaPropertyWithContainer(authority, "command_policy")
+	delta := decodeStrictSchema(t, ContractAnalyzeCurrentDeltaBatch)
+	assessment, container, ok := findSchemaPropertyWithContainer(delta, "assessment")
 	require.True(t, ok)
-	require.Contains(t, schemaStringList(container["required"]), "command_policy")
-	require.ElementsMatch(t, []string{"string", "null"}, schemaStringList(commandPolicy["type"]))
-	require.Contains(t, commandPolicy["enum"].([]any), nil)
+	require.Contains(t, schemaStringList(container["required"]), "assessment")
+	require.ElementsMatch(t, []string{"string", "null"}, schemaStringList(assessment["type"]))
+	require.Contains(t, assessment["enum"].([]any), nil)
 }
 
 func TestStructuredOutputSchemaAllowsExplicitNullForOptionalFields(t *testing.T) {
@@ -76,26 +76,6 @@ func TestStructuredOutputSchemaAllowsExplicitNullForOptionalFields(t *testing.T)
 }
 
 func TestStructuredOutputSchemaEncodesDTOValueConstraints(t *testing.T) {
-	profile := decodeSchema(t, ContractProjectProfile)
-	profileProperties := profile["properties"].(map[string]any)
-	require.NotContains(t, profileProperties, "authority_coverage")
-	require.NotContains(t, profileProperties, "engineering_rules")
-	require.NotContains(t, profileProperties, "authority_reviews")
-	require.NotContains(t, profileProperties, "authority_sections")
-	authority := decodeSchema(t, ContractAuthorityExtraction)
-	requireRequiredFields(t, authority, "authority_sections")
-	authorityContainer := mustFindSchemaContainer(t, authority, "section_id")
-	requireRequiredFields(t, authorityContainer, "section_id", "rules")
-	require.NotContains(t, schemaStringList(authorityContainer["required"]), "no_rule_reason")
-	authorityRuleContainer := mustFindSchemaContainer(t, authority, "command_policy")
-	requireRequiredFields(t, authorityRuleContainer, "title", "rule")
-	require.NotContains(t, schemaStringList(authorityRuleContainer["required"]), "applies_to")
-	require.NotContains(t, schemaStringList(authorityRuleContainer["required"]), "command_policy")
-	authorityRuleProperties := authorityRuleContainer["properties"].(map[string]any)
-	require.NotContains(t, authorityRuleProperties, "source")
-	require.NotContains(t, authorityRuleProperties, "section")
-	require.NotContains(t, authorityRuleProperties, "evidence")
-
 	batch := decodeSchema(t, ContractAnalyzeCurrentCodebaseBatch)
 	requireRequiredFields(t, batch, "focuses")
 	requireRequiredFields(t, mustFindSchemaContainer(t, batch, "focus_id"), "focus_id", "focus_name", "patterns", "profile_refresh_recommended")
@@ -178,79 +158,6 @@ func TestCodebaseBatchSchemaConstrainsFocusIDsOneToOne(t *testing.T) {
 	focusID, _, ok := findSchemaPropertyWithContainer(schema, "focus_id")
 	require.True(t, ok)
 	require.ElementsMatch(t, []string{"auth", "frontend-routing"}, schemaStringList(focusID["enum"]))
-}
-
-func TestAuthorityExtractionSchemaConstrainsSectionIDsOneToOne(t *testing.T) {
-	data, err := StructuredOutputSchemaWithOptions(ContractAuthorityExtraction, StructuredOutputOptions{
-		AuthoritySectionIDs: []string{"authority-b", "authority-a", "authority-a"},
-	})
-	require.NoError(t, err)
-
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(data), &schema))
-	sections := schema["properties"].(map[string]any)["authority_sections"].(map[string]any)
-	require.Equal(t, float64(2), sections["minItems"])
-	require.Equal(t, float64(2), sections["maxItems"])
-	require.Equal(t, true, sections["uniqueItems"])
-	sectionID, _, ok := findSchemaPropertyWithContainer(schema, "section_id")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"authority-a", "authority-b"}, schemaStringList(sectionID["enum"]))
-}
-
-func TestAuthorityExtractionSchemaConstrainsEmptySectionSet(t *testing.T) {
-	data, err := StrictStructuredOutputSchemaWithOptions(ContractAuthorityExtraction, StructuredOutputOptions{
-		AuthoritySectionIDs: []string{},
-	})
-	require.NoError(t, err)
-
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(data), &schema))
-	sections := schema["properties"].(map[string]any)["authority_sections"].(map[string]any)
-	require.Equal(t, float64(0), sections["minItems"])
-	require.Equal(t, float64(0), sections["maxItems"])
-}
-
-func TestWorkspaceContractsKeepIdentityOutOfAIOutput(t *testing.T) {
-	profile := decodeSchema(t, ContractWorkspaceProfile)
-	profileProperties := profile["properties"].(map[string]any)
-	require.NotContains(t, profileProperties, "name")
-	require.NotContains(t, profileProperties, "root_path")
-	projectID, _, ok := findSchemaPropertyWithContainer(profile, "project_id")
-	require.True(t, ok)
-	require.Equal(t, "string", projectID["type"])
-
-	spec := decodeSchema(t, ContractWorkspaceSpec)
-	specProperties := spec["properties"].(map[string]any)
-	require.NotContains(t, specProperties, "name")
-	require.NotContains(t, specProperties, "root_path")
-	require.NotContains(t, specProperties, "projects")
-	kind, _, ok := findSchemaPropertyWithContainer(spec, "kind")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"project", "role", "path"}, schemaStringList(kind["enum"]))
-	require.Contains(t, specProperties["change_order"].(map[string]any)["description"], "without numeric or list prefixes")
-}
-
-func TestWorkspaceStructuredOutputSchemaConstrainsProjectIDs(t *testing.T) {
-	data, err := StructuredOutputSchemaWithOptions(ContractWorkspaceProfile, StructuredOutputOptions{
-		ProjectIDs: []string{"network", "agent", "agent"},
-	})
-	require.NoError(t, err)
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(data), &schema))
-
-	projectID, _, ok := findSchemaPropertyWithContainer(schema, "project_id")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"agent", "network"}, schemaStringList(projectID["enum"]))
-	fromProjectID, _, ok := findSchemaPropertyWithContainer(schema, "from_project_id")
-	require.True(t, ok)
-	require.ElementsMatch(t, []string{"agent", "network"}, schemaStringList(fromProjectID["enum"]))
-	for _, name := range []string{"consumers", "producers", "affected_projects", "project_ids"} {
-		property, _, ok := findSchemaPropertyWithContainer(schema, name)
-		require.True(t, ok, name)
-		items := property["items"].(map[string]any)
-		require.ElementsMatch(t, []string{"agent", "network"}, schemaStringList(items["enum"]), name)
-	}
-	require.NotContains(t, data, "ntls-workspace")
 }
 
 func TestResourceOptimizationSchemasRequireContentAndAllowRoutingMetadata(t *testing.T) {
