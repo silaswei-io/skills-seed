@@ -822,7 +822,7 @@ func IsImplementationSourcePath(path string) bool {
 }
 
 // HasBackupOrCopyName 判断目录名或文件名主干是否带有明显的副本/备份/历史快照命名特征
-// （如 `orders copy`、`olym.config copy.ts`、`Manage-old.vue`、`index_before20251103.vue`、`views_bak2`），
+// （如 `orders copy`、`app.config copy.ts`、`Manage-old.vue`、`page_before20250101.vue`、`views_bak2`），
 // 绝不误杀合法业务词（如 `backup`、`copy`、`copyright`、`deepcopy`、`beforeEach`）。
 func HasBackupOrCopyName(name string) bool {
 	trimmed := strings.TrimSpace(name)

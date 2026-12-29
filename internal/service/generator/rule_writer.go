@@ -93,6 +93,71 @@ func (s *GeneratorService) resolveRuleReferencesAndExternalRoots(
 	return refs, []string{wsRulesDir}, nil
 }
 
+// DiscoverEnclosingWorkspaceRulesDir 探测包含当前单项目子仓的外层工作区根技能规则目录（rules），
+// 供单项目 sync 质量体检审计复用来放行合法的工作区规则回链，与 resolveRuleReferencesAndExternalRoots 保持一致。
+func DiscoverEnclosingWorkspaceRulesDir(projectRoot, locale string) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return ""
+	}
+	cleanChildRoot, err := filepath.Abs(filepath.Clean(projectRoot))
+	if err != nil {
+		return ""
+	}
+	canonChildRoot := canonicalizeRulePath(cleanChildRoot)
+	if strings.TrimSpace(locale) == "" {
+		locale = config.DefaultToolLocale
+	}
+
+	cur := cleanChildRoot
+	for depth := 0; depth < maxEnclosingWorkspaceSearchDepth; depth++ {
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "" {
+			break
+		}
+		cur = parent
+		wsSeedDir := filepath.Join(cur, ".skills-seed")
+		wsCfgFile := filepath.Join(wsSeedDir, "config.yaml")
+		if info, statErr := os.Stat(wsCfgFile); statErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		wsCfgRepo, cfgErr := config.NewRepository(wsSeedDir, locale)
+		if cfgErr != nil || wsCfgRepo.GetProjectConfig().Mode != domain.ModeWorkspace {
+			continue
+		}
+		matched := false
+		for _, proj := range wsCfgRepo.GetWorkspaceConfig().Projects {
+			resolvedProjRoot, resolveErr := workspacediscovery.ResolveProjectRoot(cur, proj)
+			if resolveErr == nil && (filepath.Clean(resolvedProjRoot) == cleanChildRoot || canonicalizeRulePath(resolvedProjRoot) == canonChildRoot) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		wsName := strings.TrimSpace(wsCfgRepo.GetProjectConfig().Name)
+		if wsName == "" {
+			wsName = "workspace"
+		}
+		wsSkillName := skillgen.ConfiguredSkillName(config.ProjectConfig{Name: wsName, Mode: domain.ModeWorkspace}, wsCfgRepo.GetSkillsConfig())
+		configuredOut, outErr := projectpath.ConfiguredSkillOutput(cur, wsCfgRepo)
+		if outErr != nil {
+			return ""
+		}
+		wsSkillOut := filepath.Join(filepath.Dir(configuredOut), wsSkillName)
+		wsRulesDir := filepath.Join(wsSkillOut, filepath.FromSlash(ruleoutput.RuleOutputDir()))
+		if info, statErr := os.Stat(wsRulesDir); statErr == nil && info.IsDir() {
+			return wsRulesDir
+		}
+		fallbackRulesDir := filepath.Join(configuredOut, filepath.FromSlash(ruleoutput.RuleOutputDir()))
+		if info, statErr := os.Stat(fallbackRulesDir); statErr == nil && info.IsDir() {
+			return fallbackRulesDir
+		}
+		return ""
+	}
+	return ""
+}
+
 // discoverEnclosingWorkspaceRules 在单子项目目录直接触发生成时自动探测外层工作区适用规则及其根技能输出目录。
 func (s *GeneratorService) discoverEnclosingWorkspaceRules(projectRoot string) ([]domain.Rule, string, string) {
 	cleanChildRoot, err := filepath.Abs(filepath.Clean(projectRoot))

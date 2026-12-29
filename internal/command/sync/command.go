@@ -674,6 +674,10 @@ func collectProjectQualityAudit(ctx context.Context, cont *container.Container, 
 	var allowedExternalRoots []string
 	if strings.TrimSpace(workspaceSkillOutputPath) != "" {
 		allowedExternalRoots = append(allowedExternalRoots, filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(ruleoutput.RuleOutputDir())))
+	} else if projectRoot != "" {
+		if wsRulesDir := generator.DiscoverEnclosingWorkspaceRulesDir(projectRoot, cont.ConfigRepo.GetToolLocale()); wsRulesDir != "" {
+			allowedExternalRoots = append(allowedExternalRoots, wsRulesDir)
+		}
 	}
 	var patterns []domain.Pattern
 	if cont.PatternReader != nil {

@@ -80,7 +80,7 @@ func evaluateModuleBatchQuality(
 				preBizCount++
 				allNonImpl := true
 				for _, ev := range pat.EvidenceLocations {
-					if knowledge.EvidencePriorityTier(ev.Path) == 0 {
+					if knowledge.EvidencePriorityTier(ev.Path) < 2 {
 						allNonImpl = false
 						break
 					}
@@ -320,6 +320,83 @@ func formatBatchQualityFeedback(issues []batchQualityIssue) string {
 		b.WriteString(line)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// mergeQualityRetryAttempt 按 focusID 维度安全合并首轮与定向自愈重试结果，严防空产出或劣质重试覆盖首轮合法模式：
+//  1. 若某 focus 在首轮已通过质量门禁且含有效模式，除非重试同样通过门禁且未丢失模式数，否则保留首轮产出；
+//  2. 若某 focus 在首轮未通过门禁，仅当重试产出非空有效模式且质量严格更优（或由未通过转为通过）时才切换；
+//  3. 整批维度若 attempt1 全空且 attempt0 非空，严禁覆盖首轮且必须返回 recovered=false。
+func mergeQualityRetryAttempt(
+	packs []*moduleStructuralPack,
+	input *agent.LearningSupplement,
+	attempt0 moduleBatchAttemptResult,
+	report0 batchQualityReport,
+	attempt1 moduleBatchAttemptResult,
+) (merged moduleBatchAttemptResult, recovered bool) {
+	if len(attempt1.verified) == 0 && len(attempt0.verified) > 0 {
+		return attempt0, false
+	}
+
+	merged = moduleBatchAttemptResult{
+		preGateByFocus:  make(map[string][]domain.Pattern, len(packs)),
+		verifiedByFocus: make(map[string][]domain.Pattern, len(packs)),
+	}
+	switchedAnyFailed := false
+	for _, pack := range packs {
+		fid := pack.Focus.ID
+		singlePack := []*moduleStructuralPack{pack}
+		fReport0 := evaluateModuleBatchQuality(singlePack, input, attempt0.preGateByFocus, attempt0.verifiedByFocus)
+		fReport1 := evaluateModuleBatchQuality(singlePack, input, attempt1.preGateByFocus, attempt1.verifiedByFocus)
+		v0 := attempt0.verifiedByFocus[fid]
+		v1 := attempt1.verifiedByFocus[fid]
+
+		useAttempt1 := false
+		if fReport0.Passed && len(v0) > 0 {
+			// 首轮已达标的非空焦点：绝不用空或退化的重试结果覆盖。
+			useAttempt1 = fReport1.Passed && len(v1) >= len(v0) && fReport1.Score >= fReport0.Score
+		} else if len(v1) > 0 {
+			// 首轮未达标（或为空）的焦点：仅当重试产出非空且质量严格更优或转为通过时才采纳。
+			if fReport1.Passed && !fReport0.Passed {
+				useAttempt1 = true
+			} else if fReport1.Score > fReport0.Score {
+				useAttempt1 = true
+			} else if fReport1.Score == fReport0.Score && len(v1) > len(v0) {
+				useAttempt1 = true
+			}
+		}
+
+		if useAttempt1 {
+			if !fReport0.Passed {
+				switchedAnyFailed = true
+			}
+			merged.preGateByFocus[fid] = append([]domain.Pattern(nil), attempt1.preGateByFocus[fid]...)
+			merged.verifiedByFocus[fid] = append([]domain.Pattern(nil), v1...)
+			merged.verified = append(merged.verified, v1...)
+		} else {
+			merged.preGateByFocus[fid] = append([]domain.Pattern(nil), attempt0.preGateByFocus[fid]...)
+			merged.verifiedByFocus[fid] = append([]domain.Pattern(nil), v0...)
+			merged.verified = append(merged.verified, v0...)
+		}
+	}
+
+	// 合并淘汰 ID：若重试保留或补充了合法淘汰集合则合并，避免丢失首轮已识别的淘汰决策。
+	merged.retiredIDs = appendUniquePatternIDs(nil, attempt0.retiredIDs...)
+	if switchedAnyFailed {
+		merged.retiredIDs = appendUniquePatternIDs(merged.retiredIDs, attempt1.retiredIDs...)
+	}
+
+	if len(merged.verified) == 0 && len(attempt0.verified) > 0 {
+		return attempt0, false
+	}
+
+	mergedReport := evaluateModuleBatchQuality(packs, input, merged.preGateByFocus, merged.verifiedByFocus)
+	if !switchedAnyFailed && mergedReport.Score <= report0.Score {
+		return attempt0, false
+	}
+	if !mergedReport.Passed && mergedReport.Score < report0.Score {
+		return attempt0, false
+	}
+	return merged, switchedAnyFailed && mergedReport.Passed && len(merged.verified) > 0
 }
 
 // countFilteredDeadModules 统计前置去死/孤立资源筛查过滤的独立死模块目录数与文件数。

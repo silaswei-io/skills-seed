@@ -1,10 +1,16 @@
 package sync
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/stretchr/testify/require"
 )
@@ -66,4 +72,59 @@ func TestSyncQualitySummaryI18NAndWorkspaceMerge(t *testing.T) {
 	require.Contains(t, en, "broken links/anchors 0/0")
 	require.Contains(t, en, "filtered dead modules 7")
 	require.Contains(t, en, "quality self-heal retries 3 (recovered 2)")
+}
+
+func TestCollectProjectQualityAuditAllowsEnclosingWorkspaceRuleBacklinks(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsSeedDir := filepath.Join(wsRoot, ".skills-seed")
+	childRoot := filepath.Join(wsRoot, "services", "billing")
+	childSeedDir := filepath.Join(childRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(wsSeedDir, 0o755))
+	require.NoError(t, os.MkdirAll(childSeedDir, 0o755))
+
+	// 初始化外层工作区配置与工作区根技能规则目录
+	wsCfgRepo, err := config.NewRepository(wsSeedDir, config.DefaultToolLocale)
+	require.NoError(t, err)
+	wsCfg := wsCfgRepo.Get()
+	wsCfg.Project.Name = "acme-workspace"
+	wsCfg.Project.Mode = domain.ModeWorkspace
+	wsCfg.Project.RootPath = wsRoot
+	wsCfg.Skills.Target = "codex"
+	wsCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/acme-workspace-dev"}
+	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "billing", Path: "services/billing", Language: "go"},
+	}
+	require.NoError(t, wsCfgRepo.Update(wsCfg))
+	wsRuleFile := filepath.Join(wsRoot, ".agents", "skills", "acme-workspace-dev", filepath.FromSlash(ruleoutput.RuleOutputDir()), "shared-policy.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(wsRuleFile), 0o755))
+	require.NoError(t, os.WriteFile(wsRuleFile, []byte("# Shared Policy\n\nFollow workspace conventions.\n"), 0o644))
+
+	// 子项目 skill 中的 SKILL.md 回链外层工作区规则文件
+	childSkillDir := filepath.Join(childRoot, ".agents", "skills", "billing-dev")
+	require.NoError(t, os.MkdirAll(childSkillDir, 0o755))
+	relRuleLink, err := filepath.Rel(childSkillDir, wsRuleFile)
+	require.NoError(t, err)
+	skillMD := "---\nname: billing-dev\ndescription: billing skill\n---\n\n# Billing\n\n- [Shared Policy](" + filepath.ToSlash(relRuleLink) + ")\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkillDir, "SKILL.md"), []byte(skillMD), 0o644))
+
+	childCfgRepo, err := config.NewRepository(childSeedDir, config.DefaultToolLocale)
+	require.NoError(t, err)
+	childCfg := childCfgRepo.Get()
+	childCfg.Project.Name = "billing"
+	childCfg.Project.Mode = domain.ModeProject
+	childCfg.Project.RootPath = childRoot
+	childCfg.Skills.Target = "codex"
+	childCfg.Skills.Paths = map[string]string{"codex": ".agents/skills/billing-dev"}
+	require.NoError(t, childCfgRepo.Update(childCfg))
+
+	childCont := &container.Container{
+		SeedPath:   childSeedDir,
+		ConfigRepo: childCfgRepo,
+	}
+
+	// 单项目 sync（workspaceSkillOutputPath == ""）必须自动发现外层工作区规则目录，绝不误报 BrokenLinks。
+	audit := collectProjectQualityAudit(context.Background(), childCont, "")
+	require.Equal(t, 1, audit.SkillFiles)
+	require.Equal(t, 0, audit.BrokenLinks, "legitimate enclosing workspace rule backlink must not be reported as broken link")
+	require.Equal(t, 0, audit.BrokenAnchors)
 }

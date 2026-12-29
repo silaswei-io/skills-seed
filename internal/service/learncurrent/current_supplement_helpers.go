@@ -14,6 +14,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
@@ -30,6 +31,7 @@ func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSu
 		return patterns
 	}
 	fallbacks := sameModuleSourceFallbacksFromSupplement(input)
+	evidenceOpts := supplementBusinessEvidenceOptions(input)
 	verified := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
@@ -60,7 +62,7 @@ func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSu
 		}
 		if !pattern.AllowsHardConstraint() && pattern.Category == domain.CategoryBusiness {
 			var keep bool
-			pattern, keep = knowledge.EnforceBusinessPrimaryEvidence(pattern, fallbacks)
+			pattern, keep = knowledge.EnforceBusinessPrimaryEvidenceWithOptions(pattern, fallbacks, evidenceOpts)
 			if !keep {
 				continue
 			}
@@ -123,6 +125,31 @@ func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []
 		})
 	}
 	return out
+}
+
+func supplementBusinessEvidenceOptions(input *agent.LearningSupplement) knowledge.BusinessEvidenceOptions {
+	if input == nil || len(input.SourceHashes) == 0 {
+		return knowledge.BusinessEvidenceOptions{}
+	}
+	count := 0
+	allDemo := true
+	for p := range input.SourceHashes {
+		clean := normalizeModuleRelPath(p)
+		if clean == "" || sourcecode.IsDocument(clean) || sourcecode.IsProcedureSource(clean) {
+			continue
+		}
+		count++
+		if !sourcecode.IsDemoOrPlaceholderPath(clean) {
+			allDemo = false
+			break
+		}
+	}
+	if count > 0 && allDemo {
+		return knowledge.BusinessEvidenceOptions{
+			IsAllowedDemoPath: func(string) bool { return true },
+		}
+	}
+	return knowledge.BusinessEvidenceOptions{}
 }
 
 // verifiedSupplementMethod 用本轮 CodeGraph 符号事实覆盖 AI 声明的入口签名。

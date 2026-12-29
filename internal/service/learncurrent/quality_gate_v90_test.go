@@ -454,4 +454,329 @@ func TestBatchQualityGateTriggersSingleTargetedRetryWithOffToLowEscalation(t *te
 		require.False(t, recovered)
 		require.Len(t, patterns, 1)
 	})
+
+	// 场景 D（P0-1 防退化）：attempt1 返回空产出时严禁覆盖 attempt0 合法模式，且 qualityRecovered 必须为 false。
+	t.Run("empty retry attempt never overwrites valid attempt0 and reports recovered=false", func(t *testing.T) {
+		var calls int32
+		cont := makeCont(t, func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+			n := atomic.AddInt32(&calls, 1)
+			if n == 1 {
+				return &agent.AnalyzeCurrentCodebaseBatchResult{
+					Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+						FocusID:   pack.Focus.ID,
+						FocusName: pack.Focus.Name,
+						Patterns: []domain.Pattern{{
+							ID:          "orders-vague",
+							Name:        "订单延期",
+							Category:    domain.CategoryBusiness,
+							Description: "Function body not provided in structural evidence; meaning unknown.",
+							Rule:        "TODO",
+							GoodExample: "func ExtendOrder(id string) error",
+							Confidence:  0.85,
+							ScopePath:   "internal/orders",
+							EvidenceLocations: []domain.PatternEvidenceLocation{
+								{Path: "internal/orders/service.go", Line: 3, Symbol: "ExtendOrder", Kind: "function"},
+							},
+						}},
+					}},
+				}, nil
+			}
+			// 重试返回空结果（0 模式）
+			return &agent.AnalyzeCurrentCodebaseBatchResult{
+				Focuses: []agent.AnalyzeCurrentEvidenceResult{{
+					FocusID:   pack.Focus.ID,
+					FocusName: pack.Focus.Name,
+					Patterns:  nil,
+				}},
+			}, nil
+		})
+
+		patterns, _, retried, recovered, err := executeModuleBatch(context.Background(), cont, learnCurrentProjectOptions{}, root, makeJob())
+		require.NoError(t, err)
+		require.Equal(t, int32(2), atomic.LoadInt32(&calls))
+		require.True(t, retried)
+		require.False(t, recovered, "empty retry output must never report recovered=true")
+		require.Len(t, patterns, 1, "valid attempt0 pattern must not be wiped by empty retry")
+		require.Equal(t, "orders-vague", patterns[0].ID)
+	})
+
+	// 场景 E（P0-1 按 focusID 保护）：多焦点批次中，焦点 A 首轮已达标、焦点 B 首轮失败；
+	// 重试修复了焦点 B 但对焦点 A 返回空，合并后必须同时保留焦点 A 的首轮成果与焦点 B 的修复成果。
+	t.Run("per-focus merge protects healthy focusA while adopting fixed focusB", func(t *testing.T) {
+		writeLearnFile(t, root, "internal/billing/charge.go", "package billing\n\nfunc Charge(id string) error {\n\treturn nil\n}\n")
+		packA := &moduleStructuralPack{
+			Module: candidateModule{
+				ID:    "mod-billing",
+				Path:  "internal/billing",
+				Files: []string{"internal/billing/charge.go"},
+			},
+			Focus: domain.EvidenceFocus{
+				ID:         "mod-billing",
+				Name:       "internal/billing",
+				EntryPaths: []string{"internal/billing/charge.go"},
+			},
+		}
+		multiJob := moduleBatchJob{
+			number: 2,
+			mode:   analyzer.FocusAnalysisModeFull,
+			packs:  []*moduleStructuralPack{packA, pack},
+			input: &agent.LearningSupplement{
+				Focus:    packA.Focus,
+				Evidence: `{"mode":"module_synthesis"}`,
+				SourceHashes: map[string]string{
+					"internal/billing/charge.go":          "hash-bill",
+					"internal/orders/service.go":          "hash-go",
+					"internal/orders/orders.swagger.json": "hash-swagger",
+				},
+				SourceRanges: map[string][]agent.SourceRange{
+					"internal/billing/charge.go":          {{Start: 1, End: 5}},
+					"internal/orders/service.go":          {{Start: 1, End: 5}},
+					"internal/orders/orders.swagger.json": {{Start: 1, End: 1}},
+				},
+				Symbols: map[string][]agent.SupplementSymbol{
+					"internal/billing/charge.go": {{Name: "Charge", Line: 3, Signature: "func Charge(id string) error"}},
+					"internal/orders/service.go": {{Name: "ExtendOrder", Line: 3, Signature: "func ExtendOrder(id string) error"}},
+				},
+			},
+		}
+
+		var calls int32
+		cont := makeCont(t, func(ctx context.Context, req *agent.AnalyzeCurrentCodebaseBatchRequest) (*agent.AnalyzeCurrentCodebaseBatchResult, error) {
+			n := atomic.AddInt32(&calls, 1)
+			if n == 1 {
+				return &agent.AnalyzeCurrentCodebaseBatchResult{
+					Focuses: []agent.AnalyzeCurrentEvidenceResult{
+						{
+							FocusID:   packA.Focus.ID,
+							FocusName: packA.Focus.Name,
+							Patterns: []domain.Pattern{{
+								ID:          "billing-charge",
+								Name:        "账单扣费状态机",
+								Category:    domain.CategoryBusiness,
+								Description: "Charge 统一校验账单幂等键并完成扣费落账。",
+								Rule:        "所有扣费动作必须经过 internal/billing/charge.go 的 Charge。",
+								GoodExample: "func Charge(id string) error",
+								Confidence:  0.9,
+								ScopePath:   "internal/billing",
+								EvidenceLocations: []domain.PatternEvidenceLocation{
+									{Path: "internal/billing/charge.go", Line: 3, Symbol: "Charge", Kind: "function"},
+								},
+							}},
+						},
+						{
+							FocusID:   pack.Focus.ID,
+							FocusName: pack.Focus.Name,
+							Patterns: []domain.Pattern{{
+								ID:          "orders-extend",
+								Name:        "订单延期业务流程",
+								Category:    domain.CategoryBusiness,
+								Description: "订单延期处理流程，定义在 swagger 路由契约中。",
+								Rule:        "订单延期需校验状态后更新有效期。",
+								GoodExample: "ExtendOrder",
+								Confidence:  0.85,
+								ScopePath:   "internal/orders",
+								EvidenceLocations: []domain.PatternEvidenceLocation{
+									{Path: "internal/orders/orders.swagger.json", Line: 1, Symbol: "ExtendOrder", Kind: "route"},
+								},
+							}},
+						},
+					},
+				}, nil
+			}
+			// attempt1 修复了 packB，但丢空了原本已达标的 packA
+			return &agent.AnalyzeCurrentCodebaseBatchResult{
+				Focuses: []agent.AnalyzeCurrentEvidenceResult{
+					{FocusID: packA.Focus.ID, FocusName: packA.Focus.Name, Patterns: nil},
+					{
+						FocusID:   pack.Focus.ID,
+						FocusName: pack.Focus.Name,
+						Patterns: []domain.Pattern{{
+							ID:          "orders-extend",
+							Name:        "订单延期业务流程",
+							Category:    domain.CategoryBusiness,
+							Description: "ExtendOrder 承载订单延期状态校验与有效期更新。",
+							Rule:        "订单延期必须经由 internal/orders/service.go 的 ExtendOrder 执行。",
+							GoodExample: "func ExtendOrder(id string) error",
+							Confidence:  0.9,
+							ScopePath:   "internal/orders",
+							EvidenceLocations: []domain.PatternEvidenceLocation{
+								{Path: "internal/orders/service.go", Line: 3, Symbol: "ExtendOrder", Kind: "function"},
+							},
+						}},
+					},
+				},
+			}, nil
+		})
+
+		patterns, _, retried, recovered, err := executeModuleBatch(context.Background(), cont, learnCurrentProjectOptions{}, root, multiJob)
+		require.NoError(t, err)
+		require.True(t, retried)
+		require.True(t, recovered)
+		require.Len(t, patterns, 2, "must retain healthy focusA from attempt0 AND fixed focusB from attempt1")
+		ids := []string{patterns[0].ID, patterns[1].ID}
+		require.ElementsMatch(t, []string{"billing-charge", "orders-extend"}, ids)
+	})
+}
+
+func TestPruneUnreachableTopLevelBindingsEdgeCases(t *testing.T) {
+	// 1. 逗号多变量声明 `const a = [...], b = [...]` 必须保守跳过不误删 b。
+	commaSrc := `
+const unusedA = [{ module: 'dead-a' }], activeB = [{ module: 'live-b' }]
+export default activeB
+`
+	prunedComma := pruneUnreachableTopLevelBindings(commaSrc, ".ts")
+	require.Contains(t, prunedComma, "activeB")
+	require.Contains(t, prunedComma, "live-b")
+	require.Contains(t, prunedComma, "export default activeB")
+
+	// 2. 正则字面量含未配对括号/引号（/\(/、/foo'bar/）与顶层控制流关键字（if/try/catch）绝不破坏切分与导出。
+	regexAndCtrlSrc := `
+const deadRoutes = [{ module: 'dead-only' }]
+const patternA = /\(/
+const patternB = /foo'bar/
+const activeRoutes = [{ module: 'live-orders', re: patternA, re2: patternB }]
+if (activeRoutes.length > 0) {
+  try {
+    register(activeRoutes)
+  } catch (e) {
+    throw e
+  }
+}
+export default activeRoutes
+`
+	prunedRegex := pruneUnreachableTopLevelBindings(regexAndCtrlSrc, ".ts")
+	require.NotContains(t, prunedRegex, "dead-only")
+	require.Contains(t, prunedRegex, "live-orders")
+	require.Contains(t, prunedRegex, "export default activeRoutes")
+}
+
+func TestPublicLibZeroFalseKillForGoPkgAndPackageJSONExports(t *testing.T) {
+	// 1. Go 仓库：cmd/cli/main.go 仅导入 3 个 pkg/* 子包，其余 9 个公开 pkg/* 库子包绝不能被误杀。
+	goRoot := t.TempDir()
+	writeLearnFile(t, goRoot, "cmd/cli/main.go", `package main
+import (
+	"example.com/lib/pkg/mod_00"
+	"example.com/lib/pkg/mod_01"
+	"example.com/lib/pkg/mod_02"
+)
+func main() { mod_00.Run(); mod_01.Run(); mod_02.Run() }
+`)
+	goIdx := &codegraph.Index{
+		Files: []codegraph.File{{Path: "cmd/cli/main.go", Language: "go"}},
+		Nodes: []codegraph.Node{{ID: "main", Path: "cmd/cli/main.go", Name: "main", Kind: "function", Exported: false, Line: 7}},
+	}
+	for i := 0; i < 12; i++ {
+		p := fmt.Sprintf("pkg/mod_%02d/api.go", i)
+		writeLearnFile(t, goRoot, p, fmt.Sprintf("package mod_%02d\nfunc Run() error { return nil }\n", i))
+		goIdx.Files = append(goIdx.Files, codegraph.File{Path: p, Language: "go"})
+		goIdx.Nodes = append(goIdx.Nodes, codegraph.Node{
+			ID: fmt.Sprintf("fn:%02d", i), Path: p, Name: "Run", Kind: "function", Exported: true, Line: 2, EndLine: 15,
+		})
+		if i < 3 {
+			goIdx.Dependencies = append(goIdx.Dependencies, codegraph.Dependency{Source: "cmd/cli/main.go", Target: p})
+		}
+	}
+	goAgg := aggregateCodeModulesWithRoot(goRoot, goIdx, nil)
+	for i := 0; i < 12; i++ {
+		p := fmt.Sprintf("pkg/mod_%02d/api.go", i)
+		require.Contains(t, goAgg.FileToModule, p, "public Go pkg/ subpackage %s must never be pruned", p)
+	}
+
+	// 2. npm 公共库：package.json 声明 exports/types/main 且含 src/router 与 src/server 库子模块（无前端页面组件与显式应用入口），绝不误杀同级子包。
+	npmRoot := t.TempDir()
+	writeLearnFile(t, npmRoot, "package.json", `{
+  "name": "universal-sdk",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": "./dist/index.js", "./*": "./dist/*/index.js" }
+}`)
+	writeLearnFile(t, npmRoot, "src/index.ts", `
+export * from './router/matcher'
+export * from './server/adapter'
+export * from './sub_00/api'
+export * from './sub_01/api'
+`)
+	writeLearnFile(t, npmRoot, "src/router/matcher.ts", "export function matchRoute(p: string) { return p }\n")
+	writeLearnFile(t, npmRoot, "src/server/adapter.ts", "export function createAdapter() { return {} }\n")
+	npmIdx := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "src/index.ts", Language: "typescript"},
+			{Path: "src/router/matcher.ts", Language: "typescript"},
+			{Path: "src/server/adapter.ts", Language: "typescript"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "idx", Path: "src/index.ts", Name: "version", Kind: "function", Exported: true, Line: 1},
+			{ID: "rt", Path: "src/router/matcher.ts", Name: "matchRoute", Kind: "function", Exported: true, Line: 1, EndLine: 10},
+			{ID: "sv", Path: "src/server/adapter.ts", Name: "createAdapter", Kind: "function", Exported: true, Line: 1, EndLine: 10},
+		},
+		Unindexed: []string{"package.json"},
+	}
+	for i := 0; i < 10; i++ {
+		p := fmt.Sprintf("src/sub_%02d/api.ts", i)
+		writeLearnFile(t, npmRoot, p, "export function run(x: number) { return x + 1 }\n")
+		npmIdx.Files = append(npmIdx.Files, codegraph.File{Path: p, Language: "typescript"})
+		npmIdx.Nodes = append(npmIdx.Nodes, codegraph.Node{
+			ID: fmt.Sprintf("sub:%02d", i), Path: p, Name: "run", Kind: "function", Exported: true, Line: 1, EndLine: 10,
+		})
+	}
+	npmAgg := aggregateCodeModulesWithRoot(npmRoot, npmIdx, nil)
+	for i := 0; i < 10; i++ {
+		p := fmt.Sprintf("src/sub_%02d/api.ts", i)
+		require.Contains(t, npmAgg.FileToModule, p, "declared npm library subpackage %s must never be pruned", p)
+	}
+}
+
+func TestGoEmbedSQLPreservedAndTier1MigrationDoesNotTriggerContractGate(t *testing.T) {
+	// P1-2: Go //go:embed 指令引用的 SQL 绝不能被剥离注释后误判为孤立快照。
+	root := t.TempDir()
+	writeLearnFile(t, root, "internal/store/embed.go", `package store
+import "embed"
+
+//go:embed sqls/*.sql
+var EmbeddedSQL embed.FS
+
+func LoadInitSQL() ([]byte, error) { return EmbeddedSQL.ReadFile("sqls/app_v1.0.0.sql") }
+`)
+	writeLearnFile(t, root, "internal/store/sqls/app_v1.0.0.sql", "CREATE TABLE orders (id INT PRIMARY KEY);\n")
+
+	// 直接验证 stripSourceComments 保留 //go:embed 指令行，同时剥离普通注释。
+	stripped := stripSourceComments("// ordinary comment\n//go:embed sqls/*.sql\nvar fs embed.FS\n", ".go")
+	require.NotContains(t, stripped, "ordinary comment")
+	require.Contains(t, stripped, "//go:embed sqls/*.sql")
+
+	idx := &codegraph.Index{
+		Files:     []codegraph.File{{Path: "internal/store/embed.go", Language: "go"}},
+		Nodes:     []codegraph.Node{{ID: "ld", Path: "internal/store/embed.go", Name: "LoadInitSQL", Kind: "function", Exported: true, Line: 7, EndLine: 15}},
+		Unindexed: []string{"internal/store/sqls/app_v1.0.0.sql"},
+	}
+	agg := aggregateCodeModulesWithRoot(root, idx, nil)
+	require.Contains(t, agg.FileToModule, "internal/store/sqls/app_v1.0.0.sql", "go:embed referenced SQL must not be filtered as orphan")
+
+	// P2-2: 混合模块中引用 Tier 1 迁移 SQL 的业务模式不触发 contract_primary_evidence 红线。
+	pack := &moduleStructuralPack{
+		Module: candidateModule{
+			ID:    "mod-store",
+			Path:  "internal/store",
+			Files: []string{"internal/store/embed.go", "internal/store/migrations/001_init.up.sql"},
+		},
+		Focus: domain.EvidenceFocus{ID: "mod-store", Name: "internal/store"},
+	}
+	pat := domain.Pattern{
+		ID:          "store-migration",
+		Name:        "账单初始化表结构迁移约定",
+		Category:    domain.CategoryBusiness,
+		Description: "订单与账单初始化表结构通过 001_init.up.sql 统一定义并在启动期执行迁移。",
+		Rule:        "新增核心表结构变更必须以顺序迁移 SQL 落盘至 internal/store/migrations。",
+		Confidence:  0.9,
+		EvidenceLocations: []domain.PatternEvidenceLocation{
+			{Path: "internal/store/migrations/001_init.up.sql", Kind: "file"},
+		},
+	}
+	report := evaluateModuleBatchQuality(
+		[]*moduleStructuralPack{pack},
+		&agent.LearningSupplement{SourceHashes: map[string]string{"internal/store/embed.go": "h1", "internal/store/migrations/001_init.up.sql": "h2"}},
+		map[string][]domain.Pattern{"mod-store": {pat}},
+		map[string][]domain.Pattern{"mod-store": {pat}},
+	)
+	require.True(t, report.Passed, "Tier 1 migration sql evidence must not trip contract_primary_evidence gate")
 }

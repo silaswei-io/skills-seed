@@ -1,9 +1,13 @@
 package knowledge
 
 import (
+	"context"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/repositoryscope"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,7 +95,21 @@ func TestEnforceBusinessPrimaryEvidenceReordersAndReanchorsFromContractOrDemo(t 
 	require.True(t, keep)
 	require.Equal(t, domain.CategoryAPI, demoted.Category)
 
-	// 6. 纯模板/迁移 SQL 仓的声明式业务模式不受误杀。
+	// 6. 纯手写 OpenAPI YAML 契约无源码实现时，降级归口至 api 分类（与纯 .proto 仓一致）。
+	openAPIYAML := domain.Pattern{
+		ID:       "openapi-contract",
+		Name:     "订单 REST OpenAPI 契约",
+		Category: domain.CategoryBusiness,
+		Source:   domain.SourceLearnedCurrent,
+		EvidenceLocations: []domain.PatternEvidenceLocation{
+			{Path: "contracts/openapi.yaml", Line: 8, Symbol: "listOrders", Kind: "route"},
+		},
+	}
+	demotedOpenAPI, keep := EnforceBusinessPrimaryEvidence(openAPIYAML, nil)
+	require.True(t, keep)
+	require.Equal(t, domain.CategoryAPI, demotedOpenAPI.Category)
+
+	// 7. 纯模板/迁移 SQL 仓的声明式业务模式不受误杀。
 	templatePat := domain.Pattern{
 		ID:       "tpl-scaffold",
 		Name:     "服务脚手架模板约定",
@@ -104,4 +122,110 @@ func TestEnforceBusinessPrimaryEvidenceReordersAndReanchorsFromContractOrDemo(t 
 	keptTpl, keep := EnforceBusinessPrimaryEvidence(templatePat, nil)
 	require.True(t, keep)
 	require.Equal(t, domain.CategoryBusiness, keptTpl.Category)
+}
+
+func TestVerifyProjectKnowledgePreservesPureExampleRepoAndCoreReferencedDemo(t *testing.T) {
+	// 1. 纯示例/教程仓：全部模块与模式均位于 examples/ 下，VerifyProjectKnowledge 必须保持上下游一致，绝不清空。
+	pureRoot := t.TempDir()
+	writeKnowledgeFile(t, pureRoot, "examples/quickstart/server.go", "package quickstart\n\nfunc StartServer() error { return nil }\n")
+	pureIdx := &codegraph.Index{
+		Files: []codegraph.File{{Path: "examples/quickstart/server.go", Language: "go"}},
+		Nodes: []codegraph.Node{{ID: "fn:start", Path: "examples/quickstart/server.go", Name: "StartServer", Kind: "function", Exported: true, Line: 3}},
+	}
+	pureProfile := &domain.ProjectProfile{
+		ProjectName: "sdk-examples",
+		Language:    "go",
+		KeyModules:  []domain.ModuleInfo{{Name: "quickstart", Path: "examples/quickstart"}},
+	}
+	purePatterns := []domain.Pattern{{
+		ID:          "quickstart-server",
+		Name:        "快速启动示例服务",
+		Category:    domain.CategoryBusiness,
+		Source:      domain.SourceLearnedCurrent,
+		Description: "StartServer 演示最小服务初始化流程。",
+		Rule:        "示例入口统一调用 StartServer。",
+		ScopePath:   "examples/quickstart",
+		EvidenceLocations: []domain.PatternEvidenceLocation{
+			{Path: "examples/quickstart/server.go", Line: 3, Symbol: "StartServer", Kind: "function"},
+		},
+	}}
+	gotPureProfile, gotPurePatterns, err := VerifyProjectKnowledge(
+		sourcecode.WithIndex(context.Background(), pureIdx),
+		pureProfile,
+		purePatterns,
+		pureRoot,
+		sourcecode.NewResolver("embedded"),
+		repositoryscope.New(nil),
+	)
+	require.NoError(t, err)
+	require.Len(t, gotPureProfile.KeyModules, 1, "pure example repo KeyModules must be preserved")
+	require.Len(t, gotPurePatterns, 1, "pure example repo business pattern must be preserved")
+
+	// 2. 混合仓：core 业务代码显式依赖 examples/shared_demo/helper.go -> 放行；无外部引用的 plugins/hello -> 剔除。
+	mixedRoot := t.TempDir()
+	writeKnowledgeFile(t, mixedRoot, "internal/core/app.go", "package core\n\nfunc RunCore() error { return nil }\n")
+	writeKnowledgeFile(t, mixedRoot, "examples/shared_demo/helper.go", "package shareddemo\n\nfunc BuildDemoConfig() string { return \"ok\" }\n")
+	writeKnowledgeFile(t, mixedRoot, "plugins/hello/routes.go", "package hello\n\nfunc AddRoutes() {}\n")
+	mixedIdx := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "internal/core/app.go", Language: "go"},
+			{Path: "examples/shared_demo/helper.go", Language: "go"},
+			{Path: "plugins/hello/routes.go", Language: "go"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "n1", Path: "internal/core/app.go", Name: "RunCore", Kind: "function", Exported: true, Line: 3},
+			{ID: "n2", Path: "examples/shared_demo/helper.go", Name: "BuildDemoConfig", Kind: "function", Exported: true, Line: 3},
+			{ID: "n3", Path: "plugins/hello/routes.go", Name: "AddRoutes", Kind: "function", Exported: true, Line: 3},
+		},
+		Dependencies: []codegraph.Dependency{
+			{Source: "internal/core/app.go", Target: "examples/shared_demo/helper.go"},
+		},
+	}
+	mixedProfile := &domain.ProjectProfile{
+		ProjectName: "app",
+		Language:    "go",
+		KeyModules: []domain.ModuleInfo{
+			{Name: "core", Path: "internal/core"},
+			{Name: "shared_demo", Path: "examples/shared_demo"},
+			{Name: "hello", Path: "plugins/hello"},
+		},
+	}
+	mixedPatterns := []domain.Pattern{
+		{
+			ID:        "ref-demo",
+			Name:      "核心引用的示例配置构造",
+			Category:  domain.CategoryBusiness,
+			Source:    domain.SourceLearnedCurrent,
+			ScopePath: "examples/shared_demo",
+			EvidenceLocations: []domain.PatternEvidenceLocation{
+				{Path: "examples/shared_demo/helper.go", Line: 3, Symbol: "BuildDemoConfig", Kind: "function"},
+			},
+		},
+		{
+			ID:        "unused-hello",
+			Name:      "未引用占位插件",
+			Category:  domain.CategoryBusiness,
+			Source:    domain.SourceLearnedCurrent,
+			ScopePath: "plugins/hello",
+			EvidenceLocations: []domain.PatternEvidenceLocation{
+				{Path: "plugins/hello/routes.go", Line: 3, Symbol: "AddRoutes", Kind: "function"},
+			},
+		},
+	}
+	gotMixedProfile, gotMixedPatterns, err := VerifyProjectKnowledge(
+		sourcecode.WithIndex(context.Background(), mixedIdx),
+		mixedProfile,
+		mixedPatterns,
+		mixedRoot,
+		sourcecode.NewResolver("embedded"),
+		repositoryscope.New(nil),
+	)
+	require.NoError(t, err)
+	modPaths := make([]string, 0, len(gotMixedProfile.KeyModules))
+	for _, m := range gotMixedProfile.KeyModules {
+		modPaths = append(modPaths, m.Path)
+	}
+	require.ElementsMatch(t, []string{"internal/core", "examples/shared_demo"}, modPaths)
+	require.Len(t, gotMixedPatterns, 1)
+	require.Equal(t, "ref-demo", gotMixedPatterns[0].ID)
 }

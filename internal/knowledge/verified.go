@@ -29,18 +29,20 @@ func VerifyProjectKnowledge(ctx context.Context, profile *domain.ProjectProfile,
 		return nil, nil, fmt.Errorf("resolve project knowledge symbols: %w", err)
 	}
 	index := sourcecode.IndexFromContext(ctx)
-	verifier := knowledgeVerifier{root: projectRoot, symbols: sourcecode.NewVerifier(catalog), scope: scope, index: index}
+	allowDemo := newDemoPathAllowMatcher(profile, patterns, index)
+	evidenceOpts := BusinessEvidenceOptions{IsAllowedDemoPath: allowDemo}
+	verifier := knowledgeVerifier{root: projectRoot, symbols: sourcecode.NewVerifier(catalog), scope: scope, index: index, allowDemo: allowDemo}
 	verifiedProfile := verifier.profile(profile)
 	verifiedPatterns := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern = verifier.pattern(pattern)
 		if !pattern.AllowsHardConstraint() && pattern.Category == domain.CategoryBusiness {
 			var fallbacks []domain.PatternEvidenceLocation
-			if len(pattern.EvidenceLocations) > 0 && EvidencePriorityTier(pattern.EvidenceLocations[0].Path) == 2 {
-				fallbacks = sameModuleSourceFallbacksFromIndex(index, pattern)
+			if len(pattern.EvidenceLocations) > 0 && evidencePriorityTierWithOptions(pattern.EvidenceLocations[0].Path, evidenceOpts) == 2 {
+				fallbacks = sameModuleSourceFallbacksFromIndexWithOptions(index, pattern, evidenceOpts)
 			}
 			var keep bool
-			pattern, keep = EnforceBusinessPrimaryEvidence(pattern, fallbacks)
+			pattern, keep = EnforceBusinessPrimaryEvidenceWithOptions(pattern, fallbacks, evidenceOpts)
 			if !keep {
 				continue
 			}
@@ -74,10 +76,11 @@ func nonProcedureReferences(refs []sourcecode.Reference) []sourcecode.Reference 
 }
 
 type knowledgeVerifier struct {
-	root    string
-	symbols *sourcecode.Verifier
-	scope   repositoryscope.Scope
-	index   *codegraph.Index
+	root      string
+	symbols   *sourcecode.Verifier
+	scope     repositoryscope.Scope
+	index     *codegraph.Index
+	allowDemo func(string) bool
 }
 
 func (v knowledgeVerifier) profile(profile *domain.ProjectProfile) *domain.ProjectProfile {
@@ -98,7 +101,10 @@ func (v knowledgeVerifier) profile(profile *domain.ProjectProfile) *domain.Proje
 		if strings.TrimSpace(module.Path) == "" || !v.exists(module.Path) {
 			continue
 		}
-		if sourcecode.IsDemoOrPlaceholderPath(module.Path) || sourcecode.HasBackupOrCopyName(filepath.Base(filepath.ToSlash(module.Path))) {
+		if sourcecode.HasBackupOrCopyName(filepath.Base(filepath.ToSlash(module.Path))) {
+			continue
+		}
+		if sourcecode.IsDemoOrPlaceholderPath(module.Path) && (v.allowDemo == nil || !v.allowDemo(module.Path)) {
 			continue
 		}
 		module.KeyMethods = nil

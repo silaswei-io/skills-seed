@@ -142,11 +142,16 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 
 	// 3. 对含 >=10 个兄弟子目录的父目录执行通用入口/配置注册表可达性去死模块。
 	//    必须具备真实仓库根以剥离注释并读取入口/路由/配置源码，且仓库必须具备应用级入口/路由/前端组件特征，
-	//    绝不允许纯公共库 barrel（如 `src/index.ts` / `mylib/__init__.py`）在无应用入口时触发误杀。
-	if strings.TrimSpace(root) == "" || !repoHasApplicationEntryOrRoutingSignals(index, fileStats, reach) {
+	//    绝不允许纯公共库 barrel（如 `src/index.ts` / `mylib/__init__.py`）或标准对外公共库目录（如 `pkg`）触发误杀。
+	if strings.TrimSpace(root) == "" || !repoHasApplicationEntryOrRoutingSignals(root, index, fileStats, reach) {
 		largeParents = nil
 	}
 	for _, parent := range largeParents {
+		// 豁免 Go/通用公共库对外导出父目录（如 `pkg` / `lib` / `packages`），
+		// 防止 `cmd/cli/main.go` 仅导入少数公开子包时误杀同级公开库包。
+		if isPublicLibraryExportParentDir(parent) {
+			continue
+		}
 		// 若活跃接线文件对该父目录使用了无过滤通配目录加载器（如 import.meta.glob / require.context），
 		// 所有兄弟目录均可能在运行时被动态装载，跳过该父目录的去死筛查以保证零误杀。
 		if parentLoadedByWildcardGlob(parent, wiringSources, pathAliases, fileStats, reach) {
@@ -315,15 +320,61 @@ func hasBackupOrCopyDirName(name string) bool {
 	return sourcecode.HasBackupOrCopyName(name)
 }
 
+// isPublicLibraryExportParentDir 识别标准对外公开库父目录（如 Go 的 `pkg` 或通用 `lib`/`libs`/`packages`），
+// 这类目录的子包供外部消费者按需导入，即使仓内 CLI/入口仅引用少数子包也绝不能剪除其余公开子包。
+func isPublicLibraryExportParentDir(parent string) bool {
+	norm := strings.ToLower(strings.Trim(filepath.ToSlash(strings.TrimSpace(parent)), "/"))
+	switch norm {
+	case "pkg", "lib", "libs", "packages":
+		return true
+	}
+	if strings.HasSuffix(norm, "/pkg") && !strings.Contains("/"+norm+"/", "/internal/") {
+		return true
+	}
+	return false
+}
+
+// packageJSONDeclaresLibraryExports 判断仓库根 package.json 是否声明了库包导出字段（exports/types/typings/main/module）。
+func packageJSONDeclaresLibraryExports(root string) bool {
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	resolved, err := projectpath.CanonicalWithinRoot(root, filepath.Join(root, "package.json"))
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil || len(data) == 0 || len(data) > registryWiringFileMaxReadBytes {
+		return false
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return false
+	}
+	for _, key := range []string{"exports", "types", "typings", "main", "module"} {
+		if val, ok := raw[key]; ok {
+			trimmed := strings.TrimSpace(string(val))
+			if trimmed != "" && trimmed != "null" && trimmed != `""` && trimmed != "{}" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // repoHasApplicationEntryOrRoutingSignals 判断仓库是否具备应用级入口、路由或前端组件特征。
-// 纯公共库（仅含 `src/index.ts`、`mylib/__init__.py`、`pkg/*` 等导出 barrel 与库包）返回 false，
+// 纯公共库（仅含 `src/index.ts`、`mylib/__init__.py`、`pkg/*`，或 package.json 声明库导出且无前端页面框架组件与显式应用启动入口）返回 false，
 // 防止纯公共库在子路径导出场景下被 barrel 接线误杀未集中 re-export 的合法子包。
-func repoHasApplicationEntryOrRoutingSignals(index *codegraph.Index, fileStats map[string]fileSymbolStats, reach *repoGraphReachability) bool {
+func repoHasApplicationEntryOrRoutingSignals(root string, index *codegraph.Index, fileStats map[string]fileSymbolStats, reach *repoGraphReachability) bool {
+	isDeclaredJSLib := packageJSONDeclaresLibraryExports(root)
 	if reach != nil && reach.entrySeedCount > 0 {
 		return true
 	}
 	for _, st := range fileStats {
-		if st.hasProcessEntrypoint || st.hasRoute || st.hasComponent {
+		if st.hasProcessEntrypoint || st.hasComponent {
+			return true
+		}
+		if !isDeclaredJSLib && st.hasRoute {
 			return true
 		}
 	}
@@ -342,6 +393,24 @@ func repoHasApplicationEntryOrRoutingSignals(index *codegraph.Index, fileStats m
 		}
 		base := strings.ToLower(filepath.Base(p))
 		stem := strings.TrimSuffix(base, ext)
+		if isDeclaredJSLib {
+			// package.json 声明库导出时，仅认可明确应用启动入口（main/app/entrypoint/cmd），
+			// 不得仅因库内部提供 `router`/`server` 子模块或 `src/index.ts` barrel 误判为应用仓。
+			switch stem {
+			case "main", "app", "bootstrap", "startup", "entrypoint", "program":
+				return true
+			}
+			dir := strings.ToLower(filepath.ToSlash(filepath.Dir(p)))
+			if dir != "" && dir != "." {
+				for _, seg := range strings.Split(dir, "/") {
+					switch seg {
+					case "cmd", "pages", "views", "screens":
+						return true
+					}
+				}
+			}
+			return false
+		}
 		// 仅识别明确应用启动/路由文件名（排除纯公共库 barrel 如 index / lib / mod / __init__）。
 		switch stem {
 		case "main", "app", "server", "bootstrap", "startup", "entrypoint", "program",
@@ -875,7 +944,12 @@ func pruneUnreachableTopLevelBindings(stripped, ext string) string {
 			out.WriteByte('\n')
 		}
 	}
-	return out.String()
+	pruned := out.String()
+	// 安全护栏：原文件含显式模块导出，若剪枝后导出丢失（异常语法边界）立即保守回退原文本。
+	if !hasExplicitJSModuleExport(pruned) {
+		return stripped
+	}
+	return pruned
 }
 
 func hasExplicitJSModuleExport(src string) bool {
@@ -905,6 +979,7 @@ func splitTopLevelJSStatements(src string) []string {
 	depthBrace, depthBracket, depthParen := 0, 0, 0
 	inStr := byte(0)
 	escaped := false
+	regexAllowed := true
 
 	flush := func(end int) {
 		seg := strings.TrimSpace(src[start:end])
@@ -923,64 +998,112 @@ func splitTopLevelJSStatements(src string) []string {
 		return 0
 	}
 
-	for i := 0; i < len(src); i++ {
+	for i := 0; i < len(src); {
 		ch := src[i]
 		if inStr != 0 {
 			if escaped {
 				escaped = false
+				i++
 				continue
 			}
 			if ch == '\\' {
 				escaped = true
+				i++
 				continue
 			}
 			if ch == inStr {
 				inStr = 0
+				regexAllowed = false
 			}
+			i++
 			continue
 		}
 		if ch == '"' || ch == '\'' || ch == '`' {
 			inStr = ch
+			i++
+			continue
+		}
+		if ch == '/' && regexAllowed {
+			if endIdx, ok := scanJSRegexLiteral(src, i); ok {
+				i = endIdx
+				regexAllowed = false
+				continue
+			}
+		}
+		if isJSIdentStart(ch) {
+			j := i + 1
+			for j < len(src) && isJSIdentPart(src[j]) {
+				j++
+			}
+			regexAllowed = isJSKeywordAllowingRegex(src[i:j])
+			i = j
+			continue
+		}
+		if ch >= '0' && ch <= '9' {
+			j := i + 1
+			for j < len(src) && (isJSIdentPart(src[j]) || src[j] == '.') {
+				j++
+			}
+			regexAllowed = false
+			i = j
 			continue
 		}
 		switch ch {
 		case '{':
 			depthBrace++
+			regexAllowed = true
 		case '}':
 			if depthBrace > 0 {
 				depthBrace--
 			}
+			regexAllowed = true
 		case '[':
 			depthBracket++
+			regexAllowed = true
 		case ']':
 			if depthBracket > 0 {
 				depthBracket--
 			}
+			regexAllowed = false
 		case '(':
 			depthParen++
+			regexAllowed = true
 		case ')':
 			if depthParen > 0 {
 				depthParen--
 			}
+			regexAllowed = false
 		case ';':
 			if depthBrace == 0 && depthBracket == 0 && depthParen == 0 {
 				flush(i + 1)
 			}
+			regexAllowed = true
 		case '\n':
 			if depthBrace == 0 && depthBracket == 0 && depthParen == 0 {
 				prev := prevNonWS(i)
-				if prev == 0 || isJSStatementContinuationChar(prev) {
-					continue
-				}
-				nextIdx := i + 1
-				for nextIdx < len(src) && (src[nextIdx] == ' ' || src[nextIdx] == '\t') {
-					nextIdx++
-				}
-				if startsTopLevelJSStatement(src[nextIdx:]) {
-					flush(i + 1)
+				if prev != 0 && !isJSStatementContinuationChar(prev) {
+					nextIdx := i + 1
+					for nextIdx < len(src) && (src[nextIdx] == ' ' || src[nextIdx] == '\t') {
+						nextIdx++
+					}
+					if startsTopLevelJSStatement(src[nextIdx:]) {
+						flush(i + 1)
+						regexAllowed = true
+					}
 				}
 			}
+		case '+', '-':
+			if i+1 < len(src) && src[i+1] == ch {
+				i += 2
+				continue
+			}
+			regexAllowed = true
+		default:
+			if !isASCIIWhitespace(ch) {
+				regexAllowed = true
+			}
 		}
+		i++
 	}
 	if start < len(src) {
 		flush(len(src))
@@ -1001,13 +1124,16 @@ func startsTopLevelJSStatement(rest string) bool {
 	for _, kw := range []string{
 		"const ", "let ", "var ", "export ", "export{", "import ", "import(",
 		"function ", "async ", "class ", "interface ", "type ", "enum ",
+		"try ", "try{", "catch ", "catch(", "catch{", "finally ", "finally{",
+		"if ", "if(", "else ", "else{", "for ", "for(", "while ", "while(",
+		"do ", "do{", "switch ", "switch(", "return ", "return;", "return\n", "throw ",
 		"module.exports", "exports.",
 	} {
 		if strings.HasPrefix(rest, kw) {
 			return true
 		}
 	}
-	// 顶层函数/方法调用语句（如 setModuleConfig(mainModules) / router.addRoute(...)）。
+	// 顶层函数/方法调用或赋值语句（如 registerRoutes(routes) / router.addRoute(...)）。
 	if len(rest) > 0 && isJSIdentStart(rest[0]) {
 		j := 1
 		for j < len(rest) && (isJSIdentPart(rest[j]) || rest[j] == '.') {
@@ -1024,7 +1150,7 @@ func startsTopLevelJSStatement(rest string) bool {
 }
 
 // parsePrunableTopLevelJSBinding 仅识别非导出的、单标识符的、右值为纯数据/路由/配置字面量或箭头函数的顶层声明，
-// 避免误剪带副作用的顶层函数调用初始化语句（如 const app = createApp()）。
+// 拒绝逗号多变量声明（`const a = [...], b = [...]`）与带副作用的顶层函数调用初始化语句（如 `const app = createApp()`）。
 func parsePrunableTopLevelJSBinding(stmt string) (string, bool) {
 	trimmed := strings.TrimSpace(stmt)
 	var rest string
@@ -1077,6 +1203,10 @@ func parsePrunableTopLevelJSBinding(stmt string) (string, bool) {
 			if dParen > 0 {
 				dParen--
 			}
+		case ',':
+			if dAngle == 0 && dBrace == 0 && dBracket == 0 && dParen == 0 {
+				return "", false
+			}
 		case '=':
 			if dAngle == 0 && dBrace == 0 && dBracket == 0 && dParen == 0 {
 				// 跳过 `==` / `=>`
@@ -1094,7 +1224,7 @@ func parsePrunableTopLevelJSBinding(stmt string) (string, bool) {
 		return "", false
 	}
 	rhs := strings.TrimSpace(afterName[eqIdx+1:])
-	if rhs == "" {
+	if rhs == "" || hasTopLevelJSComma(rhs) {
 		return "", false
 	}
 	switch rhs[0] {
@@ -1108,6 +1238,93 @@ func parsePrunableTopLevelJSBinding(stmt string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// hasTopLevelJSComma 检测初始化表达式在嵌套深度 0 处是否存在逗号（用于保守拦截 `const a = [...], b = [...]` 多变量声明）。
+func hasTopLevelJSComma(expr string) bool {
+	dBrace, dBracket, dParen := 0, 0, 0
+	inStr := byte(0)
+	escaped := false
+	regexAllowed := true
+	for i := 0; i < len(expr); {
+		ch := expr[i]
+		if inStr != 0 {
+			if escaped {
+				escaped = false
+				i++
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+				regexAllowed = false
+			}
+			i++
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			i++
+			continue
+		}
+		if ch == '/' && regexAllowed {
+			if endIdx, ok := scanJSRegexLiteral(expr, i); ok {
+				i = endIdx
+				regexAllowed = false
+				continue
+			}
+		}
+		if isJSIdentStart(ch) {
+			j := i + 1
+			for j < len(expr) && isJSIdentPart(expr[j]) {
+				j++
+			}
+			regexAllowed = isJSKeywordAllowingRegex(expr[i:j])
+			i = j
+			continue
+		}
+		switch ch {
+		case '{':
+			dBrace++
+			regexAllowed = true
+		case '}':
+			if dBrace > 0 {
+				dBrace--
+			}
+			regexAllowed = true
+		case '[':
+			dBracket++
+			regexAllowed = true
+		case ']':
+			if dBracket > 0 {
+				dBracket--
+			}
+			regexAllowed = false
+		case '(':
+			dParen++
+			regexAllowed = true
+		case ')':
+			if dParen > 0 {
+				dParen--
+			}
+			regexAllowed = false
+		case ',':
+			if dBrace == 0 && dBracket == 0 && dParen == 0 {
+				return true
+			}
+			regexAllowed = true
+		default:
+			if !isASCIIWhitespace(ch) {
+				regexAllowed = true
+			}
+		}
+		i++
+	}
+	return false
 }
 
 func containsPathBounded(haystack, needle string) bool {
@@ -1278,6 +1495,16 @@ func stripSourceComments(src, ext string) string {
 		if !hashLang && ch == '/' {
 			if i+1 < len(src) && src[i+1] == '/' {
 				nl := strings.IndexByte(src[i:], '\n')
+				// 保留 Go 编译器 `//go:embed` 指令，避免合法内嵌资源（如 SQL/模板）被误判为无引用孤立文件。
+				if goRawBacktick && strings.HasPrefix(src[i:], "//go:embed") {
+					if nl < 0 {
+						out.WriteString(src[i:])
+						break
+					}
+					out.WriteString(src[i : i+nl+1])
+					i += nl + 1
+					continue
+				}
 				if nl < 0 {
 					break
 				}

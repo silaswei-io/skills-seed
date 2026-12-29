@@ -414,11 +414,8 @@ func executeModuleBatch(
 		// 自愈重跑异常时保留首轮已通过校验的产物，避免丢失有效知识。
 		return attempt0.verified, attempt0.retiredIDs, true, false, nil
 	}
-	report1 := evaluateModuleBatchQuality(job.packs, retryInput, attempt1.preGateByFocus, attempt1.verifiedByFocus)
-	if report1.Passed || report1.Score > report0.Score || (report1.Score == report0.Score && len(attempt1.verified) > len(attempt0.verified)) {
-		return attempt1.verified, attempt1.retiredIDs, true, report1.Passed, nil
-	}
-	return attempt0.verified, attempt0.retiredIDs, true, false, nil
+	merged, recovered := mergeQualityRetryAttempt(job.packs, retryInput, attempt0, report0, attempt1)
+	return merged.verified, merged.retiredIDs, true, recovered, nil
 }
 
 type moduleBatchAttemptResult struct {

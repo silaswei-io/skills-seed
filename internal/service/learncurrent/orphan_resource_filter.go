@@ -16,7 +16,7 @@ import (
 var (
 	// sqlMigrationFilePattern 识别常见数据库迁移框架的编号迁移文件（如 V1__init.sql、0001_init.up.sql）。
 	sqlMigrationFilePattern = regexp.MustCompile(`(?i)(^v\d+__|\.(up|down)\.sql$)`)
-	// sqlSnapshotFilePattern 识别日期/版本/导出快照类孤立 SQL 文件名（如 2026年1月送检.sql、app_v1.0.0.sql、db_dump_2025.sql）。
+	// sqlSnapshotFilePattern 识别日期/版本/导出快照类孤立 SQL 文件名（如 2025年1月快照.sql、app_v1.0.0.sql、db_dump_2025.sql）。
 	sqlSnapshotFilePattern = regexp.MustCompile(`(?i)(20\d{2}年|[_-]v\d+\.\d+|[_-](dump|backup|bak|snapshot|export|archive)\b)`)
 )
 
@@ -373,7 +373,23 @@ func isSQLFileReferencedByCodeOrMigration(relSQLPath string, codeRefs map[string
 		if strings.Contains(stripped, relSQLPath) || strings.Contains(stripped, base) {
 			return true
 		}
-		if dir != "" && dir != "." && (containsPathBounded(stripped, dir+"/") || strings.Contains(stripped, "file://"+dir)) {
+		if dir != "" && dir != "." && (containsPathBounded(stripped, dir+"/") || strings.Contains(stripped, "file://"+dir) || hasGoEmbedDirectiveForDir(stripped, dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGoEmbedDirectiveForDir(stripped, dir string) bool {
+	if !strings.Contains(stripped, "//go:embed") || dir == "" || dir == "." {
+		return false
+	}
+	for _, line := range strings.Split(stripped, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "//go:embed") {
+			continue
+		}
+		if containsPathBounded(trimmed, dir) || containsPathBounded(trimmed, filepath.Base(dir)) {
 			return true
 		}
 	}
