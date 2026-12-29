@@ -206,6 +206,7 @@ func aggregateCodeModulesWithRoot(root string, index *codegraph.Index, existingP
 	}
 
 	candidates = filterDeadSiblingDirectoriesByRegistryReachability(root, index, candidates, fileStats, existingPaths, reach, res.FilteredReason)
+	candidates = filterOrphanedHistoricalResourcesAndDemos(root, index, candidates, fileStats, existingPaths, reach, res.FilteredReason)
 	candidates = filterIsolatedDeadDirectories(candidates, fileStats, existingPaths, reach, res.FilteredReason)
 	sort.Strings(candidates)
 	if len(candidates) == 0 {

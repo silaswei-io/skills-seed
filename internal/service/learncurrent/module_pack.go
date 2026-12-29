@@ -309,11 +309,20 @@ func buildModuleStructuralPackWithGraph(
 
 	// 3. 按「入口可达性与入度 + 文件行数与符号密度 + 路由/组件 + 跨模块调用 + 既有模式/增量变更」对模块内文件排序，
 	// 确保核心大文件与高密度入口必进前排，同时降权 0 入度且入口不可达的孤立文件。
+	hasImplFiles := false
+	for _, f := range mod.Files {
+		if sourcecode.IsImplementationSourcePath(f) && !sourcecode.IsDemoOrPlaceholderPath(f) {
+			hasImplFiles = true
+			break
+		}
+	}
+
 	rankedFiles := append([]string(nil), mod.Files...)
 	fileScores := make(map[string]int, len(rankedFiles))
 	for _, f := range rankedFiles {
 		score := min(crossCallsByFile[f], 12) * 3
 		hasRouteOrComponent := false
+		isOpenAPISpec := sourcecode.IsOpenAPIOrSwaggerSpecPath(f)
 		exportedCallableScore := 0
 		exportedTypeScore := 0
 		unexportedCallableScore := 0
@@ -321,6 +330,10 @@ func buildModuleStructuralPackWithGraph(
 		for _, node := range nodesByFile[f] {
 			switch {
 			case node.Kind == "route":
+				if hasImplFiles && isOpenAPISpec {
+					// 当同模块已有真实业务实现源码时，阻止 OpenAPI/Swagger 契约因路由数暴涨挤掉实现源码（契约由 idl-contracts.md 承载）。
+					continue
+				}
 				score += 20
 				hasRouteOrComponent = true
 			case node.Kind == "component":
@@ -341,8 +354,11 @@ func buildModuleStructuralPackWithGraph(
 		score += min(lineCount/25, 24)
 
 		isDecl := sourcecode.IsDeclarativeContractOrTemplate(f)
-		if isDecl {
+		if isDecl && !(hasImplFiles && isOpenAPISpec) {
 			score += 8
+		}
+		if hasImplFiles && isOpenAPISpec {
+			score = min(score, 4)
 		}
 		if existingFileSet[f] {
 			score += 15

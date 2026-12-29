@@ -59,14 +59,18 @@ func supplementPromptData(ctx context.Context, request any) (map[string]interfac
 		return nil, err
 	}
 	evidence := "{}"
+	qualityFeedback := ""
 	if input != nil && strings.TrimSpace(input.Evidence) != "" {
 		evidence, err = formatSupplementEvidence(input.Evidence)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if input != nil && len(data)+len(evidence)+len(authoritativeRules) > agent.SupplementInputLimit {
-		return nil, fmt.Errorf("supplement request and evidence: %d bytes exceeds %d-byte safety limit: %w", len(data)+len(evidence)+len(authoritativeRules), agent.SupplementInputLimit, agent.ErrSupplementUnresolved)
+	if input != nil {
+		qualityFeedback = strings.TrimSpace(input.QualityFeedback)
+	}
+	if input != nil && len(data)+len(evidence)+len(authoritativeRules)+len(qualityFeedback) > agent.SupplementInputLimit {
+		return nil, fmt.Errorf("supplement request and evidence: %d bytes exceeds %d-byte safety limit: %w", len(data)+len(evidence)+len(authoritativeRules)+len(qualityFeedback), agent.SupplementInputLimit, agent.ErrSupplementUnresolved)
 	}
 	out := map[string]interface{}{
 		"Input":    string(data),
@@ -74,6 +78,9 @@ func supplementPromptData(ctx context.Context, request any) (map[string]interfac
 	}
 	if authoritativeRules != "" {
 		out["AuthoritativeRules"] = authoritativeRules
+	}
+	if qualityFeedback != "" {
+		out["QualityFeedback"] = qualityFeedback
 	}
 	return out, nil
 }

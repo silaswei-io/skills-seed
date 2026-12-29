@@ -29,6 +29,7 @@ type businessMethodGroup struct {
 	ID            string
 	Slug          string
 	Title         string
+	Heading       string
 	Summary       string
 	ReferencePath string
 	OutputPath    string
@@ -155,9 +156,11 @@ func buildBusinessMethodIndex(methods []domain.BusinessMethod, locale string, ke
 		}
 		group, ok := groupsByID[id]
 		if !ok {
+			title := businessMethodGroupTitle(titleModule, locale)
 			group = &businessMethodGroup{
-				ID:    id,
-				Title: businessMethodGroupTitle(titleModule, locale),
+				ID:      id,
+				Title:   title,
+				Heading: formatGroupHeadingWithSuffix(title, businessMethodHeadingSuffix(locale)),
 			}
 			groupsByID[id] = group
 			order = append(order, id)
@@ -388,6 +391,34 @@ func businessMethodGroupTitle(module, locale string) string {
 		return module
 	}
 	return strings.Join(parts, " / ")
+}
+
+func businessMethodHeadingSuffix(locale string) string {
+	if isChineseLocale(locale) {
+		return "能力入口"
+	}
+	return "Capability Entries"
+}
+
+// formatGroupHeadingWithSuffix 将分组标题与后缀拼接为页面 H1 标题；
+// 当分组标题已以该后缀或等价后缀（如“能力入口”“Capability Entries”“Entry Points”）结尾时不再重复追加，杜绝叠字标题。
+func formatGroupHeadingWithSuffix(title, suffix string) string {
+	t := strings.TrimSpace(title)
+	s := strings.TrimSpace(suffix)
+	if s == "" {
+		return t
+	}
+	if t == "" {
+		return s
+	}
+	lowerTitle := strings.ToLower(t)
+	candidates := []string{strings.ToLower(s), "能力入口", "capability entries", "entry points"}
+	for _, cand := range candidates {
+		if cand != "" && strings.HasSuffix(lowerTitle, cand) {
+			return t
+		}
+	}
+	return t + " " + s
 }
 
 func businessMethodGroupSummary(group businessMethodGroup, moduleDescriptions map[string]string) string {

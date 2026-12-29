@@ -11,6 +11,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
@@ -23,11 +24,12 @@ const (
 	currentChangeProfileIncremental = "incremental"
 )
 
-// verifySupplementPatterns 校验候选模式的语义价值、证据路径/行号覆盖及能力入口签名，并回填内容指纹。
+// verifySupplementPatterns 校验候选模式的语义价值、证据路径/行号覆盖及能力入口签名，执行业务主证据源码优先级门禁，并回填内容指纹。
 func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSupplement) []domain.Pattern {
 	if input == nil {
 		return patterns
 	}
+	fallbacks := sameModuleSourceFallbacksFromSupplement(input)
 	verified := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern.BusinessMethod = verifiedSupplementMethod(pattern.BusinessMethod, input)
@@ -53,11 +55,74 @@ func verifySupplementPatterns(patterns []domain.Pattern, input *agent.LearningSu
 			}
 			pattern.EvidenceLocations[i].ContentHash = hash
 		}
-		if valid {
-			verified = append(verified, pattern)
+		if !valid {
+			continue
 		}
+		if !pattern.AllowsHardConstraint() && pattern.Category == domain.CategoryBusiness {
+			var keep bool
+			pattern, keep = knowledge.EnforceBusinessPrimaryEvidence(pattern, fallbacks)
+			if !keep {
+				continue
+			}
+			// 为重选补位的源码主证据补齐本轮已校验的 ContentHash。
+			for i, ev := range pattern.EvidenceLocations {
+				if ev.ContentHash == "" {
+					if hash := input.SourceHashes[ev.Path]; hash != "" {
+						pattern.EvidenceLocations[i].ContentHash = hash
+					}
+				}
+			}
+		}
+		verified = append(verified, pattern)
 	}
 	return verified
+}
+
+func sameModuleSourceFallbacksFromSupplement(input *agent.LearningSupplement) []domain.PatternEvidenceLocation {
+	if input == nil {
+		return nil
+	}
+	var out []domain.PatternEvidenceLocation
+	seenFile := make(map[string]bool)
+	paths := make([]string, 0, len(input.Symbols))
+	for p := range input.Symbols {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if knowledge.EvidencePriorityTier(p) != 0 || input.SourceHashes[p] == "" {
+			continue
+		}
+		for _, sym := range input.Symbols[p] {
+			if sym.Line <= 0 || strings.TrimSpace(sym.Name) == "" {
+				continue
+			}
+			out = append(out, domain.PatternEvidenceLocation{
+				Path:        p,
+				Symbol:      strings.TrimSpace(sym.Name),
+				Kind:        "function",
+				Line:        sym.Line,
+				ContentHash: input.SourceHashes[p],
+			})
+			seenFile[p] = true
+		}
+	}
+	hashPaths := make([]string, 0, len(input.SourceHashes))
+	for p := range input.SourceHashes {
+		hashPaths = append(hashPaths, p)
+	}
+	sort.Strings(hashPaths)
+	for _, p := range hashPaths {
+		if seenFile[p] || knowledge.EvidencePriorityTier(p) != 0 || input.SourceHashes[p] == "" {
+			continue
+		}
+		out = append(out, domain.PatternEvidenceLocation{
+			Path:        p,
+			Kind:        "file",
+			ContentHash: input.SourceHashes[p],
+		})
+	}
+	return out
 }
 
 // verifiedSupplementMethod 用本轮 CodeGraph 符号事实覆盖 AI 声明的入口签名。

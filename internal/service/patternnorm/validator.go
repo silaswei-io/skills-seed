@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/knowledge/patternview"
 	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
@@ -40,6 +41,21 @@ func validateReviewedCandidatesLocally(candidates []domain.Pattern) []domain.Pat
 			continue
 		}
 		candidate.BusinessMethod = reviewedBusinessMethod(candidate.BusinessMethod)
+		if !candidate.AllowsHardConstraint() && candidate.Category == domain.CategoryBusiness && len(candidate.EvidenceLocations) > 0 {
+			// 仅当模式自身已包含实现源码或非契约证据时重排主证据；纯契约模式留给下游结合同模块源码候选重选或降级。
+			hasNonContract := false
+			for _, ev := range candidate.EvidenceLocations {
+				if knowledge.EvidencePriorityTier(ev.Path) < 2 {
+					hasNonContract = true
+					break
+				}
+			}
+			if hasNonContract {
+				if enforced, keep := knowledge.EnforceBusinessPrimaryEvidence(candidate, nil); keep {
+					candidate = enforced
+				}
+			}
+		}
 		candidate.RefreshMetrics()
 		reviewed = append(reviewed, candidate)
 	}

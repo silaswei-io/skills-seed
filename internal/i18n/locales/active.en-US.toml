@@ -654,6 +654,9 @@ other = "[sync] Workspace learning completed: {{.Projects}} projects, {{.Changed
 [SyncGenerateCompleted]
 other = "[sync] Generate step completed, duration {{.Duration}}"
 
+[SyncQualitySummary]
+other = "[sync] Quality check: {{.Files}} generated files ({{.RefFiles}} refs, micro-file ratio {{.MicroRatio}}), {{.Patterns}} active patterns, primary source evidence {{.SourcePrimaryRatio}}, broken links/anchors {{.BrokenLinks}}/{{.BrokenAnchors}}, filtered dead modules {{.FilteredDeadModules}}, quality self-heal retries {{.QualityRetries}} (recovered {{.QualityRetryRecovered}})"
+
 [SyncLearnFailed]
 other = "Learn failed"
 

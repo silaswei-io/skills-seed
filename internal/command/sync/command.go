@@ -335,6 +335,7 @@ func syncLearnWithProjectParallelism(ctx context.Context, cont *container.Contai
 	if err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
+	logProjectSyncQualitySummary(ctx, cont, result.Summary)
 	return result, nil
 }
 
@@ -409,6 +410,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	changedProjects := map[string]bool{}
 	languageHintsByID := map[string][]string{}
 	childTotals := domain.LearnCurrentSummary{}
+	workspaceAudit := skilloutput.QualityAudit{}
 	childGenerated := false
 	childProgress := progress.NewMulti(commandutil.WorkspaceProjectProgressNames(selectedProjects))
 	defer childProgress.Stop()
@@ -475,9 +477,11 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		childProgress.Complete(progressName, syncWorkspaceProjectProgressLabel(result, outputMissing))
 
 		childHints := collectChildConcreteLanguageHints(ctx, childCont, collector.Latest())
+		childAudit := collectProjectQualityAudit(ctx, childCont, workspaceSkillOutputPath)
 
 		mu.Lock()
 		mergeProjectLearnSummary(&childTotals, result.Summary)
+		workspaceAudit.Merge(childAudit)
 		if len(childHints) > 0 {
 			languageHintsByID[project.ID] = append(languageHintsByID[project.ID], childHints...)
 		}
@@ -525,6 +529,11 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	}); err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
+	if strings.TrimSpace(workspaceSkillOutputPath) != "" {
+		rootAudit := skilloutput.AuditGeneratedQuality(workspaceSkillOutputPath, nil, nil)
+		workspaceAudit.Merge(rootAudit)
+	}
+	logSyncQualityAudit(workspaceAudit, childTotals)
 	return result, nil
 }
 
@@ -644,6 +653,61 @@ func mergeProjectLearnSummary(total *domain.LearnCurrentSummary, project domain.
 	total.PatternsFound += project.PatternsFound
 	total.PatternsSaved += project.PatternsSaved
 	total.PatternsRetired += project.PatternsRetired
+	total.FilteredDeadModules += project.FilteredDeadModules
+	total.FilteredDeadFiles += project.FilteredDeadFiles
+	total.QualityRetries += project.QualityRetries
+	total.QualityRetryRecovered += project.QualityRetryRecovered
+}
+
+func collectProjectQualityAudit(ctx context.Context, cont *container.Container, workspaceSkillOutputPath string) skilloutput.QualityAudit {
+	if cont == nil || cont.ConfigRepo == nil {
+		return skilloutput.QualityAudit{}
+	}
+	projectRoot := strings.TrimSpace(cont.ConfigRepo.GetProjectConfig().RootPath)
+	if projectRoot == "" && strings.TrimSpace(cont.SeedPath) != "" {
+		projectRoot = filepath.Dir(cont.SeedPath)
+	}
+	outPath := strings.TrimSpace(cont.ConfigRepo.GetEffectiveSkillsPath())
+	if outPath != "" && !filepath.IsAbs(outPath) && projectRoot != "" {
+		outPath = filepath.Join(projectRoot, filepath.FromSlash(outPath))
+	}
+	var allowedExternalRoots []string
+	if strings.TrimSpace(workspaceSkillOutputPath) != "" {
+		allowedExternalRoots = append(allowedExternalRoots, filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(ruleoutput.RuleOutputDir())))
+	}
+	var patterns []domain.Pattern
+	if cont.PatternReader != nil {
+		if loaded, err := cont.PatternReader.GetAll(ctx); err == nil {
+			patterns = loaded
+		}
+	}
+	return skilloutput.AuditGeneratedQuality(outPath, allowedExternalRoots, patterns)
+}
+
+func logProjectSyncQualitySummary(ctx context.Context, cont *container.Container, summary domain.LearnCurrentSummary) {
+	if cont == nil || cont.ConfigRepo == nil {
+		return
+	}
+	audit := collectProjectQualityAudit(ctx, cont, "")
+	if audit.SkillFiles == 0 && audit.Patterns == 0 && summary.FilteredDeadModules == 0 && summary.QualityRetries == 0 {
+		return
+	}
+	logSyncQualityAudit(audit, summary)
+}
+
+func logSyncQualityAudit(audit skilloutput.QualityAudit, summary domain.LearnCurrentSummary) {
+	logger.Info(i18n.GetWithParams("SyncQualitySummary", map[string]interface{}{
+		"Files":                 audit.SkillFiles,
+		"RefFiles":              audit.ReferenceFiles,
+		"MicroRatio":            audit.MicroFileRatioText(),
+		"Patterns":              audit.Patterns,
+		"SourcePrimaryRatio":    audit.SourcePrimaryRatioText(),
+		"BrokenLinks":           audit.BrokenLinks,
+		"BrokenAnchors":         audit.BrokenAnchors,
+		"FilteredDeadModules":   summary.FilteredDeadModules,
+		"QualityRetries":        summary.QualityRetries,
+		"QualityRetryRecovered": summary.QualityRetryRecovered,
+	}))
 }
 
 func syncGeneratedSkillMissing(cont *container.Container) bool {

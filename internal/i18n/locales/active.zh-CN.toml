@@ -654,6 +654,9 @@ other = "[sync] 工作区学习阶段完成：子项目 {{.Projects}} 个，{{.C
 [SyncGenerateCompleted]
 other = "[sync] 生成阶段完成，用时 {{.Duration}}"
 
+[SyncQualitySummary]
+other = "[sync] 质量体检：产物文件 {{.Files}} 个（参考页 {{.RefFiles}}，微文件占比 {{.MicroRatio}}），有效模式 {{.Patterns}} 个，源码主证据占比 {{.SourcePrimaryRatio}}，断链/断锚 {{.BrokenLinks}}/{{.BrokenAnchors}}，过滤死模块 {{.FilteredDeadModules}} 个，质量自愈重试 {{.QualityRetries}} 次（恢复 {{.QualityRetryRecovered}} 次）"
+
 [SyncLearnFailed]
 other = "学习失败"
 

@@ -52,7 +52,7 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 		Messages:            []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
 		MaxCompletionTokens: openai.Int(a.effectiveMaxOutputTokens(maxOutputTokens)),
 	}
-	if effort, ok := openAIReasoningEffort(a.cfg.EffectiveReasoningEffort(), a.effectiveModel()); ok {
+	if effort, ok := openAIReasoningEffort(a.effectiveReasoningEffort(ctx), a.effectiveModel()); ok {
 		params.ReasoningEffort = effort
 	}
 

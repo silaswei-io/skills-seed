@@ -10,6 +10,8 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/knowledge"
+	"github.com/silaswei-io/skills-seed/internal/sourcecode"
+	"github.com/silaswei-io/skills-seed/internal/utils/pathx"
 )
 
 const (
@@ -75,6 +77,14 @@ var genericStructuralDirStopwords = map[string]bool{
 	"test": true, "tests": true, "testing": true, "gentest": true, "testdata": true,
 	"mock": true, "mocks": true, "fixture": true, "fixtures": true, "stub": true, "stubs": true,
 	"demo": true, "demos": true, "example": true, "examples": true, "sample": true, "samples": true, "hello": true,
+	"hello-world": true, "helloworld": true, "playground": true, "playgrounds": true, "sandbox": true,
+	"tutorial": true, "tutorials": true, "quickstart": true, "starter": true, "boilerplate": true,
+	"desc": true, "descs": true, "description": true, "descriptions": true,
+	"meta": true, "metadata": true, "schema": true, "schemas": true, "def": true, "defs": true,
+	"definition": true, "definitions": true, "idl": true, "idls": true, "manifest": true, "manifests": true,
+	"sql": true, "sqls": true, "migration": true, "migrations": true, "migrate": true, "sql_migration": true, "sql_migrations": true,
+	"shell": true, "shells": true, "etc": true, "var": true, "opt": true, "tmp": true, "temp": true,
+	"resource": true, "resources": true, "res": true, "e2e": true, "e2etest": true, "e2etests": true, "bench": true, "benchmarks": true,
 	"main": true, "index": true, "default": true, "custom": true, "base": true, "core": true, "root": true,
 	"bootstrap": true, "startup": true, "setup": true, "registry": true, "factory": true, "builder": true,
 	"misc": true, "other": true, "others": true, "extra": true, "ui": true, "ux": true,
@@ -165,6 +175,10 @@ var genericTopicStopwords = map[string]bool{
 	"status": true, "state": true, "result": true, "request": true, "response": true,
 	"context": true, "ctx": true, "err": true, "req": true, "resp": true,
 	"id": true, "ids": true, "uuid": true, "url": true, "uri": true,
+	"ip": true, "ips": true, "io": true, "os": true, "vm": true, "fs": true, "gc": true,
+	"ci": true, "cd": true, "kv": true, "ok": true, "pr": true, "qa": true, "cn": true, "dn": true,
+	"tx": true, "rx": true, "tz": true, "ms": true, "kb": true, "mb": true, "gb": true,
+	"desc": true, "descs": true, "sqls": true, "etc": true, "meta": true, "schema": true, "schemas": true,
 	"json": true, "yaml": true, "toml": true, "xml": true, "html": true, "css": true, "sql": true, "db": true,
 	"http": true, "https": true, "api": true, "rpc": true, "cli": true, "sdk": true, "todo": true,
 	"go": true, "golang": true, "ts": true, "js": true, "typescript": true, "javascript": true, "python": true, "java": true, "rust": true,
@@ -675,9 +689,13 @@ func extractLearnedDomainTopics(project, lang string, profile *domain.ProjectPro
 		nextOrder++
 	}
 
-	// 1. 提取关键模块的领域目录段与职责短语。
+	// 1. 提取关键模块的领域目录段与职责短语（严格排除示例/演示/备份及无活跃模式证据支撑的死目录名）。
+	activeScopes := collectActivePatternScopes(patterns)
 	if profile != nil {
 		for _, mod := range profile.KeyModules {
+			if isInactiveOrNoiseModulePath(mod.Path, activeScopes) {
+				continue
+			}
 			for _, seg := range extractDomainModuleSegments(mod.Path, mod.Name) {
 				record(seg, 5)
 			}
@@ -790,7 +808,15 @@ func extractDomainModuleSegments(rawPath, rawName string) []string {
 		if ext := filepath.Ext(filepath.Base(cleaned)); ext != "" {
 			cleaned = filepath.ToSlash(filepath.Dir(cleaned))
 		}
+		if sourcecode.IsDemoOrPlaceholderPath(cleaned) {
+			return
+		}
 		segments := strings.Split(cleaned, "/")
+		for _, seg := range segments {
+			if sourcecode.HasBackupOrCopyName(seg) || sourcecode.IsDemoOrPlaceholderSegment(seg) {
+				return
+			}
+		}
 		// 自右向左优先取最具体的领域子目录名（最多保留 2 个非结构层目录段）。
 		picked := 0
 		for i := len(segments) - 1; i >= 0 && picked < 2; i-- {
@@ -811,6 +837,64 @@ func extractDomainModuleSegments(rawPath, rawName string) []string {
 		collect(rawName)
 	}
 	return out
+}
+
+func collectActivePatternScopes(patterns []domain.Pattern) []string {
+	seen := make(map[string]bool)
+	var scopes []string
+	add := func(raw string) {
+		clean := strings.Trim(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(raw), "./")), "/")
+		if clean == "" || clean == "." {
+			return
+		}
+		if idx := strings.LastIndex(clean, ":"); idx > 0 {
+			clean = clean[:idx]
+		}
+		if ext := filepath.Ext(filepath.Base(clean)); ext != "" {
+			clean = strings.Trim(filepath.ToSlash(filepath.Dir(clean)), "/")
+		}
+		if clean == "" || clean == "." || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		scopes = append(scopes, clean)
+	}
+	for _, pat := range patterns {
+		if pat.ScopePath != "" {
+			add(pat.ScopePath)
+		}
+		for _, ev := range pat.EvidenceLocations {
+			add(pathx.CleanEvidenceLocationPath(ev.Path))
+		}
+		if pat.BusinessMethod != nil {
+			add(pathx.CleanEvidenceLocationPath(pat.BusinessMethod.DisplayLocation()))
+		}
+	}
+	return scopes
+}
+
+func isInactiveOrNoiseModulePath(rawPath string, activeScopes []string) bool {
+	clean := strings.Trim(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(rawPath), "./")), "/")
+	if clean == "" || clean == "." {
+		return false
+	}
+	if sourcecode.IsDemoOrPlaceholderPath(clean) {
+		return true
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if sourcecode.HasBackupOrCopyName(seg) || sourcecode.IsDemoOrPlaceholderSegment(seg) {
+			return true
+		}
+	}
+	if len(activeScopes) == 0 {
+		return false
+	}
+	for _, active := range activeScopes {
+		if active == clean || strings.HasPrefix(active, clean+"/") || strings.HasPrefix(clean, active+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 func extractPatternTopicPhrases(title string) []string {

@@ -59,7 +59,7 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 	}
 
 	hasThinking := false
-	if thinkingParam, ok := anthropicThinkingParam(a.cfg.EffectiveReasoningEffort(), maxTokens); ok {
+	if thinkingParam, ok := anthropicThinkingParam(a.effectiveReasoningEffort(ctx), maxTokens); ok {
 		params.Thinking = thinkingParam
 		hasThinking = true
 	}

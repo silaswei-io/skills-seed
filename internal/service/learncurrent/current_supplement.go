@@ -399,6 +399,7 @@ func supplementLocalProjectWithDetails(
 			result.changedCount = len(changed)
 		}
 		result.deletedCount = len(changes.Deleted)
+		result.filteredDeadModules, result.filteredDeadFiles = countFilteredDeadModules(aggregation.FilteredReason)
 
 		logger.Diagnostic("module aggregation complete",
 			"operation", "learncurrent.module_plan",
@@ -511,6 +512,12 @@ func supplementLocalProjectWithDetails(
 			outcome := <-outcomes
 			if outcome.started {
 				completedModules += len(outcome.job.packs)
+			}
+			if outcome.qualityRetried {
+				result.qualityRetries++
+				if outcome.qualityRecovered {
+					result.qualityRetryRecovered++
+				}
 			}
 			if steps != nil && outcome.started {
 				steps.Detail(supplementLabel, i18n.GetWithParams("LearnLocalSupplementDetail", map[string]interface{}{

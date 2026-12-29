@@ -41,6 +41,11 @@ Authoritative project & workspace rules (hard constraints; NEVER synthesize patt
 {{.}}
 
 {{end -}}
+{{- with index . "QualityFeedback"}}
+Quality gate diagnostics from the previous attempt for this batch (fix EVERY listed issue strictly using the supplied module structural packs):
+{{.}}
+
+{{end -}}
 Evidence (bounded module structural packs; no external files are available):
 {{.Evidence}}
 

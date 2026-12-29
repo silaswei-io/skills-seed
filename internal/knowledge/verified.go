@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/repositoryscope"
@@ -27,11 +28,23 @@ func VerifyProjectKnowledge(ctx context.Context, profile *domain.ProjectProfile,
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve project knowledge symbols: %w", err)
 	}
-	verifier := knowledgeVerifier{root: projectRoot, symbols: sourcecode.NewVerifier(catalog), scope: scope}
+	index := sourcecode.IndexFromContext(ctx)
+	verifier := knowledgeVerifier{root: projectRoot, symbols: sourcecode.NewVerifier(catalog), scope: scope, index: index}
 	verifiedProfile := verifier.profile(profile)
 	verifiedPatterns := make([]domain.Pattern, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern = verifier.pattern(pattern)
+		if !pattern.AllowsHardConstraint() && pattern.Category == domain.CategoryBusiness {
+			var fallbacks []domain.PatternEvidenceLocation
+			if len(pattern.EvidenceLocations) > 0 && EvidencePriorityTier(pattern.EvidenceLocations[0].Path) == 2 {
+				fallbacks = sameModuleSourceFallbacksFromIndex(index, pattern)
+			}
+			var keep bool
+			pattern, keep = EnforceBusinessPrimaryEvidence(pattern, fallbacks)
+			if !keep {
+				continue
+			}
+		}
 		if pattern.AllowsHardConstraint() || len(pattern.EvidenceLocations) > 0 || pattern.BusinessMethod != nil {
 			verifiedPatterns = append(verifiedPatterns, pattern)
 		}
@@ -64,6 +77,7 @@ type knowledgeVerifier struct {
 	root    string
 	symbols *sourcecode.Verifier
 	scope   repositoryscope.Scope
+	index   *codegraph.Index
 }
 
 func (v knowledgeVerifier) profile(profile *domain.ProjectProfile) *domain.ProjectProfile {
@@ -82,6 +96,9 @@ func (v knowledgeVerifier) profile(profile *domain.ProjectProfile) *domain.Proje
 	out.KeyModules = make([]domain.ModuleInfo, 0, len(profile.KeyModules))
 	for _, module := range profile.KeyModules {
 		if strings.TrimSpace(module.Path) == "" || !v.exists(module.Path) {
+			continue
+		}
+		if sourcecode.IsDemoOrPlaceholderPath(module.Path) || sourcecode.HasBackupOrCopyName(filepath.Base(filepath.ToSlash(module.Path))) {
 			continue
 		}
 		module.KeyMethods = nil

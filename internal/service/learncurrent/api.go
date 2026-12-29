@@ -107,17 +107,21 @@ func runLearnCurrentProject(ctx context.Context, cont *container.Container, opts
 		return domain.LearnCurrentResult{}, err
 	}
 	summary := domain.LearnCurrentSummary{
-		NavigationUpdated: result.navigationUpdated,
-		PendingFiles:      result.pendingCount,
-		ChangedFiles:      result.changedCount,
-		DeletedFiles:      result.deletedCount,
-		SkippedFiles:      result.skippedCount,
-		PatternsFound:     result.patternsCount,
-		PatternsSaved:     result.savedCount,
-		PatternsRetired:   result.retiredCount,
-		PatternsDropped:   result.droppedCount,
-		DropReasons:       dropReasonSummaries(result.dropped),
-		NoFileChanges:     result.skipped,
+		NavigationUpdated:     result.navigationUpdated,
+		PendingFiles:          result.pendingCount,
+		ChangedFiles:          result.changedCount,
+		DeletedFiles:          result.deletedCount,
+		SkippedFiles:          result.skippedCount,
+		PatternsFound:         result.patternsCount,
+		PatternsSaved:         result.savedCount,
+		PatternsRetired:       result.retiredCount,
+		PatternsDropped:       result.droppedCount,
+		DropReasons:           dropReasonSummaries(result.dropped),
+		FilteredDeadModules:   result.filteredDeadModules,
+		FilteredDeadFiles:     result.filteredDeadFiles,
+		QualityRetries:        result.qualityRetries,
+		QualityRetryRecovered: result.qualityRetryRecovered,
+		NoFileChanges:         result.skipped,
 	}
 	return domain.LearnCurrentResult{Summary: summary}, nil
 }
@@ -168,17 +172,21 @@ type learnCurrentProjectOptions struct {
 }
 
 type learnCurrentProjectResult struct {
-	navigationUpdated bool
-	pendingCount      int
-	projectName       string
-	changedCount      int
-	deletedCount      int
-	skippedCount      int
-	patternsCount     int
-	savedCount        int
-	retiredCount      int
-	droppedCount      int
-	dropped           []patternnorm.Drop
-	skipped           bool
-	duration          time.Duration
+	navigationUpdated     bool
+	pendingCount          int
+	projectName           string
+	changedCount          int
+	deletedCount          int
+	skippedCount          int
+	patternsCount         int
+	savedCount            int
+	retiredCount          int
+	droppedCount          int
+	dropped               []patternnorm.Drop
+	filteredDeadModules   int
+	filteredDeadFiles     int
+	qualityRetries        int
+	qualityRetryRecovered int
+	skipped               bool
+	duration              time.Duration
 }

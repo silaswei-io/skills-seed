@@ -38,7 +38,7 @@ func (a *Agent) callGemini(ctx context.Context, prompt, outputSchema, strictSche
 	effectiveMaxTokens := a.effectiveMaxOutputTokens(maxOutputTokens)
 	cfg := &genai.GenerateContentConfig{
 		MaxOutputTokens: int32(effectiveMaxTokens),
-		ThinkingConfig:  geminiThinkingConfig(a.cfg.EffectiveReasoningEffort(), effectiveMaxTokens),
+		ThinkingConfig:  geminiThinkingConfig(a.effectiveReasoningEffort(ctx), effectiveMaxTokens),
 	}
 	nativeSchema := strings.TrimSpace(outputSchema)
 	if nativeSchema == "" {

@@ -15,11 +15,22 @@ var ErrSupplementUnresolved = errors.New("semantic gap remains unresolved")
 
 // LearningSupplement 是本地聚合的模块级结构包及有限只读证据。
 type LearningSupplement struct {
-	Focus        domain.EvidenceFocus
-	Evidence     string
-	SourceHashes map[string]string // 本轮实际提供的源码摘要，用于证据有效性判断。
-	SourceRanges map[string][]SourceRange
-	Symbols      map[string][]SupplementSymbol // CodeGraph 已确认的可调用入口。
+	Focus           domain.EvidenceFocus
+	Evidence        string
+	QualityFeedback string            // 定向质量自愈重试时附带的确定性诊断反馈（默认留空）。
+	SourceHashes    map[string]string // 本轮实际提供的源码摘要，用于证据有效性判断。
+	SourceRanges    map[string][]SourceRange
+	Symbols         map[string][]SupplementSymbol // CodeGraph 已确认的可调用入口。
+}
+
+// CloneWithQualityFeedback 复制当前结构包并附加定向质量自愈诊断反馈，不修改原始输入。
+func (s *LearningSupplement) CloneWithQualityFeedback(feedback string) *LearningSupplement {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.QualityFeedback = feedback
+	return &cp
 }
 
 type SupplementSymbol struct {

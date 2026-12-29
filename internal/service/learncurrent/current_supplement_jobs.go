@@ -67,6 +67,8 @@ type moduleBatchOutcome struct {
 	job               moduleBatchJob
 	patterns          []domain.Pattern
 	retiredPatternIDs []string
+	qualityRetried    bool
+	qualityRecovered  bool
 	err               error
 	started           bool
 }
@@ -367,11 +369,13 @@ func runModuleBatchJobs(
 					outcomes <- moduleBatchOutcome{job: job, err: err}
 					continue
 				}
-				patterns, retiredIDs, err := executeModuleBatch(ctx, cont, opts, root, job)
+				patterns, retiredIDs, qualityRetried, qualityRecovered, err := executeModuleBatch(ctx, cont, opts, root, job)
 				outcomes <- moduleBatchOutcome{
 					job:               job,
 					patterns:          patterns,
 					retiredPatternIDs: retiredIDs,
+					qualityRetried:    qualityRetried,
+					qualityRecovered:  qualityRecovered,
 					err:               err,
 					started:           true,
 				}
@@ -387,11 +391,52 @@ func executeModuleBatch(
 	opts learnCurrentProjectOptions,
 	root string,
 	job moduleBatchJob,
-) ([]domain.Pattern, []string, error) {
+) ([]domain.Pattern, []string, bool, bool, error) {
 	if cont == nil || cont.AnalyzerSvc == nil {
-		return nil, nil, fmt.Errorf("analyzer service is not configured")
+		return nil, nil, false, false, fmt.Errorf("analyzer service is not configured")
 	}
 
+	attempt0, err := executeModuleBatchOnce(ctx, cont, opts, root, job, job.input, fmt.Sprintf("module-batch-%03d", job.number))
+	if err != nil {
+		return nil, nil, false, false, err
+	}
+	report0 := evaluateModuleBatchQuality(job.packs, job.input, attempt0.preGateByFocus, attempt0.verifiedByFocus)
+	if report0.Passed || maxQualityRetriesPerBatch <= 0 || ctx.Err() != nil {
+		return attempt0.verified, attempt0.retiredIDs, false, false, nil
+	}
+
+	// 仅在触发确定性质量红线时，为该异常批次执行最多 1 次带诊断反馈的定向自愈重跑；
+	// 当原配置为 reasoning_effort=off 时自动临时升一档至 low（更高显式配置保持不变，且受 400/422 降级保护）。
+	retryInput := job.input.CloneWithQualityFeedback(report0.Feedback)
+	retryCtx := agent.WithMinimumReasoningEffort(ctx, config.ReasoningEffortLow)
+	attempt1, retryErr := executeModuleBatchOnce(retryCtx, cont, opts, root, job, retryInput, fmt.Sprintf("module-batch-%03d-heal", job.number))
+	if retryErr != nil {
+		// 自愈重跑异常时保留首轮已通过校验的产物，避免丢失有效知识。
+		return attempt0.verified, attempt0.retiredIDs, true, false, nil
+	}
+	report1 := evaluateModuleBatchQuality(job.packs, retryInput, attempt1.preGateByFocus, attempt1.verifiedByFocus)
+	if report1.Passed || report1.Score > report0.Score || (report1.Score == report0.Score && len(attempt1.verified) > len(attempt0.verified)) {
+		return attempt1.verified, attempt1.retiredIDs, true, report1.Passed, nil
+	}
+	return attempt0.verified, attempt0.retiredIDs, true, false, nil
+}
+
+type moduleBatchAttemptResult struct {
+	verified        []domain.Pattern
+	retiredIDs      []string
+	preGateByFocus  map[string][]domain.Pattern
+	verifiedByFocus map[string][]domain.Pattern
+}
+
+func executeModuleBatchOnce(
+	ctx context.Context,
+	cont *container.Container,
+	opts learnCurrentProjectOptions,
+	root string,
+	job moduleBatchJob,
+	supplement *agent.LearningSupplement,
+	runtimeLabel string,
+) (moduleBatchAttemptResult, error) {
 	projectCfg := cont.ConfigRepo.GetProjectConfig()
 	projectName := projectCfg.Name
 	if projectName == "" {
@@ -405,10 +450,10 @@ func executeModuleBatch(
 		language = inferLanguageFromIndex(sourcecode.IndexFromContext(ctx), language)
 	}
 
-	batchCtx := agent.WithLearningSupplement(ctx, job.input)
+	batchCtx := agent.WithLearningSupplement(ctx, supplement)
 	focusOpts := analyzer.AnalyzeCurrentFocusBatchOptions{
 		Mode:          job.mode,
-		RuntimeLabel:  fmt.Sprintf("module-batch-%03d", job.number),
+		RuntimeLabel:  runtimeLabel,
 		LearningMode:  cont.ConfigRepo.GetCurrentLearningConfig().Mode,
 		ChangeProfile: string(currentChangeProfileInitial),
 		RunContext:    &analyzer.CodebaseRunContext{},
@@ -445,7 +490,7 @@ func executeModuleBatch(
 
 	batchResult, err := cont.AnalyzerSvc.AnalyzeCurrentFocusBatch(batchCtx, root, projectName, language, focusOpts)
 	if err != nil {
-		return nil, nil, err
+		return moduleBatchAttemptResult{}, err
 	}
 
 	patternsByFocus := make(map[string][]domain.Pattern, len(job.packs))
@@ -462,7 +507,7 @@ func executeModuleBatch(
 		for _, change := range deltaRes.Changes {
 			focus, ok := resolver.resolve(change)
 			if !ok {
-				return nil, nil, fmt.Errorf("delta synthesis returned unknown module focus %q", change.FocusID)
+				return moduleBatchAttemptResult{}, fmt.Errorf("delta synthesis returned unknown module focus %q", change.FocusID)
 			}
 			decided[focus.ID] = true
 			if change.PatternAction == domain.KnowledgePatternRetire {
@@ -477,7 +522,7 @@ func executeModuleBatch(
 		}
 		for _, pack := range job.packs {
 			if !decided[pack.Focus.ID] {
-				return nil, nil, fmt.Errorf("delta synthesis omitted module focus %q", pack.Focus.ID)
+				return moduleBatchAttemptResult{}, fmt.Errorf("delta synthesis omitted module focus %q", pack.Focus.ID)
 			}
 			evidenceByFocus[pack.Focus.ID] = deltaRes.Evidence[pack.Focus.ID].Clone()
 		}
@@ -496,7 +541,7 @@ func executeModuleBatch(
 				ok = true
 			}
 			if !ok {
-				return nil, nil, fmt.Errorf("module synthesis returned unknown focus %q", focusRes.EvidenceFocus.ID)
+				return moduleBatchAttemptResult{}, fmt.Errorf("module synthesis returned unknown focus %q", focusRes.EvidenceFocus.ID)
 			}
 			patternsByFocus[pack.Focus.ID] = append(patternsByFocus[pack.Focus.ID], focusRes.Patterns...)
 			evidenceByFocus[pack.Focus.ID] = focusRes.Evidence.Clone()
@@ -505,6 +550,8 @@ func executeModuleBatch(
 
 	// 本地确定性校验，零额外 Agent 调用。
 	var allVerified []domain.Pattern
+	preGateByFocus := make(map[string][]domain.Pattern, len(job.packs))
+	verifiedByFocus := make(map[string][]domain.Pattern, len(job.packs))
 	for _, pack := range job.packs {
 		rawCandidates := patternsByFocus[pack.Focus.ID]
 		if len(rawCandidates) == 0 {
@@ -517,6 +564,7 @@ func executeModuleBatch(
 				semanticCandidates = append(semanticCandidates, candidate)
 			}
 		}
+		preGateByFocus[pack.Focus.ID] = append([]domain.Pattern(nil), semanticCandidates...)
 		if len(semanticCandidates) == 0 {
 			continue
 		}
@@ -526,22 +574,28 @@ func executeModuleBatch(
 				ProjectName:  projectName,
 				RootPath:     root,
 				Language:     language,
-				RuntimeLabel: fmt.Sprintf("module-batch-%03d-%s", job.number, pack.Focus.ID),
+				RuntimeLabel: fmt.Sprintf("%s-%s", runtimeLabel, pack.Focus.ID),
 				Focus:        pack.Focus,
 				Candidates:   semanticCandidates,
 				Evidence:     evidenceByFocus[pack.Focus.ID],
 				UserContext:  opts.userContext,
 			})
 			if err != nil {
-				return nil, nil, fmt.Errorf("review module %s knowledge: %w", pack.Module.Path, err)
+				return moduleBatchAttemptResult{}, fmt.Errorf("review module %s knowledge: %w", pack.Module.Path, err)
 			}
 		}
-		verified := verifySupplementPatterns(reviewed, job.input)
+		verified := verifySupplementPatterns(reviewed, supplement)
 		verified = analyzer.FilterPatternsAgainstRuleProhibitions(ctx, root, verified)
+		verifiedByFocus[pack.Focus.ID] = verified
 		allVerified = append(allVerified, verified...)
 	}
 
-	return allVerified, retiredIDs, nil
+	return moduleBatchAttemptResult{
+		verified:        allVerified,
+		retiredIDs:      retiredIDs,
+		preGateByFocus:  preGateByFocus,
+		verifiedByFocus: verifiedByFocus,
+	}, nil
 }
 
 // alignPatternModuleScope 将模块合成产出的模式归属到稳定的模块路径，

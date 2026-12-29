@@ -672,3 +672,187 @@ func isStandaloneDoNotEditBanner(unquotedLower string) bool {
 		return false
 	}
 }
+
+// implementationSourceExtensions 是承载真实可执行业务/架构实现代码的跨语言源码扩展名。
+var implementationSourceExtensions = map[string]bool{
+	".go":     true,
+	".js":     true,
+	".jsx":    true,
+	".mjs":    true,
+	".cjs":    true,
+	".ts":     true,
+	".tsx":    true,
+	".vue":    true,
+	".svelte": true,
+	".astro":  true,
+	".py":     true,
+	".rs":     true,
+	".java":   true,
+	".kt":     true,
+	".kts":    true,
+	".scala":  true,
+	".c":      true,
+	".h":      true,
+	".cc":     true,
+	".cpp":    true,
+	".cxx":    true,
+	".hpp":    true,
+	".cs":     true,
+	".php":    true,
+	".rb":     true,
+	".swift":  true,
+	".dart":   true,
+	".ex":     true,
+	".exs":    true,
+	".erl":    true,
+	".lua":    true,
+}
+
+// demoOrPlaceholderDirSegments 是跨语言通用的示例、演示与占位脚手架目录段。
+var demoOrPlaceholderDirSegments = map[string]bool{
+	"examples":    true,
+	"example":     true,
+	"samples":     true,
+	"sample":      true,
+	"demo":        true,
+	"demos":       true,
+	"hello":       true,
+	"hello-world": true,
+	"helloworld":  true,
+	"playground":  true,
+	"playgrounds": true,
+	"sandbox":     true,
+	"tutorials":   true,
+	"tutorial":    true,
+	"quickstart":  true,
+}
+
+// IsOpenAPIOrSwaggerSpecPath 判断路径是否为 OpenAPI / Swagger 契约声明或生成文件。
+func IsOpenAPIOrSwaggerSpecPath(path string) bool {
+	base := strings.ToLower(strings.TrimSpace(filepath.Base(filepath.ToSlash(path))))
+	if base == "" || base == "." {
+		return false
+	}
+	switch base {
+	case "swagger.json", "swagger.yaml", "swagger.yml",
+		"openapi.json", "openapi.yaml", "openapi.yml",
+		"api-docs.json":
+		return true
+	}
+	for _, suffix := range []string{
+		".swagger.json", ".swagger.yaml", ".swagger.yml",
+		".openapi.json", ".openapi.yaml", ".openapi.yml",
+	} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsContractOrGeneratedEvidencePath 判断路径是否属于契约/IDL/生成产物或文档类文件，
+// 这类文件不应在同模块存在真实源码实现时抢占业务模式的主证据锚点。
+func IsContractOrGeneratedEvidencePath(path string) bool {
+	slash := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./"))
+	if slash == "" || slash == "." {
+		return false
+	}
+	if IsOpenAPIOrSwaggerSpecPath(slash) || IsDocument(slash) {
+		return true
+	}
+	if DeterministicExcludeReason(slash) == "generated source artifact" {
+		return true
+	}
+	base := filepath.Base(slash)
+	for _, suffix := range []string{
+		"_pb2.py", "_pb2_grpc.py",
+		".pb.ts", ".pb.js", ".pb.cc", ".pb.h",
+		"_grpc.pb.go", ".designer.cs",
+		".g.dart", ".freezed.dart",
+	} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".proto", ".graphql", ".gql", ".api", ".avsc", ".thrift", ".fbs", ".wsdl", ".xsd":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsDemoOrPlaceholderSegment 判断单个目录名是否属于通用示例/演示/占位目录段。
+func IsDemoOrPlaceholderSegment(segment string) bool {
+	return demoOrPlaceholderDirSegments[strings.ToLower(strings.TrimSpace(segment))]
+}
+
+// IsDemoOrPlaceholderPath 判断路径是否位于示例、演示或占位插件目录子树下。
+func IsDemoOrPlaceholderPath(path string) bool {
+	slash := strings.ToLower(strings.Trim(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./"), "/"))
+	if slash == "" || slash == "." {
+		return false
+	}
+	parts := strings.Split(slash, "/")
+	limit := len(parts)
+	if limit > 0 && filepath.Ext(parts[limit-1]) != "" {
+		limit--
+	}
+	for i := 0; i < limit; i++ {
+		if demoOrPlaceholderDirSegments[parts[i]] {
+			return true
+		}
+	}
+	return false
+}
+
+// IsImplementationSourcePath 判断路径是否为真实可执行业务/架构实现源码（非文档、非测试、非契约/生成产物、非纯数据/SQL）。
+func IsImplementationSourcePath(path string) bool {
+	slash := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./"))
+	if slash == "" || slash == "." {
+		return false
+	}
+	if IsDocument(slash) || IsProcedureSource(slash) || IsContractOrGeneratedEvidencePath(slash) || IsTemplateSource(slash) {
+		return false
+	}
+	if DeterministicExcludeReason(slash) != "" {
+		return false
+	}
+	return implementationSourceExtensions[strings.ToLower(filepath.Ext(slash))]
+}
+
+// HasBackupOrCopyName 判断目录名或文件名主干是否带有明显的副本/备份/历史快照命名特征
+// （如 `orders copy`、`olym.config copy.ts`、`Manage-old.vue`、`index_before20251103.vue`、`views_bak2`），
+// 绝不误杀合法业务词（如 `backup`、`copy`、`copyright`、`deepcopy`、`beforeEach`）。
+func HasBackupOrCopyName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "." {
+		return false
+	}
+	if strings.ContainsAny(name, " \t") {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if ext := filepath.Ext(lower); ext != "" && len(lower) > len(ext) {
+		// 对文件剥离扩展名后再检查主干（保留如 `.copy` 目录后缀检查）。
+		if ext != ".copy" && ext != ".before" && ext != ".old" && ext != ".bak" && ext != ".backup" && ext != ".orig" {
+			lower = strings.TrimSuffix(lower, ext)
+		}
+	}
+	baseNoVersion := strings.TrimRightFunc(lower, func(r rune) bool {
+		return unicode.IsDigit(r) || r == '.'
+	})
+	for _, suffix := range []string{
+		"_copy", "-copy", ".copy",
+		"_before", "-before", ".before",
+		"_old", "-old", ".old",
+		"_bak", "-bak", ".bak",
+		"_backup", "-backup", ".backup",
+		"_orig", "-orig", ".orig",
+	} {
+		if len(baseNoVersion) > len(suffix) && strings.HasSuffix(baseNoVersion, suffix) {
+			return true
+		}
+	}
+	return false
+}

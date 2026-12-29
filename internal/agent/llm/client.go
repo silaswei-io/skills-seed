@@ -97,6 +97,10 @@ func (a *Agent) PromptRenderer() promptloader.Renderer {
 	return a.promptLoader
 }
 
+func (a *Agent) effectiveReasoningEffort(ctx context.Context) string {
+	return agent.EffectiveReasoningEffort(ctx, a.cfg.EffectiveReasoningEffort())
+}
+
 // AvailabilityError 返回 Agent 不可用时的具体凭据错误（如跨主机全局 Key 保护）。
 func (a *Agent) AvailabilityError() error {
 	if a == nil {
@@ -196,7 +200,7 @@ func (a *Agent) doCall(
 		"agent", a.Name(),
 		"provider", a.cfg.Provider,
 		"model", a.effectiveModel(),
-		"reasoning_effort", a.cfg.EffectiveReasoningEffort(),
+		"reasoning_effort", a.effectiveReasoningEffort(ctx),
 		"operation", operation,
 		"timeout", a.timeout,
 		"prompt_length", len(prompt),

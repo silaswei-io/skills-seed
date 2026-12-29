@@ -1,11 +1,11 @@
 package learncurrent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
@@ -113,8 +113,10 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 		return candidates
 	}
 
-	// 加载仓内入口/路由/配置接线文件的去注释源码（延迟按需加载一次，复用给所有父目录检查）。
+	// 加载仓内入口/路由/配置接线文件的去注释源码（延迟按需加载一次，复用给所有父目录检查），
+	// 同时加载仓内路径别名映射（tsconfig.json / jsconfig.json）以支持通用别名路径解析。
 	wiringSources := loadStrippedWiringSources(root, index, fileStats, reach, largeParents)
+	pathAliases := loadRepoPathAliases(root)
 
 	deadFiles := make(map[string]string)
 
@@ -128,7 +130,7 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 		if parent == "" || parent == dir {
 			parent = "."
 		}
-		if isDirReferencedInWiringSources(parent, dir, wiringSources, fileStats, reach, false, false) {
+		if isDirReferencedInWiringSources(parent, dir, wiringSources, pathAliases, fileStats, reach, false, false) {
 			continue
 		}
 		for _, f := range files {
@@ -145,6 +147,12 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 		largeParents = nil
 	}
 	for _, parent := range largeParents {
+		// 若活跃接线文件对该父目录使用了无过滤通配目录加载器（如 import.meta.glob / require.context），
+		// 所有兄弟目录均可能在运行时被动态装载，跳过该父目录的去死筛查以保证零误杀。
+		if parentLoadedByWildcardGlob(parent, wiringSources, pathAliases, fileStats, reach) {
+			continue
+		}
+
 		sibMap := parentSiblings[parent]
 		siblings := make([]string, 0, len(sibMap))
 		for sib := range sibMap {
@@ -154,9 +162,13 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 
 		wiredSiblings := make(map[string]bool)
 
-		// 3a. 静态 import 边：仅统计来自入口/路由/配置接线文件指向兄弟目录的边，防止纯公共库内部互调误触发。
+		// 3a. 静态 import 边：仅统计来自非备份、且位于父目录兄弟子树之外的入口/路由/配置接线文件指向兄弟目录的边，
+		//     严禁兄弟模块内部的 `index.vue`/`index.ts` 互相 import 冒充顶层注册表（兄弟间引用由 3c 传递可达性处理）。
 		if reach != nil && len(reach.fileEdges) > 0 {
 			for _, e := range reach.fileEdges {
+				if sourcecode.HasBackupOrCopyName(filepath.Base(e.src)) || isInsideSiblingSubtree(e.src, parent) {
+					continue
+				}
 				if !isWiringSourcePath(e.src, fileStats, reach, parent) {
 					continue
 				}
@@ -171,20 +183,20 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 			}
 		}
 
-		// 3b. 去注释后的入口/路由/配置源码中的字符串路径 / 动态 import / 同文件批量注册表引用。
+		// 3b. 去注释并剔除死顶层绑定后的入口/路由/配置源码中的字符串路径 / 别名路径 / 动态 import / 同文件批量注册表引用。
 		if len(wiringSources) > 0 {
-			// 先按路径级匹配（parentBase/childName、同父目录 ./childName、点分/双冒号模块路径）。
+			// 先按路径级匹配（parentBase/childName、路径别名、同父目录 ./childName、点分/双冒号模块路径）。
 			for _, sib := range siblings {
 				if wiredSiblings[sib] {
 					continue
 				}
-				if isDirReferencedInWiringSources(parent, sib, wiringSources, fileStats, reach, true, false) {
+				if isDirReferencedInWiringSources(parent, sib, wiringSources, pathAliases, fileStats, reach, true, false) {
 					wiredSiblings[sib] = true
 				}
 			}
-			// 再检查同一接线文件是否作为注册表以独立字面量/配置键列出 >=3 个兄弟目录名（如 enabledModules: ['a', 'b', 'c']）。
+			// 再检查同一接线文件（须位于兄弟子树之外）是否作为注册表以独立字面量/配置键列出 >=3 个兄弟目录名（如 enabledModules: ['a', 'b', 'c'] 或 module: 'a'）。
 			for wPath, stripped := range wiringSources {
-				if !isWiringSourcePath(wPath, fileStats, reach, parent) {
+				if isInsideSiblingSubtree(wPath, parent) || !isWiringSourcePath(wPath, fileStats, reach, parent) {
 					continue
 				}
 				var matchedInFile []string
@@ -210,21 +222,71 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 			continue
 		}
 
+		// 3c. 从活跃种子出发执行传递可达性不动点扩散：
+		//     - 活跃种子包括：wiredSiblings、架构角色目录、受保护目录，以及被非兄弟目录活跃代码直接 import 的兄弟目录；
+		//     - 活跃兄弟目录 import 的其他兄弟目录（如共享业务组件）自动传递保留；
+		//     - 仅在未接线死兄弟目录之间互相 import 形成的孤立死簇（如 deadA -> deadB）无法从活跃种子到达，整簇清除。
+		sibSet := make(map[string]bool, len(siblings))
+		liveSiblings := make(map[string]bool, len(siblings))
 		for _, sib := range siblings {
-			if wiredSiblings[sib] || isArchitecturalRoleDirName(strings.ToLower(filepath.Base(sib))) {
+			sibSet[sib] = true
+			if wiredSiblings[sib] || isArchitecturalRoleDirName(strings.ToLower(filepath.Base(sib))) || dirProtected(sibMap[sib]) {
+				liveSiblings[sib] = true
+			}
+		}
+		siblingOfFile := func(p string) string {
+			cur := filepath.ToSlash(filepath.Dir(p))
+			for cur != "" && cur != "." {
+				if sibSet[cur] {
+					return cur
+				}
+				next := filepath.ToSlash(filepath.Dir(cur))
+				if next == cur {
+					break
+				}
+				cur = next
+			}
+			return ""
+		}
+		if reach != nil && len(reach.fileEdges) > 0 {
+			for _, e := range reach.fileEdges {
+				if sourcecode.HasBackupOrCopyName(filepath.Base(e.src)) {
+					continue
+				}
+				srcSib := siblingOfFile(e.src)
+				dstSib := siblingOfFile(e.dst)
+				if dstSib != "" && srcSib == "" {
+					liveSiblings[dstSib] = true
+				}
+			}
+			propagated := true
+			for propagated {
+				propagated = false
+				for _, e := range reach.fileEdges {
+					if sourcecode.HasBackupOrCopyName(filepath.Base(e.src)) {
+						continue
+					}
+					srcSib := siblingOfFile(e.src)
+					dstSib := siblingOfFile(e.dst)
+					if srcSib != "" && dstSib != "" && srcSib != dstSib && liveSiblings[srcSib] && !liveSiblings[dstSib] {
+						liveSiblings[dstSib] = true
+						propagated = true
+					}
+				}
+			}
+		}
+
+		for _, sib := range siblings {
+			if liveSiblings[sib] {
 				continue
 			}
 			files := sibMap[sib]
 			if len(files) == 0 || dirProtected(files) {
 				continue
 			}
-			// 即使未直接在顶层注册表出现，只要存在来自仓内其他文件的真实入边也必须保留。
-			if hasExternalInEdge(sib) {
-				continue
-			}
 			for _, f := range files {
 				if _, exists := deadFiles[f]; !exists {
-					deadFiles[f] = "unreferenced dead sibling directory (0 in-degree, 0 uncommented registry refs)"
+					deadFiles[f] = "unreferenced dead sibling directory (0 active-reachable in-degree, 0 active registry refs)"
 				}
 			}
 		}
@@ -250,30 +312,7 @@ func filterDeadSiblingDirectoriesByRegistryReachability(
 // （如 `orders copy`、`orders_copy`、`billing_before`、`users-old`、`data_backup`），
 // 绝不整词拦截合法业务目录 `backup`、`copy`、`bak`，也绝不误杀 `copyright`/`deepcopy` 等常规词。
 func hasBackupOrCopyDirName(name string) bool {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return false
-	}
-	// 目录名包含空格或制表符（如 `orders copy`, `billing backup`, `users 2`）。
-	if strings.ContainsAny(name, " \t") {
-		return true
-	}
-	lower := strings.ToLower(trimmed)
-	// 去除尾随数字后检查带分隔符前缀的备份后缀（兼容 `orders_copy2`, `views-old1`, `module_bak3`）。
-	baseNoDigits := strings.TrimRightFunc(lower, unicode.IsDigit)
-	for _, suffix := range []string{
-		"_copy", "-copy", ".copy",
-		"_before", "-before", ".before",
-		"_old", "-old", ".old",
-		"_bak", "-bak", ".bak",
-		"_backup", "-backup", ".backup",
-		"_orig", "-orig", ".orig",
-	} {
-		if len(baseNoDigits) > len(suffix) && strings.HasSuffix(baseNoDigits, suffix) {
-			return true
-		}
-	}
-	return false
+	return sourcecode.HasBackupOrCopyName(name)
 }
 
 // repoHasApplicationEntryOrRoutingSignals 判断仓库是否具备应用级入口、路由或前端组件特征。
@@ -368,6 +407,9 @@ func loadStrippedWiringSources(
 		if sourcecode.IsProcedureSource(p) || sourcecode.IsDocument(p) || sourcecode.DeterministicExcludeReason(p) != "" {
 			return
 		}
+		if sourcecode.HasBackupOrCopyName(filepath.Base(p)) {
+			return
+		}
 		if !isScannableWiringExt(p) {
 			return
 		}
@@ -402,7 +444,9 @@ func loadStrippedWiringSources(
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(relPath))
-		result[relPath] = stripSourceComments(string(data), ext)
+		stripped := stripSourceComments(string(data), ext)
+		stripped = pruneUnreachableTopLevelBindings(stripped, ext)
+		result[relPath] = stripped
 	}
 	return result
 }
@@ -416,6 +460,21 @@ func isScannableWiringExt(path string) bool {
 	default:
 		return false
 	}
+}
+
+func isInsideSiblingSubtree(filePath, parentDir string) bool {
+	norm := normalizeModuleRelPath(filePath)
+	if norm == "" {
+		return false
+	}
+	dir := filepath.ToSlash(filepath.Dir(norm))
+	if dir == "" {
+		dir = "."
+	}
+	if parentDir == "" || parentDir == "." {
+		return dir != "."
+	}
+	return strings.HasPrefix(norm, parentDir+"/") && dir != parentDir
 }
 
 func isWiringSourcePathAnyParent(path string, fileStats map[string]fileSymbolStats, reach *repoGraphReachability, parents map[string]bool) bool {
@@ -503,6 +562,7 @@ func isWiringDirectorySegment(seg string) bool {
 func isDirReferencedInWiringSources(
 	parentDir, sibDir string,
 	wiringSources map[string]string,
+	pathAliases []pathAliasRule,
 	fileStats map[string]fileSymbolStats,
 	reach *repoGraphReachability,
 	requireParentWiring bool,
@@ -522,10 +582,10 @@ func isDirReferencedInWiringSources(
 		if filepath.ToSlash(filepath.Dir(wPath)) == sibDir || strings.HasPrefix(wPath, prefix) {
 			continue
 		}
-		if requireParentWiring && !isWiringSourcePath(wPath, fileStats, reach, parentDir) {
+		if requireParentWiring && (isInsideSiblingSubtree(wPath, parentDir) || !isWiringSourcePath(wPath, fileStats, reach, parentDir)) {
 			continue
 		}
-		if strippedSourceReferencesSiblingPath(stripped, wPath, parentDir, parentBase, sibDir, childName) {
+		if strippedSourceReferencesSiblingPath(stripped, wPath, parentDir, parentBase, sibDir, childName, pathAliases) {
 			return true
 		}
 		if allowBare && strippedSourceHasBareRegistryToken(stripped, childName) {
@@ -535,13 +595,18 @@ func isDirReferencedInWiringSources(
 	return false
 }
 
-func strippedSourceReferencesSiblingPath(stripped, wiringPath, parentDir, parentBase, sibDir, childName string) bool {
+func strippedSourceReferencesSiblingPath(stripped, wiringPath, parentDir, parentBase, sibDir, childName string, pathAliases []pathAliasRule) bool {
 	if stripped == "" || childName == "" {
 		return false
 	}
-	// 1. 完整相对路径或 `parentBase/childName` 路径匹配（覆盖静态 import、动态 import()、@/ 别名、字符串路径）。
+	// 1. 完整相对路径、配置路径别名或 `parentBase/childName` 路径匹配（覆盖静态 import、动态 import()、别名、字符串路径）。
 	if containsPathBounded(stripped, sibDir) {
 		return true
+	}
+	for _, alias := range pathAliases {
+		if aliased, ok := applyPathAlias(sibDir, alias); ok && containsPathBounded(stripped, aliased) {
+			return true
+		}
 	}
 	if parentBase != "" {
 		if containsPathBounded(stripped, parentBase+"/"+childName) {
@@ -566,6 +631,483 @@ func strippedSourceReferencesSiblingPath(stripped, wiringPath, parentDir, parent
 		}
 	}
 	return false
+}
+
+type pathAliasRule struct {
+	aliasPrefix  string
+	targetPrefix string
+}
+
+// loadRepoPathAliases 从 tsconfig.json / jsconfig.json 等标准配置文件中通用提取路径别名映射，零框架硬编码。
+func loadRepoPathAliases(root string) []pathAliasRule {
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	var rules []pathAliasRule
+	seen := make(map[string]bool)
+	for _, cfgName := range []string{"tsconfig.json", "jsconfig.json", "tsconfig.app.json", "tsconfig.build.json"} {
+		resolved, err := projectpath.CanonicalWithinRoot(root, filepath.Join(root, cfgName))
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > registryWiringFileMaxReadBytes {
+			continue
+		}
+		raw, err := os.ReadFile(resolved)
+		if err != nil {
+			continue
+		}
+		cleaned := stripTrailingJSONCommas(stripSourceComments(string(raw), ".ts"))
+		var parsed struct {
+			CompilerOptions struct {
+				BaseURL string              `json:"baseUrl"`
+				Paths   map[string][]string `json:"paths"`
+			} `json:"compilerOptions"`
+		}
+		if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+			continue
+		}
+		baseURL := strings.Trim(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(parsed.CompilerOptions.BaseURL), "./")), "/")
+		if baseURL == "." {
+			baseURL = ""
+		}
+		for pattern, targets := range parsed.CompilerOptions.Paths {
+			aliasPrefix := strings.TrimSuffix(strings.TrimSpace(pattern), "*")
+			if aliasPrefix == "" || strings.Contains(aliasPrefix, "*") {
+				continue
+			}
+			for _, rawTarget := range targets {
+				target := strings.TrimSuffix(strings.TrimSpace(filepath.ToSlash(rawTarget)), "*")
+				target = strings.TrimPrefix(target, "./")
+				if strings.Contains(target, "*") {
+					continue
+				}
+				if baseURL != "" && target != "" && !strings.HasPrefix(target, baseURL+"/") && target != baseURL {
+					target = baseURL + "/" + strings.TrimPrefix(target, "/")
+				}
+				target = strings.TrimPrefix(target, "/")
+				if target == "" {
+					continue
+				}
+				key := aliasPrefix + "\x00" + target
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				rules = append(rules, pathAliasRule{aliasPrefix: aliasPrefix, targetPrefix: target})
+			}
+		}
+	}
+	return rules
+}
+
+func applyPathAlias(relPath string, rule pathAliasRule) (string, bool) {
+	if rule.aliasPrefix == "" || rule.targetPrefix == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(relPath, rule.targetPrefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(relPath, rule.targetPrefix)
+	if rest == "" {
+		return "", false
+	}
+	return rule.aliasPrefix + rest, true
+}
+
+func stripTrailingJSONCommas(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	inStr := false
+	escaped := false
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if inStr {
+			b.WriteByte(ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inStr = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == ',' {
+			j := i + 1
+			for j < len(src) && isASCIIWhitespace(src[j]) {
+				j++
+			}
+			if j < len(src) && (src[j] == '}' || src[j] == ']') {
+				continue
+			}
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
+// parentLoadedByWildcardGlob 检测活跃接线文件是否使用无过滤通配加载器（import.meta.glob / require.context）扫描父目录。
+func parentLoadedByWildcardGlob(parentDir string, wiringSources map[string]string, pathAliases []pathAliasRule, fileStats map[string]fileSymbolStats, reach *repoGraphReachability) bool {
+	if len(wiringSources) == 0 || parentDir == "" || parentDir == "." {
+		return false
+	}
+	parentBase := filepath.Base(parentDir)
+	needles := []string{parentDir, parentBase + "/"}
+	for _, alias := range pathAliases {
+		if aliased, ok := applyPathAlias(parentDir+"/", alias); ok {
+			needles = append(needles, strings.TrimSuffix(aliased, "/"))
+		}
+	}
+	for wPath, stripped := range wiringSources {
+		if isInsideSiblingSubtree(wPath, parentDir) || !isWiringSourcePath(wPath, fileStats, reach, parentDir) {
+			continue
+		}
+		for _, loader := range []string{"import.meta.glob(", "require.context("} {
+			offset := 0
+			for {
+				idx := strings.Index(stripped[offset:], loader)
+				if idx < 0 {
+					break
+				}
+				start := offset + idx + len(loader)
+				end := start + 240
+				if end > len(stripped) {
+					end = len(stripped)
+				}
+				snippet := stripped[start:end]
+				if closeIdx := strings.IndexByte(snippet, ')'); closeIdx >= 0 {
+					snippet = snippet[:closeIdx]
+				}
+				for _, needle := range needles {
+					if needle != "" && strings.Contains(snippet, needle) {
+						return true
+					}
+				}
+				offset = start
+			}
+		}
+	}
+	return false
+}
+
+// pruneUnreachableTopLevelBindings 在含显式导出的 JS/TS 模块接线文件中执行通用文件内可达性剪枝：
+// 剔除未被任何 export、module.exports、exports.* 或顶层执行语句直接/传递引用的纯数据/路由/配置顶层局部变量绑定，
+// 防止接线文件中残留的未导出旧路由分组（如未拼入 export default 的 const deadRoutes = [...]）误保活死模块。
+func pruneUnreachableTopLevelBindings(stripped, ext string) string {
+	switch ext {
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs":
+	default:
+		return stripped
+	}
+	if !hasExplicitJSModuleExport(stripped) {
+		return stripped
+	}
+	stmts := splitTopLevelJSStatements(stripped)
+	if len(stmts) < 2 {
+		return stripped
+	}
+
+	type topStmt struct {
+		text      string
+		prunable  bool
+		localName string
+		live      bool
+	}
+	parsed := make([]topStmt, 0, len(stmts))
+	prunableCount := 0
+	for _, raw := range stmts {
+		name, ok := parsePrunableTopLevelJSBinding(raw)
+		ts := topStmt{
+			text:      raw,
+			prunable:  ok,
+			localName: name,
+			live:      !ok,
+		}
+		if ok {
+			prunableCount++
+		}
+		parsed = append(parsed, ts)
+	}
+	if prunableCount == 0 {
+		return stripped
+	}
+
+	var liveCorpus strings.Builder
+	for _, st := range parsed {
+		if st.live {
+			liveCorpus.WriteString(st.text)
+			liveCorpus.WriteByte('\n')
+		}
+	}
+	changed := true
+	for changed {
+		changed = false
+		corpus := liveCorpus.String()
+		for i := range parsed {
+			if parsed[i].live {
+				continue
+			}
+			if containsIdentifierBounded(corpus, parsed[i].localName) {
+				parsed[i].live = true
+				liveCorpus.WriteString(parsed[i].text)
+				liveCorpus.WriteByte('\n')
+				changed = true
+			}
+		}
+	}
+
+	var out strings.Builder
+	out.Grow(len(stripped))
+	for _, st := range parsed {
+		if st.live {
+			out.WriteString(st.text)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func hasExplicitJSModuleExport(src string) bool {
+	for _, marker := range []string{
+		"export default",
+		"export {",
+		"export{",
+		"export const ",
+		"export let ",
+		"export var ",
+		"export function ",
+		"export async function ",
+		"export class ",
+		"module.exports",
+		"exports.",
+	} {
+		if strings.Contains(src, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitTopLevelJSStatements(src string) []string {
+	var stmts []string
+	start := 0
+	depthBrace, depthBracket, depthParen := 0, 0, 0
+	inStr := byte(0)
+	escaped := false
+
+	flush := func(end int) {
+		seg := strings.TrimSpace(src[start:end])
+		if seg != "" {
+			stmts = append(stmts, seg)
+		}
+		start = end
+	}
+
+	prevNonWS := func(pos int) byte {
+		for k := pos - 1; k >= start; k-- {
+			if !isASCIIWhitespace(src[k]) {
+				return src[k]
+			}
+		}
+		return 0
+	}
+
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if inStr != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		switch ch {
+		case '{':
+			depthBrace++
+		case '}':
+			if depthBrace > 0 {
+				depthBrace--
+			}
+		case '[':
+			depthBracket++
+		case ']':
+			if depthBracket > 0 {
+				depthBracket--
+			}
+		case '(':
+			depthParen++
+		case ')':
+			if depthParen > 0 {
+				depthParen--
+			}
+		case ';':
+			if depthBrace == 0 && depthBracket == 0 && depthParen == 0 {
+				flush(i + 1)
+			}
+		case '\n':
+			if depthBrace == 0 && depthBracket == 0 && depthParen == 0 {
+				prev := prevNonWS(i)
+				if prev == 0 || isJSStatementContinuationChar(prev) {
+					continue
+				}
+				nextIdx := i + 1
+				for nextIdx < len(src) && (src[nextIdx] == ' ' || src[nextIdx] == '\t') {
+					nextIdx++
+				}
+				if startsTopLevelJSStatement(src[nextIdx:]) {
+					flush(i + 1)
+				}
+			}
+		}
+	}
+	if start < len(src) {
+		flush(len(src))
+	}
+	return stmts
+}
+
+func isJSStatementContinuationChar(ch byte) bool {
+	switch ch {
+	case '=', ',', '+', '-', '*', '/', '%', '?', ':', '.', '(', '[', '{', '&', '|', '!':
+		return true
+	default:
+		return false
+	}
+}
+
+func startsTopLevelJSStatement(rest string) bool {
+	for _, kw := range []string{
+		"const ", "let ", "var ", "export ", "export{", "import ", "import(",
+		"function ", "async ", "class ", "interface ", "type ", "enum ",
+		"module.exports", "exports.",
+	} {
+		if strings.HasPrefix(rest, kw) {
+			return true
+		}
+	}
+	// 顶层函数/方法调用语句（如 setModuleConfig(mainModules) / router.addRoute(...)）。
+	if len(rest) > 0 && isJSIdentStart(rest[0]) {
+		j := 1
+		for j < len(rest) && (isJSIdentPart(rest[j]) || rest[j] == '.') {
+			j++
+		}
+		for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
+			j++
+		}
+		if j < len(rest) && (rest[j] == '(' || rest[j] == '=') {
+			return true
+		}
+	}
+	return false
+}
+
+// parsePrunableTopLevelJSBinding 仅识别非导出的、单标识符的、右值为纯数据/路由/配置字面量或箭头函数的顶层声明，
+// 避免误剪带副作用的顶层函数调用初始化语句（如 const app = createApp()）。
+func parsePrunableTopLevelJSBinding(stmt string) (string, bool) {
+	trimmed := strings.TrimSpace(stmt)
+	var rest string
+	switch {
+	case strings.HasPrefix(trimmed, "const "):
+		rest = strings.TrimSpace(trimmed[len("const "):])
+	case strings.HasPrefix(trimmed, "let "):
+		rest = strings.TrimSpace(trimmed[len("let "):])
+	case strings.HasPrefix(trimmed, "var "):
+		rest = strings.TrimSpace(trimmed[len("var "):])
+	default:
+		return "", false
+	}
+	if rest == "" || !isJSIdentStart(rest[0]) {
+		return "", false
+	}
+	endName := 1
+	for endName < len(rest) && isJSIdentPart(rest[endName]) {
+		endName++
+	}
+	name := rest[:endName]
+	afterName := rest[endName:]
+
+	// 定位顶层赋值号 `=`（跳过 TypeScript 类型标注，如 `: ModuleConfig[]` 或 `: Record<string, any>`）。
+	eqIdx := -1
+	dAngle, dBrace, dBracket, dParen := 0, 0, 0, 0
+	for i := 0; i < len(afterName); i++ {
+		switch afterName[i] {
+		case '<':
+			dAngle++
+		case '>':
+			if dAngle > 0 {
+				dAngle--
+			}
+		case '{':
+			dBrace++
+		case '}':
+			if dBrace > 0 {
+				dBrace--
+			}
+		case '[':
+			dBracket++
+		case ']':
+			if dBracket > 0 {
+				dBracket--
+			}
+		case '(':
+			dParen++
+		case ')':
+			if dParen > 0 {
+				dParen--
+			}
+		case '=':
+			if dAngle == 0 && dBrace == 0 && dBracket == 0 && dParen == 0 {
+				// 跳过 `==` / `=>`
+				if i+1 < len(afterName) && (afterName[i+1] == '=' || afterName[i+1] == '>') {
+					continue
+				}
+				eqIdx = i
+			}
+		}
+		if eqIdx >= 0 {
+			break
+		}
+	}
+	if eqIdx < 0 {
+		return "", false
+	}
+	rhs := strings.TrimSpace(afterName[eqIdx+1:])
+	if rhs == "" {
+		return "", false
+	}
+	switch rhs[0] {
+	case '[', '{', '\'', '"', '`':
+		return name, true
+	}
+	// 纯箭头函数声明（`const load = () => import(...)` / `const load = async () => ...`）未被引用时绝无副作用。
+	if strings.HasPrefix(rhs, "(") || strings.HasPrefix(rhs, "async ") || strings.HasPrefix(rhs, "async(") {
+		if strings.Contains(rhs, "=>") {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func containsPathBounded(haystack, needle string) bool {
