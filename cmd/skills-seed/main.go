@@ -1,12 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"os"
 
 	"github.com/silaswei-io/skills-seed/internal/bootstrap"
-	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 )
 
 func main() {
@@ -17,7 +17,8 @@ func main() {
 
 func execute(run func() error, stderr io.Writer) error {
 	if err := run(); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", i18n.Get("CliFatalError"), err)
+		progress.ClearActiveProgress()
+		ui.RenderError(stderr, err)
 		return err
 	}
 	return nil

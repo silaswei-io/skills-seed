@@ -65,7 +65,24 @@ func getWithLocalizer(key string, loc *i18n.Localizer) string {
 
 // GetWithParams 获取带参数的翻译
 func GetWithParams(key string, params map[string]interface{}) string {
-	loc := ensureLocalizer(DefaultLocale)
+	return localizeWithParams(ensureLocalizer(DefaultLocale), key, params)
+}
+
+// GetForLocaleWithParams 按指定语言获取带参数的翻译，不改变全局语言状态。
+func GetForLocaleWithParams(lang, key string, params map[string]interface{}) string {
+	return localizeWithParams(newLocalizer(lang), key, params)
+}
+
+func localizeWithParams(loc *i18n.Localizer, key string, params map[string]interface{}) string {
+	if pluralCount := extractPluralCount(params); pluralCount != nil {
+		if msg, err := loc.Localize(&i18n.LocalizeConfig{
+			MessageID:    key,
+			TemplateData: params,
+			PluralCount:  pluralCount,
+		}); err == nil {
+			return msg
+		}
+	}
 	msg, err := loc.Localize(&i18n.LocalizeConfig{
 		MessageID:    key,
 		TemplateData: params,
@@ -76,17 +93,19 @@ func GetWithParams(key string, params map[string]interface{}) string {
 	return msg
 }
 
-// GetForLocaleWithParams 按指定语言获取带参数的翻译，不改变全局语言状态。
-func GetForLocaleWithParams(lang, key string, params map[string]interface{}) string {
-	loc := newLocalizer(lang)
-	msg, err := loc.Localize(&i18n.LocalizeConfig{
-		MessageID:    key,
-		TemplateData: params,
-	})
-	if err != nil {
-		return key
+func extractPluralCount(params map[string]interface{}) interface{} {
+	if len(params) == 0 {
+		return nil
 	}
-	return msg
+	for _, key := range []string{"Count", "Modules", "Projects", "Files", "Pending", "Batches"} {
+		if val, ok := params[key]; ok {
+			switch val.(type) {
+			case int, int64, int32, uint, uint64, uint32:
+				return val
+			}
+		}
+	}
+	return nil
 }
 
 func ensureLocalizer(lang string) *i18n.Localizer {

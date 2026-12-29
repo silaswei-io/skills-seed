@@ -132,6 +132,14 @@ func runLocalStage(steps *commandutil.ConsoleStepRunner, label string, fn func()
 	return steps.Run(label, fn)
 }
 
+func runLocalStageWithSummary(steps *commandutil.ConsoleStepRunner, label string, fn func() (string, error)) error {
+	if steps == nil {
+		_, err := fn()
+		return err
+	}
+	return steps.RunWithSummary(label, fn)
+}
+
 func supplementLocalProjectWithDetails(
 	ctx context.Context,
 	cont *container.Container,
@@ -166,7 +174,8 @@ func supplementLocalProjectWithDetails(
 	var changes *fileanalysis.FileChanges
 	var patterns []domain.Pattern
 	currentHashes := make(map[string]string)
-	if err := runLocalStage(steps, i18n.Get("ProgressLearnCurrentDetectChanges"), func() error {
+
+	detectChangesFn := func() error {
 		var err error
 		changes, err = fileanalysis.PrepareCurrentChangesWithOptions(baseCtx, cont.FileTracker, cont.ConfigRepo, root, root, domain.FileAnalysisScope{}, nil, fileanalysis.CurrentChangeOptions{
 			Force:       opts.force,
@@ -196,8 +205,20 @@ func supplementLocalProjectWithDetails(
 		}
 		patterns, err = cont.PatternReader.GetAll(baseCtx)
 		return err
-	}); err != nil {
-		return nil, err
+	}
+
+	if effectiveMode != config.SemanticModeOff {
+		if err := runLocalStageWithSummary(steps, i18n.Get("ProgressLearnCurrentDetectChanges"), func() (string, error) {
+			if err := detectChangesFn(); err != nil {
+				return "", err
+			}
+			return i18n.GetWithParams("LearnLocalChangesSummary", map[string]interface{}{
+				"Changed": len(changes.AddedOrModified),
+				"Deleted": len(changes.Deleted),
+			}), nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	statusPath := filepath.Join(cont.SeedPath, "runtime", "local-supplement.json")
@@ -221,25 +242,33 @@ func supplementLocalProjectWithDetails(
 		}
 	}
 
-	deletedSet := make(map[string]bool, len(changes.Deleted))
-	for _, p := range changes.Deleted {
-		if norm := normalizeModuleRelPath(p); norm != "" {
-			deletedSet[norm] = true
-		}
-	}
+	var deletedSet map[string]bool
 	var baselineIndex *codegraph.Index
 	var unchangedBaselinePaths map[string]bool
-	if effectiveMode != config.SemanticModeOff {
-		if persistedBaseline != nil {
-			unchangedBaselinePaths = persistedBaseline.unchangedFileSet(root, currentHashes, deletedSet, prevPendingFiles, opts.force)
-			baselineIndex = persistedBaseline.toIndexForDiff(root, unchangedBaselinePaths)
-		} else if previousIndex != nil {
-			// 允许单测直接注入显式 previousIndex 作为内存基线。
-			baselineIndex = previousIndex
+	var sigDiff *codegraph.SignatureDiff
+
+	prepareBaselineDiff := func() {
+		deletedSet = make(map[string]bool, len(changes.Deleted))
+		for _, p := range changes.Deleted {
+			if norm := normalizeModuleRelPath(p); norm != "" {
+				deletedSet[norm] = true
+			}
 		}
+		if effectiveMode != config.SemanticModeOff {
+			if persistedBaseline != nil {
+				unchangedBaselinePaths = persistedBaseline.unchangedFileSet(root, currentHashes, deletedSet, prevPendingFiles, opts.force)
+				baselineIndex = persistedBaseline.toIndexForDiff(root, unchangedBaselinePaths)
+			} else if previousIndex != nil {
+				// 允许单测直接注入显式 previousIndex 作为内存基线。
+				baselineIndex = previousIndex
+			}
+		}
+		sigDiff = codegraph.DiffExportedSignatures(baselineIndex, index)
+		suppressUnchangedSignatureDiffs(sigDiff, unchangedBaselinePaths)
 	}
-	sigDiff := codegraph.DiffExportedSignatures(baselineIndex, index)
-	suppressUnchangedSignatureDiffs(sigDiff, unchangedBaselinePaths)
+	if effectiveMode != config.SemanticModeOff {
+		prepareBaselineDiff()
+	}
 
 	var status supplementStatus
 	var aggregation moduleAggregationResult
@@ -259,8 +288,7 @@ func supplementLocalProjectWithDetails(
 		return fileio.WriteFileAtomic(statusPath, data, 0600)
 	}
 
-	// Stage 3: 纯本地模块聚合与增量门控（零 Agent 调用）。
-	if err := runLocalStage(steps, i18n.Get("LearnLocalPlan"), func() error {
+	planFn := func() error {
 		changed := make(map[string]bool)
 		for _, path := range changes.AddedOrModified {
 			changed[path] = true
@@ -410,12 +438,9 @@ func supplementLocalProjectWithDetails(
 			"semantic_mode", string(effectiveMode),
 		)
 		return save()
-	}); err != nil {
-		return nil, err
 	}
 
-	// Stage 4: 提交无需语义合成的文件覆盖基线，并对仅体修改的既有模式标记 stale。
-	if err := runLocalStage(steps, i18n.Get("LearnLocalCommitCoverage"), func() error {
+	commitCoverageFn := func() error {
 		if len(signatureUnchangedPaths) > 0 {
 			if err := markPatternsStaleForRetainedPaths(baseCtx, cont, patterns, signatureUnchangedPaths, effectiveMode); err != nil {
 				return err
@@ -441,140 +466,195 @@ func supplementLocalProjectWithDetails(
 			localChanges.Records = append(localChanges.Records, record)
 		}
 		return fileanalysis.CommitCurrentChanges(ctx, cont.FileTracker, localChanges)
-	}); err != nil {
-		return nil, err
 	}
 
-	// Stage 5: 模块级批量语义合成（冷启动 ≤ 10 次 Agent 调用；无变更时 0 次调用）。
+	if effectiveMode == config.SemanticModeOff {
+		// 零 LLM 模式合并扫描、校验与本地覆盖提交为一个步骤，不再空跑或渲染语义规划/补充步骤。
+		if err := runLocalStageWithSummary(steps, i18n.Get("LearnLocalScanAndCommit"), func() (string, error) {
+			if err := detectChangesFn(); err != nil {
+				return "", err
+			}
+			prepareBaselineDiff()
+			if err := planFn(); err != nil {
+				return "", err
+			}
+			if err := commitCoverageFn(); err != nil {
+				return "", err
+			}
+			return i18n.GetWithParams("LearnLocalChangesSummary", map[string]interface{}{
+				"Changed": result.changedCount,
+				"Deleted": result.deletedCount,
+			}), nil
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		// Stage 3: 纯本地模块聚合与增量门控（零 Agent 调用）。
+		if err := runLocalStageWithSummary(steps, i18n.Get("LearnLocalPlan"), func() (string, error) {
+			if err := planFn(); err != nil {
+				return "", err
+			}
+			if len(selectedModules) == 0 {
+				return i18n.Get("LearnLocalPlanNone"), nil
+			}
+			return i18n.GetWithParams("LearnLocalPlanSummary", map[string]interface{}{
+				"Modules": len(selectedModules),
+			}), nil
+		}); err != nil {
+			return nil, err
+		}
+
+		// Stage 4: 提交无需语义合成的文件覆盖基线，并对仅体修改的既有模式标记 stale。
+		if err := runLocalStage(steps, i18n.Get("LearnLocalCommitCoverage"), commitCoverageFn); err != nil {
+			return nil, err
+		}
+	}
+
+	// Stage 5: 模块级批量语义合成（仅 --semantic 模式运行；零 LLM 模式完全跳过，不展示空步骤）。
 	supplementLabel := i18n.Get("LearnLocalSupplement")
 	completedModules := 0
 	anyCompleted := false
-	if err := runLocalStage(steps, supplementLabel, func() error {
-		if effectiveMode == config.SemanticModeOff || len(selectedModules) == 0 {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			status.LastError = err.Error()
-			return nil
-		}
-
-		// 预构建一次全仓 CodeGraph 图索引，消除模块循环内重复遍历全仓节点与调用边。
-		graphIdx := newModuleGraphIndex(index, aggregation.FileToModule)
-		packs := make([]*moduleStructuralPack, 0, len(selectedModules))
-		for _, mod := range selectedModules {
+	if effectiveMode != config.SemanticModeOff {
+		if err := runLocalStageWithSummary(steps, supplementLabel, func() (string, error) {
+			if len(selectedModules) == 0 {
+				return i18n.Get("LearnLocalSupplementSkipped"), nil
+			}
 			if err := ctx.Err(); err != nil {
 				status.LastError = err.Error()
-				break
+				return "", nil
 			}
-			pack, err := buildModuleStructuralPackWithGraph(root, graphIdx, mod, patterns, sigDiff)
+
+			// 预构建一次全仓 CodeGraph 图索引，消除模块循环内重复遍历全仓节点与调用边。
+			graphIdx := newModuleGraphIndex(index, aggregation.FileToModule)
+			packs := make([]*moduleStructuralPack, 0, len(selectedModules))
+			for _, mod := range selectedModules {
+				if err := ctx.Err(); err != nil {
+					status.LastError = err.Error()
+					break
+				}
+				pack, err := buildModuleStructuralPackWithGraph(root, graphIdx, mod, patterns, sigDiff)
+				if err != nil {
+					if errors.Is(err, agent.ErrSupplementUnresolved) {
+						status.failModules([]string{mod.ID}, "evidence", err)
+						continue
+					}
+					return "", err
+				}
+				packs = append(packs, pack)
+			}
+			if len(packs) == 0 {
+				return "", save()
+			}
+
+			repoDigest := buildRepoContextDigest(root, index, aggregation.FilteredReason)
+			jobs, err := packModuleBatchesWithContext(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize, repoDigest)
 			if err != nil {
-				if errors.Is(err, agent.ErrSupplementUnresolved) {
-					status.failModules([]string{mod.ID}, "evidence", err)
+				return "", err
+			}
+			status.Batches = len(jobs)
+			if err := save(); err != nil {
+				return "", err
+			}
+			if len(jobs) == 0 {
+				return "", nil
+			}
+
+			if err := commandutil.RequireAgentAvailable(cont); err != nil {
+				for _, job := range jobs {
+					status.failModules(job.moduleIDs(), "agent", err)
+				}
+				return "", save()
+			}
+
+			progressTracker := newBatchProgressTracker(len(jobs), status.SelectedModules, supplementLabel, steps)
+			progressTracker.publish()
+
+			batchCtx := agent.WithAdditionalRetryReporter(sourcecode.WithIndex(ctx, index), func(info agent.RetryInfo) {
+				progressTracker.onRetryEvent(info)
+			})
+			outcomes := runModuleBatchJobsWithHooks(batchCtx, cont, opts, root, jobs, batchLifecycleHooks{
+				OnBatchStart: func(job moduleBatchJob) {
+					progressTracker.markStarted(job)
+				},
+				OnBatchHealStart: func(job moduleBatchJob) {
+					progressTracker.markHealing(job)
+				},
+			})
+			var saveErr error
+			for range jobs {
+				outcome := <-outcomes
+				if outcome.started {
+					completedModules += len(outcome.job.packs)
+				}
+				if outcome.qualityRetried {
+					result.qualityRetries++
+					if outcome.qualityRecovered {
+						result.qualityRetryRecovered++
+					}
+				}
+				if outcome.started {
+					progressTracker.markFinished(outcome.job)
+				}
+				if outcome.err != nil {
+					status.failModules(outcome.job.moduleIDs(), "learning", outcome.err)
+					if err := save(); err != nil && saveErr == nil {
+						saveErr = err
+					}
 					continue
 				}
-				return err
-			}
-			packs = append(packs, pack)
-		}
-		if len(packs) == 0 {
-			return save()
-		}
 
-		repoDigest := buildRepoContextDigest(root, index, aggregation.FilteredReason)
-		jobs, err := packModuleBatchesWithContext(packs, defaultModuleBatchByteLimit, defaultModuleBatchTargetSize, repoDigest)
-		if err != nil {
-			return err
-		}
-		status.Batches = len(jobs)
-		if err := save(); err != nil {
-			return err
-		}
-		if len(jobs) == 0 {
-			return nil
-		}
-
-		if err := commandutil.RequireAgentAvailable(cont); err != nil {
-			for _, job := range jobs {
-				status.failModules(job.moduleIDs(), "agent", err)
-			}
-			return save()
-		}
-
-		if steps != nil {
-			steps.Detail(supplementLabel, i18n.GetWithParams("LearnLocalSupplementDetail", map[string]interface{}{
-				"Batch": 1, "Completed": 0, "Total": status.SelectedModules,
-			}))
-		}
-
-		outcomes := runModuleBatchJobs(sourcecode.WithIndex(ctx, index), cont, opts, root, jobs)
-		var saveErr error
-		for range jobs {
-			outcome := <-outcomes
-			if outcome.started {
-				completedModules += len(outcome.job.packs)
-			}
-			if outcome.qualityRetried {
-				result.qualityRetries++
-				if outcome.qualityRecovered {
-					result.qualityRetryRecovered++
+				// 串行校验源码未漂移并落盘到既有 PatternRepo 与 FileTracker，消除并发写竞争。
+				if err := verifyBatchEvidenceUnchanged(root, outcome.job.input); err != nil {
+					status.failModules(outcome.job.moduleIDs(), "commit", err)
+					if err := save(); err != nil && saveErr == nil {
+						saveErr = err
+					}
+					continue
 				}
-			}
-			if steps != nil && outcome.started {
-				steps.Detail(supplementLabel, i18n.GetWithParams("LearnLocalSupplementDetail", map[string]interface{}{
-					"Batch": outcome.job.number, "Completed": completedModules, "Total": status.SelectedModules,
-				}))
-			}
-			if outcome.err != nil {
-				status.failModules(outcome.job.moduleIDs(), "learning", outcome.err)
+
+				saved, retired, dropped, err := commitModuleBatchPatterns(ctx, cont, opts, root, outcome)
+				if err != nil {
+					status.failModules(outcome.job.moduleIDs(), "store", err)
+					if err := save(); err != nil && saveErr == nil {
+						saveErr = err
+					}
+					continue
+				}
+				if err := commitCompletedModuleFiles(ctx, cont, changes, outcome.job.allModuleFiles()); err != nil {
+					status.failModules(outcome.job.moduleIDs(), "commit", err)
+					if err := save(); err != nil && saveErr == nil {
+						saveErr = err
+					}
+					continue
+				}
+
+				anyCompleted = true
+				result.patternsCount += len(outcome.patterns)
+				result.savedCount += saved
+				result.retiredCount += retired
+				result.droppedCount += len(dropped)
+				result.dropped = append(result.dropped, dropped...)
+				if saved > 0 || retired > 0 {
+					result.skipped = false
+				}
+
+				status.removeCompletedModules(outcome.job.moduleIDs())
 				if err := save(); err != nil && saveErr == nil {
 					saveErr = err
 				}
-				continue
 			}
-
-			// 串行校验源码未漂移并落盘到既有 PatternRepo 与 FileTracker，消除并发写竞争。
-			if err := verifyBatchEvidenceUnchanged(root, outcome.job.input); err != nil {
-				status.failModules(outcome.job.moduleIDs(), "commit", err)
-				if err := save(); err != nil && saveErr == nil {
-					saveErr = err
-				}
-				continue
+			if steps != nil {
+				steps.ClearDetails()
 			}
-
-			saved, retired, dropped, err := commitModuleBatchPatterns(ctx, cont, opts, root, outcome)
-			if err != nil {
-				status.failModules(outcome.job.moduleIDs(), "store", err)
-				if err := save(); err != nil && saveErr == nil {
-					saveErr = err
-				}
-				continue
-			}
-			if err := commitCompletedModuleFiles(ctx, cont, changes, outcome.job.allModuleFiles()); err != nil {
-				status.failModules(outcome.job.moduleIDs(), "commit", err)
-				if err := save(); err != nil && saveErr == nil {
-					saveErr = err
-				}
-				continue
-			}
-
-			anyCompleted = true
-			result.patternsCount += len(outcome.patterns)
-			result.savedCount += saved
-			result.retiredCount += retired
-			result.droppedCount += len(dropped)
-			result.dropped = append(result.dropped, dropped...)
-			if saved > 0 || retired > 0 {
-				result.skipped = false
-			}
-
-			status.removeCompletedModules(outcome.job.moduleIDs())
-			if err := save(); err != nil && saveErr == nil {
-				saveErr = err
-			}
+			summary := i18n.GetWithParams("LearnLocalSupplementSummary", map[string]interface{}{
+				"Batches": progressTracker.completedCount(),
+				"Total":   len(jobs),
+				"Saved":   result.savedCount,
+			})
+			return summary, saveErr
+		}); err != nil {
+			return nil, err
 		}
-		return saveErr
-	}); err != nil {
-		return nil, err
 	}
 
 	// Stage 6: 收尾状态并推进独立的持久化语义基线 semantic-baseline.json。

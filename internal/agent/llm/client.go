@@ -216,7 +216,9 @@ func (a *Agent) doCall(
 		sanitizedErr := a.redactError(normErr)
 		rateLimited := resp.RateLimited || isRateLimitStatusOrMessage(resp.Status, resp.Content, normErr.Error())
 		if rateLimited {
-			a.effectiveLimiter().triggerCooldown(computeGlobalCooldown(attempt-1, resp.RetryAfter, a.rateLimitSchedule))
+			cooldown := computeGlobalCooldown(attempt-1, resp.RetryAfter, a.rateLimitSchedule)
+			a.effectiveLimiter().triggerCooldown(cooldown)
+			agent.ReportCooldownForContext(ctx, a.Name(), cooldown)
 		}
 		retryable := rateLimited || resp.Retryable || isRetryableCallError(normErr)
 		archive := agent.SaveAgentOutputForContext(ctx, agent.AgentOutputArchiveOptions{

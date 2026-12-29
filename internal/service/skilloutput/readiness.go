@@ -1,7 +1,6 @@
 package skilloutput
 
 import (
-	"fmt"
 	"go/parser"
 	"io/fs"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/yuin/goldmark"
 	markdownast "github.com/yuin/goldmark/ast"
@@ -44,27 +44,54 @@ func AuditReadiness(root string, requirements ReadinessRequirements) error {
 	return auditMarkdownLinks(auditRoot, requirements.AllowedExternalRoots...)
 }
 
+// ReadinessError 表示生成技能产物的确定性就绪校验失败（支持国际化与结构化错误展示）。
+type ReadinessError struct {
+	CauseText string
+	Err       error
+}
+
+func (e *ReadinessError) Error() string {
+	return e.CauseText
+}
+
+func (e *ReadinessError) Unwrap() error {
+	return e.Err
+}
+
+// UIErrorDetail 提供结构化终端错误块信息。
+func (e *ReadinessError) UIErrorDetail() (title, cause, diagnostics string, hints []string) {
+	return i18n.Get("UIErrorTitleReadiness"),
+		e.CauseText,
+		"",
+		[]string{i18n.Get("UIErrorHintReadiness")}
+}
+
+func newReadinessError(key string, params map[string]interface{}, err error) error {
+	msg := i18n.GetWithParams(key, params)
+	return &ReadinessError{CauseText: msg, Err: err}
+}
+
 func auditSkillFrontmatter(path string) error {
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("skill readiness: read SKILL.md: %w", err)
+		return newReadinessError("ReadinessErrReadSkillMD", map[string]interface{}{"Error": err.Error()}, err)
 	}
 	text := string(content)
 	if !strings.HasPrefix(text, "---\n") {
-		return fmt.Errorf("skill readiness: SKILL.md must start with YAML frontmatter")
+		return newReadinessError("ReadinessErrFrontmatterMissing", nil, nil)
 	}
 	end := strings.Index(text[4:], "\n---\n")
 	if end < 0 {
-		return fmt.Errorf("skill readiness: SKILL.md frontmatter is not closed")
+		return newReadinessError("ReadinessErrFrontmatterUnclosed", nil, nil)
 	}
 	var metadata map[string]any
 	if err := yaml.Unmarshal([]byte(text[4:4+end]), &metadata); err != nil {
-		return fmt.Errorf("skill readiness: invalid SKILL.md frontmatter: %w", err)
+		return newReadinessError("ReadinessErrFrontmatterInvalid", map[string]interface{}{"Error": err.Error()}, err)
 	}
 	for _, field := range []string{"name", "description"} {
 		value, ok := metadata[field].(string)
 		if !ok || strings.TrimSpace(value) == "" {
-			return fmt.Errorf("skill readiness: SKILL.md frontmatter requires non-empty %s", field)
+			return newReadinessError("ReadinessErrFrontmatterFieldMissing", map[string]interface{}{"Field": field}, nil)
 		}
 	}
 	return nil
@@ -79,12 +106,12 @@ func auditRequiredContent(root string, required map[string][]string) error {
 	for _, path := range paths {
 		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
-			return fmt.Errorf("skill readiness: read required projection %q: %w", path, err)
+			return newReadinessError("ReadinessErrReadProjection", map[string]interface{}{"Path": path, "Error": err.Error()}, err)
 		}
 		for _, value := range required[path] {
 			value = strings.TrimSpace(value)
 			if value != "" && !strings.Contains(string(content), value) {
-				return fmt.Errorf("skill readiness: %q is missing required projection %q", path, value)
+				return newReadinessError("ReadinessErrMissingProjection", map[string]interface{}{"Path": path, "Value": value}, nil)
 			}
 		}
 	}
@@ -132,7 +159,11 @@ func auditMarkdownLinks(root string, allowedExternalRoots ...string) error {
 						return anchorErr
 					}
 					if !hasMarkdownHeadingAnchor(anchors, fragment) {
-						return fmt.Errorf("skill readiness: broken anchor %q in %q (link %q)", fragment, filepath.ToSlash(path), rawTarget)
+						return newReadinessError("ReadinessErrBrokenAnchor", map[string]interface{}{
+							"Anchor": fragment,
+							"Path":   filepath.ToSlash(path),
+							"Link":   rawTarget,
+						}, nil)
 					}
 				}
 				continue
@@ -143,22 +174,37 @@ func auditMarkdownLinks(root string, allowedExternalRoots ...string) error {
 			if escapesRoot {
 				allowedRoot := matchingAllowedExternalRoot(resolved, allowedExternalRoots)
 				if allowedRoot == "" {
-					return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+					return newReadinessError("ReadinessErrLinkEscapesRoot", map[string]interface{}{
+						"Link": rawTarget,
+						"Path": filepath.ToSlash(path),
+					}, nil)
 				}
 				info, statErr := os.Stat(resolved)
 				if statErr != nil || !info.Mode().IsRegular() {
-					return fmt.Errorf("skill readiness: broken link %q in %q", rawTarget, filepath.ToSlash(path))
+					return newReadinessError("ReadinessErrBrokenLink", map[string]interface{}{
+						"Link": rawTarget,
+						"Path": filepath.ToSlash(path),
+					}, statErr)
 				}
 				if _, canonErr := projectpath.CanonicalWithinRoot(allowedRoot, resolved); canonErr != nil {
-					return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+					return newReadinessError("ReadinessErrLinkEscapesRoot", map[string]interface{}{
+						"Link": rawTarget,
+						"Path": filepath.ToSlash(path),
+					}, canonErr)
 				}
 			} else {
 				info, err := os.Stat(resolved)
 				if err != nil || !info.Mode().IsRegular() {
-					return fmt.Errorf("skill readiness: broken link %q in %q", rawTarget, filepath.ToSlash(path))
+					return newReadinessError("ReadinessErrBrokenLink", map[string]interface{}{
+						"Link": rawTarget,
+						"Path": filepath.ToSlash(path),
+					}, err)
 				}
 				if _, err := projectpath.CanonicalWithinRoot(root, resolved); err != nil {
-					return fmt.Errorf("skill readiness: link %q in %q escapes skill root", rawTarget, filepath.ToSlash(path))
+					return newReadinessError("ReadinessErrLinkEscapesRoot", map[string]interface{}{
+						"Link": rawTarget,
+						"Path": filepath.ToSlash(path),
+					}, err)
 				}
 			}
 			if fragment != "" && strings.EqualFold(filepath.Ext(resolved), ".md") {
@@ -167,7 +213,11 @@ func auditMarkdownLinks(root string, allowedExternalRoots ...string) error {
 					return anchorErr
 				}
 				if !hasMarkdownHeadingAnchor(anchors, fragment) {
-					return fmt.Errorf("skill readiness: broken anchor %q in %q (link %q)", fragment, filepath.ToSlash(path), rawTarget)
+					return newReadinessError("ReadinessErrBrokenAnchor", map[string]interface{}{
+						"Anchor": fragment,
+						"Path":   filepath.ToSlash(path),
+						"Link":   rawTarget,
+					}, nil)
 				}
 			}
 		}
@@ -405,10 +455,10 @@ func AllocateGFMHeadingAnchor(value string, used map[string]bool) string {
 func requireRegularFile(root, path string) error {
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
 	if err != nil {
-		return fmt.Errorf("skill readiness: expected file %q is missing: %w", path, err)
+		return newReadinessError("ReadinessErrExpectedFileMissing", map[string]interface{}{"Path": path, "Error": err.Error()}, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("skill readiness: expected path %q is not a regular file", path)
+		return newReadinessError("ReadinessErrExpectedNotRegularFile", map[string]interface{}{"Path": path}, nil)
 	}
 	return nil
 }

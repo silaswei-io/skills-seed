@@ -22,6 +22,9 @@ other = "未知帮助主题"
 [CobraFlagHelp]
 other = "查看帮助"
 
+[CobraFlagNoColor]
+other = "禁用终端颜色输出"
+
 [CobraFlagVersion]
 other = "查看版本信息"
 
@@ -1506,13 +1509,13 @@ other = "提交本地结构覆盖"
 other = "逐批补充关键业务语义"
 
 [LearnLocalSupplementDetail]
-other = "逐批补充关键业务语义 · 第 {{.Batch}} 批 · 已处理 {{.Completed}}/{{.Total}} 个候选文件"
+other = "逐批补充关键业务语义 · 已完成 {{.Batch}}/{{.TotalBatches}} 批 · 已处理 {{.Completed}}/{{.Total}} 个候选模块"
 
 [LearnLocalFinalize]
 other = "保存学习状态"
 
 [LearnLocalComplete]
-other = "本地扫描完成：{{.Files}} 个索引文件，{{.Symbols}} 个符号，{{.Unindexed}} 个未索引文件；随后检查关键语义缺口"
+other = "本地扫描完成：{{.Files}} 个索引文件，{{.Symbols}} 个符号，{{.Unindexed}} 个未索引文件"
 
 [CodeGraphShort]
 other = "查询本地代码结构与已有能力（不调用 AI）"
@@ -1590,7 +1593,7 @@ other = "在本地调用图中搜索并输出从起始符号到目标符号之�
 other = "  skills-seed codegraph trace \"HandleRequest\" \"SaveOrder\""
 
 [LearnLocalPending]
-other = "还有 {{.Count}} 个候选文件待评估业务语义，详情：{{.Path}}。{{.Reason}}"
+other = "还有 {{.Count}} 个候选模块待评估业务语义，详情：{{.Path}}。{{.Reason}}"
 
 [SyncFlagFocus]
 other = "仅同步指定相对路径下的文件或目录（可重复指定）"
@@ -1599,22 +1602,22 @@ other = "仅同步指定相对路径下的文件或目录（可重复指定）"
 other = "只预览本轮同步会处理的变更文件，不写入知识库或输出文件"
 
 [SyncDryRunHeader]
-other = "同步预览（模式: {{.Mode}}）"
+other = "同步预览（模式：{{.Mode}}）"
 
 [SyncDryRunProjectTotals]
-other = "变更文件: {{.Changed}}，删除文件: {{.Deleted}}，跳过文档: {{.SkippedDocuments}}，跳过其他: {{.SkippedOther}}，缺少生成产物: {{.OutputMissing}}"
+other = "变更文件：{{.Changed}}，删除文件：{{.Deleted}}，跳过文档：{{.SkippedDocuments}}，跳过其他：{{.SkippedOther}}，生成产物：{{.OutputMissing}}"
 
 [SyncDryRunWorkspaceTotals]
-other = "子项目数: {{.Projects}}，变更文件合计: {{.Changed}}，删除文件合计: {{.Deleted}}，跳过文件合计: {{.Skipped}}"
+other = "子项目数：{{.Projects}}，变更文件合计：{{.Changed}}，删除文件合计：{{.Deleted}}，跳过文件合计：{{.Skipped}}"
 
 [SyncDryRunWorkspaceProjectLine]
-other = "  • {{.Project}}: 变更 {{.Changed}}，删除 {{.Deleted}}，跳过 {{.Skipped}}，缺少产物 {{.OutputMissing}}"
+other = "  • {{.Project}}：变更 {{.Changed}}，删除 {{.Deleted}}，跳过 {{.Skipped}}，生成产物 {{.OutputMissing}}"
 
 [SyncDryRunMoreFiles]
-other = "  ... 其余 {{.Count}} 个文件已省略"
+other = "... 其余 {{.Count}} 个文件已省略"
 
 [SyncDryRunSemanticModules]
-other = "待语义合成模块: {{.Modules}}"
+other = "待语义合成模块：{{.Modules}}"
 
 [SyncWorkspaceFocusNoMatch]
 other = "指定的 --focus 路径未命中任何已配置的 workspace 子项目"
@@ -1683,10 +1686,10 @@ other = "已学模式: 读取失败（project.db 损坏或不可读: {{.Error}}�
 other = "项目画像: 语言 {{.Language}}，模块 {{.Modules}}，能力入口 {{.Methods}}，框架 {{.Frameworks}}"
 
 [StatusWorkspaceProjectsHeader]
-other = "子项目 ({{.Count}}):"
+other = "子项目 ({{.Count}})"
 
 [StatusWorkspaceProjectsEmpty]
-other = "  （未配置子项目）"
+other = "（未配置子项目）"
 
 [StatusWorkspaceProjectLine]
 other = "  • {{.ID}} [{{.Path}}] ({{.Language}}) | 初始化: {{.Initialized}} | CodeGraph(文件/符号): {{.CodeGraph}} | 语义基线(文件/符号): {{.Baseline}} | 模式: {{.Patterns}}"
@@ -1879,3 +1882,369 @@ other = "工作区同时并行学习/扫描的子项目数（1 表示串行，0 
 
 [SyncProjectParallelismInvalid]
 other = "--project-parallelism 不能为负数（传 0 使用配置或默认值 4，传 1 表示子项目串行）"
+
+[UIErrorLabelCause]
+other = "原因"
+
+[UIErrorLabelDiagnostics]
+other = "诊断"
+
+[UIErrorLabelHint]
+other = "建议"
+
+[UIErrorTitleMissingAPIKey]
+other = "缺少 LLM API Key"
+
+[UIErrorTitleMissingAPIKeyAgent]
+other = "缺少 LLM API Key ({{.Agent}})"
+
+[UIErrorCauseMissingAPIKey]
+other = "当前未检测到 {{.Agent}} 的可用凭据。"
+
+[UIErrorHintMissingAPIKeyAuth]
+other = "1) 运行 skills-seed auth 交互配置全局凭据，或设置环境变量 SKILLS_SEED_API_KEY / 对应厂商 API Key"
+
+[UIErrorHintMissingAPIKeyLocalOnly]
+other = "2) 如只需零 LLM 同步，可直接运行 skills-seed sync"
+
+[UIErrorTitleRateLimit]
+other = "LLM 请求触发限流并重试耗尽 (HTTP 429)"
+
+[UIErrorCauseRateLimit]
+other = "{{.Agent}} 在第 {{.Attempt}} 次调用触发速率限制：{{.Cause}}"
+
+[UIErrorHintRateLimit]
+other = "降低并发（skills-seed auth set --parallelism 1）后运行 skills-seed sync --resume 续跑"
+
+[UIErrorTitleCrossHostKey]
+other = "跨主机 API Key 保护已阻断请求"
+
+[UIErrorHintCrossHostKey]
+other = "请通过环境变量 SKILLS_SEED_API_KEY 或项目配置 llm.api_key_env 为当前自定义 base_url 提供独立凭据"
+
+[UIErrorTitleReadiness]
+other = "生成技能产物就绪校验失败"
+
+[UIErrorHintReadiness]
+other = "检查对应规则或引用文件是否存在，然后重新运行 skills-seed sync --restart"
+
+[UIErrorTitleAgentCallFailed]
+other = "LLM 调用失败 ({{.Agent}})"
+
+[UIErrorHintAgentCallFailed]
+other = "检查网络与模型配置（skills-seed auth status），必要时运行 skills-seed sync --resume 续跑"
+
+[UIErrorHintRunInit]
+other = "请在项目根目录先运行 skills-seed init 完成初始化"
+
+[ConfigCrossHostKeyBlockedGeneric]
+other = "跨主机 API Key 保护已阻止将全局 api_key 转发到不同 base_url；请设置 {{.EnvVar}} 或配置项目 llm.api_key_env"
+
+[ConfigCrossHostKeyBlockedDetail]
+other = "跨主机 API Key 保护：拒绝将全局 api_key（源 {{.GlobalOrigin}}）转发至不同的 base_url（源 {{.EffectiveOrigin}}）；请通过 {{.EnvVar}} 或项目 llm.api_key_env 提供凭据"
+
+[ReadinessErrReadSkillMD]
+other = "技能就绪校验：读取 SKILL.md 失败：{{.Error}}"
+
+[ReadinessErrFrontmatterMissing]
+other = "技能就绪校验：SKILL.md 必须以 YAML frontmatter 开头"
+
+[ReadinessErrFrontmatterUnclosed]
+other = "技能就绪校验：SKILL.md frontmatter 未闭合"
+
+[ReadinessErrFrontmatterInvalid]
+other = "技能就绪校验：SKILL.md frontmatter 格式无效：{{.Error}}"
+
+[ReadinessErrFrontmatterFieldMissing]
+other = "技能就绪校验：SKILL.md frontmatter 缺少必填字段 {{.Field}}"
+
+[ReadinessErrReadProjection]
+other = "技能就绪校验：读取必需投影文件 {{.Path}} 失败：{{.Error}}"
+
+[ReadinessErrMissingProjection]
+other = "技能就绪校验：文件 {{.Path}} 缺少必需投影内容 {{.Value}}"
+
+[ReadinessErrBrokenAnchor]
+other = "技能就绪校验：文件 {{.Path}} 存在失效锚点 #{{.Anchor}}（链接 {{.Link}}）"
+
+[ReadinessErrLinkEscapesRoot]
+other = "技能就绪校验：文件 {{.Path}} 中的链接 {{.Link}} 越界逃逸出技能根目录"
+
+[ReadinessErrBrokenLink]
+other = "技能就绪校验：文件 {{.Path}} 中存在失效链接 {{.Link}}"
+
+[ReadinessErrExpectedFileMissing]
+other = "技能就绪校验：预期文件 {{.Path}} 缺失：{{.Error}}"
+
+[ReadinessErrExpectedNotRegularFile]
+other = "技能就绪校验：预期路径 {{.Path}} 不是普通文件"
+
+[AgentRetryCooldownProgressNote]
+other = "{{.Label}}（HTTP 429 限流 · 全局冷却 {{.Wait}}）"
+
+[LearnLocalIndexSummary]
+other = "{{.Files}} 索引文件 · {{.Symbols}} 符号 · {{.Unindexed}} 未索引"
+
+[LearnLocalScanAndCommit]
+other = "扫描变更与更新本地覆盖"
+
+[LearnLocalChangesSummary]
+other = "变更 {{.Changed}} · 删除 {{.Deleted}}"
+
+[LearnLocalPlanNone]
+other = "无需语义合成"
+
+[LearnLocalPlanSummary]
+other = "待合成 {{.Modules}} 个候选模块"
+
+[LearnLocalSupplementSkipped]
+other = "无需补充"
+
+[LearnLocalSupplementSummary]
+other = "完成 {{.Batches}}/{{.Total}} 批 · 写入 {{.Saved}} 模式"
+
+[LearnLocalBatchPhaseHeal]
+other = "质量自愈"
+
+[LearnLocalInFlightBatches]
+other = "在途批次：{{.Batches}}"
+
+[LearnLocalHealInProgress]
+other = "质量自愈重试进行中：{{.Count}} 个批次"
+
+[LearnLocalCooldownNotice]
+other = "HTTP 429 限流 · 全局冷却 {{.Wait}} 后继续"
+
+[SyncModeLabelLocalOnly]
+other = "local-only"
+
+[SyncModeLabelSemantic]
+other = "semantic"
+
+[SyncHeaderWorkspaceMeta]
+other = "{{.Projects}} 子仓 · 项目并发 {{.ProjectParallelism}} / LLM 并发 {{.LLMParallelism}}"
+
+[SyncSummaryDoneTitle]
+other = "同步完成"
+
+[SyncSummaryUpToDateTitle]
+other = "已是最新（无需重新生成）"
+
+[SyncSummaryPartialTitle]
+other = "同步部分完成"
+
+[SyncSummaryPartialWorkspaceMeta]
+other = "{{.Succeeded}}/{{.Total}} 子仓成功，{{.Failed}} 个失败"
+
+[SyncSummaryPartialPendingMeta]
+other = "{{.Pending}} 个文件待续跑"
+
+[SyncSummaryLabelOutput]
+other = "输出路径"
+
+[SyncSummaryLabelProjects]
+other = "子项目"
+
+[SyncSummaryProjectsValue]
+other = "{{.Changed}}/{{.Total}} 个有变更"
+
+[SyncSummaryLabelChanges]
+other = "变更统计"
+
+[SyncSummaryChangesFiles]
+other = "文件变更 {{.Changed}} / 删除 {{.Deleted}}"
+
+[SyncSummaryChangesPatterns]
+other = "候选模式 {{.Found}} · 写入 {{.Saved}} · 移除 {{.Retired}}"
+
+[SyncSummaryLabelQuality]
+other = "质量体检"
+
+[SyncSummaryAuditFiles]
+other = "产物 {{.Files}} 文件（参考页 {{.RefFiles}} · 微文件 {{.MicroRatio}}）"
+
+[SyncSummaryAuditPatterns]
+other = "有效模式 {{.Patterns}} 条"
+
+[SyncSummaryAuditEvidence]
+other = "源码主证据 {{.SourcePrimaryRatio}}"
+
+[SyncSummaryAuditLinks]
+other = "断链/断锚 {{.BrokenLinks}}/{{.BrokenAnchors}}"
+
+[SyncSummaryAuditDeadModules]
+other = "过滤死模块 {{.Count}} 个"
+
+[SyncSummaryLabelSelfHeal]
+other = "质量自愈"
+
+[SyncSummarySelfHealValue]
+other = "触发 {{.Retries}} 次 · 恢复 {{.Recovered}} 次"
+
+[SyncSummaryLabelPending]
+other = "待处理项"
+
+[SyncSummaryPendingValue]
+other = "{{.Pending}} 个文件待评估语义 → 运行 skills-seed sync --resume 续跑"
+
+[SyncSummaryLabelHint]
+other = "提示"
+
+[SyncSummaryLocalOnlyHint]
+other = "当前为零 LLM 模式；需要业务语义分析请运行 skills-seed sync --semantic"
+
+[SyncWorkspaceMetaLLMInFlight]
+other = "LLM 在途 {{.InFlight}}/{{.Limit}}"
+
+[SyncWorkspaceMetaCooldown]
+other = "HTTP 429 冷却 {{.Wait}}"
+
+[SyncWorkspaceProjectProgressChangedLocal]
+other = "变更 {{.Changed}} · 删除 {{.Deleted}}"
+
+[ProgressSyncWorkspaceRelations]
+other = "更新工作区跨项目关系"
+
+[ProgressSyncWorkspaceGenerateRoot]
+other = "生成工作区根技能"
+
+[SyncWorkspaceRootUpToDate]
+other = "已是最新"
+
+[SyncDryRunModeIncremental]
+other = "增量"
+
+[SyncDryRunModeFull]
+other = "全量"
+
+[SyncDryRunOutputStateReady]
+other = "已就绪"
+
+[SyncDryRunOutputStateMissing]
+other = "待生成"
+
+[SyncDryRunSemanticModuleCount]
+other = "{{.Count}} 个模块"
+
+[SyncDryRunSemanticModuleLine]
+other = "{{.Path}}（{{.Count}} 个文件）"
+
+[SyncDryRunColChanged]
+other = "变更"
+
+[SyncDryRunColDeleted]
+other = "删除"
+
+[SyncDryRunColSkipped]
+other = "跳过"
+
+[SyncDryRunColOutput]
+other = "生成产物"
+
+[SyncDryRunColSemantic]
+other = "待语义合成"
+
+[StatusFieldRoot]
+other = "根目录"
+
+[StatusFieldLLM]
+other = "LLM"
+
+[StatusFieldSkills]
+other = "Skills"
+
+[StatusFieldGuidance]
+other = "手工资源"
+
+[StatusFieldCodeGraph]
+other = "CodeGraph"
+
+[StatusFieldBaseline]
+other = "语义基线"
+
+[StatusFieldPatterns]
+other = "已学模式"
+
+[StatusFieldProfile]
+other = "项目画像"
+
+[StatusSkillsLinksMeta]
+other = "（软链：{{.Links}}）"
+
+[StatusGuidanceValue]
+other = "{{.Rules}} 条规则 · {{.Workflows}} 个工作流"
+
+[StatusCodeGraphReadyValue]
+other = "已就绪（{{.Files}} 文件 · {{.Nodes}} 符号 · {{.Edges}} 关系 · {{.UpdatedAt}}）"
+
+[StatusCodeGraphErrorValue]
+other = "读取失败（{{.Error}}）"
+
+[StatusSemanticBaselineReadyValue]
+other = "已就绪（{{.Files}} 文件 · {{.Nodes}} 导出符号 · {{.UpdatedAt}}）"
+
+[StatusSemanticBaselineErrorValue]
+other = "读取失败（{{.Error}}）"
+
+[StatusPatternsValue]
+other = "共 {{.Total}} 条（活跃 {{.Active}}，过期 {{.Stale}}）"
+
+[StatusPatternsErrorValue]
+other = "读取失败（project.db 损坏或不可读：{{.Error}}）"
+
+[StatusProfileValue]
+other = "语言 {{.Language}} · 模块 {{.Modules}} · 能力入口 {{.Methods}} · 框架 {{.Frameworks}}"
+
+[StatusTableColProject]
+other = "子项目"
+
+[StatusTableColPath]
+other = "路径"
+
+[StatusTableColLanguage]
+other = "语言"
+
+[StatusTableColInit]
+other = "状态"
+
+[StatusTableColCodeGraph]
+other = "CodeGraph"
+
+[StatusTableColBaseline]
+other = "语义基线"
+
+[StatusTableColPatterns]
+other = "模式"
+
+[AuthStatusHeader]
+other = "LLM 凭据状态"
+
+[AuthStatusFieldReady]
+other = "状态"
+
+[AuthStatusFieldGlobalFile]
+other = "全局配置"
+
+[AuthStatusFieldProvider]
+other = "厂商"
+
+[AuthStatusFieldModel]
+other = "模型"
+
+[AuthStatusFieldAPIKey]
+other = "API Key"
+
+[AuthStatusFieldParallelism]
+other = "并发数"
+
+[AuthStatusFieldReasoningEffort]
+other = "推理强度"
+
+[AuthStatusFieldBaseURL]
+other = "Base URL"
+
+[RuleShowEmpty]
+other = "暂无规则；可使用 skills-seed rule 添加"
+
+[WorkflowShowEmpty]
+other = "暂无工作流；可使用 skills-seed workflow 添加"

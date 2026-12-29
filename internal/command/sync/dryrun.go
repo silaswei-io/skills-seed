@@ -15,6 +15,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 )
 
 type dryRunProjectSummary struct {
@@ -35,9 +36,9 @@ func runSyncDryRun(ctx context.Context, out io.Writer, cont *container.Container
 	if err != nil {
 		return err
 	}
-	mode := "incremental"
+	mode := i18n.Get("SyncDryRunModeIncremental")
 	if force {
-		mode = "full"
+		mode = i18n.Get("SyncDryRunModeFull")
 	}
 
 	if projectConfig.Mode == domain.ModeWorkspace {
@@ -86,9 +87,10 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 		totalSkipped += summary.SkippedDocuments + summary.SkippedOther
 	}
 
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunHeader", map[string]interface{}{
+	p := ui.NewPalette(out)
+	if err := ui.WriteHeader(out, i18n.GetWithParams("SyncDryRunHeader", map[string]interface{}{
 		"Mode": mode,
-	})); err != nil {
+	}), ""); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunWorkspaceTotals", map[string]interface{}{
@@ -99,25 +101,43 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 	})); err != nil {
 		return err
 	}
-	for _, item := range summaries {
-		if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunWorkspaceProjectLine", map[string]interface{}{
-			"Project":       item.Name,
-			"Changed":       len(item.Changed),
-			"Deleted":       len(item.Deleted),
-			"Skipped":       item.SkippedDocuments + item.SkippedOther,
-			"OutputMissing": item.OutputMissing,
-		})); err != nil {
-			return err
-		}
-		if item.SemanticEnabled {
-			if _, err := fmt.Fprintf(out, "    %s\n", i18n.GetWithParams("SyncDryRunSemanticModules", map[string]interface{}{
-				"Modules": len(item.SemanticModules),
-			})); err != nil {
-				return err
-			}
-		}
+	if _, err := fmt.Fprintln(out); err != nil {
+		return err
 	}
-	return nil
+	tableRows := make([][]string, 0, len(summaries))
+	for _, item := range summaries {
+		outputState := p.Success(i18n.Get("SyncDryRunOutputStateReady"))
+		if item.OutputMissing {
+			outputState = p.Warn(i18n.Get("SyncDryRunOutputStateMissing"))
+		}
+		semanticCell := p.Dim("—")
+		if item.SemanticEnabled {
+			semanticCell = i18n.GetWithParams("SyncDryRunSemanticModuleCount", map[string]interface{}{
+				"Count": len(item.SemanticModules),
+			})
+		}
+		tableRows = append(tableRows, []string{
+			item.Name,
+			fmt.Sprintf("%d", len(item.Changed)),
+			fmt.Sprintf("%d", len(item.Deleted)),
+			fmt.Sprintf("%d", item.SkippedDocuments+item.SkippedOther),
+			outputState,
+			semanticCell,
+		})
+	}
+	return (ui.Table{
+		Indent: "  ",
+		Gap:    2,
+		Headers: []string{
+			i18n.Get("StatusTableColProject"),
+			i18n.Get("SyncDryRunColChanged"),
+			i18n.Get("SyncDryRunColDeleted"),
+			i18n.Get("SyncDryRunColSkipped"),
+			i18n.Get("SyncDryRunColOutput"),
+			i18n.Get("SyncDryRunColSemantic"),
+		},
+		Rows: tableRows,
+	}).Render(out)
 }
 
 type emptyFileTracker struct{}
@@ -216,17 +236,22 @@ func hasExistingPatternDB(seedPath string) bool {
 }
 
 func printDryRunProjectSummary(out io.Writer, mode string, summary dryRunProjectSummary) error {
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunHeader", map[string]interface{}{
+	p := ui.NewPalette(out)
+	if err := ui.WriteHeader(out, i18n.GetWithParams("SyncDryRunHeader", map[string]interface{}{
 		"Mode": mode,
-	})); err != nil {
+	}), ""); err != nil {
 		return err
+	}
+	outputState := i18n.Get("SyncDryRunOutputStateReady")
+	if summary.OutputMissing {
+		outputState = i18n.Get("SyncDryRunOutputStateMissing")
 	}
 	if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunProjectTotals", map[string]interface{}{
 		"Changed":          len(summary.Changed),
 		"Deleted":          len(summary.Deleted),
 		"SkippedDocuments": summary.SkippedDocuments,
 		"SkippedOther":     summary.SkippedOther,
-		"OutputMissing":    summary.OutputMissing,
+		"OutputMissing":    outputState,
 	})); err != nil {
 		return err
 	}
@@ -237,7 +262,11 @@ func printDryRunProjectSummary(out io.Writer, mode string, summary dryRunProject
 			return err
 		}
 		for _, mod := range summary.SemanticModules {
-			if _, err := fmt.Fprintf(out, "  * %s (%d files)\n", mod.Path, mod.FileCount); err != nil {
+			line := i18n.GetWithParams("SyncDryRunSemanticModuleLine", map[string]interface{}{
+				"Path":  mod.Path,
+				"Count": mod.FileCount,
+			})
+			if _, err := fmt.Fprintf(out, "  %s %s\n", p.Accent("*"), line); err != nil {
 				return err
 			}
 		}
@@ -245,27 +274,27 @@ func printDryRunProjectSummary(out io.Writer, mode string, summary dryRunProject
 	const maxList = 30
 	for i, path := range summary.Changed {
 		if i >= maxList {
-			if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunMoreFiles", map[string]interface{}{
+			if _, err := fmt.Fprintln(out, "  "+p.Dim(i18n.GetWithParams("SyncDryRunMoreFiles", map[string]interface{}{
 				"Count": len(summary.Changed) - maxList,
-			})); err != nil {
+			}))); err != nil {
 				return err
 			}
 			break
 		}
-		if _, err := fmt.Fprintf(out, "  + %s\n", path); err != nil {
+		if _, err := fmt.Fprintf(out, "  %s %s\n", p.Success("+"), path); err != nil {
 			return err
 		}
 	}
 	for i, path := range summary.Deleted {
 		if i >= maxList {
-			if _, err := fmt.Fprintln(out, i18n.GetWithParams("SyncDryRunMoreFiles", map[string]interface{}{
+			if _, err := fmt.Fprintln(out, "  "+p.Dim(i18n.GetWithParams("SyncDryRunMoreFiles", map[string]interface{}{
 				"Count": len(summary.Deleted) - maxList,
-			})); err != nil {
+			}))); err != nil {
 				return err
 			}
 			break
 		}
-		if _, err := fmt.Fprintf(out, "  - %s\n", path); err != nil {
+		if _, err := fmt.Fprintf(out, "  %s %s\n", p.Error("-"), path); err != nil {
 			return err
 		}
 	}

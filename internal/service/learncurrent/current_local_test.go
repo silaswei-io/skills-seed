@@ -24,7 +24,8 @@ import (
 )
 
 func TestLearnCurrentStepCount(t *testing.T) {
-	require.Equal(t, 6, learnCurrentProjectStepTotal)
+	require.Equal(t, 3, learnCurrentLocalOnlyStepTotal)
+	require.Equal(t, 6, learnCurrentSemanticStepTotal)
 }
 
 func TestResolveFocusPaths(t *testing.T) {
@@ -120,9 +121,22 @@ func TestLocalScanFinishesBeforeSemanticProgressStarts(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Empty(t, active)
-	require.Len(t, started, learnCurrentProjectStepTotal)
+	require.Len(t, started, learnCurrentSemanticStepTotal)
 	require.Equal(t, started, completed)
 	require.Equal(t, 1, analyses)
+
+	// 零 LLM 模式动态精简为 3 步，不空跑语义规划和逐批补充步骤。
+	var localStarted []string
+	_, err = runLearnCurrentProjectWithOptions(context.Background(), cont, learnCurrentProjectOptions{
+		localOnly: true,
+		onStepStart: func(label string) {
+			localStarted = append(localStarted, label)
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, localStarted, learnCurrentLocalOnlyStepTotal)
+	require.NotContains(t, localStarted, i18n.Get("LearnLocalPlan"))
+	require.NotContains(t, localStarted, i18n.Get("LearnLocalSupplement"))
 }
 
 func TestRunLearnWorkspaceCurrentRequiresInitializedChildProject(t *testing.T) {

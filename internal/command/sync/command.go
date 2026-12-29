@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	stdsync "sync"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/embedfs"
 	"github.com/silaswei-io/skills-seed/internal/agent"
+	"github.com/silaswei-io/skills-seed/internal/agent/llm"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
@@ -23,13 +25,14 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
+	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
-	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -73,8 +76,6 @@ type GenerateChildOptions struct {
 	WorkspaceSkillOutputPath string
 	WorkspaceProjectPath     string
 }
-
-const syncWorkspaceChildStepTotal = 11 // 子项目 learn current 6 步 + 子项目 skill 生成 5 步。
 
 // Cmd 返回 sync 命令
 func Cmd(cont *container.Container, deps ...Dependencies) *cobra.Command {
@@ -299,19 +300,26 @@ func syncLearnWithProjectParallelism(ctx context.Context, cont *container.Contai
 	if cont != nil && cont.ConfigRepo != nil && cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace {
 		return syncWorkspaceLearn(ctx, cont, stateScope, userContext, focusPaths, mode, semanticMode, explicitSemantic, projectParallelismOverride, dependencies)
 	}
+	startedAt := time.Now()
+	effectiveMode := learncurrent.EffectiveSemanticMode(cont, semanticMode, explicitSemantic)
+	renderSyncHeader(ui.Stderr(), targetDisplayName(cont), effectiveMode, false, 0, 0, 0)
+
 	var learnCurrent syncflow.LearnCurrentFunc
 	if dependencies.LearnCurrent != nil {
 		learnCurrent = func(ctx context.Context, req syncflow.LearnCurrentRequest) (domain.LearnCurrentResult, error) {
 			return dependencies.LearnCurrent(ctx, cont, req, LearnCurrentOptions{})
 		}
 	}
+	generated := false
 	var generate syncflow.GenerateFunc
 	if dependencies.GenerateWithContext != nil {
 		generate = func(ctx context.Context) error {
+			generated = true
 			return dependencies.GenerateWithContext(ctx, cont)
 		}
 	} else if dependencies.Generate != nil {
 		generate = func(ctx context.Context) error {
+			generated = true
 			return dependencies.Generate(cont)
 		}
 	}
@@ -321,6 +329,7 @@ func syncLearnWithProjectParallelism(ctx context.Context, cont *container.Contai
 		OutputMissing: func() bool {
 			return syncGeneratedSkillMissing(cont)
 		},
+		SkipDefaultSummary: true,
 	}
 	result, err := service.Run(ctx, syncflow.Request{
 		Learn: syncflow.LearnCurrentRequest{
@@ -335,7 +344,17 @@ func syncLearnWithProjectParallelism(ctx context.Context, cont *container.Contai
 	if err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
-	logProjectSyncQualitySummary(ctx, cont, result.Summary)
+	// 先执行质量体检，再统一输出最终结算卡与完成状态，彻底消除顺序倒置。
+	audit := collectProjectQualityAudit(ctx, cont, "")
+	renderSyncSummaryCard(ui.Stderr(), syncSummaryInput{
+		TargetName:      targetDisplayName(cont),
+		OutputPath:      outputPathForCurrentTarget(cont),
+		Duration:        time.Since(startedAt),
+		SemanticMode:    effectiveMode,
+		SkippedGenerate: !generated,
+		Summary:         result.Summary,
+		Audit:           audit,
+	})
 	return result, nil
 }
 
@@ -390,6 +409,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		childFocusByScope[workspaceProjectScope(target.Project)] = target.FocusPaths
 	}
 
+	startedAt := time.Now()
+	effectiveMode := learncurrent.EffectiveSemanticMode(cont, semanticMode, explicitSemantic)
 	// 两档独立并发：项目学习并发由 workspace.parallelism（及环境变量/--project-parallelism）控制，
 	// LLM 并发由三层解析的 llm.parallelism + 进程级全局信号量独立严格约束。
 	projectParallelism := workspacediscovery.EffectiveProjectParallelism(
@@ -398,6 +419,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		len(selectedProjects),
 	)
 	agentParallelism := config.ResolveCurrentLLMParallelism(cont.ConfigRepo.GetLLMConfig())
+	renderSyncHeader(ui.Stderr(), targetDisplayName(cont), effectiveMode, true, len(selectedProjects), projectParallelism, agentParallelism)
+
 	ctx = agent.WithCallBudget(ctx, agentParallelism)
 	baseLearnReq := syncflow.LearnCurrentRequest{
 		StateScope:       stateScope,
@@ -415,10 +438,43 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	childProgress := progress.NewMulti(commandutil.WorkspaceProjectProgressNames(selectedProjects))
 	defer childProgress.Stop()
 	childProgress.SetLabel(i18n.Get("ProgressLearnWorkspaceProjects"))
-	childProgress.SetTaskTotal(syncWorkspaceChildStepTotal)
+	childStepTotal := learncurrent.ExpectedProjectStepTotal(cont, semanticMode, explicitSemantic) + generator.GenerateProjectStepTotal
+	childProgress.SetTaskTotal(childStepTotal)
 
-	logger.Info(i18n.Get("SyncStepLearn"))
-	if err := workspacediscovery.RunProjectTasks(ctx, selectedProjects, projectParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
+	stopMeta := make(chan struct{})
+	if effectiveMode != config.SemanticModeOff {
+		go func() {
+			ticker := time.NewTicker(250 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopMeta:
+					return
+				case <-ticker.C:
+					inFlight, cooldown := llm.GlobalLimiterStatus()
+					var metaParts []string
+					if inFlight > 0 {
+						metaParts = append(metaParts, i18n.GetWithParams("SyncWorkspaceMetaLLMInFlight", map[string]interface{}{
+							"InFlight": inFlight,
+							"Limit":    agentParallelism,
+						}))
+					}
+					if cooldown > 0 {
+						waitText := cooldown.Round(time.Second).String()
+						if cooldown < time.Second {
+							waitText = cooldown.Round(100 * time.Millisecond).String()
+						}
+						metaParts = append(metaParts, i18n.GetWithParams("SyncWorkspaceMetaCooldown", map[string]interface{}{
+							"Wait": waitText,
+						}))
+					}
+					childProgress.SetMeta(strings.Join(metaParts, " · "))
+				}
+			}
+		}()
+	}
+
+	runErr := workspacediscovery.RunProjectTasks(ctx, selectedProjects, projectParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
 		childCont, err := syncOpenWorkspaceChild(ctx, projectRoot, project)
 		if err != nil {
 			return err
@@ -474,7 +530,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 				return fmt.Errorf("%s: %w", i18n.Get("SyncGenerateFailed"), err)
 			}
 		}
-		childProgress.Complete(progressName, syncWorkspaceProjectProgressLabel(result, outputMissing))
+		childProgress.Complete(progressName, syncWorkspaceProjectProgressLabel(result, outputMissing, effectiveMode))
 
 		childHints := collectChildConcreteLanguageHints(ctx, childCont, collector.Latest())
 		childAudit := collectProjectQualityAudit(ctx, childCont, workspaceSkillOutputPath)
@@ -493,47 +549,75 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 		mu.Unlock()
 		return nil
+	})
+	close(stopMeta)
+	childProgress.Stop()
+	if runErr != nil {
+		return domain.LearnCurrentResult{}, runErr
+	}
+
+	// 工作区汇总阶段同样提供折叠步骤反馈，消除多仓完成后的静默等待。
+	finalizeTracker := progress.New(2)
+	var languageHealed bool
+	var relationshipsChanged bool
+	if err := finalizeTracker.RunStep(i18n.Get("ProgressSyncWorkspaceRelations"), func() error {
+		var err error
+		languageHealed, err = healStaleWorkspaceLanguages(ctx, cont, projectRoot, languageHintsByID)
+		if err != nil {
+			return err
+		}
+		relationshipsChanged, err = dependencies.LearnWorkspaceRelationships(cont, userContext)
+		if err != nil {
+			return fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
+		}
+		return nil
 	}); err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
 
-	languageHealed, err := healStaleWorkspaceLanguages(ctx, cont, projectRoot, languageHintsByID)
-	if err != nil {
-		return domain.LearnCurrentResult{}, err
-	}
-
-	relationshipsChanged, err := dependencies.LearnWorkspaceRelationships(cont, userContext)
-	if err != nil {
-		return domain.LearnCurrentResult{}, fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
-	}
 	childTotals.Projects = len(selectedProjects)
 	childTotals.ChangedProjects = len(changedProjects)
 	childTotals.WorkspaceChanged = relationshipsChanged || languageHealed
 	childTotals.NoFileChanges = !relationshipsChanged && !languageHealed && len(changedProjects) == 0
 	result := domain.LearnCurrentResult{Summary: childTotals}
-	logger.InfoAfterProgress(i18n.GetWithParams("SyncWorkspaceLearnCompleted", map[string]interface{}{
-		"Projects":        childTotals.Projects,
-		"ChangedProjects": childTotals.ChangedProjects,
-		"Changed":         childTotals.ChangedFiles,
-		"Deleted":         childTotals.DeletedFiles,
-		"Patterns":        childTotals.PatternsFound,
-		"Saved":           childTotals.PatternsSaved,
-		"Retired":         childTotals.PatternsRetired,
-	}))
 
 	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
 		syncManagedSymlinksOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
 		rootRulesChanged || languageHealed
-	if err := syncflow.RunAfterLearn(result, childGenerated || rootMissing, func() error {
-		return dependencies.GenerateWorkspaceRoot(cont)
-	}); err != nil {
-		return domain.LearnCurrentResult{}, err
+	shouldGenerateRoot := syncflow.ShouldGenerateAfterLearn(result) || childGenerated || rootMissing
+	if shouldGenerateRoot {
+		if err := finalizeTracker.RunStep(i18n.Get("ProgressSyncWorkspaceGenerateRoot"), func() error {
+			return syncflow.RunAfterLearnQuiet(result, childGenerated || rootMissing, func() error {
+				return dependencies.GenerateWorkspaceRoot(cont)
+			})
+		}); err != nil {
+			return domain.LearnCurrentResult{}, err
+		}
+	} else {
+		finalizeTracker.StartStep(i18n.Get("ProgressSyncWorkspaceGenerateRoot"))
+		finalizeTracker.CompleteStepWithSummary(i18n.Get("ProgressSyncWorkspaceGenerateRoot"), i18n.Get("SyncWorkspaceRootUpToDate"))
 	}
+
+	// 先完成根技能质量体检，再统一渲染最终结算卡与完成状态。
 	if strings.TrimSpace(workspaceSkillOutputPath) != "" {
 		rootAudit := skilloutput.AuditGeneratedQuality(workspaceSkillOutputPath, nil, nil)
 		workspaceAudit.Merge(rootAudit)
 	}
-	logSyncQualityAudit(workspaceAudit, childTotals)
+	renderSyncSummaryCard(ui.Stderr(), syncSummaryInput{
+		TargetName:         targetDisplayName(cont),
+		OutputPath:         workspaceSkillOutputPath,
+		Duration:           time.Since(startedAt),
+		SemanticMode:       effectiveMode,
+		IsWorkspace:        true,
+		ProjectsTotal:      len(selectedProjects),
+		ProjectsChanged:    len(changedProjects),
+		ProjectsFailed:     childProgress.FailedCount(),
+		SkippedGenerate:    !shouldGenerateRoot && !childGenerated,
+		Summary:            childTotals,
+		Audit:              workspaceAudit,
+		ProjectParallelism: projectParallelism,
+		LLMParallelism:     agentParallelism,
+	})
 	return result, nil
 }
 
@@ -628,9 +712,15 @@ func workspacePhaseStepLabel(phaseKey, label string) string {
 	return phase + " · " + label
 }
 
-func syncWorkspaceProjectProgressLabel(result domain.LearnCurrentResult, outputMissing bool) string {
+func syncWorkspaceProjectProgressLabel(result domain.LearnCurrentResult, outputMissing bool, mode config.SemanticMode) string {
 	if syncflow.ShouldGenerateAfterLearn(result) {
 		summary := result.Summary
+		if mode == config.SemanticModeOff && summary.PatternsFound == 0 && summary.PatternsSaved == 0 && summary.PatternsRetired == 0 {
+			return i18n.GetWithParams("SyncWorkspaceProjectProgressChangedLocal", map[string]interface{}{
+				"Changed": summary.ChangedFiles,
+				"Deleted": summary.DeletedFiles,
+			})
+		}
 		return i18n.GetWithParams("SyncWorkspaceProjectProgressChanged", map[string]interface{}{
 			"Changed":  summary.ChangedFiles,
 			"Deleted":  summary.DeletedFiles,
@@ -686,32 +776,6 @@ func collectProjectQualityAudit(ctx context.Context, cont *container.Container, 
 		}
 	}
 	return skilloutput.AuditGeneratedQuality(outPath, allowedExternalRoots, patterns)
-}
-
-func logProjectSyncQualitySummary(ctx context.Context, cont *container.Container, summary domain.LearnCurrentSummary) {
-	if cont == nil || cont.ConfigRepo == nil {
-		return
-	}
-	audit := collectProjectQualityAudit(ctx, cont, "")
-	if audit.SkillFiles == 0 && audit.Patterns == 0 && summary.FilteredDeadModules == 0 && summary.QualityRetries == 0 {
-		return
-	}
-	logSyncQualityAudit(audit, summary)
-}
-
-func logSyncQualityAudit(audit skilloutput.QualityAudit, summary domain.LearnCurrentSummary) {
-	logger.Info(i18n.GetWithParams("SyncQualitySummary", map[string]interface{}{
-		"Files":                 audit.SkillFiles,
-		"RefFiles":              audit.ReferenceFiles,
-		"MicroRatio":            audit.MicroFileRatioText(),
-		"Patterns":              audit.Patterns,
-		"SourcePrimaryRatio":    audit.SourcePrimaryRatioText(),
-		"BrokenLinks":           audit.BrokenLinks,
-		"BrokenAnchors":         audit.BrokenAnchors,
-		"FilteredDeadModules":   summary.FilteredDeadModules,
-		"QualityRetries":        summary.QualityRetries,
-		"QualityRetryRecovered": summary.QualityRetryRecovered,
-	}))
 }
 
 func syncGeneratedSkillMissing(cont *container.Container) bool {

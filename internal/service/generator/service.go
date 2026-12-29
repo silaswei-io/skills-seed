@@ -282,7 +282,11 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			return err
 		}
 		for _, warn := range symResult.Warnings {
-			logger.Warn(warn.Message)
+			msg := warn.Message
+			if name := strings.TrimSpace(projectConfig.Name); name != "" {
+				msg = fmt.Sprintf("[%s] %s", name, msg)
+			}
+			logger.Warn(msg)
 		}
 		if manifestPath == "" {
 			return nil

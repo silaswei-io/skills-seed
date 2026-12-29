@@ -218,8 +218,9 @@ func TestStatusReportsLockedAndCorruptedStorageExplicitly(t *testing.T) {
 	require.NoError(t, lockedWriter.Close())
 
 	text := out.String()
-	require.Contains(t, text, "CodeGraph 索引: 读取失败")
-	require.Contains(t, text, "语义基线 (semantic-baseline.json): 读取失败")
+	require.Contains(t, text, "CodeGraph")
+	require.Contains(t, text, "读取失败")
+	require.Contains(t, text, "语义基线")
 	require.Contains(t, text, "写锁占用")
 	require.NotContains(t, text, "共 0 条")
 
@@ -227,7 +228,8 @@ func TestStatusReportsLockedAndCorruptedStorageExplicitly(t *testing.T) {
 	require.NoError(t, os.WriteFile(dbPath, []byte("not-a-bolt-database"), 0o600))
 	out.Reset()
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, out.String(), "project.db 损坏或不可读")
+	require.Contains(t, out.String(), "project.db")
+	require.Contains(t, out.String(), "读取失败")
 	require.NotContains(t, out.String(), "共 0 条")
 }
 

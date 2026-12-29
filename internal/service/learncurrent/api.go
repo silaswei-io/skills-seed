@@ -14,10 +14,28 @@ import (
 var sleepAfterWorkspaceChildStep = time.Sleep
 
 const (
-	// learnCurrentProjectStepTotal 是项目级学习的顶层阶段数；语义批次仅作为阶段明细。
-	// 本地阶段：索引 → 过滤 → 语义规划 → 结构提交 → 语义补充 → 状态收尾。
-	learnCurrentProjectStepTotal = 6
+	// learnCurrentLocalOnlyStepTotal 是零 LLM 本地模式的顶层阶段数：索引 → 扫描与覆盖提交 → 状态收尾。
+	learnCurrentLocalOnlyStepTotal = 3
+	// learnCurrentSemanticStepTotal 是 --semantic 模式的顶层阶段数：索引 → 过滤 → 语义规划 → 结构提交 → 语义补充 → 状态收尾。
+	learnCurrentSemanticStepTotal = 6
 )
+
+// EffectiveSemanticMode 解析当前项目在给定标志下的最终生效语义模式。
+func EffectiveSemanticMode(cont *container.Container, semanticMode config.SemanticMode, explicitSemantic bool) config.SemanticMode {
+	return resolveEffectiveSemanticMode(cont, learnCurrentProjectOptions{
+		semantic:     explicitSemantic || semanticMode == config.SemanticModeSignature,
+		localOnly:    semanticMode == config.SemanticModeOff,
+		semanticMode: semanticMode,
+	})
+}
+
+// ExpectedProjectStepTotal 返回项目级学习在当前语义模式下的顶层步骤数（供工作区多仓进度分母对齐）。
+func ExpectedProjectStepTotal(cont *container.Container, semanticMode config.SemanticMode, explicitSemantic bool) int {
+	if EffectiveSemanticMode(cont, semanticMode, explicitSemantic) == config.SemanticModeOff {
+		return learnCurrentLocalOnlyStepTotal
+	}
+	return learnCurrentSemanticStepTotal
+}
 
 type learnCurrentOptions struct {
 	semantic       bool

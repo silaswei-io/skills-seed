@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	rulestore "github.com/silaswei-io/skills-seed/internal/infra/storage/rule"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -111,21 +111,25 @@ func newDetail(rule domain.Rule, target string) detailView {
 }
 
 func writeList(w io.Writer, rules []summaryView) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", i18n.Get("RuleShowHeaderID"), i18n.Get("RuleShowHeaderName"), i18n.Get("RuleShowHeaderTarget"), i18n.Get("RuleShowHeaderScope"), i18n.Get("RuleShowHeaderUpdatedAt")); err != nil {
-		return err
-	}
+	rows := make([][]string, 0, len(rules))
 	for _, rule := range rules {
 		scope := strings.Join(append(append([]string{}, rule.AffectedProjects...), rule.Paths...), ", ")
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", rule.ID, rule.Name, targetLabel(rule.Target), scope, rule.UpdatedAt); err != nil {
-			return err
-		}
+		rows = append(rows, []string{rule.ID, rule.Name, targetLabel(rule.Target), scope, rule.UpdatedAt})
 	}
-	return tw.Flush()
+	return (ui.Table{
+		Headers: []string{
+			i18n.Get("RuleShowHeaderID"),
+			i18n.Get("RuleShowHeaderName"),
+			i18n.Get("RuleShowHeaderTarget"),
+			i18n.Get("RuleShowHeaderScope"),
+			i18n.Get("RuleShowHeaderUpdatedAt"),
+		},
+		Rows:         rows,
+		EmptyMessage: i18n.Get("RuleShowEmpty"),
+	}).Render(w)
 }
 
 func writeDetails(w io.Writer, rule detailView) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fields := []struct{ label, value string }{
 		{i18n.Get("RuleShowFieldID"), rule.ID},
 		{i18n.Get("RuleShowFieldName"), rule.Name},
@@ -135,18 +139,18 @@ func writeDetails(w io.Writer, rule detailView) error {
 		{i18n.Get("RuleShowFieldCreatedAt"), rule.CreatedAt},
 		{i18n.Get("RuleShowFieldUpdatedAt"), rule.UpdatedAt},
 	}
+	rows := make([]ui.KVRow, 0, len(fields))
 	for _, field := range fields {
 		if field.value == "" {
 			continue
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\n", field.label, field.value); err != nil {
-			return err
-		}
+		rows = append(rows, ui.KVRow{Key: field.label, Value: field.value})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := (ui.KVTable{Indent: "", Gap: 2, Rows: rows}).Render(w); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", i18n.Get("RuleShowContentHeading"), strings.TrimSpace(rule.Content))
+	p := ui.NewPalette(w)
+	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", p.Bold(i18n.Get("RuleShowContentHeading")), strings.TrimSpace(rule.Content))
 	return err
 }
 

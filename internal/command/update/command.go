@@ -9,6 +9,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/service/selfupdate"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -51,7 +52,8 @@ func NewCmd(updater Updater) *cobra.Command {
 			if result.RestartRequired {
 				messageKey = "UpdateRestartRequired"
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), i18n.GetWithParams(messageKey, map[string]interface{}{
+			p := ui.NewPalette(cmd.OutOrStdout())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", p.IconOK(), i18n.GetWithParams(messageKey, map[string]interface{}{
 				"Version": result.Version,
 				"Path":    result.ExecutablePath,
 			}))

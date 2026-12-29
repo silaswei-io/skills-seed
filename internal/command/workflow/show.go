@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/container"
@@ -14,6 +13,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	workflowstore "github.com/silaswei-io/skills-seed/internal/infra/storage/workflow"
 	workflowoutput "github.com/silaswei-io/skills-seed/internal/service/workflow"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -149,38 +149,32 @@ func newWorkflowDetailView(workflow domain.Workflow, target, locale string) work
 }
 
 func writeWorkflowList(w io.Writer, workflows []workflowSummaryView) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintf(
-		tw,
-		"%s\t%s\t%s\t%s\t%s\t%s\n",
-		i18n.Get("WorkflowShowHeaderID"),
-		i18n.Get("WorkflowShowHeaderName"),
-		i18n.Get("WorkflowShowHeaderTarget"),
-		i18n.Get("WorkflowShowHeaderSummary"),
-		i18n.Get("WorkflowShowHeaderScripts"),
-		i18n.Get("WorkflowShowHeaderUpdatedAt"),
-	); err != nil {
-		return err
-	}
+	rows := make([][]string, 0, len(workflows))
 	for _, workflow := range workflows {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%d\t%s\n",
+		rows = append(rows, []string{
 			workflow.ID,
 			workflow.Name,
 			workflowTargetLabel(workflow.Target),
 			workflow.Summary,
-			workflow.ScriptCount,
+			fmt.Sprintf("%d", workflow.ScriptCount),
 			workflow.UpdatedAt,
-		); err != nil {
-			return err
-		}
+		})
 	}
-	return tw.Flush()
+	return (ui.Table{
+		Headers: []string{
+			i18n.Get("WorkflowShowHeaderID"),
+			i18n.Get("WorkflowShowHeaderName"),
+			i18n.Get("WorkflowShowHeaderTarget"),
+			i18n.Get("WorkflowShowHeaderSummary"),
+			i18n.Get("WorkflowShowHeaderScripts"),
+			i18n.Get("WorkflowShowHeaderUpdatedAt"),
+		},
+		Rows:         rows,
+		EmptyMessage: i18n.Get("WorkflowShowEmpty"),
+	}).Render(w)
 }
 
 func writeWorkflowDetails(w io.Writer, workflow workflowDetailView) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fields := []struct {
 		label string
 		value string
@@ -193,21 +187,21 @@ func writeWorkflowDetails(w io.Writer, workflow workflowDetailView) error {
 		{i18n.Get("WorkflowShowFieldCreatedAt"), workflow.CreatedAt},
 		{i18n.Get("WorkflowShowFieldUpdatedAt"), workflow.UpdatedAt},
 	}
+	rows := make([]ui.KVRow, 0, len(fields))
 	for _, field := range fields {
 		if field.value == "" {
 			continue
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\n", field.label, field.value); err != nil {
-			return err
-		}
+		rows = append(rows, ui.KVRow{Key: field.label, Value: field.value})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := (ui.KVTable{Indent: "", Gap: 2, Rows: rows}).Render(w); err != nil {
 		return err
 	}
 	if strings.TrimSpace(workflow.Content) == "" {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", i18n.Get("WorkflowShowContentHeading"), strings.TrimSpace(workflow.Content))
+	p := ui.NewPalette(w)
+	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", p.Bold(i18n.Get("WorkflowShowContentHeading")), strings.TrimSpace(workflow.Content))
 	return err
 }
 

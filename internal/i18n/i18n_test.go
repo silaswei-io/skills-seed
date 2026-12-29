@@ -159,3 +159,32 @@ func TestLearningSummariesDistinguishCandidatesFromNormalizedWrites(t *testing.T
 	require.Contains(t, GetForLocaleWithParams(LocaleChinese, "LearnCurrentResult", analysisParams), "审查后候选模式数: 5")
 	require.Contains(t, GetForLocaleWithParams(LocaleEnglish, "LearnCurrentResult", analysisParams), "candidate patterns after review: 5")
 }
+
+func TestEnglishPluralsAndModuleUnitWording(t *testing.T) {
+	require.Equal(t, "... 1 more file omitted", GetForLocaleWithParams(LocaleEnglish, "SyncDryRunMoreFiles", map[string]interface{}{"Count": 1}))
+	require.Equal(t, "... 3 more files omitted", GetForLocaleWithParams(LocaleEnglish, "SyncDryRunMoreFiles", map[string]interface{}{"Count": 3}))
+
+	require.Equal(t, "pkg/auth (1 file)", GetForLocaleWithParams(LocaleEnglish, "SyncDryRunSemanticModuleLine", map[string]interface{}{"Path": "pkg/auth", "Count": 1}))
+	require.Equal(t, "pkg/auth (4 files)", GetForLocaleWithParams(LocaleEnglish, "SyncDryRunSemanticModuleLine", map[string]interface{}{"Path": "pkg/auth", "Count": 4}))
+
+	require.Equal(t, "Child project (1)", GetForLocaleWithParams(LocaleEnglish, "StatusWorkspaceProjectsHeader", map[string]interface{}{"Count": 1}))
+	require.Equal(t, "Child projects (3)", GetForLocaleWithParams(LocaleEnglish, "StatusWorkspaceProjectsHeader", map[string]interface{}{"Count": 3}))
+
+	// 验证 LearnLocalSupplementDetail 与 LearnLocalPending 单位均为“模块”而非“文件”。
+	detailZh := GetForLocaleWithParams(LocaleChinese, "LearnLocalSupplementDetail", map[string]interface{}{"Batch": 2, "TotalBatches": 4, "Completed": 3, "Total": 8})
+	require.Contains(t, detailZh, "候选模块")
+	require.NotContains(t, detailZh, "候选文件")
+
+	detailEn := GetForLocaleWithParams(LocaleEnglish, "LearnLocalSupplementDetail", map[string]interface{}{"Batch": 2, "TotalBatches": 4, "Completed": 3, "Total": 8})
+	require.Contains(t, detailEn, "candidate modules")
+	require.NotContains(t, detailEn, "candidate files")
+
+	pendingZh := GetForLocaleWithParams(LocaleChinese, "LearnLocalPending", map[string]interface{}{"Count": 2, "Path": "p.json", "Reason": "timeout"})
+	require.Contains(t, pendingZh, "候选模块")
+	require.NotContains(t, pendingZh, "候选文件")
+
+	pendingEnOne := GetForLocaleWithParams(LocaleEnglish, "LearnLocalPending", map[string]interface{}{"Count": 1, "Path": "p.json", "Reason": "timeout"})
+	require.Contains(t, pendingEnOne, "1 candidate module")
+	pendingEnMany := GetForLocaleWithParams(LocaleEnglish, "LearnLocalPending", map[string]interface{}{"Count": 2, "Path": "p.json", "Reason": "timeout"})
+	require.Contains(t, pendingEnMany, "2 candidate modules")
+}

@@ -94,9 +94,6 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 	}
 	ctx := runtimecontext.WithSeedPath(baseCtx, cont.SeedPath)
 
-	if !opts.quiet {
-		logger.Info(i18n.Get("GenerateStarting"))
-	}
 	if err := commandutil.LockConfiguredMode(ctx, cont); err != nil {
 		return err
 	}
@@ -104,7 +101,7 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 	isWorkspaceMode := cont.ConfigRepo.GetProjectConfig().Mode == domain.ModeWorkspace
 	count, err := cont.PatternRepo.Count(ctx)
 	if err != nil {
-		logger.Error(i18n.GetWithParams("GenerateCountFailed", map[string]interface{}{"Error": err.Error()}))
+		logger.DiagnosticError(i18n.GetWithParams("GenerateCountFailed", map[string]interface{}{"Error": err.Error()}), "error", err)
 		return err
 	}
 	if !opts.quiet {
@@ -113,15 +110,13 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 
 	effectiveOutputPath := outputPathForCurrentTarget(cont)
 	if isWorkspaceMode {
-		rootOutputPath, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{})
-		if err != nil {
+		if _, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{}); err != nil {
 			return err
 		}
 		if err := cont.WorkspaceGeneratorSvc.GenerateWorkspaceSkillsWithOptions(ctx, ws.WorkspaceGenerateOptions{}); err != nil {
-			logger.Error(i18n.GetWithParams("GenerateFailed", map[string]interface{}{"Error": err.Error()}))
+			logger.DiagnosticError(i18n.GetWithParams("GenerateFailed", map[string]interface{}{"Error": err.Error()}), "error", err)
 			return err
 		}
-		effectiveOutputPath = rootOutputPath
 	} else {
 		var tracker *progress.Tracker
 		if !opts.quiet {
@@ -141,15 +136,11 @@ func runGenerate(cont *container.Container, opts generateOptions) error {
 			if tracker != nil {
 				tracker.FailStep(lastStage)
 			}
-			logger.Error(i18n.GetWithParams("GenerateFailed", map[string]interface{}{"Error": err.Error()}))
+			logger.DiagnosticError(i18n.GetWithParams("GenerateFailed", map[string]interface{}{"Error": err.Error()}), "error", err)
 			return err
 		}
 	}
 
-	if !opts.quiet {
-		logger.Info(i18n.Get("GenerateSuccessMsg"))
-		logger.Info(i18n.GetWithParams("GenerateOutputPath", map[string]interface{}{"Path": effectiveOutputPath}))
-	}
 	return commandutil.MarkSkillsGenerated(ctx, cont)
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,4 +77,25 @@ func TestRetryWarningsUseWarnLevelAndPreserveReason(t *testing.T) {
 	require.Contains(t, text, `"msg":"agent retry is recoverable"`)
 	require.Contains(t, text, `"msg":"agent call will retry"`)
 	require.Contains(t, text, `"reason":"structured output schema validation exhausted"`)
+}
+
+func TestLoggerConsoleOutputWritesToStderrWithoutANSIWhite(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+
+	var outBuf, errBuf strings.Builder
+	ui.SetWriters(&outBuf, &errBuf)
+	defer ui.ResetWriters()
+
+	Info("hello plain info")
+	Warn("hello warn")
+	Error("hello error")
+
+	require.Empty(t, outBuf.String(), "logger must never pollute stdout")
+	stderr := errBuf.String()
+	require.Contains(t, stderr, "hello plain info")
+	require.NotContains(t, stderr, "\033[37m", "logger must never emit ansiWhite")
+	require.Contains(t, stderr, "hello warn")
+	require.Contains(t, stderr, "hello error")
 }

@@ -7,11 +7,15 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
+	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/patternnorm"
@@ -345,14 +349,144 @@ func resolveEffectiveLLMParallelism(cont *container.Container) int {
 	return config.ResolveCurrentLLMParallelism(cont.ConfigRepo.GetLLMConfig())
 }
 
-// runModuleBatchJobs 按三层解析后的有效 LLM 并发数调度模块批次合成；
+type batchLifecycleHooks struct {
+	OnBatchStart     func(job moduleBatchJob)
+	OnBatchHealStart func(job moduleBatchJob)
+}
+
+type batchProgressTracker struct {
+	mu               sync.Mutex
+	totalBatches     int
+	completedBatches int
+	totalModules     int
+	completedModules int
+	supplementLabel  string
+	steps            *commandutil.ConsoleStepRunner
+	inFlight         map[int]string
+	cooldownNote     string
+}
+
+func newBatchProgressTracker(totalBatches, totalModules int, supplementLabel string, steps *commandutil.ConsoleStepRunner) *batchProgressTracker {
+	return &batchProgressTracker{
+		totalBatches:    totalBatches,
+		totalModules:    totalModules,
+		supplementLabel: supplementLabel,
+		steps:           steps,
+		inFlight:        make(map[int]string),
+	}
+}
+
+func (p *batchProgressTracker) markStarted(job moduleBatchJob) {
+	p.mu.Lock()
+	p.inFlight[job.number] = "running"
+	p.mu.Unlock()
+	p.publish()
+}
+
+func (p *batchProgressTracker) markHealing(job moduleBatchJob) {
+	p.mu.Lock()
+	p.inFlight[job.number] = "healing"
+	p.mu.Unlock()
+	p.publish()
+}
+
+func (p *batchProgressTracker) markFinished(job moduleBatchJob) {
+	p.mu.Lock()
+	delete(p.inFlight, job.number)
+	p.completedBatches++
+	p.completedModules += len(job.packs)
+	if p.completedModules > p.totalModules {
+		p.completedModules = p.totalModules
+	}
+	p.cooldownNote = ""
+	p.mu.Unlock()
+	p.publish()
+}
+
+func (p *batchProgressTracker) onRetryEvent(info agent.RetryInfo) {
+	p.mu.Lock()
+	switch info.Status {
+	case agent.RetryProgressStatusCooldown:
+		waitText := info.WaitDuration.Round(time.Second).String()
+		if info.WaitDuration < time.Second {
+			waitText = info.WaitDuration.Round(100 * time.Millisecond).String()
+		}
+		p.cooldownNote = i18n.GetWithParams("LearnLocalCooldownNotice", map[string]interface{}{
+			"Wait": waitText,
+		})
+	case agent.RetryProgressStatusRecovered, agent.RetryProgressStatusAttempt:
+		p.cooldownNote = ""
+	}
+	p.mu.Unlock()
+	p.publish()
+}
+
+func (p *batchProgressTracker) completedCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.completedBatches
+}
+
+func (p *batchProgressTracker) publish() {
+	if p == nil || p.steps == nil {
+		return
+	}
+	p.mu.Lock()
+	completedBatches := p.completedBatches
+	totalBatches := p.totalBatches
+	completedModules := p.completedModules
+	totalModules := p.totalModules
+	cooldownNote := p.cooldownNote
+	nums := make([]int, 0, len(p.inFlight))
+	for num := range p.inFlight {
+		nums = append(nums, num)
+	}
+	sort.Ints(nums)
+	inFlightParts := make([]string, 0, len(nums))
+	healingCount := 0
+	for _, num := range nums {
+		phase := p.inFlight[num]
+		if phase == "healing" {
+			healingCount++
+			inFlightParts = append(inFlightParts, fmt.Sprintf("batch#%d (%s)", num, i18n.Get("LearnLocalBatchPhaseHeal")))
+		} else {
+			inFlightParts = append(inFlightParts, fmt.Sprintf("batch#%d", num))
+		}
+	}
+	p.mu.Unlock()
+
+	header := i18n.GetWithParams("LearnLocalSupplementDetail", map[string]interface{}{
+		"Batch":        completedBatches,
+		"TotalBatches": totalBatches,
+		"Completed":    completedModules,
+		"Total":        totalModules,
+	})
+	var details []string
+	if len(inFlightParts) > 0 {
+		details = append(details, "    "+i18n.GetWithParams("LearnLocalInFlightBatches", map[string]interface{}{
+			"Batches": strings.Join(inFlightParts, ", "),
+		}))
+	}
+	if healingCount > 0 {
+		details = append(details, "    "+i18n.GetWithParams("LearnLocalHealInProgress", map[string]interface{}{
+			"Count": healingCount,
+		}))
+	}
+	if cooldownNote != "" {
+		details = append(details, "    "+cooldownNote)
+	}
+	p.steps.DetailWithLines(p.supplementLabel, header, details)
+}
+
+// runModuleBatchJobsWithHooks 按三层解析后的有效 LLM 并发数调度模块批次合成；
 // 每个 worker 仅执行只读 Agent 调用与本地确定性校验，结果由主协程串行落盘。
-func runModuleBatchJobs(
+func runModuleBatchJobsWithHooks(
 	ctx context.Context,
 	cont *container.Container,
 	opts learnCurrentProjectOptions,
 	root string,
 	jobs []moduleBatchJob,
+	hooks batchLifecycleHooks,
 ) <-chan moduleBatchOutcome {
 	outcomes := make(chan moduleBatchOutcome, len(jobs))
 	parallelism := resolveEffectiveLLMParallelism(cont)
@@ -369,7 +503,10 @@ func runModuleBatchJobs(
 					outcomes <- moduleBatchOutcome{job: job, err: err}
 					continue
 				}
-				patterns, retiredIDs, qualityRetried, qualityRecovered, err := executeModuleBatch(ctx, cont, opts, root, job)
+				if hooks.OnBatchStart != nil {
+					hooks.OnBatchStart(job)
+				}
+				patterns, retiredIDs, qualityRetried, qualityRecovered, err := executeModuleBatchWithHooks(ctx, cont, opts, root, job, hooks)
 				outcomes <- moduleBatchOutcome{
 					job:               job,
 					patterns:          patterns,
@@ -392,6 +529,17 @@ func executeModuleBatch(
 	root string,
 	job moduleBatchJob,
 ) ([]domain.Pattern, []string, bool, bool, error) {
+	return executeModuleBatchWithHooks(ctx, cont, opts, root, job, batchLifecycleHooks{})
+}
+
+func executeModuleBatchWithHooks(
+	ctx context.Context,
+	cont *container.Container,
+	opts learnCurrentProjectOptions,
+	root string,
+	job moduleBatchJob,
+	hooks batchLifecycleHooks,
+) ([]domain.Pattern, []string, bool, bool, error) {
 	if cont == nil || cont.AnalyzerSvc == nil {
 		return nil, nil, false, false, fmt.Errorf("analyzer service is not configured")
 	}
@@ -407,6 +555,9 @@ func executeModuleBatch(
 
 	// 仅在触发确定性质量红线时，为该异常批次执行最多 1 次带诊断反馈的定向自愈重跑；
 	// 当原配置为 reasoning_effort=off 时自动临时升一档至 low（更高显式配置保持不变，且受 400/422 降级保护）。
+	if hooks.OnBatchHealStart != nil {
+		hooks.OnBatchHealStart(job)
+	}
 	retryInput := job.input.CloneWithQualityFeedback(report0.Feedback)
 	retryCtx := agent.WithMinimumReasoningEffort(ctx, config.ReasoningEffortLow)
 	attempt1, retryErr := executeModuleBatchOnce(retryCtx, cont, opts, root, job, retryInput, fmt.Sprintf("module-batch-%03d-heal", job.number))

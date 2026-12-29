@@ -25,6 +25,7 @@ import (
 	resetknowledge "github.com/silaswei-io/skills-seed/internal/service/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -124,7 +125,8 @@ func maybeSetupAuthOnInit(cmd *cobra.Command, projectRoot string, nonInteractive
 		out = cmd.OutOrStdout()
 	}
 	if nonInteractive || !isTTY(in) {
-		_, _ = fmt.Fprintln(out, i18n.Get("InitAuthSkippedHint"))
+		p := ui.NewPalette(out)
+		_, _ = fmt.Fprintf(out, "%s %s\n", p.IconDot(), p.Dim(i18n.Get("InitAuthSkippedHint")))
 		return nil
 	}
 	ctx := context.Background()
@@ -136,7 +138,8 @@ func maybeSetupAuthOnInit(cmd *cobra.Command, projectRoot string, nonInteractive
 		return err
 	}
 	if !configured {
-		_, _ = fmt.Fprintln(out, i18n.Get("InitAuthSkippedHint"))
+		p := ui.NewPalette(out)
+		_, _ = fmt.Fprintf(out, "%s %s\n", p.IconDot(), p.Dim(i18n.Get("InitAuthSkippedHint")))
 	}
 	return nil
 }
@@ -270,7 +273,13 @@ func printRuntimeResetResult(cmd *cobra.Command, key string, path string) error 
 			displayPath = rel
 		}
 	}
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), i18n.GetWithParams(key, map[string]interface{}{
+	out := cmd.OutOrStdout()
+	p := ui.NewPalette(out)
+	icon := p.IconOK()
+	if key == "ResetRuntimeDryRun" {
+		icon = p.IconDot()
+	}
+	_, err := fmt.Fprintf(out, "%s %s\n", icon, i18n.GetWithParams(key, map[string]interface{}{
 		"Path": displayPath,
 	}))
 	return err
@@ -360,11 +369,13 @@ func runKnowledgeReset(cmd *cobra.Command, scope resetknowledge.Scope) error {
 		}
 	}
 
+	out := cmd.OutOrStdout()
+	p := ui.NewPalette(out)
 	if len(mergedResources) == 0 {
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), i18n.Get("ResetKnowledgeNothingToReset"))
+		_, err = fmt.Fprintf(out, "%s %s\n", p.IconDot(), p.Dim(i18n.Get("ResetKnowledgeNothingToReset")))
 		return err
 	}
-	_, err = fmt.Fprintln(cmd.OutOrStdout(), i18n.GetWithParams("ResetKnowledgeCompleted", map[string]interface{}{
+	_, err = fmt.Fprintf(out, "%s %s\n", p.IconOK(), i18n.GetWithParams("ResetKnowledgeCompleted", map[string]interface{}{
 		"Backup":    strings.Join(backups, ", "),
 		"Resources": strings.Join(localizedKnowledgeResources(mergedResources), ", "),
 	}))
@@ -523,13 +534,13 @@ func initializeSkillWithOptions(projectRoot, locale, mode string, opts initializ
 		return err
 	}
 	if err := ensureInitializedProjectContext(projectRoot, seedPath, projectName, configRepo); err != nil {
-		logger.Error(i18n.Get("InitCreateProjectContextFailed"), "error", err)
-		return err
+		logger.DiagnosticError(i18n.Get("InitCreateProjectContextFailed"), "error", err)
+		return fmt.Errorf("%s: %w", i18n.Get("InitCreateProjectContextFailed"), err)
 	}
 	if mode == domain.ModeWorkspace {
 		if err := configureInitializedWorkspace(projectRoot, seedPath, projectName, configRepo, opts); err != nil {
-			logger.Error(i18n.Get("InitCreateProjectContextFailed"), "error", err)
-			return err
+			logger.DiagnosticError(i18n.Get("InitCreateProjectContextFailed"), "error", err)
+			return fmt.Errorf("%s: %w", i18n.Get("InitCreateProjectContextFailed"), err)
 		}
 	}
 	if err := saveInitialRuntimeState(seedPath, mode); err != nil {
@@ -542,8 +553,9 @@ func initializeSkillWithOptions(projectRoot, locale, mode string, opts initializ
 	}
 
 	if opts.showUserSummary {
-		logger.Info(i18n.GetWithParams("InitSuccess", map[string]interface{}{"Path": relativeSeedPath(projectRoot, seedPath)}))
-		logger.Info(i18n.GetWithParams("InitDocumentation", map[string]interface{}{"URL": versionedReadmeURL()}))
+		p := ui.NewPalette(ui.Stderr())
+		logger.Info(p.IconOK() + " " + i18n.GetWithParams("InitSuccess", map[string]interface{}{"Path": relativeSeedPath(projectRoot, seedPath)}))
+		logger.Info("  " + p.Dim(i18n.GetWithParams("InitDocumentation", map[string]interface{}{"URL": versionedReadmeURL()})))
 	}
 
 	initSucceeded = true
@@ -630,15 +642,15 @@ func configureInitializedProject(projectRoot, mode string, configRepo *config.Re
 		return "", err
 	}
 	if err := configRepo.SetProjectName(projectName); err != nil {
-		logger.Error(i18n.Get("InitSetProjectNameFailed"), "error", err)
-		return "", err
+		logger.DiagnosticError(i18n.Get("InitSetProjectNameFailed"), "error", err)
+		return "", fmt.Errorf("%s: %w", i18n.Get("InitSetProjectNameFailed"), err)
 	}
 	if err := setInitializedProjectSkillsConfig(configRepo, opts); err != nil {
 		return "", err
 	}
 	if err := configRepo.SetRootPath(projectRoot); err != nil {
-		logger.Error(i18n.Get("InitSetRootPathFailed"), "error", err)
-		return "", err
+		logger.DiagnosticError(i18n.Get("InitSetRootPathFailed"), "error", err)
+		return "", fmt.Errorf("%s: %w", i18n.Get("InitSetRootPathFailed"), err)
 	}
 	if gitRemote := gitOriginRemote(projectRoot); gitRemote != "" {
 		if err := configRepo.SetGitRemote(gitRemote); err != nil {
@@ -999,8 +1011,13 @@ func resetSkillWithOptions(locale, mode string, opts initializeSkillOptions) err
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
 	if _, err := os.Stat(seedPath); err == nil {
 		// 备份旧 .skills-seed 之前，依据 manifest 安全清理历史受管相对软链（绝不误删用户真实目录或其他技能）。
+		projectLabel := filepath.Base(projectRoot)
 		for _, warn := range skilloutput.CleanupAllManagedSymlinks(projectRoot, seedPath) {
-			logger.Warn(warn.Message)
+			msg := warn.Message
+			if projectLabel != "" && projectLabel != "." {
+				msg = fmt.Sprintf("[%s] %s", projectLabel, msg)
+			}
+			logger.Warn(msg)
 		}
 		backupRoot := filepath.Join(projectRoot, ".skills-seed.backup")
 		if err := os.MkdirAll(backupRoot, 0755); err != nil {

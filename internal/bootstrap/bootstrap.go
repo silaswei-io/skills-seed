@@ -28,6 +28,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -52,6 +53,7 @@ func Run() error {
 	}
 
 	args := os.Args[1:]
+	ui.SetNoColor(inspectCLIArgs(args).noColor)
 	if !commandNeedsProjectRuntime(args) {
 		rootCmd := createRootCmd()
 		registerCommands(rootCmd, nil)
@@ -169,6 +171,11 @@ func createRootCmd() *cobra.Command {
 		Version:       metadata.ProgramVersion,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			if noColor, err := cmd.Flags().GetBool("no-color"); err == nil {
+				ui.SetNoColor(noColor)
+			}
+		},
 	}
 	configureCobraDefaults(cmd)
 	cmd.SetVersionTemplate("{{.Name}} version {{.Version}}\nprompt-templates-sha256: " + promptTemplatesHash + "\nskills-templates-sha256: " + skillsTemplatesHash + "\n")
@@ -178,6 +185,7 @@ func createRootCmd() *cobra.Command {
 func configureCobraDefaults(rootCmd *cobra.Command) {
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 	rootCmd.PersistentFlags().BoolP("help", "h", false, i18n.Get("CobraFlagHelp"))
+	rootCmd.PersistentFlags().Bool("no-color", false, i18n.Get("CobraFlagNoColor"))
 	rootCmd.Flags().BoolP("version", "v", false, i18n.Get("CobraFlagVersion"))
 	rootCmd.SetHelpCommand(&cobra.Command{
 		Use:   "help [command]",
@@ -294,6 +302,7 @@ type cliArgInspection struct {
 	commandPath   []string
 	helpOrVersion bool
 	dryRun        bool
+	noColor       bool
 }
 
 func inspectCLIArgs(args []string) cliArgInspection {
@@ -336,6 +345,10 @@ func inspectCLIArgs(args []string) cliArgInspection {
 			case "dry-run":
 				if !hasInlineVal || isTruthyBoolFlagValue(inlineVal) {
 					result.dryRun = true
+				}
+			case "no-color":
+				if !hasInlineVal || isTruthyBoolFlagValue(inlineVal) {
+					result.noColor = true
 				}
 			}
 

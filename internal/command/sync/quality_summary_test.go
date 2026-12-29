@@ -1,15 +1,18 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/stretchr/testify/require"
@@ -127,4 +130,90 @@ func TestCollectProjectQualityAuditAllowsEnclosingWorkspaceRuleBacklinks(t *test
 	require.Equal(t, 1, audit.SkillFiles)
 	require.Equal(t, 0, audit.BrokenLinks, "legitimate enclosing workspace rule backlink must not be reported as broken link")
 	require.Equal(t, 0, audit.BrokenAnchors)
+}
+
+func TestRenderSyncSummaryCardHidesZeroLLMNoiseAndShowsSemanticMetrics(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	// 1. 零 LLM 模式：隐藏无关 0 值（有效模式 0、源码主证据 N/A、过滤死模块 0、质量自愈 0）
+	var localBuf bytes.Buffer
+	renderSyncSummaryCard(&localBuf, syncSummaryInput{
+		TargetName:   "my-service",
+		OutputPath:   ".agents/skills/my-service",
+		Duration:     1200 * time.Millisecond,
+		SemanticMode: config.SemanticModeOff,
+		Summary: domain.LearnCurrentSummary{
+			ChangedFiles: 12,
+			DeletedFiles: 0,
+		},
+		Audit: skilloutput.QualityAudit{
+			SkillFiles:     8,
+			ReferenceFiles: 7,
+			MicroFiles:     0,
+		},
+	})
+	localOut := localBuf.String()
+	require.Contains(t, localOut, "同步完成")
+	require.Contains(t, localOut, "1.2s")
+	require.Contains(t, localOut, ".agents/skills/my-service")
+	require.Contains(t, localOut, "产物 8 文件")
+	require.NotContains(t, localOut, "有效模式 0")
+	require.NotContains(t, localOut, "N/A")
+	require.NotContains(t, localOut, "质量自愈")
+	require.NotContains(t, localOut, "过滤死模块")
+	require.Contains(t, localOut, "--semantic")
+
+	// 2. Semantic 模式 + 自愈 + 挂起文件：展示部分完成、源码主证据、质量自愈与续跑建议
+	var semBuf bytes.Buffer
+	renderSyncSummaryCard(&semBuf, syncSummaryInput{
+		TargetName:      "acme-ws",
+		OutputPath:      ".agents/skills/acme-ws",
+		Duration:        42 * time.Second,
+		SemanticMode:    config.SemanticModeSignature,
+		IsWorkspace:     true,
+		ProjectsTotal:   4,
+		ProjectsChanged: 3,
+		Summary: domain.LearnCurrentSummary{
+			ChangedFiles:          20,
+			DeletedFiles:          1,
+			PatternsFound:         10,
+			PatternsSaved:         8,
+			PendingFiles:          2,
+			QualityRetries:        2,
+			QualityRetryRecovered: 1,
+		},
+		Audit: skilloutput.QualityAudit{
+			SkillFiles:            14,
+			ReferenceFiles:        12,
+			Patterns:              8,
+			EvidencePatterns:      8,
+			SourcePrimaryPatterns: 8,
+		},
+	})
+	semOut := semBuf.String()
+	require.Contains(t, semOut, "同步部分完成")
+	require.Contains(t, semOut, "有效模式 8 条")
+	require.Contains(t, semOut, "100.0% (8/8)")
+	require.Contains(t, semOut, "质量自愈")
+	require.Contains(t, semOut, "skills-seed sync --resume")
+}
+
+func TestDryRunOutputHasNoRawBooleansAndLocalizedMode(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	var buf bytes.Buffer
+	err := printDryRunProjectSummary(&buf, i18n.Get("SyncDryRunModeIncremental"), dryRunProjectSummary{
+		Name:            "demo",
+		Changed:         []string{"main.go"},
+		OutputMissing:   false,
+		SemanticEnabled: true,
+		SemanticModules: []learncurrent.SemanticModulePreview{{Path: "internal/auth", FileCount: 3}},
+	})
+	require.NoError(t, err)
+	out := buf.String()
+	require.Contains(t, out, "增量")
+	require.Contains(t, out, "已就绪")
+	require.Contains(t, out, "3 个文件")
+	require.NotContains(t, out, "false")
+	require.NotContains(t, out, "true")
+	require.NotContains(t, out, "files)")
 }

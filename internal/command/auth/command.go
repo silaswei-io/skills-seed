@@ -14,6 +14,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -245,59 +246,67 @@ func renderAuthStatus(out io.Writer) error {
 
 	resolved := config.ResolveLLMConfig(projectLLM, globalCfg, os.LookupEnv)
 
-	fileState := i18n.Get("AuthGlobalFileMissing")
+	p := ui.NewPalette(out)
+	fileMeta := "(" + i18n.Get("AuthGlobalFileMissing") + ")"
 	if info, statErr := os.Stat(globalPath); statErr == nil {
 		perm := info.Mode().Perm()
-		fileState = fmt.Sprintf("%04o", perm)
+		permText := fmt.Sprintf("%04o", perm)
 		if perm&0o077 != 0 {
-			fileState += " (" + i18n.Get("AuthGlobalFilePermWarn") + ")"
+			permText += " · " + i18n.Get("AuthGlobalFilePermWarn")
 		}
+		fileMeta = "(" + permText + ")"
 	}
 
-	providerDisplay := formatValueWithSource(resolved.Provider, resolved.ProviderSource, i18n.Get("AuthStatusUnconfigured"))
-	modelDisplay := formatValueWithSource(resolved.Model, resolved.ModelSource, i18n.Get("AuthStatusUnconfigured"))
+	providerVal, providerMeta := splitValueAndSource(resolved.Provider, resolved.ProviderSource, p.Dim(i18n.Get("AuthStatusUnconfigured")))
+	modelVal, modelMeta := splitValueAndSource(resolved.Model, resolved.ModelSource, p.Dim(i18n.Get("AuthStatusUnconfigured")))
 	maskedKey := config.MaskAPIKey(resolved.APIKey)
 	if maskedKey == "" && resolved.HasCredentials() {
 		maskedKey = i18n.Get("AuthKeyNotRequiredLocal")
 	}
-	keyDisplay := formatValueWithSource(maskedKey, resolved.APIKeySource, i18n.Get("AuthKeyNotSet"))
-	readyState := i18n.Get("AuthStateNotReady")
+	keyVal, keyMeta := splitValueAndSource(maskedKey, resolved.APIKeySource, p.Dim(i18n.Get("AuthKeyNotSet")))
+	readyState := p.IconDot() + " " + p.Dim(i18n.Get("AuthStateNotReady"))
 	if resolved.HasCredentials() {
-		readyState = i18n.Get("AuthStateReady")
+		readyState = p.IconOK() + " " + p.Success(i18n.Get("AuthStateReady"))
 	}
 
-	parallelismDisplay := formatValueWithSource(strconv.Itoa(resolved.EffectiveParallelism()), resolved.ParallelismSource, "")
-	reasoningEffortDisplay := formatValueWithSource(resolved.EffectiveReasoningEffort(), resolved.ReasoningEffortSource, "")
-	lines := []string{
-		i18n.GetWithParams("AuthStatusGlobalFileLine", map[string]interface{}{"Path": globalPath, "State": fileState}),
-		i18n.GetWithParams("AuthStatusProviderLine", map[string]interface{}{"Value": providerDisplay}),
-		i18n.GetWithParams("AuthStatusModelLine", map[string]interface{}{"Value": modelDisplay}),
-		i18n.GetWithParams("AuthStatusAPIKeyLine", map[string]interface{}{"Value": keyDisplay}),
-		i18n.GetWithParams("AuthStatusParallelismLine", map[string]interface{}{"Value": parallelismDisplay}),
-		i18n.GetWithParams("AuthStatusReasoningEffortLine", map[string]interface{}{"Value": reasoningEffortDisplay}),
+	parallelismVal, parallelismMeta := splitValueAndSource(strconv.Itoa(resolved.EffectiveParallelism()), resolved.ParallelismSource, "")
+	reasoningVal, reasoningMeta := splitValueAndSource(resolved.EffectiveReasoningEffort(), resolved.ReasoningEffortSource, "")
+
+	if err := ui.WriteHeader(out, i18n.Get("AuthStatusHeader"), ""); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out); err != nil {
+		return err
+	}
+
+	rows := []ui.KVRow{
+		{Key: i18n.Get("AuthStatusFieldReady"), Value: readyState},
+		{Key: i18n.Get("AuthStatusFieldGlobalFile"), Value: globalPath, Meta: fileMeta},
+		{Key: i18n.Get("AuthStatusFieldProvider"), Value: providerVal, Meta: providerMeta},
+		{Key: i18n.Get("AuthStatusFieldModel"), Value: modelVal, Meta: modelMeta},
+		{Key: i18n.Get("AuthStatusFieldAPIKey"), Value: keyVal, Meta: keyMeta},
+		{Key: i18n.Get("AuthStatusFieldParallelism"), Value: parallelismVal, Meta: parallelismMeta},
+		{Key: i18n.Get("AuthStatusFieldReasoningEffort"), Value: reasoningVal, Meta: reasoningMeta},
 	}
 	if resolved.BaseURL != "" {
-		lines = append(lines, i18n.GetWithParams("AuthStatusBaseURLLine", map[string]interface{}{
-			"Value": formatValueWithSource(resolved.BaseURL, resolved.BaseURLSource, ""),
-		}))
+		baseURLVal, baseURLMeta := splitValueAndSource(resolved.BaseURL, resolved.BaseURLSource, "")
+		rows = append(rows, ui.KVRow{
+			Key:   i18n.Get("AuthStatusFieldBaseURL"),
+			Value: baseURLVal,
+			Meta:  baseURLMeta,
+		})
 	}
-	lines = append(lines, i18n.GetWithParams("AuthStatusReadyLine", map[string]interface{}{"State": readyState}))
-	for _, line := range lines {
-		if _, err := fmt.Fprintln(out, line); err != nil {
-			return err
-		}
-	}
-	return nil
+	return (ui.KVTable{Indent: "  ", Gap: 2, Rows: rows}).Render(out)
 }
 
-func formatValueWithSource(value, source, fallback string) string {
+func splitValueAndSource(value, source, fallback string) (string, string) {
 	if strings.TrimSpace(value) == "" {
-		return fallback
+		return fallback, ""
 	}
 	if strings.TrimSpace(source) == "" {
-		return value
+		return value, ""
 	}
-	return fmt.Sprintf("%s (%s)", value, source)
+	return value, "(" + source + ")"
 }
 
 // IsInteractiveReader 判断输入流是否为交互式终端。

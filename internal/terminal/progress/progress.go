@@ -1,22 +1,19 @@
-// Package progress 提供轻量终端进度显示
+// Package progress 提供轻量、现代化的终端进度显示（统一输出至 stderr）。
 //
-// 约定：本包只负责渲染进度条，不内置业务文案。调用方必须传入已经翻译的标签，避免终端输出绕过国际化
+// 约定：本包只负责渲染进度条与折叠步骤行，不内置业务文案。调用方必须传入已经翻译的标签，避免终端输出绕过国际化。
 package progress
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 )
 
 var (
-	// frames 是进度动画的固定帧序列。
-	frames                = []string{"|", "/", "-", "\\"}
 	consoleMu             sync.Mutex
 	progressActive        bool
 	progressLineOpen      bool
@@ -27,11 +24,16 @@ var (
 	terminalWidth       = currentTerminalWidth
 )
 
+func currentTerminalWidth() int {
+	return ui.TerminalWidth(ui.Stderr())
+}
+
 // FastStepPause 是极短步骤完成后的最小停顿，避免进度行闪烁。
 const FastStepPause = 200 * time.Millisecond
 
-// Tracker 以步骤为单位显示进度
-// 交互式终端环境下刷新同一行；非交互式终端环境下降级为逐行输出，便于持续集成和日志采集
+// Tracker 以步骤为单位显示折叠式进度。
+// TTY 环境下原地刷新当前活动步骤，完成后折叠为单行 `✓ 步骤名  摘要  耗时`；
+// 非 TTY / CI 环境下自动降级为极简事件行（每步完成或失败仅输出 1 行）。
 type Tracker struct {
 	total   int
 	done    int
@@ -49,15 +51,20 @@ type Tracker struct {
 	stopped   chan struct{}
 }
 
+// MultiTracker 渲染工作区多子仓并发进度面板。
+// TTY 下原地刷新总进度条 + 每子仓状态行（失败子仓明确以红色 ✗ 区分）；
+// 非 TTY / CI 下仅在子仓完成或失败时各输出 1 行极简事件。
 type MultiTracker struct {
 	mu            sync.Mutex
 	label         string
+	meta          string
 	tasks         map[string]*multiTask
 	order         []string
 	width         int
 	nameWidth     int
 	taskTotal     int
 	enabled       bool
+	startedAt     time.Time
 	lines         int
 	physicalLines int
 	stop          chan struct{}
@@ -72,29 +79,32 @@ type multiTask struct {
 	startedAt     time.Time
 	elapsed       time.Duration
 	done          bool
+	failed        bool
 	active        bool
 	animatePaused bool
 }
 
-// New 创建指定总步骤数的进度跟踪器
+// New 创建指定总步骤数的折叠式进度跟踪器。
 func New(total int) *Tracker {
 	if total <= 0 {
 		total = 1
 	}
 	return &Tracker{
 		total:   total,
-		width:   28,
-		enabled: isTerminal(os.Stdout),
+		width:   20,
+		enabled: ui.IsTerminal(ui.Stderr()),
 	}
 }
 
+// NewMulti 创建工作区多任务进度跟踪器。
 func NewMulti(names []string) *MultiTracker {
 	tracker := &MultiTracker{
 		tasks:     make(map[string]*multiTask, len(names)),
 		order:     append([]string(nil), names...),
-		width:     28,
+		width:     20,
 		nameWidth: multiTaskNameWidth(names),
-		enabled:   isTerminal(os.Stdout),
+		enabled:   ui.IsTerminal(ui.Stderr()),
+		startedAt: time.Now(),
 	}
 	for _, name := range names {
 		tracker.tasks[name] = &multiTask{name: name}
@@ -117,6 +127,20 @@ func (t *MultiTracker) SetLabel(label string) {
 	t.mu.Unlock()
 }
 
+// SetMeta 更新总进度行尾部的附加运行态提示（如并发在途数或 429 全局冷却状态）。
+func (t *MultiTracker) SetMeta(meta string) {
+	t.mu.Lock()
+	changed := t.meta != meta
+	t.meta = meta
+	enabled := t.enabled
+	active := t.stop != nil
+	t.mu.Unlock()
+
+	if changed && enabled && active {
+		t.Render()
+	}
+}
+
 func (t *MultiTracker) SetTaskTotal(total int) {
 	if total < 0 {
 		total = 0
@@ -136,6 +160,7 @@ func (t *MultiTracker) Start(name, label string) {
 		task.elapsed = 0
 	}
 	task.done = false
+	task.failed = false
 	task.active = true
 	task.animatePaused = false
 	shouldStartTicker := t.enabled && t.stop == nil
@@ -143,11 +168,9 @@ func (t *MultiTracker) Start(name, label string) {
 		t.stop = make(chan struct{})
 		t.stopped = make(chan struct{})
 	}
-	lines := t.renderLinesLocked()
 	t.mu.Unlock()
 
 	if !t.enabled {
-		printMultiLines(lines)
 		return
 	}
 	if shouldStartTicker {
@@ -166,14 +189,12 @@ func (t *MultiTracker) CompleteStep(name, label string) {
 	if task.startedAt.IsZero() {
 		task.startedAt = time.Now()
 	}
-	task.elapsed = time.Since(task.startedAt).Truncate(time.Second)
+	task.elapsed = time.Since(task.startedAt)
 	task.active = false
 	task.animatePaused = true
-	lines := t.renderLinesLocked()
 	t.mu.Unlock()
 
 	if !t.enabled {
-		printMultiLines(lines)
 		return
 	}
 	t.Render()
@@ -188,28 +209,36 @@ func (t *MultiTracker) Update(name, label string) {
 		task.active = true
 		task.animatePaused = false
 	}
-	lines := t.renderLinesLocked()
 	t.mu.Unlock()
 
 	if !t.enabled {
-		printMultiLines(lines)
 		return
 	}
 	t.Render()
 }
 
 func (t *MultiTracker) Complete(name, label string) {
+	t.finishTask(name, label, false)
+}
+
+// Fail 将子任务标记为失败态（明确展示红色 ✗，绝不渲染成 100% 满格成功进度）。
+func (t *MultiTracker) Fail(name, label string) {
+	t.finishTask(name, label, true)
+}
+
+func (t *MultiTracker) finishTask(name, label string, failed bool) {
 	t.mu.Lock()
 	task := t.ensureTaskLocked(name)
 	task.label = label
 	if task.startedAt.IsZero() {
 		task.startedAt = time.Now()
 	}
-	if t.taskTotal > 0 {
+	if !failed && t.taskTotal > 0 {
 		task.doneSteps = t.taskTotal
 	}
-	task.elapsed = time.Since(task.startedAt).Truncate(time.Second)
+	task.elapsed = time.Since(task.startedAt)
 	task.done = true
+	task.failed = failed
 	task.active = false
 	task.animatePaused = false
 	allDone := t.allDoneLocked()
@@ -219,11 +248,12 @@ func (t *MultiTracker) Complete(name, label string) {
 		t.stop = nil
 		t.stopped = nil
 	}
-	lines := t.renderLinesLocked()
+	p := ui.NewPalette(ui.Stderr())
+	eventLine := formatMultiEventLine(p, task, t.nameWidth)
 	t.mu.Unlock()
 
 	if !t.enabled {
-		printMultiLines(lines)
+		PrintConsoleLine(eventLine)
 		return
 	}
 	t.Render()
@@ -234,8 +264,17 @@ func (t *MultiTracker) Complete(name, label string) {
 	}
 }
 
-func (t *MultiTracker) Fail(name, label string) {
-	t.Complete(name, label)
+// FailedCount 返回已标记失败的子任务数。
+func (t *MultiTracker) FailedCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	count := 0
+	for _, task := range t.tasks {
+		if task.failed {
+			count++
+		}
+	}
+	return count
 }
 
 // Stop 停止后台刷新并收起当前进度块；可重复调用。
@@ -305,7 +344,7 @@ func (t *MultiTracker) finish() {
 	defer consoleMu.Unlock()
 
 	if progressLineOpen {
-		fmt.Fprintln(os.Stdout)
+		fmt.Fprintln(ui.Stderr())
 	}
 	progressActive = false
 	progressLineOpen = false
@@ -321,23 +360,25 @@ func (t *MultiTracker) ensureTaskLocked(name string) *multiTask {
 	task := &multiTask{name: name}
 	t.tasks[name] = task
 	t.order = append(t.order, name)
-	if width := runewidth.StringWidth(name); width > t.nameWidth {
+	if width := ui.DisplayWidth(name); width > t.nameWidth {
 		t.nameWidth = width
 	}
 	return task
 }
 
 func (t *MultiTracker) renderLinesLocked() []string {
+	p := ui.NewPalette(ui.Stderr())
 	lines := make([]string, 0, len(t.order)+1)
 	done := t.doneCountLocked()
 	total := len(t.order)
-	lines = append(lines, formatMultiSummaryLine(t.label, done, total, t.width))
+	elapsed := time.Since(t.startedAt)
+	lines = append(lines, formatMultiSummaryLine(p, t.label, t.meta, done, total, t.width, elapsed))
 	for _, name := range t.order {
 		task := t.tasks[name]
 		if task == nil {
 			continue
 		}
-		lines = append(lines, formatMultiTaskLineWithTotal(task, t.width, t.taskTotal, t.nameWidth))
+		lines = append(lines, formatMultiTaskLineWithTotal(p, task, t.taskTotal, t.nameWidth))
 	}
 	return lines
 }
@@ -364,84 +405,121 @@ func (t *MultiTracker) allDoneLocked() bool {
 	return true
 }
 
-func formatMultiSummaryLine(label string, done, total, width int) string {
+func formatMultiSummaryLine(p ui.Palette, label, meta string, done, total, width int, elapsed time.Duration) string {
 	if total <= 0 {
 		total = 1
 	}
-	if label == "" {
-		label = "progress"
+	if width <= 0 {
+		width = 20
 	}
-	filled := int(float64(done) / float64(total) * float64(width))
-	if filled > width {
-		filled = width
+	bar := renderBar(p, done, total, width)
+	parts := []string{fmt.Sprintf("%d/%d", done, total)}
+	if strings.TrimSpace(label) != "" {
+		parts = append(parts, strings.TrimSpace(label))
 	}
-	bar := strings.Repeat("#", filled) + strings.Repeat("-", width-filled)
-	return fmt.Sprintf("[%s] %d/%d %s", bar, done, total, label)
+	if elapsed >= 100*time.Millisecond {
+		parts = append(parts, ui.FormatDuration(elapsed))
+	}
+	if strings.TrimSpace(meta) != "" {
+		parts = append(parts, strings.TrimSpace(meta))
+	}
+	return fmt.Sprintf("  %s  %s", bar, p.Dim(strings.Join(parts, " · ")))
 }
 
-func formatMultiTaskLineWithTotal(task *multiTask, width int, taskTotal int, nameWidth int) string {
-	filled := 0
-	if task.done {
-		filled = width
-	} else if taskTotal > 0 {
-		currentStep := task.doneSteps
-		if task.active && currentStep < taskTotal {
-			currentStep++
-		}
-		filled = int(float64(currentStep) / float64(taskTotal) * float64(width))
-	} else if task.active {
-		filled = width / 3
-	}
-	if filled > width {
-		filled = width
-	}
-	bar := strings.Repeat("#", filled) + strings.Repeat("-", width-filled)
+func formatMultiTaskLineWithTotal(p ui.Palette, task *multiTask, taskTotal int, nameWidth int) string {
+	frames := p.SpinnerFrames()
+	nameCell := ui.PadRight(task.name, nameWidth)
 
-	frame := " "
-	elapsed := task.elapsed
-	if task.active || task.animatePaused {
-		frame = frames[task.frame%len(frames)]
-		elapsed = time.Since(task.startedAt).Truncate(time.Second)
-	}
-	stepText := ""
-	if taskTotal > 0 {
-		currentStep := task.doneSteps
-		if task.done {
-			currentStep = taskTotal
-		} else if task.active && currentStep < taskTotal {
-			currentStep++
+	var icon string
+	var label string
+	var elapsed time.Duration
+	switch {
+	case task.failed:
+		icon = p.IconErr()
+		label = p.Error(task.label)
+		elapsed = task.elapsed
+	case task.done:
+		icon = p.IconOK()
+		label = p.Dim(task.label)
+		elapsed = task.elapsed
+	case task.active || task.animatePaused:
+		icon = p.Accent(frames[task.frame%len(frames)])
+		label = task.label
+		if taskTotal > 0 {
+			currentStep := task.doneSteps
+			if task.active && currentStep < taskTotal {
+				currentStep++
+			}
+			label = fmt.Sprintf("[%d/%d] %s", currentStep, taskTotal, task.label)
 		}
-		stepText = fmt.Sprintf(" %d/%d", currentStep, taskTotal)
+		if !task.startedAt.IsZero() {
+			elapsed = time.Since(task.startedAt)
+		}
+	default:
+		icon = p.IconDot()
+		label = p.Dim(task.label)
 	}
-	line := fmt.Sprintf("[%s] %s %s%s %s", bar, frame, padDisplayRight(task.name, nameWidth), stepText, task.label)
-	if elapsed > 0 {
-		line += fmt.Sprintf(" (%s)", elapsed)
+
+	line := fmt.Sprintf("  %s %s", icon, nameCell)
+	if strings.TrimSpace(task.label) != "" {
+		line += "  " + label
+	}
+	if elapsed >= 100*time.Millisecond {
+		line += "  " + p.Dim(ui.FormatDuration(elapsed))
 	}
 	return line
+}
+
+func formatMultiEventLine(p ui.Palette, task *multiTask, nameWidth int) string {
+	nameCell := ui.PadRight(task.name, nameWidth)
+	icon := p.IconOK()
+	label := task.label
+	if task.failed {
+		icon = p.IconErr()
+		label = p.Error(task.label)
+	}
+	line := fmt.Sprintf("  %s %s", icon, nameCell)
+	if strings.TrimSpace(task.label) != "" {
+		line += "  " + label
+	}
+	if task.elapsed >= 100*time.Millisecond {
+		line += "  " + p.Dim(ui.FormatDuration(task.elapsed))
+	}
+	return line
+}
+
+func renderBar(p ui.Palette, done, total, width int) string {
+	if total <= 0 {
+		total = 1
+	}
+	if done < 0 {
+		done = 0
+	}
+	if done > total {
+		done = total
+	}
+	filledCount := int(float64(done) / float64(total) * float64(width))
+	if filledCount > width {
+		filledCount = width
+	}
+	filledCh, tipCh, emptyCh := p.BarChars()
+	if filledCount >= width {
+		return p.Success(strings.Repeat(filledCh, width))
+	}
+	if filledCount == 0 {
+		return p.Dim(strings.Repeat(emptyCh, width))
+	}
+	return p.Accent(strings.Repeat(filledCh, filledCount-1)+tipCh) + p.Dim(strings.Repeat(emptyCh, width-filledCount))
 }
 
 func multiTaskNameWidth(names []string) int {
 	width := 12
 	for _, name := range names {
-		if candidate := runewidth.StringWidth(name); candidate > width {
+		if candidate := ui.DisplayWidth(name); candidate > width {
 			width = candidate
 		}
 	}
 	return width
-}
-
-func padDisplayRight(value string, width int) string {
-	padding := width - runewidth.StringWidth(value)
-	if padding <= 0 {
-		return value
-	}
-	return value + strings.Repeat(" ", padding)
-}
-
-func printMultiLines(lines []string) {
-	for _, line := range lines {
-		PrintConsoleLine(line)
-	}
 }
 
 func renderedPhysicalLineCount(lines []string, width int) int {
@@ -450,7 +528,7 @@ func renderedPhysicalLineCount(lines []string, width int) int {
 	}
 	count := 0
 	for _, line := range lines {
-		lineWidth := runewidth.StringWidth(line)
+		lineWidth := ui.DisplayWidth(line)
 		physical := lineWidth / width
 		if lineWidth%width != 0 || physical == 0 {
 			physical++
@@ -460,7 +538,7 @@ func renderedPhysicalLineCount(lines []string, width int) int {
 	return count
 }
 
-// RunStep 在执行回调期间显示该步骤的动态进度
+// RunStep 在执行回调期间显示该步骤的动态进度。
 func (t *Tracker) RunStep(label string, fn func() error) error {
 	t.StartStep(label)
 	if err := fn(); err != nil {
@@ -471,22 +549,22 @@ func (t *Tracker) RunStep(label string, fn func() error) error {
 	return nil
 }
 
-// StartStep 开始一个步骤
+// StartStep 开始一个步骤。
 func (t *Tracker) StartStep(label string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.enabled {
-		PrintConsoleLine(label)
-		return
-	}
-
-	t.active = true
 	t.label = label
 	t.details = nil
 	t.frame = 0
 	t.startedAt = time.Now()
 	t.elapsed = 0
+
+	if !t.enabled {
+		return
+	}
+
+	t.active = true
 	t.stop = make(chan struct{})
 	t.stopped = make(chan struct{})
 	t.renderLocked(false)
@@ -494,8 +572,13 @@ func (t *Tracker) StartStep(label string) {
 	go t.tick(t.stop, t.stopped)
 }
 
-// CompleteStep 标记当前步骤完成
+// CompleteStep 标记当前步骤完成，并折叠为单行 `✓ 步骤名  耗时`。
 func (t *Tracker) CompleteStep(label string) {
+	t.CompleteStepWithSummary(label, "")
+}
+
+// CompleteStepWithSummary 标记当前步骤完成，并折叠为单行 `✓ 步骤名  摘要  耗时`。
+func (t *Tracker) CompleteStepWithSummary(label, summary string) {
 	t.stopActiveTicker()
 
 	t.mu.Lock()
@@ -504,14 +587,17 @@ func (t *Tracker) CompleteStep(label string) {
 	if t.done < t.total {
 		t.done++
 	}
-	if !t.enabled {
-		if t.done == t.total {
-			PrintConsoleLine(formatProgressLine(t.done, t.done, t.total, t.width, " ", label, 0))
-		}
-		return
+	if t.elapsed == 0 && !t.startedAt.IsZero() {
+		t.elapsed = time.Since(t.startedAt)
 	}
 	t.label = label
-	t.renderLocked(true)
+	t.details = nil
+	line := formatCompletedStepLine(ui.NewPalette(ui.Stderr()), label, summary, t.elapsed)
+	if !t.enabled {
+		PrintConsoleLine(line)
+		return
+	}
+	renderProgressLines([]string{line}, true)
 }
 
 func (t *Tracker) UpdateStep(label string) {
@@ -528,7 +614,6 @@ func (t *Tracker) UpdateStepWithDetails(label string, details []string) {
 	}
 	if !t.enabled {
 		t.mu.Unlock()
-		PrintConsoleLine(label)
 		return
 	}
 	if !t.active {
@@ -552,18 +637,24 @@ func (t *Tracker) ClearDetails() {
 	}
 }
 
-// FailStep 结束当前步骤并保留当前进度行，错误文案由调用方负责输出
+// FailStep 结束当前步骤并以红色 ✗ 折叠展示失败状态；错误明细由上层错误渲染器统一输出。
 func (t *Tracker) FailStep(label string) {
 	t.stopActiveTicker()
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.enabled {
-		return
+	if t.elapsed == 0 && !t.startedAt.IsZero() {
+		t.elapsed = time.Since(t.startedAt)
 	}
 	t.label = label
-	t.renderLocked(true)
+	t.details = nil
+	line := formatFailedStepLine(ui.NewPalette(ui.Stderr()), label, t.elapsed)
+	if !t.enabled {
+		PrintConsoleLine(line)
+		return
+	}
+	renderProgressLines([]string{line}, true)
 }
 
 func (t *Tracker) tick(stop <-chan struct{}, stopped chan<- struct{}) {
@@ -595,7 +686,7 @@ func (t *Tracker) stopActiveTicker() {
 	}
 	stop := t.stop
 	stopped := t.stopped
-	t.elapsed = time.Since(t.startedAt).Truncate(time.Second)
+	t.elapsed = time.Since(t.startedAt)
 	t.active = false
 	t.mu.Unlock()
 
@@ -609,26 +700,75 @@ func (t *Tracker) renderLocked(newline bool) {
 		step++
 	}
 
-	frame := " "
+	p := ui.NewPalette(ui.Stderr())
+	frames := p.SpinnerFrames()
+	frame := frames[t.frame%len(frames)]
 	elapsed := time.Duration(0)
-	if t.active {
-		frame = frames[t.frame%len(frames)]
-		elapsed = time.Since(t.startedAt).Truncate(time.Second)
+	if t.active && !t.startedAt.IsZero() {
+		elapsed = time.Since(t.startedAt)
 	} else {
 		elapsed = t.elapsed
 	}
 
-	line := formatProgressLine(t.done, step, t.total, t.width, frame, t.label, elapsed)
+	line := formatActiveStepLine(p, step, t.total, frame, t.label, elapsed)
 	lines := append([]string{line}, t.details...)
 	renderProgressLines(lines, newline)
 }
 
-// renderProgressLines 刷新一个完整的终端进度块。Tracker 与 MultiTracker 共用
-// 这条路径，确保多行面板、普通单行进度和即时错误输出使用同一套光标边界。
+func formatActiveStepLine(p ui.Palette, step, total int, frame, label string, elapsed time.Duration) string {
+	var b strings.Builder
+	b.WriteString("  ")
+	b.WriteString(p.Accent(frame))
+	b.WriteByte(' ')
+	if total > 1 {
+		b.WriteString(p.Dim(fmt.Sprintf("[%d/%d]", step, total)))
+		b.WriteByte(' ')
+	}
+	b.WriteString(label)
+	if elapsed >= 100*time.Millisecond {
+		b.WriteString("  ")
+		b.WriteString(p.Dim(ui.FormatDuration(elapsed)))
+	}
+	return b.String()
+}
+
+func formatCompletedStepLine(p ui.Palette, label, summary string, elapsed time.Duration) string {
+	var b strings.Builder
+	b.WriteString("  ")
+	b.WriteString(p.IconOK())
+	b.WriteByte(' ')
+	b.WriteString(label)
+	if strings.TrimSpace(summary) != "" {
+		b.WriteString("  ")
+		b.WriteString(p.Dim(strings.TrimSpace(summary)))
+	}
+	if elapsed >= time.Millisecond {
+		b.WriteString("  ")
+		b.WriteString(p.Dim(ui.FormatDuration(elapsed)))
+	}
+	return b.String()
+}
+
+func formatFailedStepLine(p ui.Palette, label string, elapsed time.Duration) string {
+	var b strings.Builder
+	b.WriteString("  ")
+	b.WriteString(p.IconErr())
+	b.WriteByte(' ')
+	b.WriteString(p.Error(label))
+	if elapsed >= time.Millisecond {
+		b.WriteString("  ")
+		b.WriteString(p.Dim(ui.FormatDuration(elapsed)))
+	}
+	return b.String()
+}
+
+// renderProgressLines 刷新一个完整的终端进度块到 stderr。
+// Tracker 与 MultiTracker 共用这条路径，确保多行面板、折叠步骤和即时输出共享同一套光标边界。
 func renderProgressLines(lines []string, newline bool) {
 	width := terminalWidth()
 	lines = clipLinesToTerminal(lines, width)
 	physicalLines := renderedPhysicalLineCount(lines, width)
+	stderr := ui.Stderr()
 
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
@@ -636,7 +776,6 @@ func renderProgressLines(lines []string, newline bool) {
 	if !newline && slices.Equal(lines, progressLines) {
 		return
 	}
-	// 一帧只写一次，先覆盖文字再清除行尾，避免清屏和写回之间出现空白。
 	var frame strings.Builder
 	if progressPhysicalLines > 1 {
 		fmt.Fprintf(&frame, "\033[%dF", progressPhysicalLines-1)
@@ -657,7 +796,7 @@ func renderProgressLines(lines []string, newline bool) {
 	if newline {
 		frame.WriteByte('\n')
 	}
-	fmt.Fprint(os.Stdout, frame.String())
+	_, _ = fmt.Fprint(stderr, frame.String())
 	if newline {
 		progressActive = false
 		progressLineOpen = false
@@ -670,19 +809,6 @@ func renderProgressLines(lines []string, newline bool) {
 	progressLineOpen = true
 	progressPhysicalLines = physicalLines
 	progressLines = lines
-}
-
-func formatProgressLine(done, step, total, width int, frame, label string, elapsed time.Duration) string {
-	filled := int(float64(done) / float64(total) * float64(width))
-	if filled > width {
-		filled = width
-	}
-	bar := strings.Repeat("#", filled) + strings.Repeat("-", width-filled)
-	line := fmt.Sprintf("[%s] %d/%d %s %s", bar, step, total, frame, label)
-	if elapsed > 0 {
-		line += fmt.Sprintf(" (%s)", elapsed)
-	}
-	return line
 }
 
 func clipLinesToTerminal(lines []string, width int) []string {
@@ -700,33 +826,10 @@ func clipToDisplayWidth(value string, width int) string {
 	if width > 1 {
 		width--
 	}
-	if runewidth.StringWidth(value) <= width {
-		return value
-	}
-	if width <= 1 {
-		return ""
-	}
-	ellipsis := "…"
-	ellipsisWidth := runewidth.StringWidth(ellipsis)
-	target := width - ellipsisWidth
-	if target <= 0 {
-		return ellipsis
-	}
-	var builder strings.Builder
-	used := 0
-	for _, r := range value {
-		w := runewidth.RuneWidth(r)
-		if used+w > target {
-			break
-		}
-		builder.WriteRune(r)
-		used += w
-	}
-	builder.WriteString(ellipsis)
-	return builder.String()
+	return ui.Truncate(value, width)
 }
 
-// PrintConsoleLine 输出普通控制台消息；如果当前有正在刷新的进度行，会延迟到步骤结束后输出
+// PrintConsoleLine 输出普通控制台消息至 stderr；如果当前有正在刷新的进度块，会延迟到步骤结束后输出。
 func PrintConsoleLine(message string) {
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
@@ -735,29 +838,19 @@ func PrintConsoleLine(message string) {
 		pendingConsoleLines = append(pendingConsoleLines, message)
 		return
 	}
-	fmt.Fprintln(os.Stdout, message)
+	_, _ = fmt.Fprintln(ui.Stderr(), message)
 }
 
-// PrintConsoleLineNow 立即输出普通控制台消息；如果当前有正在刷新的进度行，会先清除当前行
+// PrintConsoleLineNow 立即输出控制台消息至 stderr；如果当前有正在刷新的进度块，会先清除当前进度块。
 func PrintConsoleLineNow(message string) {
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
 
-	if progressLineOpen {
-		if progressPhysicalLines > 1 {
-			fmt.Fprintf(os.Stdout, "\033[%dF\r\033[J", progressPhysicalLines-1)
-		} else {
-			fmt.Fprint(os.Stdout, "\r\033[2K")
-		}
-		progressActive = false
-		progressLineOpen = false
-		progressPhysicalLines = 0
-		progressLines = nil
-	}
-	fmt.Fprintln(os.Stdout, message)
+	clearActiveProgressLocked()
+	_, _ = fmt.Fprintln(ui.Stderr(), message)
 }
 
-// PrintConsoleLineAfterProgress 输出普通控制台消息；如果当前步骤仍在刷新，则延迟到步骤结束后输出
+// PrintConsoleLineAfterProgress 输出控制台消息至 stderr；如果当前步骤仍在刷新，则延迟到步骤结束后输出。
 func PrintConsoleLineAfterProgress(message string) {
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
@@ -766,20 +859,35 @@ func PrintConsoleLineAfterProgress(message string) {
 		pendingConsoleLines = append(pendingConsoleLines, message)
 		return
 	}
-	fmt.Fprintln(os.Stdout, message)
+	_, _ = fmt.Fprintln(ui.Stderr(), message)
+}
+
+// ClearActiveProgress 清除可能残留的动态进度块（例如主程序打印最终错误前）。
+func ClearActiveProgress() {
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
+	clearActiveProgressLocked()
+}
+
+func clearActiveProgressLocked() {
+	if progressLineOpen {
+		stderr := ui.Stderr()
+		if progressPhysicalLines > 1 {
+			_, _ = fmt.Fprintf(stderr, "\033[%dF\r\033[J", progressPhysicalLines-1)
+		} else {
+			_, _ = fmt.Fprint(stderr, "\r\033[2K")
+		}
+		progressActive = false
+		progressLineOpen = false
+		progressPhysicalLines = 0
+		progressLines = nil
+	}
 }
 
 func flushPendingConsoleLinesLocked() {
+	stderr := ui.Stderr()
 	for _, message := range pendingConsoleLines {
-		fmt.Fprintln(os.Stdout, message)
+		_, _ = fmt.Fprintln(stderr, message)
 	}
 	pendingConsoleLines = nil
-}
-
-func isTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
 }

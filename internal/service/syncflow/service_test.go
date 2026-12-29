@@ -65,9 +65,9 @@ func TestPendingLearningNeverReportsFullCompletion(t *testing.T) {
 			output, err := os.CreateTemp(t.TempDir(), "console")
 			require.NoError(t, err)
 			defer output.Close()
-			previous := os.Stdout
-			os.Stdout = output
-			defer func() { os.Stdout = previous }()
+			previous := os.Stderr
+			os.Stderr = output
+			defer func() { os.Stderr = previous }()
 			err = RunAfterLearn(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{
 				NoFileChanges: true, PendingFiles: 7,
 			}}, outputMissing, func() error { return nil })

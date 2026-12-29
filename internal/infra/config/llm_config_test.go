@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/stretchr/testify/require"
 )
 
@@ -162,6 +163,7 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 	})
 
 	t.Run("cross-host base_url blocks forwarding global api_key", func(t *testing.T) {
+		require.NoError(t, i18n.Init("en-US"))
 		globalOfficial := &GlobalConfig{
 			LLM: GlobalLLMConfig{
 				Provider: ProviderOpenAI,

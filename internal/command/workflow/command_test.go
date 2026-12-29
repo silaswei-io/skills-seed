@@ -234,10 +234,10 @@ func captureWorkflowStdout(t *testing.T, fn func()) string {
 	tempFile, err := os.CreateTemp(t.TempDir(), "stdout")
 	require.NoError(t, err)
 
-	originalStdout := os.Stdout
-	os.Stdout = tempFile
+	originalStderr := os.Stderr
+	os.Stderr = tempFile
 	defer func() {
-		os.Stdout = originalStdout
+		os.Stderr = originalStderr
 	}()
 
 	fn()

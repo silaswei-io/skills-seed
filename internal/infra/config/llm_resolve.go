@@ -1,12 +1,13 @@
 package config
 
 import (
-	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 )
 
 const (
@@ -78,14 +79,38 @@ func (r ResolvedLLMConfig) HasCredentials() bool {
 	return NormalizeLLMProvider(r.Provider) == ProviderOpenAI && IsLoopbackBaseURL(r.BaseURL)
 }
 
+// CrossHostCredentialError 表示因跨主机 API Key 保护阻断全局凭据透传的错误。
+type CrossHostCredentialError struct {
+	Reason string
+}
+
+func (e *CrossHostCredentialError) Error() string {
+	if strings.TrimSpace(e.Reason) != "" {
+		return e.Reason
+	}
+	return i18n.GetWithParams("ConfigCrossHostKeyBlockedGeneric", map[string]interface{}{
+		"EnvVar": EnvSkillsSeedAPIKey,
+	})
+}
+
+// UIErrorDetail 提供结构化终端错误块信息。
+func (e *CrossHostCredentialError) UIErrorDetail() (title, cause, diagnostics string, hints []string) {
+	return i18n.Get("UIErrorTitleCrossHostKey"),
+		e.Error(),
+		"",
+		[]string{i18n.Get("UIErrorHintCrossHostKey")}
+}
+
 // CredentialError 在因跨主机 Key 保护而阻断全局 API Key 透传且未提供项目/环境变量凭据时返回明确错误。
 func (r ResolvedLLMConfig) CredentialError() error {
 	if r.CrossHostKeyBlocked && !r.HasCredentials() {
 		reason := strings.TrimSpace(r.CrossHostKeyBlockReason)
 		if reason == "" {
-			reason = "cross-host API key protection blocked forwarding global api_key to a different base_url; set SKILLS_SEED_API_KEY or configure llm.api_key_env"
+			reason = i18n.GetWithParams("ConfigCrossHostKeyBlockedGeneric", map[string]interface{}{
+				"EnvVar": EnvSkillsSeedAPIKey,
+			})
 		}
-		return fmt.Errorf("%s", reason)
+		return &CrossHostCredentialError{Reason: reason}
 	}
 	return nil
 }
@@ -335,10 +360,11 @@ func canForwardGlobalAPIKey(provider, effectiveBaseURL, globalBaseURL string) (b
 	if globOrigin == "" {
 		globOrigin = globRaw
 	}
-	return false, fmt.Sprintf(
-		"cross-host API key protection: refusing to forward global api_key (origin %s) to different base_url (origin %s); provide credentials via %s or project llm.api_key_env",
-		globOrigin, effOrigin, EnvSkillsSeedAPIKey,
-	)
+	return false, i18n.GetWithParams("ConfigCrossHostKeyBlockedDetail", map[string]interface{}{
+		"GlobalOrigin":    globOrigin,
+		"EffectiveOrigin": effOrigin,
+		"EnvVar":          EnvSkillsSeedAPIKey,
+	})
 }
 
 func canonicalURLOrigin(raw string) (string, bool) {

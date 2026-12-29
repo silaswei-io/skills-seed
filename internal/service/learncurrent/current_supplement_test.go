@@ -653,7 +653,7 @@ func TestModuleSynthesisPartialFailureResumeAndUnavailableAgent(t *testing.T) {
 	var partial learnCurrentProjectResult
 	var started, completed []string
 	steps := commandutil.NewConsoleStepRunner(commandutil.ConsoleStepRunnerOptions{
-		TotalSteps:     learnCurrentProjectStepTotal,
+		TotalSteps:     learnCurrentSemanticStepTotal,
 		OnStepStart:    func(label string) { started = append(started, label) },
 		OnStepComplete: func(label string) { completed = append(completed, label) },
 	})
@@ -1009,4 +1009,43 @@ func resetknowledgeForSupplementTest(seedPath string) (resetknowledge.Result, er
 		Profiles: true,
 		Cache:    true,
 	})
+}
+
+func TestBatchProgressTrackerMonotonicCountsHealAndCooldown(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	var updates []string
+	runner := commandutil.NewConsoleStepRunner(commandutil.ConsoleStepRunnerOptions{
+		TotalSteps: 1,
+		OnStepUpdate: func(label string) {
+			updates = append(updates, label)
+		},
+	})
+
+	job1 := moduleBatchJob{number: 1, packs: []*moduleStructuralPack{{}, {}}}
+	job2 := moduleBatchJob{number: 2, packs: []*moduleStructuralPack{{}}}
+	job3 := moduleBatchJob{number: 3, packs: []*moduleStructuralPack{{}, {}}}
+
+	tracker := newBatchProgressTracker(3, 5, i18n.Get("LearnLocalSupplement"), runner)
+	tracker.markStarted(job1)
+	tracker.markStarted(job2)
+	tracker.markStarted(job3)
+	tracker.markHealing(job2)
+	tracker.onRetryEvent(agent.RetryInfo{Status: agent.RetryProgressStatusCooldown, WaitDuration: 8 * time.Second})
+
+	// 即使 job3 先于 job1 完成，已完成批次数必须单调递增 0 -> 1 -> 2 -> 3，绝不倒跳。
+	tracker.markFinished(job3)
+	require.Equal(t, 1, tracker.completedCount())
+	tracker.markFinished(job1)
+	require.Equal(t, 2, tracker.completedCount())
+	tracker.markFinished(job2)
+	require.Equal(t, 3, tracker.completedCount())
+
+	joined := strings.Join(updates, "\n")
+	require.Contains(t, joined, "已完成 0/3 批")
+	require.Contains(t, joined, "已完成 1/3 批")
+	require.Contains(t, joined, "已完成 2/3 批")
+	require.Contains(t, joined, "已完成 3/3 批")
+	require.Contains(t, joined, "候选模块")
+	require.NotContains(t, joined, "候选文件")
 }

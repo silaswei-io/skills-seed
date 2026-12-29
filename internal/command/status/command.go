@@ -20,6 +20,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -104,13 +105,15 @@ func renderStatus(ctx context.Context, out io.Writer, cont *container.Container)
 		}
 	}
 
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusHeader", map[string]interface{}{
-		"Name": projectName,
-		"Mode": mode,
-	})); err != nil {
+	if err := ui.WriteHeader(out, projectName, "("+mode+")"); err != nil {
 		return err
 	}
-	llmLabel := i18n.Get("AuthStatusUnconfigured")
+	if _, err := fmt.Fprintln(out); err != nil {
+		return err
+	}
+
+	p := ui.NewPalette(out)
+	llmLabel := p.Dim(i18n.Get("AuthStatusUnconfigured"))
 	if resolved, err := config.ResolveCurrentLLMConfig(cont.ConfigRepo.GetLLMConfig()); err == nil && resolved.Provider != "" {
 		llmLabel = resolved.Provider
 		if resolved.Model != "" {
@@ -118,73 +121,110 @@ func renderStatus(ctx context.Context, out io.Writer, cont *container.Container)
 		}
 	}
 	skillsDisplay := cont.ConfigRepo.GetEffectiveSkillsPath()
+	skillsMeta := ""
 	if links := cont.ConfigRepo.GetEffectiveSkillsLinks(); len(links) > 0 {
-		skillsDisplay = fmt.Sprintf("%s (links: %s)", skillsDisplay, strings.Join(links, ", "))
+		skillsMeta = i18n.GetWithParams("StatusSkillsLinksMeta", map[string]interface{}{
+			"Links": strings.Join(links, ", "),
+		})
 	}
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusRootLine", map[string]interface{}{
-		"Root":       projectRoot,
-		"Agent":      llmLabel,
-		"SkillsPath": skillsDisplay,
-	})); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusGuidanceLine", map[string]interface{}{
+	guidanceValue := i18n.GetWithParams("StatusGuidanceValue", map[string]interface{}{
 		"Rules":     rulesCount,
 		"Workflows": workflowsCount,
-	})); err != nil {
-		return err
+	})
+
+	rows := []ui.KVRow{
+		{Key: i18n.Get("StatusFieldRoot"), Value: projectRoot},
+		{Key: i18n.Get("StatusFieldLLM"), Value: llmLabel},
+		{Key: i18n.Get("StatusFieldSkills"), Value: skillsDisplay, Meta: skillsMeta},
+		{Key: i18n.Get("StatusFieldGuidance"), Value: guidanceValue},
 	}
 
 	if mode == domain.ModeWorkspace {
+		if err := (ui.KVTable{Indent: "  ", Gap: 2, Rows: rows}).Render(out); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
 		return renderWorkspaceStatus(ctx, out, cont, projectRoot)
 	}
-	return renderProjectStatus(ctx, out, cont, projectRoot)
+	return renderProjectStatus(ctx, out, cont, projectRoot, rows)
 }
 
-func renderProjectStatus(ctx context.Context, out io.Writer, cont *container.Container, projectRoot string) error {
+func renderProjectStatus(ctx context.Context, out io.Writer, cont *container.Container, projectRoot string, rows []ui.KVRow) error {
+	p := ui.NewPalette(out)
 	cg := inspectCodeGraph(projectRoot)
 	sb := inspectSemanticBaseline(cont.SeedPath)
 	patterns := inspectPatternsReadOnly(ctx, cont.SeedPath)
 
-	if err := printCodeGraphLine(out, "", cg); err != nil {
-		return err
-	}
-	if err := printSemanticBaselineLine(out, "", sb); err != nil {
-		return err
-	}
-	if err := printPatternsLine(out, "", patterns); err != nil {
-		return err
-	}
+	rows = append(rows,
+		ui.KVRow{Key: i18n.Get("StatusFieldCodeGraph"), Value: formatCodeGraphValue(p, cg)},
+		ui.KVRow{Key: i18n.Get("StatusFieldBaseline"), Value: formatSemanticBaselineValue(p, sb)},
+		ui.KVRow{Key: i18n.Get("StatusFieldPatterns"), Value: formatPatternsValue(p, patterns)},
+	)
 	if cont.ProfileRepo != nil {
 		if profile, err := cont.ProfileRepo.Get(ctx); err == nil && profile != nil {
-			if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusProfileLine", map[string]interface{}{
-				"Language":   profile.Language,
-				"Modules":    len(profile.KeyModules),
-				"Methods":    len(profile.BusinessMethods),
-				"Frameworks": len(profile.Frameworks),
-			})); err != nil {
-				return err
-			}
+			rows = append(rows, ui.KVRow{
+				Key: i18n.Get("StatusFieldProfile"),
+				Value: i18n.GetWithParams("StatusProfileValue", map[string]interface{}{
+					"Language":   profile.Language,
+					"Modules":    len(profile.KeyModules),
+					"Methods":    len(profile.BusinessMethods),
+					"Frameworks": len(profile.Frameworks),
+				}),
+			})
 		}
 	}
-	return nil
+	return (ui.KVTable{Indent: "  ", Gap: 2, Rows: rows}).Render(out)
 }
 
 func renderWorkspaceStatus(ctx context.Context, out io.Writer, cont *container.Container, workspaceRoot string) error {
+	p := ui.NewPalette(out)
 	projects := cont.ConfigRepo.GetWorkspaceConfig().Projects
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceProjectsHeader", map[string]interface{}{
+	if err := ui.WriteSection(out, i18n.GetWithParams("StatusWorkspaceProjectsHeader", map[string]interface{}{
 		"Count": len(projects),
 	})); err != nil {
 		return err
 	}
 	if len(projects) == 0 {
-		_, err := fmt.Fprintln(out, i18n.Get("StatusWorkspaceProjectsEmpty"))
+		_, err := fmt.Fprintf(out, "  %s\n", p.Dim(i18n.Get("StatusWorkspaceProjectsEmpty")))
 		return err
 	}
+
+	tableRows := make([][]string, 0, len(projects))
+	var diagnostics []string
 	for _, project := range projects {
 		item := inspectWorkspaceChild(ctx, workspaceRoot, project)
-		if err := printChildStatus(out, item); err != nil {
+		row, childDiags := buildChildStatusRow(p, item)
+		tableRows = append(tableRows, row)
+		diagnostics = append(diagnostics, childDiags...)
+	}
+
+	table := ui.Table{
+		Indent: "  ",
+		Gap:    2,
+		Headers: []string{
+			i18n.Get("StatusTableColProject"),
+			i18n.Get("StatusTableColPath"),
+			i18n.Get("StatusTableColLanguage"),
+			i18n.Get("StatusTableColInit"),
+			i18n.Get("StatusTableColCodeGraph"),
+			i18n.Get("StatusTableColBaseline"),
+			i18n.Get("StatusTableColPatterns"),
+		},
+		Rows: tableRows,
+	}
+	if err := table.Render(out); err != nil {
+		return err
+	}
+	if len(diagnostics) > 0 {
+		if _, err := fmt.Fprintln(out); err != nil {
 			return err
+		}
+		for _, diag := range diagnostics {
+			if _, err := fmt.Fprintf(out, "  %s %s\n", p.IconWarn(), p.Warn(diag)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -207,120 +247,104 @@ func inspectWorkspaceChild(ctx context.Context, workspaceRoot string, project co
 	return item
 }
 
-func printChildStatus(out io.Writer, item childProjectStatus) error {
-	initState := i18n.Get("StatusStateMissing")
+func buildChildStatusRow(p ui.Palette, item childProjectStatus) ([]string, []string) {
+	initState := p.IconDot() + " " + p.Dim(i18n.Get("StatusStateMissing"))
 	if item.Initialized {
-		initState = i18n.Get("StatusStateReady")
+		initState = p.IconOK() + " " + i18n.Get("StatusStateReady")
 	}
 	var diagnostics []string
 
-	cgState := i18n.Get("StatusStateMissing")
+	cgState := p.Dim("—")
 	if item.CodeGraph.Err != nil {
-		cgState = i18n.Get("StatusStateError")
-		diagnostics = append(diagnostics, "CodeGraph: "+item.CodeGraph.Err.Error())
+		cgState = p.Error(i18n.Get("StatusStateError"))
+		diagnostics = append(diagnostics, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": "CodeGraph: " + item.CodeGraph.Err.Error(),
+		}))
 	} else if item.CodeGraph.Ready {
 		cgState = fmt.Sprintf("%d/%d", item.CodeGraph.Files, item.CodeGraph.Nodes)
 	}
 
-	sbState := i18n.Get("StatusStateMissing")
+	sbState := p.Dim("—")
 	if item.Baseline.Err != nil {
-		sbState = i18n.Get("StatusStateError")
-		diagnostics = append(diagnostics, "semantic-baseline.json: "+item.Baseline.Err.Error())
+		sbState = p.Error(i18n.Get("StatusStateError"))
+		diagnostics = append(diagnostics, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": "semantic-baseline.json: " + item.Baseline.Err.Error(),
+		}))
 	} else if item.Baseline.Ready {
 		sbState = fmt.Sprintf("%d/%d", item.Baseline.Files, item.Baseline.Nodes)
 	}
 
-	var patternsState any = item.Patterns.Total
+	patternsState := fmt.Sprintf("%d", item.Patterns.Total)
 	if item.Patterns.Locked {
-		patternsState = i18n.Get("StatusStateLocked")
-		diagnostics = append(diagnostics, i18n.Get("StatusPatternsLocked"))
+		patternsState = p.Warn(i18n.Get("StatusStateLocked"))
+		diagnostics = append(diagnostics, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": i18n.Get("StatusPatternsLocked"),
+		}))
 	} else if item.Patterns.Err != nil {
-		patternsState = i18n.Get("StatusStateError")
-		diagnostics = append(diagnostics, "project.db: "+item.Patterns.Err.Error())
+		patternsState = p.Error(i18n.Get("StatusStateError"))
+		diagnostics = append(diagnostics, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": "project.db: " + item.Patterns.Err.Error(),
+		}))
 	}
 
-	lang := item.Language
-	if strings.TrimSpace(lang) == "" {
-		lang = "-"
+	lang := strings.TrimSpace(item.Language)
+	if lang == "" {
+		lang = "—"
 	}
-	if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceProjectLine", map[string]interface{}{
-		"ID":          item.ID,
-		"Path":        item.Path,
-		"Language":    lang,
-		"Initialized": initState,
-		"CodeGraph":   cgState,
-		"Baseline":    sbState,
-		"Patterns":    patternsState,
-	})); err != nil {
-		return err
-	}
-	for _, detail := range diagnostics {
-		if _, err := fmt.Fprintln(out, i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
-			"ID":     item.ID,
-			"Detail": detail,
-		})); err != nil {
-			return err
-		}
-	}
-	return nil
+	return []string{item.ID, item.Path, lang, initState, cgState, sbState, patternsState}, diagnostics
 }
 
-func printCodeGraphLine(out io.Writer, prefix string, cg codeGraphStatus) error {
+func formatCodeGraphValue(p ui.Palette, cg codeGraphStatus) string {
 	if cg.Err != nil {
-		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusCodeGraphError", map[string]interface{}{
+		return p.Error(i18n.GetWithParams("StatusCodeGraphErrorValue", map[string]interface{}{
 			"Error": cg.Err.Error(),
 		}))
-		return err
 	}
 	if !cg.Ready {
-		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusCodeGraphMissing"))
-		return err
+		return p.Dim(i18n.Get("StatusStateMissing"))
 	}
-	_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusCodeGraphReady", map[string]interface{}{
+	return i18n.GetWithParams("StatusCodeGraphReadyValue", map[string]interface{}{
 		"Files":     cg.Files,
 		"Nodes":     cg.Nodes,
 		"Edges":     cg.Edges,
 		"UpdatedAt": cg.UpdatedAt,
-	}))
-	return err
+	})
 }
 
-func printSemanticBaselineLine(out io.Writer, prefix string, sb semanticBaselineStatus) error {
+func formatSemanticBaselineValue(p ui.Palette, sb semanticBaselineStatus) string {
 	if sb.Err != nil {
-		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusSemanticBaselineError", map[string]interface{}{
+		return p.Error(i18n.GetWithParams("StatusSemanticBaselineErrorValue", map[string]interface{}{
 			"Error": sb.Err.Error(),
 		}))
-		return err
 	}
 	if !sb.Ready {
-		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusSemanticBaselineMissing"))
-		return err
+		return p.Dim(i18n.Get("StatusStateMissing"))
 	}
-	_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusSemanticBaselineReady", map[string]interface{}{
+	return i18n.GetWithParams("StatusSemanticBaselineReadyValue", map[string]interface{}{
 		"Files":     sb.Files,
 		"Nodes":     sb.Nodes,
 		"UpdatedAt": sb.UpdatedAt,
-	}))
-	return err
+	})
 }
 
-func printPatternsLine(out io.Writer, prefix string, patterns patternOverview) error {
+func formatPatternsValue(p ui.Palette, patterns patternOverview) string {
 	if patterns.Locked {
-		_, err := fmt.Fprintln(out, prefix+i18n.Get("StatusPatternsLocked"))
-		return err
+		return p.Warn(i18n.Get("StatusPatternsLocked"))
 	}
 	if patterns.Err != nil {
-		_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusPatternsError", map[string]interface{}{
+		return p.Error(i18n.GetWithParams("StatusPatternsErrorValue", map[string]interface{}{
 			"Error": patterns.Err.Error(),
 		}))
-		return err
 	}
-	_, err := fmt.Fprintln(out, prefix+i18n.GetWithParams("StatusPatternsLine", map[string]interface{}{
+	return i18n.GetWithParams("StatusPatternsValue", map[string]interface{}{
 		"Total":  patterns.Total,
 		"Active": patterns.Active,
 		"Stale":  patterns.Stale,
-	}))
-	return err
+	})
 }
 
 func inspectCodeGraph(projectRoot string) codeGraphStatus {

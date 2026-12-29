@@ -22,6 +22,9 @@ other = "Unknown help topic"
 [CobraFlagHelp]
 other = "help for skills-seed"
 
+[CobraFlagNoColor]
+other = "disable colored terminal output"
+
 [CobraFlagVersion]
 other = "version for skills-seed"
 
@@ -1506,13 +1509,13 @@ other = "Commit local structural coverage"
 other = "Supplement important business semantics by batch"
 
 [LearnLocalSupplementDetail]
-other = "Supplement important business semantics · batch {{.Batch}} · {{.Completed}}/{{.Total}} candidate files processed"
+other = "Supplement business semantics · {{.Batch}}/{{.TotalBatches}} batches · {{.Completed}}/{{.Total}} candidate modules processed"
 
 [LearnLocalFinalize]
 other = "Save learning state"
 
 [LearnLocalComplete]
-other = "Local scan complete: {{.Files}} indexed files, {{.Symbols}} symbols, {{.Unindexed}} unindexed files; checking important semantic gaps next"
+other = "Local scan complete: {{.Files}} indexed files, {{.Symbols}} symbols, {{.Unindexed}} unindexed files"
 
 [CodeGraphShort]
 other = "Query local code structure and existing capabilities (no AI calls)"
@@ -1590,7 +1593,8 @@ other = "Search the local call graph and return static call chains connecting a 
 other = "  skills-seed codegraph trace \"HandleRequest\" \"SaveOrder\""
 
 [LearnLocalPending]
-other = "Candidate files awaiting business-semantic assessment: {{.Count}}. Details: {{.Path}}. {{.Reason}}"
+one = "{{.Count}} candidate module awaiting business-semantic assessment. Details: {{.Path}}. {{.Reason}}"
+other = "{{.Count}} candidate modules awaiting business-semantic assessment. Details: {{.Path}}. {{.Reason}}"
 
 [SyncFlagFocus]
 other = "Only sync files or directories under these relative paths (repeatable)"
@@ -1602,16 +1606,17 @@ other = "Preview files that would be synced without writing to storage or output
 other = "Sync dry-run preview (mode: {{.Mode}})"
 
 [SyncDryRunProjectTotals]
-other = "Changed: {{.Changed}}, deleted: {{.Deleted}}, skipped docs: {{.SkippedDocuments}}, skipped other: {{.SkippedOther}}, output missing: {{.OutputMissing}}"
+other = "Changed: {{.Changed}}, deleted: {{.Deleted}}, skipped docs: {{.SkippedDocuments}}, skipped other: {{.SkippedOther}}, output: {{.OutputMissing}}"
 
 [SyncDryRunWorkspaceTotals]
 other = "Projects: {{.Projects}}, total changed: {{.Changed}}, total deleted: {{.Deleted}}, total skipped: {{.Skipped}}"
 
 [SyncDryRunWorkspaceProjectLine]
-other = "  • {{.Project}}: changed {{.Changed}}, deleted {{.Deleted}}, skipped {{.Skipped}}, output missing {{.OutputMissing}}"
+other = "  • {{.Project}}: changed {{.Changed}}, deleted {{.Deleted}}, skipped {{.Skipped}}, output {{.OutputMissing}}"
 
 [SyncDryRunMoreFiles]
-other = "  ... {{.Count}} more files omitted"
+one = "... {{.Count}} more file omitted"
+other = "... {{.Count}} more files omitted"
 
 [SyncDryRunSemanticModules]
 other = "Pending semantic modules: {{.Modules}}"
@@ -1683,10 +1688,11 @@ other = "Learned patterns: read error (project.db corrupted or unreadable: {{.Er
 other = "Project profile: language {{.Language}}, modules {{.Modules}}, capabilities {{.Methods}}, frameworks {{.Frameworks}}"
 
 [StatusWorkspaceProjectsHeader]
-other = "Child projects ({{.Count}}):"
+one = "Child project ({{.Count}})"
+other = "Child projects ({{.Count}})"
 
 [StatusWorkspaceProjectsEmpty]
-other = "  (no child projects configured)"
+other = "(no child projects configured)"
 
 [StatusWorkspaceProjectLine]
 other = "  • {{.ID}} [{{.Path}}] ({{.Language}}) | init: {{.Initialized}} | CodeGraph(files/symbols): {{.CodeGraph}} | baseline(files/symbols): {{.Baseline}} | patterns: {{.Patterns}}"
@@ -1879,3 +1885,378 @@ other = "Workspace project learning/scanning concurrency (1 for serial, 0 uses c
 
 [SyncProjectParallelismInvalid]
 other = "--project-parallelism must not be negative (0 uses config/default 4, 1 runs child projects serially)"
+
+[UIErrorLabelCause]
+other = "Cause"
+
+[UIErrorLabelDiagnostics]
+other = "Diagnostics"
+
+[UIErrorLabelHint]
+other = "Hint"
+
+[UIErrorTitleMissingAPIKey]
+other = "Missing LLM API Key"
+
+[UIErrorTitleMissingAPIKeyAgent]
+other = "Missing LLM API Key ({{.Agent}})"
+
+[UIErrorCauseMissingAPIKey]
+other = "No usable credentials detected for {{.Agent}}."
+
+[UIErrorHintMissingAPIKeyAuth]
+other = "1) Run skills-seed auth to configure global credentials, or set SKILLS_SEED_API_KEY / provider API key env var"
+
+[UIErrorHintMissingAPIKeyLocalOnly]
+other = "2) For zero-LLM sync, run skills-seed sync directly"
+
+[UIErrorTitleRateLimit]
+other = "LLM rate limit retries exhausted (HTTP 429)"
+
+[UIErrorCauseRateLimit]
+other = "{{.Agent}} hit rate limit on attempt {{.Attempt}}: {{.Cause}}"
+
+[UIErrorHintRateLimit]
+other = "Lower concurrency (skills-seed auth set --parallelism 1) and run skills-seed sync --resume"
+
+[UIErrorTitleCrossHostKey]
+other = "Cross-host API key protection blocked request"
+
+[UIErrorHintCrossHostKey]
+other = "Provide credentials for this custom base_url via SKILLS_SEED_API_KEY or project llm.api_key_env"
+
+[UIErrorTitleReadiness]
+other = "Generated skill readiness audit failed"
+
+[UIErrorHintReadiness]
+other = "Check whether referenced rule or target files exist, then run skills-seed sync --restart"
+
+[UIErrorTitleAgentCallFailed]
+other = "LLM invocation failed ({{.Agent}})"
+
+[UIErrorHintAgentCallFailed]
+other = "Check network and model settings (skills-seed auth status), then retry with skills-seed sync --resume"
+
+[UIErrorHintRunInit]
+other = "Run skills-seed init at the repository root first"
+
+[ConfigCrossHostKeyBlockedGeneric]
+other = "cross-host API key protection blocked forwarding global api_key to a different base_url; set {{.EnvVar}} or configure project llm.api_key_env"
+
+[ConfigCrossHostKeyBlockedDetail]
+other = "cross-host API key protection: refusing to forward global api_key (origin {{.GlobalOrigin}}) to different base_url (origin {{.EffectiveOrigin}}); provide credentials via {{.EnvVar}} or project llm.api_key_env"
+
+[ReadinessErrReadSkillMD]
+other = "skill readiness: read SKILL.md: {{.Error}}"
+
+[ReadinessErrFrontmatterMissing]
+other = "skill readiness: SKILL.md must start with YAML frontmatter"
+
+[ReadinessErrFrontmatterUnclosed]
+other = "skill readiness: SKILL.md frontmatter is not closed"
+
+[ReadinessErrFrontmatterInvalid]
+other = "skill readiness: invalid SKILL.md frontmatter: {{.Error}}"
+
+[ReadinessErrFrontmatterFieldMissing]
+other = "skill readiness: SKILL.md frontmatter requires non-empty {{.Field}}"
+
+[ReadinessErrReadProjection]
+other = "skill readiness: read required projection {{.Path}}: {{.Error}}"
+
+[ReadinessErrMissingProjection]
+other = "skill readiness: {{.Path}} is missing required projection {{.Value}}"
+
+[ReadinessErrBrokenAnchor]
+other = "skill readiness: broken anchor {{.Anchor}} in {{.Path}} (link {{.Link}})"
+
+[ReadinessErrLinkEscapesRoot]
+other = "skill readiness: link {{.Link}} in {{.Path}} escapes skill root"
+
+[ReadinessErrBrokenLink]
+other = "skill readiness: broken link {{.Link}} in {{.Path}}"
+
+[ReadinessErrExpectedFileMissing]
+other = "skill readiness: expected file {{.Path}} is missing: {{.Error}}"
+
+[ReadinessErrExpectedNotRegularFile]
+other = "skill readiness: expected path {{.Path}} is not a regular file"
+
+[AgentRetryCooldownProgressNote]
+other = "{{.Label}} (HTTP 429 rate limit · global cooldown {{.Wait}})"
+
+[LearnLocalIndexSummary]
+other = "{{.Files}} indexed · {{.Symbols}} symbols · {{.Unindexed}} unindexed"
+
+[LearnLocalScanAndCommit]
+other = "Scan changes and update local coverage"
+
+[LearnLocalChangesSummary]
+other = "changed {{.Changed}} · deleted {{.Deleted}}"
+
+[LearnLocalPlanNone]
+other = "no semantic synthesis needed"
+
+[LearnLocalPlanSummary]
+one = "{{.Modules}} candidate module selected"
+other = "{{.Modules}} candidate modules selected"
+
+[LearnLocalSupplementSkipped]
+other = "no supplement needed"
+
+[LearnLocalSupplementSummary]
+other = "{{.Batches}}/{{.Total}} batches · {{.Saved}} patterns written"
+
+[LearnLocalBatchPhaseHeal]
+other = "self-heal"
+
+[LearnLocalInFlightBatches]
+other = "In-flight batches: {{.Batches}}"
+
+[LearnLocalHealInProgress]
+one = "Quality self-heal retry in progress: {{.Count}} batch"
+other = "Quality self-heal retries in progress: {{.Count}} batches"
+
+[LearnLocalCooldownNotice]
+other = "HTTP 429 rate limit · global cooldown {{.Wait}} before resuming"
+
+[SyncModeLabelLocalOnly]
+other = "local-only"
+
+[SyncModeLabelSemantic]
+other = "semantic"
+
+[SyncHeaderWorkspaceMeta]
+one = "{{.Projects}} project · project concurrency {{.ProjectParallelism}} / LLM concurrency {{.LLMParallelism}}"
+other = "{{.Projects}} projects · project concurrency {{.ProjectParallelism}} / LLM concurrency {{.LLMParallelism}}"
+
+[SyncSummaryDoneTitle]
+other = "Sync completed"
+
+[SyncSummaryUpToDateTitle]
+other = "Already up to date"
+
+[SyncSummaryPartialTitle]
+other = "Sync partially completed"
+
+[SyncSummaryPartialWorkspaceMeta]
+other = "{{.Succeeded}}/{{.Total}} projects succeeded, {{.Failed}} failed"
+
+[SyncSummaryPartialPendingMeta]
+one = "{{.Pending}} file pending resume"
+other = "{{.Pending}} files pending resume"
+
+[SyncSummaryLabelOutput]
+other = "Output"
+
+[SyncSummaryLabelProjects]
+other = "Projects"
+
+[SyncSummaryProjectsValue]
+other = "{{.Changed}}/{{.Total}} changed"
+
+[SyncSummaryLabelChanges]
+other = "Changes"
+
+[SyncSummaryChangesFiles]
+other = "{{.Changed}} changed / {{.Deleted}} deleted"
+
+[SyncSummaryChangesPatterns]
+other = "{{.Found}} candidates · {{.Saved}} written · {{.Retired}} retired"
+
+[SyncSummaryLabelQuality]
+other = "Quality"
+
+[SyncSummaryAuditFiles]
+one = "{{.Files}} file (refs {{.RefFiles}} · micro {{.MicroRatio}})"
+other = "{{.Files}} files (refs {{.RefFiles}} · micro {{.MicroRatio}})"
+
+[SyncSummaryAuditPatterns]
+other = "{{.Patterns}} active patterns"
+
+[SyncSummaryAuditEvidence]
+other = "primary source evidence {{.SourcePrimaryRatio}}"
+
+[SyncSummaryAuditLinks]
+other = "broken links/anchors {{.BrokenLinks}}/{{.BrokenAnchors}}"
+
+[SyncSummaryAuditDeadModules]
+one = "{{.Count}} dead module filtered"
+other = "{{.Count}} dead modules filtered"
+
+[SyncSummaryLabelSelfHeal]
+other = "Self-heal"
+
+[SyncSummarySelfHealValue]
+other = "{{.Retries}} triggered · {{.Recovered}} recovered"
+
+[SyncSummaryLabelPending]
+other = "Pending"
+
+[SyncSummaryPendingValue]
+one = "{{.Pending}} file awaiting semantic assessment -> run skills-seed sync --resume"
+other = "{{.Pending}} files awaiting semantic assessment -> run skills-seed sync --resume"
+
+[SyncSummaryLabelHint]
+other = "Hint"
+
+[SyncSummaryLocalOnlyHint]
+other = "Zero-LLM mode; run skills-seed sync --semantic for business-semantic analysis"
+
+[SyncWorkspaceMetaLLMInFlight]
+other = "LLM in-flight {{.InFlight}}/{{.Limit}}"
+
+[SyncWorkspaceMetaCooldown]
+other = "HTTP 429 cooldown {{.Wait}}"
+
+[SyncWorkspaceProjectProgressChangedLocal]
+other = "changed {{.Changed}} · deleted {{.Deleted}}"
+
+[ProgressSyncWorkspaceRelations]
+other = "Update workspace cross-project relations"
+
+[ProgressSyncWorkspaceGenerateRoot]
+other = "Generate workspace root skill"
+
+[SyncWorkspaceRootUpToDate]
+other = "up to date"
+
+[SyncDryRunModeIncremental]
+other = "incremental"
+
+[SyncDryRunModeFull]
+other = "full"
+
+[SyncDryRunOutputStateReady]
+other = "ready"
+
+[SyncDryRunOutputStateMissing]
+other = "needs generate"
+
+[SyncDryRunSemanticModuleCount]
+one = "{{.Count}} module"
+other = "{{.Count}} modules"
+
+[SyncDryRunSemanticModuleLine]
+one = "{{.Path}} ({{.Count}} file)"
+other = "{{.Path}} ({{.Count}} files)"
+
+[SyncDryRunColChanged]
+other = "Changed"
+
+[SyncDryRunColDeleted]
+other = "Deleted"
+
+[SyncDryRunColSkipped]
+other = "Skipped"
+
+[SyncDryRunColOutput]
+other = "Output"
+
+[SyncDryRunColSemantic]
+other = "Semantic"
+
+[StatusFieldRoot]
+other = "Root"
+
+[StatusFieldLLM]
+other = "LLM"
+
+[StatusFieldSkills]
+other = "Skills"
+
+[StatusFieldGuidance]
+other = "Guidance"
+
+[StatusFieldCodeGraph]
+other = "CodeGraph"
+
+[StatusFieldBaseline]
+other = "Baseline"
+
+[StatusFieldPatterns]
+other = "Patterns"
+
+[StatusFieldProfile]
+other = "Profile"
+
+[StatusSkillsLinksMeta]
+other = "(links: {{.Links}})"
+
+[StatusGuidanceValue]
+other = "{{.Rules}} rules · {{.Workflows}} workflows"
+
+[StatusCodeGraphReadyValue]
+other = "ready ({{.Files}} files · {{.Nodes}} symbols · {{.Edges}} edges · {{.UpdatedAt}})"
+
+[StatusCodeGraphErrorValue]
+other = "read error ({{.Error}})"
+
+[StatusSemanticBaselineReadyValue]
+other = "ready ({{.Files}} files · {{.Nodes}} exported symbols · {{.UpdatedAt}})"
+
+[StatusSemanticBaselineErrorValue]
+other = "read error ({{.Error}})"
+
+[StatusPatternsValue]
+other = "{{.Total}} total (active {{.Active}}, stale {{.Stale}})"
+
+[StatusPatternsErrorValue]
+other = "read error (project.db corrupted or unreadable: {{.Error}})"
+
+[StatusProfileValue]
+other = "language {{.Language}} · modules {{.Modules}} · capabilities {{.Methods}} · frameworks {{.Frameworks}}"
+
+[StatusTableColProject]
+other = "Project"
+
+[StatusTableColPath]
+other = "Path"
+
+[StatusTableColLanguage]
+other = "Language"
+
+[StatusTableColInit]
+other = "Status"
+
+[StatusTableColCodeGraph]
+other = "CodeGraph"
+
+[StatusTableColBaseline]
+other = "Baseline"
+
+[StatusTableColPatterns]
+other = "Patterns"
+
+[AuthStatusHeader]
+other = "LLM Credential Status"
+
+[AuthStatusFieldReady]
+other = "Status"
+
+[AuthStatusFieldGlobalFile]
+other = "Global config"
+
+[AuthStatusFieldProvider]
+other = "Provider"
+
+[AuthStatusFieldModel]
+other = "Model"
+
+[AuthStatusFieldAPIKey]
+other = "API Key"
+
+[AuthStatusFieldParallelism]
+other = "Concurrency"
+
+[AuthStatusFieldReasoningEffort]
+other = "Reasoning"
+
+[AuthStatusFieldBaseURL]
+other = "Base URL"
+
+[RuleShowEmpty]
+other = "No rules configured; add one with skills-seed rule"
+
+[WorkflowShowEmpty]
+other = "No workflows configured; add one with skills-seed workflow"

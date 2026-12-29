@@ -159,7 +159,7 @@ func (r *learnWorkspaceCurrentRun) prepare() error {
 	if !r.showDetails {
 		r.tracker = progress.NewMulti(commandutil.WorkspaceProjectProgressNames(r.workspaceConfig.Projects))
 		r.tracker.SetLabel(i18n.Get("ProgressLearnWorkspaceProjects"))
-		r.tracker.SetTaskTotal(learnCurrentProjectStepTotal)
+		r.tracker.SetTaskTotal(ExpectedProjectStepTotal(r.cont, r.opts.semanticMode, r.opts.semantic))
 	}
 	return nil
 }

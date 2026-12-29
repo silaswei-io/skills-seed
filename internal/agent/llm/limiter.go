@@ -166,6 +166,26 @@ func (l *llmLimiter) reset() {
 	}
 }
 
+// snapshot 返回当前在途 LLM 请求数与剩余全局 429 冷却时长。
+func (l *llmLimiter) snapshot() (inFlight int, cooldownRemaining time.Duration) {
+	if l == nil {
+		return 0, 0
+	}
+	l.mu.Lock()
+	inFlight = l.inFlight
+	now := l.nowFn()
+	if now.Before(l.cooldownUntil) {
+		cooldownRemaining = l.cooldownUntil.Sub(now)
+	}
+	l.mu.Unlock()
+	return inFlight, cooldownRemaining
+}
+
+// GlobalLimiterStatus 返回进程级全局 LLM 信号量的当前在途数与剩余 429 冷却时长，供进度 UI 实时展示。
+func GlobalLimiterStatus() (inFlight int, cooldownRemaining time.Duration) {
+	return defaultGlobalLimiter.snapshot()
+}
+
 type retryAfterKey struct{}
 
 type retryAfterHolder struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/agent/aicontract"
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/stretchr/testify/require"
 )
@@ -273,6 +274,7 @@ func TestGeminiRejectsMaxTokensTruncationAndSafetyOrRecitationBlocks(t *testing.
 }
 
 func TestCrossHostBlockedAgentRefusesNetworkCallAndSurfacesProtectionError(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)

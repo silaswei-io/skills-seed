@@ -48,12 +48,18 @@ func TestSyncWorkspaceProjectProgressLabelDistinguishesOutcomes(t *testing.T) {
 		PatternsFound:   5,
 		PatternsSaved:   7,
 		PatternsRetired: 2,
-	}}, false)
+	}}, false, config.SemanticModeSignature)
 	require.Equal(t, "完成 · 变更 39 · 删除 1 · 候选 5 · 写入 7 · 移除 2", changed)
 
+	localChanged := syncWorkspaceProjectProgressLabel(domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{
+		ChangedFiles: 12,
+		DeletedFiles: 0,
+	}}, false, config.SemanticModeOff)
+	require.Equal(t, "变更 12 · 删除 0", localChanged)
+
 	unchanged := domain.LearnCurrentResult{Summary: domain.LearnCurrentSummary{NoFileChanges: true}}
-	require.Equal(t, "完成 · 无学习变化 · 跳过生成", syncWorkspaceProjectProgressLabel(unchanged, false))
-	require.Equal(t, "完成 · 无学习变化 · 补全 skills", syncWorkspaceProjectProgressLabel(unchanged, true))
+	require.Equal(t, "完成 · 无学习变化 · 跳过生成", syncWorkspaceProjectProgressLabel(unchanged, false, config.SemanticModeOff))
+	require.Equal(t, "完成 · 无学习变化 · 补全 skills", syncWorkspaceProjectProgressLabel(unchanged, true, config.SemanticModeOff))
 }
 
 func TestSyncLearnAfterLearnGeneratesWhenLearnChanged(t *testing.T) {

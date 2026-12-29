@@ -214,6 +214,7 @@ func HandleLogin(user string) bool {
 		subCmd.SetOut(&out)
 		subCmd.SetArgs(argv)
 		require.NoError(t, subCmd.Execute(), "subcommand %v should succeed", argv)
+		require.NotContains(t, out.String(), "\033[", "codegraph stdout must never contain ANSI escapes")
 		var decoded any
 		require.NoError(t, json.Unmarshal(out.Bytes(), &decoded), "subcommand %v output must be valid JSON", argv)
 	}

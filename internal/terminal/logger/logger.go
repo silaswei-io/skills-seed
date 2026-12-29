@@ -15,13 +15,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
-)
-
-const (
-	ansiReset  = "\033[0m"
-	ansiRed    = "\033[31m"
-	ansiYellow = "\033[33m"
-	ansiWhite  = "\033[37m"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 )
 
 var (
@@ -187,10 +181,9 @@ func DiagnosticWarn(msg string, args ...any) {
 	}
 }
 
-// Info 记录一般信息，并同步写入控制台和文件
+// Info 记录一般信息，并同步写入 stderr 控制台（终端默认前景色，绝不使用 ansiWhite）和文件。
 func Info(msg string, args ...any) {
-	// 控制台蓝色输出（用户提示） - 只输出消息本身
-	progress.PrintConsoleLine(colorize(msg, ansiWhite))
+	progress.PrintConsoleLine(msg)
 
 	// 写入日志文件（详细信息）
 	if logger := currentLogger(); logger != nil {
@@ -198,37 +191,36 @@ func Info(msg string, args ...any) {
 	}
 }
 
-// InfoAfterProgress 记录一般信息；控制台输出会等当前进度步骤结束后再打印
+// InfoAfterProgress 记录一般信息；控制台输出至 stderr 并等当前进度步骤结束后再打印。
 func InfoAfterProgress(msg string, args ...any) {
-	progress.PrintConsoleLineAfterProgress(colorize(msg, ansiWhite))
+	progress.PrintConsoleLineAfterProgress(msg)
 
 	if logger := currentLogger(); logger != nil {
 		logger.Info(msg, args...)
 	}
 }
 
-// ErrorAfterProgress 记录错误；终端输出等待当前进度刷新结束，文件使用 ERROR 级别。
+// ErrorAfterProgress 记录错误；终端输出至 stderr 并等待当前进度刷新结束，文件使用 ERROR 级别。
 func ErrorAfterProgress(msg string, args ...any) {
-	progress.PrintConsoleLineAfterProgress(colorize(msg, ansiRed))
+	progress.PrintConsoleLineAfterProgress(formatErrorConsole(msg))
 
 	if logger := currentLogger(); logger != nil {
 		logger.Error(msg, args...)
 	}
 }
 
-// WarnAfterProgress 记录警告；终端输出等待当前进度刷新结束，文件使用 WARN 级别。
+// WarnAfterProgress 记录警告；终端输出至 stderr 并等待当前进度刷新结束，文件使用 WARN 级别。
 func WarnAfterProgress(msg string, args ...any) {
-	progress.PrintConsoleLineAfterProgress(colorize(msg, ansiYellow))
+	progress.PrintConsoleLineAfterProgress(formatWarnConsole(msg))
 
 	if logger := currentLogger(); logger != nil {
 		logger.Warn(msg, args...)
 	}
 }
 
-// Warn 记录警告信息，并同步写入控制台和文件
+// Warn 记录警告信息，并同步写入 stderr 控制台和文件。
 func Warn(msg string, args ...any) {
-	// 控制台黄色输出（用户提示） - 只输出消息本身
-	progress.PrintConsoleLine(colorize(msg, ansiYellow))
+	progress.PrintConsoleLine(formatWarnConsole(msg))
 
 	// 写入日志文件（详细信息）
 	if logger := currentLogger(); logger != nil {
@@ -236,10 +228,9 @@ func Warn(msg string, args ...any) {
 	}
 }
 
-// Error 记录错误信息，并同步写入控制台和文件
+// Error 记录错误信息，并同步写入 stderr 控制台和文件。
 func Error(msg string, args ...any) {
-	// 控制台红色输出（用户提示） - 只输出消息本身
-	progress.PrintConsoleLineNow(colorize(msg, ansiRed))
+	progress.PrintConsoleLineNow(formatErrorConsole(msg))
 
 	// 写入日志文件（详细信息）
 	if logger := currentLogger(); logger != nil {
@@ -369,9 +360,14 @@ func BindScope(ctx context.Context) func() {
 	}
 }
 
-// 添加颜色
-func colorize(text string, color string) string {
-	return color + text + ansiReset
+func formatWarnConsole(text string) string {
+	p := ui.NewPalette(ui.Stderr())
+	return p.IconWarn() + " " + p.Warn(text)
+}
+
+func formatErrorConsole(text string) string {
+	p := ui.NewPalette(ui.Stderr())
+	return p.IconErr() + " " + p.Error(text)
 }
 
 func currentWorkingDir() string {

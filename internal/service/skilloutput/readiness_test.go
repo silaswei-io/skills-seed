@@ -7,9 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/stretchr/testify/require"
 	markdownast "github.com/yuin/goldmark/ast"
 )
+
+func TestMain(m *testing.M) {
+	_ = i18n.Init("en-US")
+	os.Exit(m.Run())
+}
 
 func TestAuditReadinessAcceptsCompleteSkill(t *testing.T) {
 	root := t.TempDir()
@@ -26,6 +32,28 @@ func TestAuditReadinessAcceptsCompleteSkill(t *testing.T) {
 	})
 
 	require.NoError(t, err)
+}
+
+func TestAuditReadinessLocalizesToChineseAndProvidesUIErrorDetail(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en-US") })
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte("---\nname: demo-dev\ndescription: Demo\n---\n\n[Broken](./missing.md)\n"), 0o644))
+
+	err := AuditReadiness(root, ReadinessRequirements{})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "技能就绪校验")
+	require.Contains(t, err.Error(), "失效链接")
+
+	var provider interface {
+		UIErrorDetail() (title, cause, diagnostics string, hints []string)
+	}
+	require.ErrorAs(t, err, &provider)
+	title, cause, _, hints := provider.UIErrorDetail()
+	require.Contains(t, title, "就绪校验失败")
+	require.Contains(t, cause, "./missing.md")
+	require.NotEmpty(t, hints)
 }
 
 func TestAuditReadinessRejectsBrokenLocalLink(t *testing.T) {

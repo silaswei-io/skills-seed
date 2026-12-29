@@ -373,7 +373,7 @@ llm:
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"status"})
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, out.String(), "Reasoning:")
+	require.Contains(t, out.String(), "Reasoning")
 	require.Contains(t, out.String(), "off (default)")
 
 	// 2. 仅更新 --reasoning-effort low：不得清空既有 api_key / base_url / model / provider / parallelism / max_tokens。
@@ -453,7 +453,8 @@ llm:
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"status"})
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, out.String(), "推理强度: high (env:SKILLS_SEED_LLM_REASONING_EFFORT)")
+	require.Contains(t, out.String(), "推理强度")
+	require.Contains(t, out.String(), "high (env:SKILLS_SEED_LLM_REASONING_EFFORT)")
 
 	// 7. 传 "-" 清除全局 reasoning_effort（回退默认）且保留凭据。
 	t.Setenv(config.EnvSkillsSeedLLMReasoningEffort, "")
@@ -478,5 +479,6 @@ llm:
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"status"})
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, out.String(), "推理强度: off (default)")
+	require.Contains(t, out.String(), "推理强度")
+	require.Contains(t, out.String(), "off (default)")
 }

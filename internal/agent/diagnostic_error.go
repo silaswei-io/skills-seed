@@ -51,6 +51,32 @@ func (e *DiagnosticError) Unwrap() error {
 	return e.Cause
 }
 
+// UIErrorDetail 为终端错误渲染器提供结构化标题、原因、诊断路径与修复建议。
+func (e *DiagnosticError) UIErrorDetail() (title, cause, diagnostics string, hints []string) {
+	causeText := errorText(e.Cause)
+	lower := strings.ToLower(causeText + " " + e.StderrPreview)
+	diagPath := strings.TrimSpace(e.Archive.ManifestPath)
+	if diagPath == "" {
+		diagPath = strings.TrimSpace(e.Archive.RawPath)
+	}
+	if strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests") {
+		return i18n.Get("UIErrorTitleRateLimit"),
+			i18n.GetWithParams("UIErrorCauseRateLimit", map[string]interface{}{
+				"Agent":   e.Agent,
+				"Attempt": e.Attempt,
+				"Cause":   causeText,
+			}),
+			diagPath,
+			[]string{i18n.Get("UIErrorHintRateLimit")}
+	}
+	return i18n.GetWithParams("UIErrorTitleAgentCallFailed", map[string]interface{}{
+			"Agent": e.Agent,
+		}),
+		causeText,
+		diagPath,
+		[]string{i18n.Get("UIErrorHintAgentCallFailed")}
+}
+
 func NewInvocationDiagnosticError(agentName, operation string, attempt int, cause error, stdout, stderr string, archive AgentOutputArchive) error {
 	return &DiagnosticError{
 		Kind:          DiagnosticInvocationFailed,

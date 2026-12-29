@@ -27,6 +27,7 @@ const (
 	RetryProgressStatusWaiting   RetryProgressStatus = "waiting"
 	RetryProgressStatusAttempt   RetryProgressStatus = "attempt"
 	RetryProgressStatusRecovered RetryProgressStatus = "recovered"
+	RetryProgressStatusCooldown  RetryProgressStatus = "cooldown"
 )
 
 // RetryInfo 描述一次可重试的 Agent CLI 失败及下一次尝试前的状态。
@@ -282,6 +283,8 @@ func IsRetryableOutputError(stdout, stderr string, extraMarkers ...string) bool 
 }
 
 // ReportRetryForContext 上报一次重试事件，并写入结构化诊断日志。
+// 当上下文绑定了实时进度报告器时，重试状态直接反映在活动进度行中，避免步骤结束后延迟刷屏冗长原始错误；
+// 完整原因与诊断归档路径始终写入结构化日志文件。
 func ReportRetryForContext(ctx context.Context, info RetryInfo) {
 	info.Status = RetryProgressStatusWaiting
 	info.Reason = truncateRetryReason(normalizeRetryReason(info.Reason))
@@ -289,7 +292,8 @@ func ReportRetryForContext(ctx context.Context, info RetryInfo) {
 		info.Reason = i18n.Get("AgentRetryReasonUnknown")
 	}
 
-	if reporter := retryReporterFromContext(ctx); reporter != nil {
+	reporter := retryReporterFromContext(ctx)
+	if reporter != nil {
 		reporter(info)
 	}
 	fields := []any{
@@ -306,7 +310,30 @@ func ReportRetryForContext(ctx context.Context, info RetryInfo) {
 	if info.DiagnosticsPath != "" {
 		fields = append(fields, "diagnostics_path", info.DiagnosticsPath)
 	}
+	if reporter != nil {
+		logger.DiagnosticWarn(RetryConsoleMessage(info), fields...)
+		return
+	}
 	logger.WarnAfterProgress(RetryConsoleMessage(info), fields...)
+}
+
+// ReportCooldownForContext 上报 HTTP 429 全局冷却状态，使进度行和工作区面板可实时感知冷却倒计时。
+func ReportCooldownForContext(ctx context.Context, agentName string, wait time.Duration) {
+	if wait <= 0 {
+		return
+	}
+	info := RetryInfo{
+		AgentName:    agentName,
+		Status:       RetryProgressStatusCooldown,
+		WaitDuration: wait,
+	}
+	if reporter := retryReporterFromContext(ctx); reporter != nil {
+		reporter(info)
+	}
+	logger.DiagnosticWarn("llm global rate-limit cooldown triggered",
+		"agent", agentName,
+		"cooldown_seconds", wait.Seconds(),
+	)
 }
 
 func ReportRetryAttemptForContext(ctx context.Context, info RetryInfo) {
@@ -329,6 +356,15 @@ func RetryProgressLabel(label string, info RetryInfo) string {
 		return RetryAttemptProgressLabel(label, info)
 	case RetryProgressStatusRecovered:
 		return label
+	case RetryProgressStatusCooldown:
+		waitText := info.WaitDuration.Round(time.Second).String()
+		if info.WaitDuration < time.Second {
+			waitText = info.WaitDuration.Round(100 * time.Millisecond).String()
+		}
+		return i18n.GetWithParams("AgentRetryCooldownProgressNote", map[string]interface{}{
+			"Label": label,
+			"Wait":  waitText,
+		})
 	}
 
 	reason := truncateRetryReason(normalizeRetryReason(info.Reason))

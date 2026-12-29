@@ -59,19 +59,23 @@ func (r *ConsoleStepRunner) WithContext(ctx context.Context) context.Context {
 
 // Run 执行一个顶层步骤。失败时会保留最近一次 Detail 设置的标签。
 func (r *ConsoleStepRunner) Run(label string, fn func() error) error {
+	return r.RunWithSummary(label, func() (string, error) {
+		return "", fn()
+	})
+}
+
+// RunWithSummary 执行一个顶层步骤，并在成功完成时将关键指标折叠到单行 `✓ 步骤名  摘要  耗时`。
+func (r *ConsoleStepRunner) RunWithSummary(label string, fn func() (string, error)) error {
 	r.remember(label, label)
 	r.retryProgress.StartStep(label)
 	if r.onStepStart != nil {
 		r.onStepStart(label)
 	}
 
-	var err error
 	if r.showProgress {
 		r.tracker.StartStep(label)
-		err = fn()
-	} else {
-		err = fn()
 	}
+	summary, err := fn()
 	if err != nil {
 		failureLabel := r.DisplayLabel(label)
 		if r.showProgress {
@@ -81,7 +85,7 @@ func (r *ConsoleStepRunner) Run(label string, fn func() error) error {
 		return err
 	}
 	if r.showProgress {
-		r.tracker.CompleteStep(label)
+		r.tracker.CompleteStepWithSummary(label, summary)
 	}
 	r.retryProgress.FinishStep(r.DisplayLabel(label), true)
 	if r.onStepComplete != nil {
