@@ -15,6 +15,8 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/learncurrent"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
+	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
+	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
 	"github.com/stretchr/testify/require"
 )
 
@@ -216,4 +218,62 @@ func TestDryRunOutputHasNoRawBooleansAndLocalizedMode(t *testing.T) {
 	require.NotContains(t, out, "false")
 	require.NotContains(t, out, "true")
 	require.NotContains(t, out, "files)")
+}
+
+func TestSyncWorkspaceOpenChildFailureMarksFailedRepoWithoutMisattributingCancelledSibling(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	wsRoot := t.TempDir()
+	wsSeedDir := filepath.Join(wsRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(wsSeedDir, 0o755))
+
+	// 子项目 broken 缺少 .skills-seed，打开容器必败；子项目 healthy 已初始化但在学习中等待 ctx 取消。
+	healthyRoot := filepath.Join(wsRoot, "healthy")
+	healthySeedDir := filepath.Join(healthyRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(healthySeedDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(healthyRoot, ".git"), 0o755))
+	healthyCfg, err := config.NewRepository(healthySeedDir, config.DefaultToolLocale)
+	require.NoError(t, err)
+	hCfg := healthyCfg.Get()
+	hCfg.Project.Name = "healthy"
+	hCfg.Project.Mode = domain.ModeProject
+	hCfg.Project.RootPath = healthyRoot
+	require.NoError(t, healthyCfg.Update(hCfg))
+
+	brokenRoot := filepath.Join(wsRoot, "broken")
+	require.NoError(t, os.MkdirAll(filepath.Join(brokenRoot, ".git"), 0o755))
+
+	wsCfgRepo, err := config.NewRepository(wsSeedDir, config.DefaultToolLocale)
+	require.NoError(t, err)
+	wsCfg := wsCfgRepo.Get()
+	wsCfg.Project.Name = "demo-ws"
+	wsCfg.Project.Mode = domain.ModeWorkspace
+	wsCfg.Project.RootPath = wsRoot
+	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "broken", Path: "broken", Language: "go"},
+		{ID: "healthy", Path: "healthy", Language: "go"},
+	}
+	require.NoError(t, wsCfgRepo.Update(wsCfg))
+
+	wsCont := &container.Container{SeedPath: wsSeedDir, ConfigRepo: wsCfgRepo}
+
+	var outBuf, errBuf bytes.Buffer
+	ui.SetWriters(&outBuf, &errBuf)
+	defer ui.ResetWriters()
+
+	_, err = syncWorkspaceLearn(context.Background(), wsCont, "sync", "", nil, syncRunAuto, config.SemanticModeOff, false, 2, Dependencies{
+		LearnCurrent: func(ctx context.Context, _ *container.Container, _ syncflow.LearnCurrentRequest, _ LearnCurrentOptions) (domain.LearnCurrentResult, error) {
+			<-ctx.Done()
+			return domain.LearnCurrentResult{}, ctx.Err()
+		},
+		GenerateChild:               func(*container.Container, GenerateChildOptions) error { return nil },
+		LearnWorkspaceRelationships: func(*container.Container, string) (bool, error) { return false, nil },
+		GenerateWorkspaceRoot:       func(*container.Container) error { return nil },
+	})
+	require.Error(t, err)
+	require.Empty(t, outBuf.String())
+	stderr := errBuf.String()
+	require.Contains(t, stderr, "broken", "failed child repo must be reported on stderr")
+	require.Contains(t, stderr, i18n.Get("LearnWorkspaceProjectProgressFailed"))
+	require.NotContains(t, stderr, "healthy", "cancelled sibling repo must not be misattributed as failed")
 }

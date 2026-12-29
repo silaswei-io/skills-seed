@@ -274,6 +274,63 @@ func TestProgressRenderSkipsUnchangedFramesAndClearsRemovedDetails(t *testing.T)
 	require.True(t, strings.HasSuffix(stderr2, "\x1b[2F\rshort\x1b[K\x1b[J"))
 }
 
+func TestMultiTrackerSummaryBarColorReflectsSuccessPartialAndAllFailed(t *testing.T) {
+	p := ui.PaletteForCapabilities(ui.Capabilities{
+		IsTTY:          true,
+		Interactive:    true,
+		ColorEnabled:   true,
+		UnicodeEnabled: true,
+		Width:          100,
+	})
+
+	// 1. 全成功：100% 绿色满格条，不含错误图标
+	allOK := formatMultiSummaryLine(p, "子仓同步", "", 3, 0, 3, 10, 2*time.Second)
+	require.Contains(t, allOK, "\033[32m", "all-success bar should be green")
+	require.NotContains(t, allOK, "✗")
+
+	// 2. 部分失败：黄色警告条 + 明确失败数，绝不画绿色满格条
+	partialFail := formatMultiSummaryLine(p, "子仓同步", "", 3, 1, 3, 10, 2*time.Second)
+	require.Contains(t, partialFail, "\033[33m", "partial-failure bar should be yellow")
+	require.NotContains(t, partialFail, "\033[32m", "partial-failure bar must never be green")
+	require.Contains(t, partialFail, "✗")
+	require.Contains(t, partialFail, "1")
+
+	// 3. 全部失败：红色错误条 + 明确失败数，绝不画绿色满格条
+	allFail := formatMultiSummaryLine(p, "子仓同步", "", 2, 2, 2, 10, 2*time.Second)
+	require.Contains(t, allFail, "\033[31m", "all-failed bar should be red")
+	require.NotContains(t, allFail, "\033[32m", "all-failed bar must never be green")
+	require.Contains(t, allFail, "✗")
+	require.Contains(t, allFail, "2")
+}
+
+func TestMultiTrackerFinishTaskStopsTickerBeforeFinalRender(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("LANG", "en_US.UTF-8")
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ui.SetNoColor(false)
+
+	stderr, _ := captureStderrAndStdout(t, func() {
+		tracker := NewMulti([]string{"repo-1", "repo-2"})
+		tracker.enabled = true
+		tracker.SetLabel("工作区")
+		tracker.SetTaskTotal(4)
+
+		tracker.Start("repo-1", "扫描")
+		tracker.Start("repo-2", "扫描")
+		time.Sleep(150 * time.Millisecond) // 让后台 tick 协程至少触发一次
+		tracker.Complete("repo-1", "完成")
+		tracker.Fail("repo-2", "失败")
+		// 等待足够长时间，确认 tick 已在最终 Render 前彻底退出，无后续滞后覆写
+		time.Sleep(150 * time.Millisecond)
+		tracker.Stop()
+	})
+
+	require.True(t, strings.HasSuffix(stderr, "\n"), "final frame must close with newline and suffer no trailing tick overwrite, got %q", stderr)
+	require.Contains(t, stderr, "✗")
+	require.NotContains(t, stderr, "\033[32m━━━━━━━━━━", "partial-fail final bar must not be green")
+}
+
 func captureStderrAndStdout(t *testing.T, fn func()) (stderr string, stdout string) {
 	t.Helper()
 	resetConsoleState()

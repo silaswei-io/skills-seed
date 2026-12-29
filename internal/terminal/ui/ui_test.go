@@ -124,6 +124,48 @@ func TestANSIAwareCJKWidthAndTruncatePreventsColorBleed(t *testing.T) {
 	require.Equal(t, short, Truncate(short, 20))
 }
 
+func TestTruncatePreservesGraphemeClustersZWJEmojiAndANSI(t *testing.T) {
+	p := PaletteForCapabilities(Capabilities{IsTTY: true, ColorEnabled: true, UnicodeEnabled: true, Width: 80})
+
+	family := "👨‍👩‍👧‍👦"
+	thumbsMed := "👍🏽"
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{name: "plain ZWJ family", input: "ab" + family + "cd"},
+		{name: "colored ZWJ family", input: p.Accent("任务" + family + "完成" + thumbsMed + "结束")},
+		{name: "skin tone modifier", input: p.Success("ok " + thumbsMed + " done")},
+		{name: "combining accent", input: "cafe\u0301-测试-e\u0301"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for maxW := 1; maxW <= 16; maxW++ {
+				cut := Truncate(tc.input, maxW)
+				require.LessOrEqual(t, DisplayWidth(cut), maxW, "width=%d cut=%q", maxW, cut)
+
+				plain := StripANSI(cut)
+				beforeEllipsis := strings.TrimSuffix(plain, "…")
+				require.False(t, strings.HasSuffix(beforeEllipsis, "\u200d"), "dangling ZWJ U+200D at width=%d: %q", maxW, cut)
+
+				// 若输入含完整家庭 ZWJ Emoji，截断结果要么完整保留它，要么完全不包含其拆分后的男性子符
+				if strings.Contains(tc.input, family) && strings.Contains(plain, "👨") {
+					require.Contains(t, plain, family, "ZWJ family emoji was split at width=%d: %q", maxW, cut)
+				}
+				// 若输入含带肤色修饰符的 👍🏽，绝不能只剩裸 👍 或裸肤色块 🏽
+				if strings.Contains(tc.input, thumbsMed) && (strings.Contains(plain, "👍") || strings.Contains(plain, "🏽")) {
+					require.Contains(t, plain, thumbsMed, "skin-tone emoji was split at width=%d: %q", maxW, cut)
+				}
+				// 若带 ANSI 且被截断，末尾必须闭合 reset 防颜色泄漏
+				if strings.Contains(tc.input, "\033[") && cut != tc.input && maxW > 1 {
+					require.True(t, strings.HasSuffix(cut, ansiReset), "missing ansi reset at width=%d: %q", maxW, cut)
+				}
+			}
+		})
+	}
+}
+
 func TestTableAndKVTableCJKAlignmentAndEmptyState(t *testing.T) {
 	var buf bytes.Buffer
 	err := (Table{

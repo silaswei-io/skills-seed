@@ -3,7 +3,6 @@ package ui
 import (
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 )
@@ -147,8 +146,9 @@ func PadLeft(s string, width int) string {
 	return strings.Repeat(" ", padding) + s
 }
 
-// Truncate 按终端显示列宽安全截断文本：
-// 计算宽度时跳过 ANSI CSI 转义序列，处理 CJK 宽字符不截半，且若截断前存在未关闭颜色则自动补 \033[0m 防止颜色泄漏。
+// Truncate 按终端显示列宽与 Unicode UAX #29 字素簇（grapheme cluster）边界安全截断文本：
+// 计算宽度时跳过 ANSI CSI 转义序列，确保 CJK 宽字符、ZWJ 组合 Emoji（如 👨‍👩‍👧‍👦）与肤色修饰符不被劈裂，
+// 且若截断前存在未关闭颜色则自动补 \033[0m 防止颜色泄漏。
 func Truncate(s string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return ""
@@ -159,7 +159,7 @@ func Truncate(s string, maxWidth int) string {
 	ellipsis := "…"
 	ellipsisWidth := runewidth.StringWidth(ellipsis)
 	if maxWidth <= ellipsisWidth {
-		return ellipsis[:0]
+		return ""
 	}
 	target := maxWidth - ellipsisWidth
 
@@ -183,16 +183,29 @@ func Truncate(s string, maxWidth int) string {
 			continue
 		}
 
-		// 读取单个 UTF-8 rune
-		r, size := utf8.DecodeRuneInString(s[i:])
-		w := runewidth.RuneWidth(r)
-		if used+w > target {
-			truncated = true
-			break
+		// 找到下一段连续纯文本（直到下一个 CSI 序列或字符串结尾）
+		segStart := i
+		for i < len(s) {
+			if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+				break
+			}
+			i++
 		}
-		b.WriteString(s[i : i+size])
-		used += w
-		i += size
+		seg := s[segStart:i]
+		segWidth := runewidth.StringWidth(seg)
+		if used+segWidth <= target {
+			b.WriteString(seg)
+			used += segWidth
+			continue
+		}
+
+		rem := target - used
+		if rem > 0 {
+			// go-runewidth v0.0.19 内部基于 Unicode UAX #29 grapheme cluster 切分，绝不劈裂 ZWJ Emoji / 组合字符。
+			b.WriteString(runewidth.Truncate(seg, rem, ""))
+		}
+		truncated = true
+		break
 	}
 
 	if truncated {

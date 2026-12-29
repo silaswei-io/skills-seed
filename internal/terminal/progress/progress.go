@@ -92,7 +92,7 @@ func New(total int) *Tracker {
 	return &Tracker{
 		total:   total,
 		width:   20,
-		enabled: ui.IsTerminal(ui.Stderr()),
+		enabled: ui.SupportsInteractiveANSI(ui.Stderr()),
 	}
 }
 
@@ -103,7 +103,7 @@ func NewMulti(names []string) *MultiTracker {
 		order:     append([]string(nil), names...),
 		width:     20,
 		nameWidth: multiTaskNameWidth(names),
-		enabled:   ui.IsTerminal(ui.Stderr()),
+		enabled:   ui.SupportsInteractiveANSI(ui.Stderr()),
 		startedAt: time.Now(),
 	}
 	for _, name := range names {
@@ -256,10 +256,13 @@ func (t *MultiTracker) finishTask(name, label string, failed bool) {
 		PrintConsoleLine(eventLine)
 		return
 	}
-	t.Render()
+	// 先停干净后台 tick 协程，再执行最终渲染与收尾，彻底消除尾帧被滞后 tick 覆写的竞态窗口。
 	if allDone && stop != nil {
 		close(stop)
 		<-stopped
+	}
+	t.Render()
+	if allDone {
 		t.finish()
 	}
 }
@@ -279,7 +282,8 @@ func (t *MultiTracker) FailedCount() int {
 
 // Stop 停止后台刷新并收起当前进度块；可重复调用。
 func (t *MultiTracker) Stop() {
-	if t.stopTicker() {
+	stoppedTicker := t.stopTicker()
+	if stoppedTicker || t.enabled {
 		t.finish()
 	}
 }
@@ -370,9 +374,10 @@ func (t *MultiTracker) renderLinesLocked() []string {
 	p := ui.NewPalette(ui.Stderr())
 	lines := make([]string, 0, len(t.order)+1)
 	done := t.doneCountLocked()
+	failed := t.failedCountLocked()
 	total := len(t.order)
 	elapsed := time.Since(t.startedAt)
-	lines = append(lines, formatMultiSummaryLine(p, t.label, t.meta, done, total, t.width, elapsed))
+	lines = append(lines, formatMultiSummaryLine(p, t.label, t.meta, done, failed, total, t.width, elapsed))
 	for _, name := range t.order {
 		task := t.tasks[name]
 		if task == nil {
@@ -393,6 +398,16 @@ func (t *MultiTracker) doneCountLocked() int {
 	return done
 }
 
+func (t *MultiTracker) failedCountLocked() int {
+	failed := 0
+	for _, task := range t.tasks {
+		if task.failed {
+			failed++
+		}
+	}
+	return failed
+}
+
 func (t *MultiTracker) allDoneLocked() bool {
 	if len(t.tasks) == 0 {
 		return true
@@ -405,25 +420,28 @@ func (t *MultiTracker) allDoneLocked() bool {
 	return true
 }
 
-func formatMultiSummaryLine(p ui.Palette, label, meta string, done, total, width int, elapsed time.Duration) string {
+func formatMultiSummaryLine(p ui.Palette, label, meta string, done, failed, total, width int, elapsed time.Duration) string {
 	if total <= 0 {
 		total = 1
 	}
 	if width <= 0 {
 		width = 20
 	}
-	bar := renderBar(p, done, total, width)
-	parts := []string{fmt.Sprintf("%d/%d", done, total)}
+	bar := renderBar(p, done, failed, total, width)
+	parts := []string{p.Dim(fmt.Sprintf("%d/%d", done, total))}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s", p.IconErr(), p.Error(fmt.Sprintf("%d", failed))))
+	}
 	if strings.TrimSpace(label) != "" {
-		parts = append(parts, strings.TrimSpace(label))
+		parts = append(parts, p.Dim(strings.TrimSpace(label)))
 	}
 	if elapsed >= 100*time.Millisecond {
-		parts = append(parts, ui.FormatDuration(elapsed))
+		parts = append(parts, p.Dim(ui.FormatDuration(elapsed)))
 	}
 	if strings.TrimSpace(meta) != "" {
-		parts = append(parts, strings.TrimSpace(meta))
+		parts = append(parts, p.Dim(strings.TrimSpace(meta)))
 	}
-	return fmt.Sprintf("  %s  %s", bar, p.Dim(strings.Join(parts, " · ")))
+	return fmt.Sprintf("  %s  %s", bar, strings.Join(parts, p.Dim(" · ")))
 }
 
 func formatMultiTaskLineWithTotal(p ui.Palette, task *multiTask, taskTotal int, nameWidth int) string {
@@ -488,7 +506,7 @@ func formatMultiEventLine(p ui.Palette, task *multiTask, nameWidth int) string {
 	return line
 }
 
-func renderBar(p ui.Palette, done, total, width int) string {
+func renderBar(p ui.Palette, done, failed, total, width int) string {
 	if total <= 0 {
 		total = 1
 	}
@@ -498,18 +516,41 @@ func renderBar(p ui.Palette, done, total, width int) string {
 	if done > total {
 		done = total
 	}
+	if failed < 0 {
+		failed = 0
+	}
+	if failed > done {
+		failed = done
+	}
 	filledCount := int(float64(done) / float64(total) * float64(width))
 	if filledCount > width {
 		filledCount = width
 	}
 	filledCh, tipCh, emptyCh := p.BarChars()
 	if filledCount >= width {
-		return p.Success(strings.Repeat(filledCh, width))
+		full := strings.Repeat(filledCh, width)
+		switch {
+		case failed >= total:
+			return p.Error(full)
+		case failed > 0:
+			return p.Warn(full)
+		default:
+			return p.Success(full)
+		}
 	}
 	if filledCount == 0 {
 		return p.Dim(strings.Repeat(emptyCh, width))
 	}
-	return p.Accent(strings.Repeat(filledCh, filledCount-1)+tipCh) + p.Dim(strings.Repeat(emptyCh, width-filledCount))
+	activeSeg := strings.Repeat(filledCh, filledCount-1) + tipCh
+	emptySeg := p.Dim(strings.Repeat(emptyCh, width-filledCount))
+	switch {
+	case failed > 0 && failed == done:
+		return p.Error(activeSeg) + emptySeg
+	case failed > 0:
+		return p.Warn(activeSeg) + emptySeg
+	default:
+		return p.Accent(activeSeg) + emptySeg
+	}
 }
 
 func multiTaskNameWidth(names []string) int {

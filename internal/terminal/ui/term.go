@@ -16,6 +16,7 @@ const defaultTerminalWidth = 80
 // Capabilities 描述目标输出流的终端能力。
 type Capabilities struct {
 	IsTTY          bool
+	Interactive    bool
 	ColorEnabled   bool
 	UnicodeEnabled bool
 	Width          int
@@ -87,6 +88,16 @@ func IsTerminal(w io.Writer) bool {
 	return term.IsTerminal(int(f.Fd()))
 }
 
+// SupportsInteractiveANSI 判断目标输出流是否支持交互式 ANSI CSI 刷新（必须是 TTY 且 TERM != dumb）。
+func SupportsInteractiveANSI(w io.Writer) bool {
+	return SupportsInteractiveANSIWithEnv(w, os.LookupEnv)
+}
+
+// SupportsInteractiveANSIWithEnv 使用显式环境变量查询函数判断是否支持交互式 ANSI CSI 刷新。
+func SupportsInteractiveANSIWithEnv(w io.Writer, lookupEnv func(string) (string, bool)) bool {
+	return IsTerminal(w) && !isDumbTerm(lookupEnv)
+}
+
 // TerminalWidth 返回目标输出流的终端列宽，无法获取时回落到 COLUMNS 环境变量或 80。
 func TerminalWidth(w io.Writer) int {
 	return detectWidth(w, os.LookupEnv)
@@ -104,15 +115,25 @@ func DetectWithEnv(w io.Writer, lookupEnv func(string) (string, bool), flagNoCol
 		lookupEnv = func(string) (string, bool) { return "", false }
 	}
 	isTTY := IsTerminal(w)
+	interactive := isTTY && !isDumbTerm(lookupEnv)
 	colorEnabled := resolveColorEnabled(isTTY, flagNoColor, lookupEnv)
 	unicodeEnabled := resolveUnicodeEnabled(lookupEnv)
 	width := detectWidth(w, lookupEnv)
 	return Capabilities{
 		IsTTY:          isTTY,
+		Interactive:    interactive,
 		ColorEnabled:   colorEnabled,
 		UnicodeEnabled: unicodeEnabled,
 		Width:          width,
 	}
+}
+
+func isDumbTerm(lookupEnv func(string) (string, bool)) bool {
+	if lookupEnv == nil {
+		return false
+	}
+	termVal, ok := lookupEnv("TERM")
+	return ok && strings.EqualFold(strings.TrimSpace(termVal), "dumb")
 }
 
 func resolveColorEnabled(isTTY bool, flagNoColor bool, lookupEnv func(string) (string, bool)) bool {
@@ -122,7 +143,7 @@ func resolveColorEnabled(isTTY bool, flagNoColor bool, lookupEnv func(string) (s
 	if flagNoColor {
 		return false
 	}
-	if termVal, ok := lookupEnv("TERM"); ok && strings.EqualFold(strings.TrimSpace(termVal), "dumb") {
+	if isDumbTerm(lookupEnv) {
 		return false
 	}
 	if forceVal, ok := lookupEnv("FORCE_COLOR"); ok {
@@ -135,7 +156,7 @@ func resolveColorEnabled(isTTY bool, flagNoColor bool, lookupEnv func(string) (s
 }
 
 func resolveUnicodeEnabled(lookupEnv func(string) (string, bool)) bool {
-	if termVal, ok := lookupEnv("TERM"); ok && strings.EqualFold(strings.TrimSpace(termVal), "dumb") {
+	if isDumbTerm(lookupEnv) {
 		return false
 	}
 	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {

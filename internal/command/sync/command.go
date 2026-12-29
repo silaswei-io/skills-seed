@@ -475,13 +475,16 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	}
 
 	runErr := workspacediscovery.RunProjectTasks(ctx, selectedProjects, projectParallelism, func(ctx context.Context, project config.WorkspaceProjectConfig) error {
+		progressName := commandutil.WorkspaceProjectProgressName(project)
 		childCont, err := syncOpenWorkspaceChild(ctx, projectRoot, project)
 		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				childProgress.Fail(progressName, i18n.Get("LearnWorkspaceProjectProgressFailed"))
+			}
 			return err
 		}
 		defer childCont.Close()
 
-		progressName := commandutil.WorkspaceProjectProgressName(project)
 		applicableRules := ruleoutput.ApplicableToProject(workspaceRules, project.ID, project.Path)
 		childLearnCtx, collector := generator.WithScanCollector(maintained.WithScopedRules(ctx, applicableRules))
 		learnReq := baseLearnReq
@@ -499,7 +502,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 			},
 		})
 		if err != nil {
-			childProgress.Fail(progressName, i18n.Get("LearnWorkspaceProjectProgressFailed"))
+			if !errors.Is(err, context.Canceled) {
+				childProgress.Fail(progressName, i18n.Get("LearnWorkspaceProjectProgressFailed"))
+			}
 			return fmt.Errorf("%s: %w", i18n.Get("SyncLearnFailed"), err)
 		}
 		learnChanged := syncflow.ShouldGenerateAfterLearn(result)
@@ -526,7 +531,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 				childGenOpts.FileChanges = precomputed.FileChanges
 			}
 			if err := dependencies.GenerateChild(childCont, childGenOpts); err != nil {
-				childProgress.Fail(progressName, i18n.Get("GenerateWorkspaceProjectProgressFailed"))
+				if !errors.Is(err, context.Canceled) {
+					childProgress.Fail(progressName, i18n.Get("GenerateWorkspaceProjectProgressFailed"))
+				}
 				return fmt.Errorf("%s: %w", i18n.Get("SyncGenerateFailed"), err)
 			}
 		}

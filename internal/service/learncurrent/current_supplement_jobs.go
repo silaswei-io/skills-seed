@@ -378,20 +378,21 @@ func newBatchProgressTracker(totalBatches, totalModules int, supplementLabel str
 
 func (p *batchProgressTracker) markStarted(job moduleBatchJob) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.inFlight[job.number] = "running"
-	p.mu.Unlock()
-	p.publish()
+	p.publishLocked()
 }
 
 func (p *batchProgressTracker) markHealing(job moduleBatchJob) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.inFlight[job.number] = "healing"
-	p.mu.Unlock()
-	p.publish()
+	p.publishLocked()
 }
 
 func (p *batchProgressTracker) markFinished(job moduleBatchJob) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	delete(p.inFlight, job.number)
 	p.completedBatches++
 	p.completedModules += len(job.packs)
@@ -399,12 +400,12 @@ func (p *batchProgressTracker) markFinished(job moduleBatchJob) {
 		p.completedModules = p.totalModules
 	}
 	p.cooldownNote = ""
-	p.mu.Unlock()
-	p.publish()
+	p.publishLocked()
 }
 
 func (p *batchProgressTracker) onRetryEvent(info agent.RetryInfo) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	switch info.Status {
 	case agent.RetryProgressStatusCooldown:
 		waitText := info.WaitDuration.Round(time.Second).String()
@@ -417,8 +418,7 @@ func (p *batchProgressTracker) onRetryEvent(info agent.RetryInfo) {
 	case agent.RetryProgressStatusRecovered, agent.RetryProgressStatusAttempt:
 		p.cooldownNote = ""
 	}
-	p.mu.Unlock()
-	p.publish()
+	p.publishLocked()
 }
 
 func (p *batchProgressTracker) completedCount() int {
@@ -428,15 +428,20 @@ func (p *batchProgressTracker) completedCount() int {
 }
 
 func (p *batchProgressTracker) publish() {
-	if p == nil || p.steps == nil {
+	if p == nil {
 		return
 	}
 	p.mu.Lock()
-	completedBatches := p.completedBatches
-	totalBatches := p.totalBatches
-	completedModules := p.completedModules
-	totalModules := p.totalModules
-	cooldownNote := p.cooldownNote
+	defer p.mu.Unlock()
+	p.publishLocked()
+}
+
+// publishLocked 在 p.mu 持锁临界区内串行生成快照并推送至 steps.DetailWithLines，
+// 保证并发完成与重试事件下进度展示严格单调非递减，绝不被旧快照覆写倒退。
+func (p *batchProgressTracker) publishLocked() {
+	if p == nil || p.steps == nil {
+		return
+	}
 	nums := make([]int, 0, len(p.inFlight))
 	for num := range p.inFlight {
 		nums = append(nums, num)
@@ -453,13 +458,12 @@ func (p *batchProgressTracker) publish() {
 			inFlightParts = append(inFlightParts, fmt.Sprintf("batch#%d", num))
 		}
 	}
-	p.mu.Unlock()
 
 	header := i18n.GetWithParams("LearnLocalSupplementDetail", map[string]interface{}{
-		"Batch":        completedBatches,
-		"TotalBatches": totalBatches,
-		"Completed":    completedModules,
-		"Total":        totalModules,
+		"Batch":        p.completedBatches,
+		"TotalBatches": p.totalBatches,
+		"Completed":    p.completedModules,
+		"Total":        p.totalModules,
 	})
 	var details []string
 	if len(inFlightParts) > 0 {
@@ -472,8 +476,8 @@ func (p *batchProgressTracker) publish() {
 			"Count": healingCount,
 		}))
 	}
-	if cooldownNote != "" {
-		details = append(details, "    "+cooldownNote)
+	if p.cooldownNote != "" {
+		details = append(details, "    "+p.cooldownNote)
 	}
 	p.steps.DetailWithLines(p.supplementLabel, header, details)
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1048,4 +1050,76 @@ func TestBatchProgressTrackerMonotonicCountsHealAndCooldown(t *testing.T) {
 	require.Contains(t, joined, "已完成 3/3 批")
 	require.Contains(t, joined, "候选模块")
 	require.NotContains(t, joined, "候选文件")
+}
+
+func TestBatchProgressTrackerConcurrentMonotonicStress(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	const totalBatches = 64
+	const workers = 8
+
+	var recMu sync.Mutex
+	var observedBatches []int
+	var observedModules []int
+	batchPattern := regexp.MustCompile(`已完成 (\d+)/64 批 · 已处理 (\d+)/128 个候选模块`)
+
+	runner := commandutil.NewConsoleStepRunner(commandutil.ConsoleStepRunnerOptions{
+		TotalSteps: 1,
+		OnStepUpdate: func(label string) {
+			matches := batchPattern.FindStringSubmatch(label)
+			if len(matches) != 3 {
+				return
+			}
+			b, err1 := strconv.Atoi(matches[1])
+			m, err2 := strconv.Atoi(matches[2])
+			if err1 != nil || err2 != nil {
+				return
+			}
+			recMu.Lock()
+			observedBatches = append(observedBatches, b)
+			observedModules = append(observedModules, m)
+			recMu.Unlock()
+		},
+	})
+
+	tracker := newBatchProgressTracker(totalBatches, totalBatches*2, i18n.Get("LearnLocalSupplement"), runner)
+	jobs := make(chan moduleBatchJob, totalBatches)
+	for i := 1; i <= totalBatches; i++ {
+		jobs <- moduleBatchJob{number: i, packs: []*moduleStructuralPack{{}, {}}}
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			for job := range jobs {
+				tracker.markStarted(job)
+				if job.number%3 == 0 {
+					tracker.onRetryEvent(agent.RetryInfo{Status: agent.RetryProgressStatusCooldown, WaitDuration: 2 * time.Second})
+				}
+				if job.number%4 == 0 {
+					tracker.markHealing(job)
+				}
+				if job.number%3 == 0 {
+					tracker.onRetryEvent(agent.RetryInfo{Status: agent.RetryProgressStatusRecovered})
+				}
+				tracker.markFinished(job)
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	require.Equal(t, totalBatches, tracker.completedCount())
+	require.NotEmpty(t, observedBatches)
+	require.Equal(t, totalBatches, observedBatches[len(observedBatches)-1])
+	require.Equal(t, totalBatches*2, observedModules[len(observedModules)-1])
+
+	for i := 1; i < len(observedBatches); i++ {
+		require.GreaterOrEqual(t, observedBatches[i], observedBatches[i-1],
+			"completed batches regressed at index %d: %d -> %d", i, observedBatches[i-1], observedBatches[i])
+		require.GreaterOrEqual(t, observedModules[i], observedModules[i-1],
+			"completed modules regressed at index %d: %d -> %d", i, observedModules[i-1], observedModules[i])
+	}
 }
