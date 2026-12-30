@@ -6,25 +6,26 @@
 
 > 发布日期：2026-12-30
 
-### 1跳高密度 SKILL.md、多主题参考页与微文件无损内联
+### 经典分层 RAG 目录、轻量外层 `SKILL.md` 模块检索表与条件触发规则
 
-- **扁平化 1跳技能入口与单一主题参考页**：将单仓生成产物重构为高密度主入口 `SKILL.md` 与主题清晰的独立参考页（`references/entries.md`、`references/constraints.md`、`references/architecture.md`，以及按需生成的 `idl-contracts.md`、`bindings-summary.md`、`cross-project-rules.md`），显著降低 Agent 检索跳转深度。
-- **统一 `ReferenceDoc` 单源预渲染与微文件护栏**：建立单一数据模型预渲染与 `IsMicroReferenceMarkdown` 全覆盖判定管线，不足独立成页的参考文档自动同源无损内联回 `SKILL.md` 并隐藏外链，保持 0 微文件与标题层级连续；完整保留 `BusinessMethod.Description` 与全量 `Usage`、`Layer.Responsibilities` 与全部 `Layer.Files`、硬约束语义及全部源码锚点，实现零信息丢失。
+- **经典分层 RAG 参考目录**：坚持职责清晰的经典分层参考结构（`references/modules/*.md`、`references/modules.md`、`references/patterns/*.md`、`references/business-methods.md` 与分组详情页、`references/project-overview.md`、`references/project-spec.md`、`references/project-docs.md`、`references/code-navigation.md`，以及按需生成的 `idl-contracts.md`、`bindings-summary.md`、`cross-project-rules.md`），保持 0.0% 微文件率与完整源码主证据覆盖。
+- **轻量清爽外层 `SKILL.md` 与 2 跳模块直达检索表**：将单仓主入口 `SKILL.md` 升级为 ~3–5 KB 的 RAG 检索路由页——显眼前置命令执行边界、手写 `rules/`、`workflows/` 与权威原文，内置 3 条可执行「按需读取规则」（改代码命中模块先读单个 `references/modules/<mod>.md`；新增公共工具或核心逻辑先查 `references/business-methods.md`；查调用链/影响面直接运行 `skills-seed codegraph`），并以紧凑单行「模块知识直达检索表」（源码目录、检索关键词与高风险信号、2 跳直达链接）搭配分层参考书架与实时代码图提示，大幅降低按需读取上下文成本。
+- **安全回收旧版残留参考文件**：升级同步 `sync` 时基于 manifest、逐段 `Lstat` 软链拒绝与 `CanonicalWithinRoot` 边界校验（`resolveSafeLegacyPath`）及严格模板指纹保护，自动清理升级遗留的非分层旧参考文件，绝不误删用户手工维护文件或软链。
 
-### 旧版碎片安全自动回收与受管子技能软链
+### Git / Submodule Worktree 只读回退与主仓物理零写入
 
-- **旧版多跳碎片自动回收与路径安全原语**：升级同步 `sync` 时基于与 v1.0.1 模板头强绑定的多特征合取指纹自动清理历史碎片文件与空目录；回收前逐段执行 `Lstat` 软链拒绝、`CanonicalWithinRoot` 边界校验与目录精确名核对，杜绝软链穿透与大小写误删，绝不触碰用户手工维护文件。
-- **工作区 `workspace.expose_child_skills` 与两阶段受管软链同步**：新增工作区可选子技能暴露配置并补齐 YAML 往返落盘；统一受管根/子软链的生命周期、过期降级记录收敛与两阶段先清理后创建流程，避免改名冲突与 Windows 降级死循环；工作区路由漂移校验精准收窄至路由表节并覆盖子仓 `SKILL.md` 改名检测。
+- **4 类 Worktree / Submodule 场景主仓索引只读回退**：支持独立嵌套仓、linked worktree、worktree 内 submodule（未初始化/已初始化）及链式 submodule worktree 下精准识别 Git 边界（`isGitBoundaryDir` 截断嵌套 worktree 穿透同时放行主仓正常 submodule），自动只读回退主仓 `.codegraph/codegraph.db` 并准确检测 `HEAD` / gitlink 陈旧度与 orphan 分支。
+- **统一 `gitRunner` 与物理零写入 SQLite 只读通道**：集中化只读 Git 调用，净化全部 `GIT_*` 环境变量并强制附加 `--no-optional-locks`、`-c core.fsmonitor=false` 与 `--local`；`bridge.cjs` 严格只读通道改由 Go 侧托管 `0700` 隔离快照临时目录并结合 `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`、`bigint` 元数据校验与隔离副本热 `-wal`/`-journal` 恢复，确保在 `0555` 只读或并发主仓目录下物理零写入、零建文件。
 
-### Git / Submodule Worktree 只读回退与主仓零写入
-
-- **4 类 Worktree / Submodule 场景主仓索引只读回退**：支持在独立嵌套仓、linked worktree、worktree 内 submodule（未初始化/已初始化）及链式 submodule worktree 下精准识别 Git 边界（`isGitBoundaryDir` 截断嵌套 worktree 穿透同时放行主仓正常 submodule），自动只读回退主仓 `.codegraph/codegraph.db` 并准确检测 `HEAD` / gitlink 陈旧度与 orphan 分支。
-- **统一 `gitRunner` 与物理零写入 SQLite 只读通道**：集中化只读 Git 调用，净化全部 `GIT_*` 环境变量并强制附加 `--no-optional-locks`、`-c core.fsmonitor=false` 与 `--local`；`bridge.cjs` 严格只读通道改由 Go 侧托管 `0700` 快照临时目录并结合 `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`、`bigint` 元数据校验与隔离副本热 `-wal`/`-journal` 恢复，确保在 `0555` 只读或并发主仓目录下物理 0 写入、0 建文件。
-
-### 一等 ReadOnly 运行模式与 CommonMark 安全渲染原语
+### 一等 `ReadOnly` 运行模式与两阶段受管软链同步
 
 - **显式 `ReadOnly` 运行模式契约**：在 `bootstrap` 与 `container` 建立一等只读契约，`codegraph`、`status`、`sync --dry-run`（含工作区子仓容器）统一跳过文件日志写入、旧快照缓存清理与默认 `config.yaml` 自动落盘。
-- **CommonMark 安全代码与围栏原语**：新增 `mdCode` 行内代码定界与 `mdCodeBlock` 动态多反引号围栏模板原语，统一严格 0–3 空格围栏解析与标题元信息边界处理，防止函数签名、反例或内嵌围栏破坏 Markdown 结构与就绪度审计。
+- **工作区 `workspace.expose_child_skills` 与两阶段受管软链同步**：新增工作区可选子技能暴露配置并补齐 YAML 往返落盘；统一受管根/子软链的生命周期、过期降级记录收敛与两阶段先清理后创建流程，避免改名冲突与 Windows 降级死循环；工作区路由漂移校验精准收窄至路由表节并覆盖子仓 `SKILL.md` 改名检测。
+
+### 全量模板 CommonMark 安全渲染加固与细节打磨
+
+- **全量模板 `mdCode` / `mdCodeBlock` / `mdCell` / `mdLinkText` 加固**：全面采用 CommonMark 动态多反引号行内代码定界、多行围栏、表格转义与链接标签转义原语，覆盖全部中英文项目与工作区模板，统一严格 0–3 空格围栏解析与 `AuditReadiness` 校验，彻底消除路径、符号与 `ScopePath` 中内嵌反引号、竖线或 Markdown 链接片段引发的断链与结构破坏。
+- **微文件与渲染细节优化**：为 `code-navigation*.md.tmpl` 补充简洁常用查询速查，确保无权威规则文件与 0 符号仓库同样稳定满足非微文件门槛；优化模块检索词 ASCII 词边界截断与纯资源项目文案去重。
 
 ## [v1.0.1]
 
