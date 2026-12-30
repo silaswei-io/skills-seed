@@ -4,18 +4,18 @@ Deterministically generated from the local CodeGraph IDL index without LLM calls
 {{range .Groups}}
 ## {{.Title}}
 {{range .Files}}
-### `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}}
+### {{mdCode .Path}}{{if .Package}} ({{mdCode (printf "package %s" .Package)}}){{end}}
 {{range .Services}}
-- **service `{{.Name}}`** (`L{{.Line}}`){{range .RPCs}}
+- **service {{mdCode .Name}}** (`L{{.Line}}`){{range .RPCs}}
   - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
   - *{{.OmittedOperations}} more RPCs omitted; inspect the contract file directly*{{end}}{{end}}{{if .Operations}}{{range .Operations}}
 - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
 - *{{.OmittedOperations}} more operations omitted; inspect the contract file directly*{{end}}{{end}}{{if .TopTypes}}
-- Top-level messages/types ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}, `{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} ({{.TotalTopTypeCount}} total){{end}}{{end}}
+- Top-level messages/types ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}, {{mdCode $t}}{{else}}{{mdCode $t}}{{end}}{{end}}{{if .OmittedTopTypes}} ({{.TotalTopTypeCount}} total){{end}}{{end}}
 {{end}}{{end}}{{if .ExternalReferenceDocs}}
 ## External Reference Specs Under Docs (Excluded From Active Counts)
 
 The following OpenAPI/Swagger files under reference documentation directories (`docs/`, `doc/`, etc.) are kept separate from active in-repo contracts; inspect them directly if needed:
 {{range .ExternalReferenceDocs}}
-- `{{.}}`{{end}}
+- {{mdCode .}}{{end}}
 {{end}}

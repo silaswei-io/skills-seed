@@ -18,7 +18,7 @@ Only saved navigation knowledge is listed. Verify current source and applicable 
 
 {{.Description}}
 {{range .Responsibilities}}- {{.}}
-{{end}}{{range .Files}}- `{{.}}`
+{{end}}{{range .Files}}- {{mdCode .}}
 {{end}}{{end}}{{end}}
 {{if .DependencyGraph}}## Module Dependencies
 

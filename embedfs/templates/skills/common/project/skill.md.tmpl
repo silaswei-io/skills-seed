@@ -16,19 +16,19 @@ description: {{yamlQuote .SkillDescription}}
 
 以下约束来自项目权威文件，执行相关命令前必须遵守（`forbidden` 禁止；`describe_only` 仅说明；`requires_authorization` 需本轮明确授权；`allowed` 仍服从当前指令）：
 
-{{range .CommandRules}}- **{{.Title}}** (`{{.CommandPolicy}}`)：{{.Rule}}{{if .AppliesTo}}；适用：{{range $i, $scope := .AppliesTo}}{{if $i}}、{{end}}`{{$scope}}`{{end}}{{end}}（来源：`{{.Source}}`{{if .Section}} / {{.Section}}{{end}}）
+{{range .CommandRules}}- **{{.Title}}** ({{mdCode .CommandPolicy}})：{{.Rule}}{{if .AppliesTo}}；适用：{{range $i, $scope := .AppliesTo}}{{if $i}}、{{end}}{{mdCode $scope}}{{end}}{{end}}（来源：{{mdCode .Source}}{{if .Section}} / {{.Section}}{{end}}）
 {{end}}
 {{end}}{{if .RuleReferences}}## 用户规则
 
 命中项目或路径范围时须先读完整规则；显式规则高于代码与学习摘要。
 
-{{range .RuleReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}；路径：{{range $i, $path := .Paths}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{else}}；适用于整个项目{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
+{{range .RuleReferences}}- **[{{mdLinkText .Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}；路径：{{range $i, $path := .Paths}}{{if $i}}、{{end}}{{mdCode $path}}{{end}}{{else}}；适用于整个项目{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}{{mdCode $term}}{{end}}{{end}}
 {{end}}
 {{end}}{{if .WorkflowReferences}}## 用户工作流
 
 涉及测试、部署、发布或验收时先读完整工作流文档；与当前用户指令冲突时以当前指令为准并说明偏离。
 
-{{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
+{{range .WorkflowReferences}}- **[{{mdLinkText .Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}{{mdCode $term}}{{end}}{{end}}
 {{end}}
 {{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}{{mdCode $path}}{{end}}（改动前按适用范围核对，显式规则高于代码与学习摘要）。
 

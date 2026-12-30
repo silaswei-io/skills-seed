@@ -4,18 +4,18 @@
 {{range .Groups}}
 ## {{.Title}}
 {{range .Files}}
-### `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}}
+### {{mdCode .Path}}{{if .Package}} ({{mdCode (printf "package %s" .Package)}}){{end}}
 {{range .Services}}
-- **service `{{.Name}}`** (`L{{.Line}}`){{range .RPCs}}
+- **service {{mdCode .Name}}** (`L{{.Line}}`){{range .RPCs}}
   - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
   - *其余 {{.OmittedOperations}} 个 RPC 请直接查看原始契约文件*{{end}}{{end}}{{if .Operations}}{{range .Operations}}
 - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
 - *其余 {{.OmittedOperations}} 个接口/操作请直接查看原始契约文件*{{end}}{{end}}{{if .TopTypes}}
-- 顶层消息/类型 ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}、`{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} 等共 {{.TotalTopTypeCount}} 项{{end}}{{end}}
+- 顶层消息/类型 ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}、{{mdCode $t}}{{else}}{{mdCode $t}}{{end}}{{end}}{{if .OmittedTopTypes}} 等共 {{.TotalTopTypeCount}} 项{{end}}{{end}}
 {{end}}{{end}}{{if .ExternalReferenceDocs}}
 ## 参考文档目录下的外部接口规范（未计入现役契约统计）
 
 以下位于 `docs/`/`doc/` 等参考文档目录下的 OpenAPI/Swagger 文件已与仓内现役契约隔离，按需直接查阅原文：
 {{range .ExternalReferenceDocs}}
-- `{{.}}`{{end}}
+- {{mdCode .}}{{end}}
 {{end}}

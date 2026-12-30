@@ -6,12 +6,12 @@ This file provides module navigation. Module paths come from current source, and
 {{if gt (len .KeyModules) 5}}
 ## Table Of Contents
 
-{{$usedAnchors := newAnchorTracker}}{{range .KeyModules}}- [{{.DisplayName}}](#{{nextAnchor $usedAnchors .DisplayName}})
+{{$usedAnchors := newAnchorTracker}}{{range .KeyModules}}- [{{mdLinkText .DisplayName}}](#{{nextAnchor $usedAnchors .DisplayName}})
 {{end}}
 {{end}}
 
 {{range .KeyModules}}
-## {{.DisplayName}}
+## {{mdLinkText .DisplayName}}
 
 - **Source path**: {{mdCode .Path}}
 {{if .Description}}- **Responsibility**: {{.Description}}

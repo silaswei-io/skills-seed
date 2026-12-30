@@ -1,8 +1,8 @@
 # {{.ProjectName}} Project Spec
 
 **Language**: {{.Language}}
-{{if .ProjectID}}**Project ID**: `{{.ProjectID}}`
-{{end}}{{if .ScopePath}}**Scope**: `{{.ScopePath}}`
+{{if .ProjectID}}**Project ID**: {{mdCode .ProjectID}}
+{{end}}{{if .ScopePath}}**Scope**: {{mdCode .ScopePath}}
 {{end}}{{if .WorkspaceRole}}**Workspace Role**: {{.WorkspaceRole}}
 {{end}}**Generated At**: {{.GeneratedAt}}
 
@@ -24,17 +24,17 @@
 
 {{if .RuleReferences}}Complete user-maintained rule text:
 
-{{range .RuleReferences}}- [{{.Name}}]({{.Path}}){{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{else}}; applies to the whole project{{end}}
+{{range .RuleReferences}}- [{{mdLinkText .Name}}]({{.Path}}){{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}{{mdCode $path}}{{end}}{{else}}; applies to the whole project{{end}}
 {{end}}
 {{end}}
-{{if .EngineeringRules}}{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: `{{.Source}}`{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}})
+{{if .EngineeringRules}}{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: {{mdCode .Source}}{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}{{mdCode $path}}{{end}}{{end}})
 {{end}}{{end}}{{if not .EngineeringRules}}{{if not .RuleReferences}}No additional authority summary is stored; follow the user instructions and applicable sources below.
 {{end}}{{end}}
 {{if .AuthorityCoverage}}## Authority Sync Coverage
 
 This list makes the input boundary included in authority sync auditable. An included section does not necessarily produce a retained rule.
 
-{{range .AuthorityCoverage}}- `{{.Source}}`{{if .Sections}}: {{range $i, $section := .Sections}}{{if $i}}, {{end}}{{$section}}{{end}}{{else}} (file-level coverage){{end}}
+{{range .AuthorityCoverage}}- {{mdCode .Source}}{{if .Sections}}: {{range $i, $section := .Sections}}{{if $i}}, {{end}}{{$section}}{{end}}{{else}} (file-level coverage){{end}}
 {{end}}
 {{end}}
 {{if .AuthorityPaths}}
@@ -42,5 +42,5 @@ This list makes the input boundary included in authority sync auditable. An incl
 
 Paths are relative to the project root. Read root instructions first, then instructions applicable to the changed directory. Directory rules do not automatically apply repository-wide. These are discovered instruction locations, not a claim that their rules have been extracted; verify architectural, path, or implementation descriptions against current source rather than treating stale root instructions as outranking code.
 
-{{range .AuthorityPaths}}- `{{.}}`
+{{range .AuthorityPaths}}- {{mdCode .}}
 {{end}}{{end}}

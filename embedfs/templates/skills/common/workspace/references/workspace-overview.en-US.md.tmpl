@@ -20,7 +20,7 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 {{if .HasProjectNotes}}
 ### Child Responsibilities And Stacks
 
-{{range .ProjectsWithNotes}}- **`{{.ID}}`**{{if .Responsibility}}: {{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}; {{else}}: {{end}}frameworks/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
+{{range .ProjectsWithNotes}}- **{{mdCode .ID}}**{{if .Responsibility}}: {{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}; {{else}}: {{end}}frameworks/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}{{mdCode $framework}}{{end}}{{end}}
 {{end}}
 {{end}}
 
@@ -28,7 +28,7 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 ## Child Project Dependencies
 
 {{range .Dependencies}}
-- `{{.FromProjectID}}` -> `{{.To.Value}}` ({{.To.Kind}}): {{.Reason}}
+- {{mdCode .FromProjectID}} -> {{mdCode .To.Value}} ({{.To.Kind}}): {{.Reason}}
 {{end}}
 {{end}}
 
@@ -36,8 +36,8 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 ## Impact Routes
 
 {{range .ImpactRoutes}}
-- `{{.PathPattern}}`
-  - Affected projects: {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}`{{$id}}`{{end}}
+- {{mdCode .PathPattern}}
+  - Affected projects: {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}
   - Reason: {{.Reason}}
 {{end}}
 {{end}}
@@ -48,9 +48,9 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 {{if .HasContracts}}
 {{range .Contracts}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .Producers}}- Producers: {{range $i, $id := .Producers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
-  {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .Producers}}- Producers: {{range $i, $id := .Producers}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
+  {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
   - Check producers, consumers, derived artifacts, and adapters together when changing this path.
 {{end}}
 {{else}}
@@ -61,8 +61,8 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 {{if .HasShared}}
 {{range .Shared}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
   - Check all child projects that import, bundle, or generate from this shared path.
 {{end}}
 {{else}}
@@ -73,8 +73,8 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 {{if .HasInfra}}
 {{range .Infra}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .AffectedProjects}}- Affected projects: {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .AffectedProjects}}- Affected projects: {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
   - Check affected child projects when changing environment variables, routing, or middleware configuration.
 {{end}}
 {{else}}
@@ -86,7 +86,7 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 The following hand-authored specialized skills live alongside the workspace root skill; read the matching `SKILL.md` first when a task fits its domain:
 
-{{range .SiblingSkills}}- **{{.Name}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}
+{{range .SiblingSkills}}- **{{.Name}}** ({{mdCode .Path}}){{if .Description}}: {{.Description}}{{end}}
 {{end}}
 {{end}}
 ## Decision Rules

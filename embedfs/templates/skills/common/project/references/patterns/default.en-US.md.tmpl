@@ -39,7 +39,7 @@ This page only covers {{.Category}} category conventions. If the task crosses on
 
 {{range .Claims}}
 - **{{.Title}}**{{if .OperationalRisk}} `[operational_risk]`{{end}}{{if .Text}}: {{.Text}}{{end}}
-  - Evidence: {{.EvidenceCount}} source files{{if .Scope}}, scope `{{.Scope}}`{{end}}
+  - Evidence: {{.EvidenceCount}} source files{{if .Scope}}, scope {{mdCode .Scope}}{{end}}
   {{if .Locations}}- Locations: {{range .Locations}}{{mdCode .}} {{end}}
 {{end}}{{if .BadExample}}  - Anti-pattern: {{mdCode .BadExample}}
 {{end}}{{end}}

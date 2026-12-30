@@ -39,7 +39,7 @@
 
 {{range .Claims}}
 - **{{.Title}}**{{if .OperationalRisk}} `[operational_risk]`{{end}}{{if .Text}}: {{.Text}}{{end}}
-  - 证据：{{.EvidenceCount}} 个源码文件{{if .Scope}}，范围 `{{.Scope}}`{{end}}
+  - 证据：{{.EvidenceCount}} 个源码文件{{if .Scope}}，范围 {{mdCode .Scope}}{{end}}
   {{if .Locations}}- 位置：{{range .Locations}}{{mdCode .}} {{end}}
 {{end}}{{if .BadExample}}  - 反例：{{mdCode .BadExample}}
 {{end}}{{end}}

@@ -4,21 +4,21 @@ Deterministically extracted with Go's standard `go/parser` without LLM calls. Th
 
 ## Canonical Representative Files (Architecture-Deduplicated)
 {{range .RepresentativeFiles}}
-- `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}} — {{.ExportedFuncs}} funcs, {{.ExportedTypes}} types, {{.ExportedConsts}} consts{{if gt .VariantCount 1}} (deduplicated {{.VariantCount}} arch/OS variants{{if .CollapsedVariants}}; collapsed siblings include {{range $i, $v := .CollapsedVariants}}{{if $i}}, `{{$v}}`{{else}}`{{$v}}`{{end}}{{end}}{{if .OmittedVariants}}, etc.{{end}}{{end}}){{end}}{{end}}
+- {{mdCode .Path}}{{if .Package}} ({{mdCode (printf "package %s" .Package)}}){{end}} — {{.ExportedFuncs}} funcs, {{.ExportedTypes}} types, {{.ExportedConsts}} consts{{if gt .VariantCount 1}} (deduplicated {{.VariantCount}} arch/OS variants{{if .CollapsedVariants}}; collapsed siblings include {{range $i, $v := .CollapsedVariants}}{{if $i}}, {{mdCode $v}}{{else}}{{mdCode $v}}{{end}}{{end}}{{if .OmittedVariants}}, etc.{{end}}{{end}}){{end}}{{end}}
 {{if .FuncGroups}}
 ## Exported Functions & Methods ({{.TotalExportedFuncs}} total)
 {{range .FuncGroups}}
-### `{{.Prefix}}` ({{.TotalCount}})
+### {{mdCode .Prefix}} ({{.TotalCount}})
 {{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported functions/methods omitted; inspect the canonical representative file directly*
 {{end}}{{end}}{{end}}{{if .TypeGroups}}
 ## Exported Types ({{.TotalExportedTypes}} total)
 {{range .TypeGroups}}
-### `{{.Prefix}}` ({{.TotalCount}})
+### {{mdCode .Prefix}} ({{.TotalCount}})
 {{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported types omitted; inspect the canonical representative file directly*
 {{end}}{{end}}{{end}}{{if .ConstGroups}}
 ## Exported Constants by Prefix ({{.TotalExportedConsts}} total)
 {{range .ConstGroups}}
-- **`{{.Prefix}}`** ({{.TotalCount}}): {{range $i, $c := .Samples}}{{if $i}}, `{{$c}}`{{else}}`{{$c}}`{{end}}{{end}}{{if .OmittedCount}} (+{{.OmittedCount}} more){{end}}{{end}}
+- **{{mdCode .Prefix}}** ({{.TotalCount}}): {{range $i, $c := .Samples}}{{if $i}}, {{mdCode $c}}{{else}}{{mdCode $c}}{{end}}{{end}}{{if .OmittedCount}} (+{{.OmittedCount}} more){{end}}{{end}}
 {{end}}

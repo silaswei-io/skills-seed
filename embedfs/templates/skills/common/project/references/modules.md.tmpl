@@ -6,12 +6,12 @@
 {{if gt (len .KeyModules) 5}}
 ## 目录
 
-{{$usedAnchors := newAnchorTracker}}{{range .KeyModules}}- [{{.DisplayName}}](#{{nextAnchor $usedAnchors .DisplayName}})
+{{$usedAnchors := newAnchorTracker}}{{range .KeyModules}}- [{{mdLinkText .DisplayName}}](#{{nextAnchor $usedAnchors .DisplayName}})
 {{end}}
 {{end}}
 
 {{range .KeyModules}}
-## {{.DisplayName}}
+## {{mdLinkText .DisplayName}}
 
 - **源码路径**: {{mdCode .Path}}
 {{if .Description}}- **职责**: {{.Description}}

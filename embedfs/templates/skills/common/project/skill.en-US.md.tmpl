@@ -16,19 +16,19 @@ description: {{yamlQuote .SkillDescription}}
 
 Authoritative command constraints below apply before executing matching commands (`forbidden` = never execute; `describe_only` = explain only; `requires_authorization` = needs explicit user approval in the current turn; `allowed` = still follows current user instructions):
 
-{{range .CommandRules}}- **{{.Title}}** (`{{.CommandPolicy}}`): {{.Rule}}{{if .AppliesTo}}; applies to {{range $i, $scope := .AppliesTo}}{{if $i}}, {{end}}`{{$scope}}`{{end}}{{end}} (source: `{{.Source}}`{{if .Section}} / {{.Section}}{{end}})
+{{range .CommandRules}}- **{{.Title}}** ({{mdCode .CommandPolicy}}): {{.Rule}}{{if .AppliesTo}}; applies to {{range $i, $scope := .AppliesTo}}{{if $i}}, {{end}}{{mdCode $scope}}{{end}}{{end}} (source: {{mdCode .Source}}{{if .Section}} / {{.Section}}{{end}})
 {{end}}
 {{end}}{{if .RuleReferences}}## User Rules
 
 Read the full rule whenever a task matches its project or path scope; explicit rules outrank code and learned summaries.
 
-{{range .RuleReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{else}}; applies to the whole project{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
+{{range .RuleReferences}}- **[{{mdLinkText .Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}{{mdCode $path}}{{end}}{{else}}; applies to the whole project{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}{{mdCode $term}}{{end}}{{end}}
 {{end}}
 {{end}}{{if .WorkflowReferences}}## User Workflows
 
 Read the full workflow before testing, deploying, releasing, or accepting changes; follow the current user instruction if it overrides a saved workflow and note the difference.
 
-{{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
+{{range .WorkflowReferences}}- **[{{mdLinkText .Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}{{mdCode $term}}{{end}}{{end}}
 {{end}}
 {{end}}{{if .AuthorityPaths}}**Authoritative repo docs**: {{range $i, $path := .AuthorityPaths}}{{if $i}}, {{end}}{{mdCode $path}}{{end}} (verify applicable originals before editing; explicit constraints outrank code and learned summaries).
 

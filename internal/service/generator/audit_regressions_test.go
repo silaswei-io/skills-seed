@@ -527,3 +527,98 @@ func TestAuditBlindReviewP2_ResourceOnlyNoDuplicateTextAndWordBoundaryTruncation
 		})
 	}
 }
+
+// 二轮扫尾回归: 非业务模式（如 error 类别）及 project-spec / project-docs / modules
+// 在 ScopePath、EvidenceLocation、Source、AuthorityPaths 含反引号+链接片段时，
+// 均通过 CommonMark mdCode / mdLinkText 安全转义且 AuditReadiness 0 断链 0 断锚。
+func TestAuditBlindReviewR2_NonBusinessScopePathAndFullTemplateBacktickSafety(t *testing.T) {
+	const (
+		evilErrScope  = "pkg/err`[evil](missing-err.md)`x/sub"
+		evilErrFile   = "pkg/err`[evil](missing-loc.md)`x/handler.go"
+		evilSpecScope = "internal/spec`[evil](missing-spec.md)`/sub"
+		evilSpecSrc   = "docs/spec`[evil](missing-src.md)`.md"
+		evilAuthPath  = "AGENTS`[evil](missing-auth.md)`.md"
+	)
+
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			errPat := domain.NewPattern("p-err-bt", "Structured Error Envelope", domain.CategoryError)
+			errPat.Source = domain.SourceUserDefined
+			errPat.Confidence = 0.95
+			errPat.ScopePath = evilErrScope
+			errPat.SetDescription("Always wrap domain errors with structured codes.")
+			errPat.SetRule("Never leak raw internal errors across boundaries.")
+			errPat.BadExample = "return fmt.Errorf(`raw` [evil](missing-bad.md))"
+			errPat.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: evilErrFile, Line: 42, Symbol: "WrapDomainError", Kind: "function"},
+			}
+
+			mockPattern := &mocks.MockPatternRepository{
+				GetAllFn: func(context.Context) ([]domain.Pattern, error) {
+					return []domain.Pattern{*errPat}, nil
+				},
+			}
+			mockProfile := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+					return &domain.ProjectProfile{
+						ProjectName: "r2-escape-demo",
+						Language:    "go",
+						KeyModules: []domain.ModuleInfo{
+							{Name: "err [Module](missing-mod.md)", Path: evilErrScope, Description: "error handling module"},
+						},
+						Layers: []domain.ArchitectureLayer{
+							{Name: "domain", Description: "domain layer", Files: []string{evilErrFile}},
+						},
+						EngineeringRules: []domain.EngineeringRule{
+							{
+								Title:         "Structured Error Policy",
+								Rule:          "Use structured error wrapping",
+								Source:        evilSpecSrc,
+								AppliesTo:     []string{evilSpecScope},
+								CommandPolicy: domain.CommandPolicyForbidden,
+							},
+						},
+						AuthorityCoverage: []domain.AuthorityCoverage{
+							{Source: evilAuthPath, Sections: []string{"Error Policy"}},
+						},
+					}, nil
+				},
+			}
+
+			svc := newGeneratorService(mockPattern, mockProfile, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "r2-escape-demo", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				NavigationIndex: &codegraph.Index{
+					AuthorityPaths: []string{evilAuthPath},
+				},
+				NavigationHash: "nav-r2",
+			}), "AuditReadiness must pass when non-business ScopePath and ProjectSpec fields contain backticks and link fragments")
+
+			errorPatternMD := readGeneratedFile(t, outDir, "references", "patterns", "error.md")
+			require.Contains(t, errorPatternMD, "``"+evilErrScope+"``")
+			require.Contains(t, errorPatternMD, "``"+evilErrFile+":42 - WrapDomainError``")
+			require.Contains(t, errorPatternMD, "``return fmt.Errorf(`raw` [evil](missing-bad.md))``")
+
+			specMD := readGeneratedFile(t, outDir, "references", "project-spec.md")
+			require.Contains(t, specMD, "``"+evilSpecSrc+"``")
+			require.Contains(t, specMD, "``"+evilAuthPath+"``")
+
+			overviewMD := readGeneratedFile(t, outDir, "references", "project-overview.md")
+			require.Contains(t, overviewMD, "``"+evilErrFile+"``")
+
+			modulesMD := readGeneratedFile(t, outDir, "references", "modules.md")
+			require.Contains(t, modulesMD, `err \[Module\](missing-mod.md)`)
+			require.Contains(t, modulesMD, "``"+evilErrScope+"``")
+
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			require.Contains(t, skillMD, "``"+evilSpecSrc+"``")
+			require.Contains(t, skillMD, "``"+evilSpecScope+"``")
+
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, []domain.Pattern{*errPat})
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
+}

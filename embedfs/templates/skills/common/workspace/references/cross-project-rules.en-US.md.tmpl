@@ -11,7 +11,7 @@ This file contains only workspace routing and evidence-backed cross-project impa
 {{if .HasRules}}
 ## Explicit Rules
 
-{{range .Rules}}- **{{.Title}}**: {{.Description}}{{if .AppliesTo}} (applies to {{range $i, $ref := .AppliesTo}}{{if $i}}, {{end}}`{{$ref.Value}}` ({{$ref.Kind}}){{end}}){{end}} (source: `{{.Source}}`)
+{{range .Rules}}- **{{.Title}}**: {{.Description}}{{if .AppliesTo}} (applies to {{range $i, $ref := .AppliesTo}}{{if $i}}, {{end}}{{mdCode $ref.Value}} ({{$ref.Kind}}){{end}}){{end}} (source: {{mdCode .Source}})
 {{end}}
 {{end}}
 
@@ -20,7 +20,7 @@ This file contains only workspace routing and evidence-backed cross-project impa
 
 The following items are inferred from workspace facts and are only for navigation. Confirm them against related source before acting:
 
-{{range .Guidance}}- **{{.Title}}**: {{.Description}}{{if .AppliesTo}} (applies to {{range $i, $ref := .AppliesTo}}{{if $i}}, {{end}}`{{$ref.Value}}` ({{$ref.Kind}}){{end}}){{end}}
+{{range .Guidance}}- **{{.Title}}**: {{.Description}}{{if .AppliesTo}} (applies to {{range $i, $ref := .AppliesTo}}{{if $i}}, {{end}}{{mdCode $ref.Value}} ({{$ref.Kind}}){{end}}){{end}}
 {{end}}
 {{end}}
 
@@ -29,35 +29,35 @@ The following items are inferred from workspace facts and are only for navigatio
 
 Before modifying exported interfaces or shared models of an upstream dependency, stabilize the upstream contract and verify every consumer child project:
 
-{{range .Dependencies}}- `{{.FromProjectID}}` -> `{{.To.Value}}` ({{.To.Kind}}): {{.Reason}}
+{{range .Dependencies}}- {{mdCode .FromProjectID}} -> {{mdCode .To.Value}} ({{.To.Kind}}): {{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasRouting}}
 ## Cross-Project Routes
 
-{{range .Routing}}- `{{.PathPattern}}`: read {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}`{{$id}}`{{end}}; {{.Reason}}
+{{range .Routing}}- {{mdCode .PathPattern}}: read {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}; {{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasContracts}}
 ## Contract Paths
 
-{{range .Contracts}}- `{{.Path}}`{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+{{range .Contracts}}- {{mdCode .Path}}{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
 {{if .HasShared}}
 ## Shared Paths
 
-{{range .Shared}}- `{{.Path}}`{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+{{range .Shared}}- {{mdCode .Path}}{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
 {{if .HasInfra}}
 ## Runtime Configuration Paths
 
-{{range .Infra}}- `{{.Path}}`{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
+{{range .Infra}}- {{mdCode .Path}}{{if .Description}}: {{.Description}}{{end}}{{if .AffectedProjects}}; affects {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
@@ -71,13 +71,13 @@ Before modifying exported interfaces or shared models of an upstream dependency,
 {{if .HasLoadMultipleWhen}}
 ## Read Multiple Skills Together
 
-{{range .LoadMultipleWhen}}- {{.Condition}}: read {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}`{{$id}}`{{end}}; {{.Reason}}
+{{range .LoadMultipleWhen}}- {{.Condition}}: read {{range $i, $id := .ProjectIDs}}{{if $i}}, {{end}}{{mdCode $id}}{{end}}; {{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasParallelGuidance}}
 ## Parallel Boundaries
 
-{{range .ParallelGuidance}}- `{{.Scope.Value}}` ({{.Scope.Kind}}): {{if .Allowed}}parallel work is allowed{{else}}parallel work is not allowed{{end}}{{if .Condition}}; {{.Condition}}{{end}}
+{{range .ParallelGuidance}}- {{mdCode .Scope.Value}} ({{.Scope.Kind}}): {{if .Allowed}}parallel work is allowed{{else}}parallel work is not allowed{{end}}{{if .Condition}}; {{.Condition}}{{end}}
 {{end}}
 {{end}}

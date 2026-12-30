@@ -20,7 +20,7 @@
 {{if .HasProjectNotes}}
 ### 子项目职责与技术栈
 
-{{range .ProjectsWithNotes}}- **`{{.ID}}`**{{if .Responsibility}}：{{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}；{{else}}：{{end}}框架/运行时：{{range $i, $framework := .Frameworks}}{{if $i}}、{{end}}`{{$framework}}`{{end}}{{end}}
+{{range .ProjectsWithNotes}}- **{{mdCode .ID}}**{{if .Responsibility}}：{{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}；{{else}}：{{end}}框架/运行时：{{range $i, $framework := .Frameworks}}{{if $i}}、{{end}}{{mdCode $framework}}{{end}}{{end}}
 {{end}}
 {{end}}
 
@@ -28,7 +28,7 @@
 ## 子项目依赖
 
 {{range .Dependencies}}
-- `{{.FromProjectID}}` -> `{{.To.Value}}`（{{.To.Kind}}）：{{.Reason}}
+- {{mdCode .FromProjectID}} -> {{mdCode .To.Value}}（{{.To.Kind}}）：{{.Reason}}
 {{end}}
 {{end}}
 
@@ -36,8 +36,8 @@
 ## 影响路由
 
 {{range .ImpactRoutes}}
-- `{{.PathPattern}}`
-  - 受影响项目：{{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}`{{$id}}`{{end}}
+- {{mdCode .PathPattern}}
+  - 受影响项目：{{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}
   - 原因：{{.Reason}}
 {{end}}
 {{end}}
@@ -48,9 +48,9 @@
 
 {{if .HasContracts}}
 {{range .Contracts}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .Producers}}- 生产者：{{range $i, $id := .Producers}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
-  {{if .Consumers}}- 消费者：{{range $i, $id := .Consumers}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .Producers}}- 生产者：{{range $i, $id := .Producers}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
+  {{if .Consumers}}- 消费者：{{range $i, $id := .Consumers}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
   - 变更时同时检查生产者、消费者、派生产物和适配器。
 {{end}}
 {{else}}
@@ -61,8 +61,8 @@
 
 {{if .HasShared}}
 {{range .Shared}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .Consumers}}- 消费者：{{range $i, $id := .Consumers}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .Consumers}}- 消费者：{{range $i, $id := .Consumers}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
   - 变更后检查所有导入、打包或生成该共享内容的子项目。
 {{end}}
 {{else}}
@@ -73,8 +73,8 @@
 
 {{if .HasInfra}}
 {{range .Infra}}
-- `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
-  {{if .AffectedProjects}}- 影响项目：{{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+- {{mdCode .Path}}{{if .Description}} - {{.Description}}{{end}}
+  {{if .AffectedProjects}}- 影响项目：{{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
   - 变更时检查环境变量、路由或中间件配置影响到的子项目。
 {{end}}
 {{else}}
@@ -86,7 +86,7 @@
 
 工作区根技能目录同级还维护了以下手写专项技能；当任务命中对应专项场景时，请先读取对应 `SKILL.md`：
 
-{{range .SiblingSkills}}- **{{.Name}}** (`{{.Path}}`){{if .Description}}：{{.Description}}{{end}}
+{{range .SiblingSkills}}- **{{.Name}}** ({{mdCode .Path}}){{if .Description}}：{{.Description}}{{end}}
 {{end}}
 {{end}}
 ## 决策规则

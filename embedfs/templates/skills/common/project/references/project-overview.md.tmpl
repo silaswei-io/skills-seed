@@ -18,7 +18,7 @@
 
 {{.Description}}
 {{range .Responsibilities}}- {{.}}
-{{end}}{{range .Files}}- `{{.}}`
+{{end}}{{range .Files}}- {{mdCode .}}
 {{end}}{{end}}{{end}}
 {{if .DependencyGraph}}## 模块依赖关系
 

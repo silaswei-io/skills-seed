@@ -11,7 +11,7 @@
 {{if .HasRules}}
 ## 明确规则
 
-{{range .Rules}}- **{{.Title}}**：{{.Description}}{{if .AppliesTo}}（适用：{{range $i, $ref := .AppliesTo}}{{if $i}}、{{end}}`{{$ref.Value}}`（{{$ref.Kind}}）{{end}}）{{end}}（来源：`{{.Source}}`）
+{{range .Rules}}- **{{.Title}}**：{{.Description}}{{if .AppliesTo}}（适用：{{range $i, $ref := .AppliesTo}}{{if $i}}、{{end}}{{mdCode $ref.Value}}（{{$ref.Kind}}）{{end}}）{{end}}（来源：{{mdCode .Source}}）
 {{end}}
 {{end}}
 
@@ -20,7 +20,7 @@
 
 以下内容由工作区事实推导，只用于定位，执行前需由相关源码确认：
 
-{{range .Guidance}}- **{{.Title}}**：{{.Description}}{{if .AppliesTo}}（适用：{{range $i, $ref := .AppliesTo}}{{if $i}}、{{end}}`{{$ref.Value}}`（{{$ref.Kind}}）{{end}}）{{end}}
+{{range .Guidance}}- **{{.Title}}**：{{.Description}}{{if .AppliesTo}}（适用：{{range $i, $ref := .AppliesTo}}{{if $i}}、{{end}}{{mdCode $ref.Value}}（{{$ref.Kind}}）{{end}}）{{end}}
 {{end}}
 {{end}}
 
@@ -29,35 +29,35 @@
 
 修改被依赖方导出接口或共享模型前，先稳定上游契约并同步核查全部消费方子项目：
 
-{{range .Dependencies}}- `{{.FromProjectID}}` -> `{{.To.Value}}`（{{.To.Kind}}）：{{.Reason}}
+{{range .Dependencies}}- {{mdCode .FromProjectID}} -> {{mdCode .To.Value}}（{{.To.Kind}}）：{{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasRouting}}
 ## 跨项目路由
 
-{{range .Routing}}- `{{.PathPattern}}`：读取 {{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}`{{$id}}`{{end}}；{{.Reason}}
+{{range .Routing}}- {{mdCode .PathPattern}}：读取 {{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}；{{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasContracts}}
 ## 契约路径
 
-{{range .Contracts}}- `{{.Path}}`{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+{{range .Contracts}}- {{mdCode .Path}}{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
 {{if .HasShared}}
 ## 共享路径
 
-{{range .Shared}}- `{{.Path}}`{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+{{range .Shared}}- {{mdCode .Path}}{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
 {{if .HasInfra}}
 ## 运行时配置路径
 
-{{range .Infra}}- `{{.Path}}`{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}`{{$id}}`{{end}}{{end}}
+{{range .Infra}}- {{mdCode .Path}}{{if .Description}}：{{.Description}}{{end}}{{if .AffectedProjects}}；影响 {{range $i, $id := .AffectedProjects}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}{{end}}
 {{end}}
 {{end}}
 
@@ -71,13 +71,13 @@
 {{if .HasLoadMultipleWhen}}
 ## 同时读取多个 Skills
 
-{{range .LoadMultipleWhen}}- {{.Condition}}：读取 {{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}`{{$id}}`{{end}}；{{.Reason}}
+{{range .LoadMultipleWhen}}- {{.Condition}}：读取 {{range $i, $id := .ProjectIDs}}{{if $i}}、{{end}}{{mdCode $id}}{{end}}；{{.Reason}}
 {{end}}
 {{end}}
 
 {{if .HasParallelGuidance}}
 ## 并发边界
 
-{{range .ParallelGuidance}}- `{{.Scope.Value}}`（{{.Scope.Kind}}）：{{if .Allowed}}允许并发{{else}}不允许并发{{end}}{{if .Condition}}；{{.Condition}}{{end}}
+{{range .ParallelGuidance}}- {{mdCode .Scope.Value}}（{{.Scope.Kind}}）：{{if .Allowed}}允许并发{{else}}不允许并发{{end}}{{if .Condition}}；{{.Condition}}{{end}}
 {{end}}
 {{end}}
