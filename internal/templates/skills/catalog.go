@@ -21,10 +21,24 @@ var skillTemplateCatalog = []TemplateEntry{
 		Providers:    []string{"common", "claude", "codex"},
 	},
 	{
-		ID:           "project-reference",
-		RelativeName: "project/references/reference",
+		ID:           "project-reference-entries",
+		RelativeName: "project/references/entries",
 		Ext:          metadata.SkillsTemplateExt,
-		OutputPath:   "references/reference.md",
+		OutputPath:   "references/entries.md",
+		Providers:    []string{"common"},
+	},
+	{
+		ID:           "project-reference-constraints",
+		RelativeName: "project/references/constraints",
+		Ext:          metadata.SkillsTemplateExt,
+		OutputPath:   "references/constraints.md",
+		Providers:    []string{"common"},
+	},
+	{
+		ID:           "project-reference-architecture",
+		RelativeName: "project/references/architecture",
+		Ext:          metadata.SkillsTemplateExt,
+		OutputPath:   "references/architecture.md",
 		Providers:    []string{"common"},
 	},
 	{

@@ -1,35 +1,10 @@
-# {{.ProjectName}} On-Demand Reference
+# {{.ProjectName}} Architecture, Authoritative Rules & Engineering Docs
 
 **Language**: {{.Language}} | **Updated**: {{.LastUpdated}}
 
-This page consolidates remaining reusable entries not inlined in `SKILL.md`, full entry contracts, module/business constraints, authoritative coverage, and repository engineering docs. Read only relevant sections and verify against current source before editing.
+This page consolidates authoritative engineering rules, authority sync coverage, architecture and dependency summaries, and repository engineering/testing docs. Verify applicable originals and current source before editing.
 
-{{if or .OverflowReusableEntries .AllEntryContracts}}## Reusable Entries
-
-{{if .OverflowReusableEntries}}### Additional Reusable Entries
-
-| Entry | Source Location | When to Reuse / Avoid Rewriting |
-| --- | --- | --- |
-{{range .OverflowReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
-{{end}}
-{{end}}{{if .AllEntryContracts}}### Entry Contracts
-
-{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}, module `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
-{{if .Prerequisites}}  - Prerequisites: {{.Prerequisites}}
-{{end}}{{if .Returns}}  - Returns: {{.Returns}}
-{{end}}{{end}}
-{{end}}
-{{end}}{{if .PatternGroups}}## Constraints and Patterns
-
-{{range .PatternGroups}}### {{.Title}}
-
-{{range .Items}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}} (scope `{{.Scope}}`){{end}}: {{.Statement}}
-{{if .Locations}}  - Source anchors: {{range $i, $loc := .Locations}}{{if $i}}, {{end}}`{{$loc}}`{{end}}
-{{end}}{{if and .HardConstraint .Rule}}  - Rule: {{.Rule}}
-{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: `{{.BadExample}}`
-{{end}}{{end}}
-{{end}}
-{{end}}{{if or .EngineeringRules .AuthorityCoverage}}## Authoritative Rules & Coverage
+{{if or .EngineeringRules .AuthorityCoverage}}## Authoritative Rules & Coverage
 
 Explicit authoritative rules outrank current code and learned summaries; current code only corrects stale summaries and cannot relax authoritative constraints.
 
@@ -62,7 +37,7 @@ Explicit authoritative rules outrank current code and learned summaries; current
 {{end}}{{if .ProfileOverview.Layers}}
 ### Architecture Layers
 
-{{range .ProfileOverview.Layers}}- **{{.Name}}**{{if .Directory}} (`{{.Directory}}`){{end}}: {{.Description}}
+{{range .ProfileOverview.Layers}}- **{{.Name}}**{{if .Description}}: {{.Description}}{{end}}{{if .Responsibilities}} (responsibilities: {{range $i, $r := .Responsibilities}}{{if $i}}, {{end}}{{$r}}{{end}}){{end}}{{if .Files}} (files: {{range $i, $f := .Files}}{{if $i}}, {{end}}`{{$f}}`{{end}}){{end}}
 {{end}}{{end}}{{if .ProfileOverview.KeyModules}}
 ### Key Modules
 

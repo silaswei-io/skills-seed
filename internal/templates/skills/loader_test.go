@@ -19,7 +19,11 @@ func TestLoader_RenderFlattenedProjectSkill_BothLocalesAndAuditReadiness(t *test
 			loader := NewLoader(locale)
 			skillMD, err := loader.Render("project-skill", fullFlattenedSkillData())
 			require.NoError(t, err)
-			refMD, err := loader.Render("project-reference", fullReferenceData())
+			entriesMD, err := loader.Render("project-reference-entries", fullEntriesData())
+			require.NoError(t, err)
+			constraintsMD, err := loader.Render("project-reference-constraints", fullConstraintsData())
+			require.NoError(t, err)
+			archMD, err := loader.Render("project-reference-architecture", fullArchitectureData())
 			require.NoError(t, err)
 
 			// 1 跳见干货核心内容检查
@@ -30,7 +34,10 @@ func TestLoader_RenderFlattenedProjectSkill_BothLocalesAndAuditReadiness(t *test
 			require.Contains(t, skillMD, "skills-seed codegraph query")
 			require.Contains(t, skillMD, "./rules/no-push.md")
 			require.Contains(t, skillMD, "./workflows/release.md")
-			require.Contains(t, skillMD, "./references/reference.md")
+			require.Contains(t, skillMD, "./references/entries.md")
+			require.Contains(t, skillMD, "./references/constraints.md")
+			require.Contains(t, skillMD, "./references/architecture.md")
+			require.NotContains(t, skillMD, "./references/reference.md")
 			require.NotContains(t, skillMD, "./references/code-navigation.md")
 			require.NotContains(t, skillMD, "./references/patterns/")
 			require.NotContains(t, skillMD, "./references/modules/")
@@ -39,29 +46,32 @@ func TestLoader_RenderFlattenedProjectSkill_BothLocalesAndAuditReadiness(t *test
 			// 表格单元格中的管道符与换行符已被安全转义，不破坏 Markdown 表格
 			require.Contains(t, skillMD, `A \| B`)
 
-			// 精简按需参考页包含剩余入口、契约、剩余约束、权威规则与工程文档
-			require.Contains(t, refMD, "OverflowEntry")
-			require.Contains(t, refMD, "func SyncWithinRoot")
-			require.Contains(t, refMD, "RemainingPattern")
-			require.Contains(t, refMD, "Never skip validation")
-			require.Contains(t, refMD, "docs/testing.md")
+			// 三个单一主题参考页各司其职
+			require.Contains(t, entriesMD, "OverflowEntry")
+			require.Contains(t, entriesMD, "func SyncWithinRoot")
+			require.Contains(t, constraintsMD, "RemainingPattern")
+			require.Contains(t, constraintsMD, "Never skip validation")
+			require.Contains(t, archMD, "Never skip validation")
+			require.Contains(t, archMD, "docs/testing.md")
 
-			// 端到端通过 AuditReadiness（含所有 #anchor 校验）
+			// 端到端通过 AuditReadiness（含全部链接与锚点校验）
 			root := t.TempDir()
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "rules"), 0o755))
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "workflows"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(skillMD), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "reference.md"), []byte(refMD), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "entries.md"), []byte(entriesMD), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "constraints.md"), []byte(constraintsMD), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "architecture.md"), []byte(archMD), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "idl-contracts.md"), []byte("# IDL\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "rules", "no-push.md"), []byte("# No Push\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "workflows", "release.md"), []byte("# Release\n"), 0o644))
 
 			err = skilloutput.AuditReadiness(root, skilloutput.ReadinessRequirements{
-				ExpectedFiles: []string{"SKILL.md", "references/reference.md", "references/idl-contracts.md"},
+				ExpectedFiles: []string{"SKILL.md", "references/entries.md", "references/constraints.md", "references/architecture.md", "references/idl-contracts.md"},
 				RequiredContent: map[string][]string{
-					"SKILL.md":                {"Deploy Command", "forbidden"},
-					"references/reference.md": {"Never skip validation", "AGENTS.md"},
+					"SKILL.md":                   {"Deploy Command", "forbidden"},
+					"references/architecture.md": {"Never skip validation", "AGENTS.md"},
 				},
 			})
 			require.NoError(t, err)
@@ -80,15 +90,19 @@ func TestLoader_RenderResourceOnlyProjectSkill(t *testing.T) {
 			data["ReusableEntries"] = nil
 			data["Constraints"] = nil
 			data["References"] = nil
-			data["HasReferenceReusableSection"] = false
-			data["HasReferenceConstraintsSection"] = false
+			data["HasEntriesDoc"] = false
+			data["HasConstraintsDoc"] = false
+			data["InlineEntryContracts"] = nil
+			data["InlineArchitecture"] = nil
 
 			content, err := loader.Render("project-skill", data)
 			require.NoError(t, err)
 			require.Contains(t, content, "./rules/no-push.md")
 			require.Contains(t, content, "./workflows/release.md")
 			require.NotContains(t, content, "skills-seed codegraph")
-			require.NotContains(t, content, "./references/reference.md")
+			require.NotContains(t, content, "./references/entries.md")
+			require.NotContains(t, content, "./references/constraints.md")
+			require.NotContains(t, content, "./references/architecture.md")
 		})
 	}
 }
@@ -126,7 +140,9 @@ func TestLoader_RenderWorkspaceTemplates_BothLocales(t *testing.T) {
 			require.Contains(t, skillMD, "backend/.agents/skills/backend-dev/SKILL.md")
 			require.Contains(t, skillMD, "./references/workspace-overview.md")
 			require.Contains(t, skillMD, "./references/cross-project-rules.md")
-			require.Contains(t, overviewMD, "backend/.agents/skills/backend-dev/references/reference.md")
+			require.Contains(t, overviewMD, "backend/.agents/skills/backend-dev/references/entries.md")
+			require.Contains(t, overviewMD, "backend/.agents/skills/backend-dev/references/constraints.md")
+			require.Contains(t, overviewMD, "backend/.agents/skills/backend-dev/references/architecture.md")
 			require.Contains(t, overviewMD, "backend/.agents/skills/backend-dev/references/idl-contracts.md")
 
 			root := t.TempDir()
@@ -157,6 +173,8 @@ func TestSkillTemplates_DoNotKeepDuplicateOrRetiredReferenceTemplates(t *testing
 		"../../../embedfs/templates/skills/common/project/references/business-methods.md.tmpl",
 		"../../../embedfs/templates/skills/common/project/references/business-method-detail.md.tmpl",
 		"../../../embedfs/templates/skills/common/project/references/project-docs.md.tmpl",
+		"../../../embedfs/templates/skills/common/project/references/reference.md.tmpl",
+		"../../../embedfs/templates/skills/common/project/references/reference.en-US.md.tmpl",
 		"../../../embedfs/templates/skills/codex/project/skill.md.tmpl",
 		"../../../embedfs/templates/skills/claude/project/skill.md.tmpl",
 	} {
@@ -207,11 +225,26 @@ func TestSkillTemplateCatalogMapsLogicalIDsToNormalizedOutputs(t *testing.T) {
 	require.Equal(t, "SKILL.md", projectSkill.OutputPath)
 	require.ElementsMatch(t, []string{"common", "claude", "codex"}, projectSkill.Providers)
 
-	projectRef, ok := TemplateCatalogEntry("project-reference")
+	_, retired := TemplateCatalogEntry("project-reference")
+	require.False(t, retired)
+
+	projectEntries, ok := TemplateCatalogEntry("project-reference-entries")
 	require.True(t, ok)
-	require.Equal(t, "project/references/reference", projectRef.RelativeName)
-	require.Equal(t, "references/reference.md", projectRef.OutputPath)
-	require.ElementsMatch(t, []string{"common"}, projectRef.Providers)
+	require.Equal(t, "project/references/entries", projectEntries.RelativeName)
+	require.Equal(t, "references/entries.md", projectEntries.OutputPath)
+	require.ElementsMatch(t, []string{"common"}, projectEntries.Providers)
+
+	projectConstraints, ok := TemplateCatalogEntry("project-reference-constraints")
+	require.True(t, ok)
+	require.Equal(t, "project/references/constraints", projectConstraints.RelativeName)
+	require.Equal(t, "references/constraints.md", projectConstraints.OutputPath)
+	require.ElementsMatch(t, []string{"common"}, projectConstraints.Providers)
+
+	projectArch, ok := TemplateCatalogEntry("project-reference-architecture")
+	require.True(t, ok)
+	require.Equal(t, "project/references/architecture", projectArch.RelativeName)
+	require.Equal(t, "references/architecture.md", projectArch.OutputPath)
+	require.ElementsMatch(t, []string{"common"}, projectArch.Providers)
 
 	workspaceSkill, ok := TemplateCatalogEntry("workspace-skill")
 	require.True(t, ok)
@@ -263,36 +296,40 @@ func TestSkillTemplateTreeUsesChineseDefaultsAndNoZhCNFilenames(t *testing.T) {
 
 func fullFlattenedSkillData() map[string]interface{} {
 	return map[string]interface{}{
-		"ProgramVersion":                 "v1.0.1",
-		"SkillsTemplatesHash":            "test-hash",
-		"ProjectName":                    "demo",
-		"SkillName":                      "demo-dev",
-		"SkillDescription":               "Use for demo changes and debugging",
-		"Language":                       "go",
-		"LastUpdated":                    "2026-12-30 12:00:00",
-		"PatternCount":                   12,
-		"HasKnowledge":                   true,
-		"ProjectPositioning":             "demo is a go repository spanning internal/service.",
-		"CommandRules":                   []map[string]interface{}{{"Title": "Deploy Command", "CommandPolicy": "forbidden", "Rule": "Never run deploy directly", "AppliesTo": []string{"scripts/**"}, "Source": "AGENTS.md", "Section": "Safety"}},
-		"RuleReferences":                 []map[string]interface{}{{"Name": "No Push", "Path": "./rules/no-push.md", "Summary": "Do not push automatically", "Paths": []string{"internal/**"}, "RouteTerms": []string{"git"}}},
-		"WorkflowReferences":             []map[string]interface{}{{"Name": "Release", "Path": "./workflows/release.md", "Summary": "Release checklist", "Description": "Release checklist", "RouteTerms": []string{"release"}}},
-		"AuthorityPaths":                 []string{"AGENTS.md"},
-		"DirectoryOverview":              []map[string]interface{}{{"Path": "internal/service", "FileCount": 14, "Summary": "SyncWithinRoot | A | B"}},
-		"HasDirectoryFileCounts":         true,
-		"ReusableEntries":                []map[string]interface{}{{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Guidance": "Reuse SyncWithinRoot for A | B\noutputs"}},
-		"RemainingReusableCount":         3,
-		"HasReferenceReusableSection":    true,
-		"Constraints":                    []map[string]interface{}{{"Title": "Path Sandbox", "Badge": "High-Risk", "Summary": "Output paths must stay within project root.", "Anchors": []string{"internal/projectpath/projectpath.go:210"}}},
-		"RemainingConstraintCount":       4,
-		"HasReferenceConstraintsSection": true,
-		"HasNavigation":                  true,
-		"IndexedFiles":                   42,
-		"UnindexedFiles":                 2,
-		"IndexedSymbols":                 180,
-		"SkippedBindingFiles":            0,
-		"HasBindingsSummary":             false,
+		"ProgramVersion":           "v1.0.1",
+		"SkillsTemplatesHash":      "test-hash",
+		"ProjectName":              "demo",
+		"SkillName":                "demo-dev",
+		"SkillDescription":         "Use for demo changes and debugging",
+		"Language":                 "go",
+		"LastUpdated":              "2026-12-30 12:00:00",
+		"PatternCount":             12,
+		"HasKnowledge":             true,
+		"ProjectPositioning":       "demo is a go repository spanning internal/service.",
+		"CommandRules":             []map[string]interface{}{{"Title": "Deploy Command", "CommandPolicy": "forbidden", "Rule": "Never run deploy directly", "AppliesTo": []string{"scripts/**"}, "Source": "AGENTS.md", "Section": "Safety"}},
+		"RuleReferences":           []map[string]interface{}{{"Name": "No Push", "Path": "./rules/no-push.md", "Summary": "Do not push automatically", "Paths": []string{"internal/**"}, "RouteTerms": []string{"git"}}},
+		"WorkflowReferences":       []map[string]interface{}{{"Name": "Release", "Path": "./workflows/release.md", "Summary": "Release checklist", "Description": "Release checklist", "RouteTerms": []string{"release"}}},
+		"AuthorityPaths":           []string{"AGENTS.md"},
+		"DirectoryOverview":        []map[string]interface{}{{"Path": "internal/service", "FileCount": 14, "Summary": "SyncWithinRoot | A | B"}},
+		"HasDirectoryFileCounts":   true,
+		"ReusableEntries":          []map[string]interface{}{{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Guidance": "Reuse SyncWithinRoot for A | B\noutputs"}},
+		"RemainingReusableCount":   3,
+		"HasEntriesDoc":            true,
+		"InlineEntryContracts":     nil,
+		"Constraints":              []map[string]interface{}{{"Title": "Path Sandbox", "Badge": "High-Risk", "Summary": "Output paths must stay within project root.", "Scope": "", "Anchors": []string{"internal/projectpath/projectpath.go:210"}, "Rule": "", "BadExample": "", "HardConstraint": false}},
+		"RemainingConstraintCount": 4,
+		"HasConstraintsDoc":        true,
+		"InlineArchitecture":       nil,
+		"HasNavigation":            true,
+		"IndexedFiles":             42,
+		"UnindexedFiles":           2,
+		"IndexedSymbols":           180,
+		"SkippedBindingFiles":      0,
+		"HasBindingsSummary":       false,
 		"References": []ReferenceItem{
-			{Title: "On-Demand Reference", Description: "Remaining entries and constraints", Path: "./references/reference.md"},
+			{Title: "Reusable Entries & Contracts", Description: "Remaining entries and full contracts", Path: "./references/entries.md"},
+			{Title: "Business Constraints & Pattern Details", Description: "All constraints and categorized patterns", Path: "./references/constraints.md"},
+			{Title: "Architecture, Authoritative Rules & Engineering Docs", Description: "Authoritative rules, architecture, and docs", Path: "./references/architecture.md"},
 			{Title: "IDL Contracts", Description: "Protobuf services and types", Path: "./references/idl-contracts.md"},
 		},
 	}
@@ -312,26 +349,41 @@ func (r testRepoDocs) Empty() bool {
 	return len(r.TestingDocs) == 0 && len(r.EngineeringDocs) == 0 && len(r.StaleNotes) == 0
 }
 
-func fullReferenceData() map[string]interface{} {
+func fullEntriesData() map[string]interface{} {
 	return map[string]interface{}{
-		"ProjectName":       "demo",
-		"Language":          "go",
-		"LastUpdated":       "2026-12-30 12:00:00",
-		"CodeFenceLanguage": "go",
+		"ProjectName": "demo",
+		"Language":    "go",
+		"LastUpdated": "2026-12-30 12:00:00",
 		"OverflowReusableEntries": []map[string]interface{}{
 			{"Name": "OverflowEntry", "Location": "internal/extra/helper.go:18", "Guidance": "Use for extra processing"},
 		},
 		"AllEntryContracts": []map[string]interface{}{
 			{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Module": "internal/service/skilloutput", "Function": "func SyncWithinRoot(root, out, manifest string, build func(string) error) error", "Prerequisites": "root is valid", "Returns": "error on escape"},
 		},
+	}
+}
+
+func fullConstraintsData() map[string]interface{} {
+	return map[string]interface{}{
+		"ProjectName": "demo",
+		"Language":    "go",
+		"LastUpdated": "2026-12-30 12:00:00",
 		"PatternGroups": []map[string]interface{}{
 			{
 				"Title": "Business",
 				"Items": []map[string]interface{}{
-					{"Title": "RemainingPattern", "Badge": "", "Statement": "Keep state updates transactional.", "Rule": "", "GoodExample": "", "BadExample": "", "Scope": "internal/service", "Locations": []string{"internal/service/tx.go:12"}, "HardConstraint": false},
+					{"Title": "RemainingPattern", "Badge": "", "Statement": "Keep state updates transactional.", "Rule": "Never skip validation", "BadExample": "db.WriteRaw()", "Scope": "internal/service", "Locations": []string{"internal/service/tx.go:12"}, "HardConstraint": true},
 				},
 			},
 		},
+	}
+}
+
+func fullArchitectureData() map[string]interface{} {
+	return map[string]interface{}{
+		"ProjectName":       "demo",
+		"Language":          "go",
+		"LastUpdated":       "2026-12-30 12:00:00",
 		"EngineeringRules":  []map[string]interface{}{{"Title": "Validation", "Rule": "Never skip validation", "Source": "AGENTS.md", "Evidence": []string{"internal/validate.go"}}},
 		"AuthorityCoverage": []map[string]interface{}{{"Source": "AGENTS.md", "Sections": []string{"Rules"}}},
 		"AuthorityPaths":    []string{"AGENTS.md"},
@@ -386,15 +438,18 @@ func workspaceTemplateData() map[string]interface{} {
 		"LoadMultipleWhen":     nil,
 		"Projects": []map[string]interface{}{
 			{
-				"ID":               "backend",
-				"Path":             "backend",
-				"Type":             "backend",
-				"Language":         "go",
-				"SkillPath":        "backend/.agents/skills/backend-dev/SKILL.md",
-				"ReferencePath":    "backend/.agents/skills/backend-dev/references/reference.md",
-				"IDLContractsPath": "backend/.agents/skills/backend-dev/references/idl-contracts.md",
-				"HasReference":     true,
-				"HasIDLContracts":  true,
+				"ID":        "backend",
+				"Path":      "backend",
+				"Type":      "backend",
+				"Language":  "go",
+				"SkillPath": "backend/.agents/skills/backend-dev/SKILL.md",
+				"ReferencePaths": []string{
+					"backend/.agents/skills/backend-dev/references/entries.md",
+					"backend/.agents/skills/backend-dev/references/constraints.md",
+					"backend/.agents/skills/backend-dev/references/architecture.md",
+					"backend/.agents/skills/backend-dev/references/idl-contracts.md",
+				},
+				"HasReferences": true,
 			},
 		},
 	}

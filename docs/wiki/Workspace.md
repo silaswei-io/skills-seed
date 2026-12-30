@@ -1,6 +1,6 @@
 # Workspace
 
-默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置 1.6.7 版），零 LLM 极速生成子仓 1 跳 `SKILL.md` + `references/reference.md` 与工作区根 `SKILL.md`（内联子项目快速路由表）。需要语义精炼时使用 `sync --semantic` 或进入子项目运行 `sync --semantic --focus <path>`。详见[学习与同步](Learning-and-Sync.md)。
+默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置 1.6.7 版），零 LLM 极速生成子仓 1 跳 `SKILL.md` + 多主题 `references/`（`entries.md` / `constraints.md` / `architecture.md` 等按需生成）与工作区根 `SKILL.md`（内联子项目快速路由表）。需要语义精炼时使用 `sync --semantic` 或进入子项目运行 `sync --semantic --focus <path>`。详见[学习与同步](Learning-and-Sync.md)。
 
 Workspace 模式适用于一个根目录下管理多个独立 Git 子项目的情况。它不把所有代码混成一个项目，而是保留事实归属：子项目学习自己的代码，根目录负责路由、共享约束和跨项目影响关系。
 
@@ -14,7 +14,7 @@ Workspace 模式适用于一个根目录下管理多个独立 Git 子项目的�
 - 一项需求可能涉及多个项目，需要先判断归属与变更顺序。
 - 团队希望每个子项目保留独立的 `.skills-seed` 和最终 Skill。
 
-不适合：只有一个 Git 项目但目录很多的普通单仓；此时应使用项目模式，通过单仓 1 跳 `SKILL.md`、核心目录速览与 `references/reference.md` 路由。
+不适合：只有一个 Git 项目但目录很多的普通单仓；此时应使用项目模式，通过单仓 1 跳 `SKILL.md`、核心目录速览与多主题 `references/` 路由。
 
 ## 初始化与管理子项目
 

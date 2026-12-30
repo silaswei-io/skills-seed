@@ -688,23 +688,28 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
 			root := t.TempDir()
-			// 1. api: 常规子项目，存在 SKILL.md 与 references/reference.md，不存在 idl-contracts.md。
+			// 1. api: 常规子项目，存在 SKILL.md 与 entries.md / constraints.md，遗留的过渡态 reference.md 不应再探测。
 			apiSkillDir := filepath.Join(root, "api", ".agents", "skills", "api-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(apiSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "SKILL.md"), []byte("# API Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "reference.md"), []byte("# Reference\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "entries.md"), []byte("# Entries\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "constraints.md"), []byte("# Constraints\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "reference.md"), []byte("# Old Transitional\n"), 0o644))
 
-			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在 references/reference.md 与 idl-contracts.md。
+			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在任何 references/*.md。
 			tplSkillDir := filepath.Join(root, "templates", ".agents", "skills", "templates-dev")
 			require.NoError(t, os.MkdirAll(tplSkillDir, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(tplSkillDir, "SKILL.md"), []byte("# Templates Skill\n"), 0o644))
 
-			// 3. full: 同时存在 reference.md 与 idl-contracts.md。
+			// 3. full: 同时存在全部 5 个主题参考页。
 			fullSkillDir := filepath.Join(root, "full", ".agents", "skills", "full-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(fullSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "SKILL.md"), []byte("# Full Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "reference.md"), []byte("# Reference\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "entries.md"), []byte("# Entries\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "constraints.md"), []byte("# Constraints\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "architecture.md"), []byte("# Architecture\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "idl-contracts.md"), []byte("# IDL\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "bindings-summary.md"), []byte("# Bindings\n"), 0o644))
 
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "ca-ws", Mode: domain.ModeWorkspace, RootPath: root, Language: "go"},
@@ -723,19 +728,25 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 			rootSkill := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "SKILL.md")
 			overview := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "references", "workspace-overview.md")
 
-			// 不再引用已退役的 project-spec.md / project-overview.md。
+			// 不再引用已退役的 project-spec.md / project-overview.md / reference.md。
 			require.NotContains(t, rootSkill, "references/project-overview.md")
 			require.NotContains(t, rootSkill, "references/project-spec.md")
+			require.NotContains(t, rootSkill, "references/reference.md")
+			require.NotContains(t, overview, "references/reference.md")
+			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/architecture.md")
 			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/idl-contracts.md")
-			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/reference.md")
-			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/idl-contracts.md")
+			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/")
 
-			// 真实存在的链接必须准确渲染。
+			// 真实存在的链接必须准确按稳定顺序渲染。
 			require.Contains(t, overview, "api/.agents/skills/api-dev/SKILL.md")
-			require.Contains(t, overview, "api/.agents/skills/api-dev/references/reference.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/entries.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/constraints.md")
 			require.Contains(t, overview, "templates/.agents/skills/templates-dev/SKILL.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/reference.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/entries.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/constraints.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/architecture.md")
 			require.Contains(t, overview, "full/.agents/skills/full-dev/references/idl-contracts.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/bindings-summary.md")
 
 			heading := "## 路由表"
 			if locale == "en-US" {

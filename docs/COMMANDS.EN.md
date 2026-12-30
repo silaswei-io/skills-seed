@@ -25,7 +25,7 @@ This is the complete command reference. Every command supports `--help` and `--n
 
 | Scenario | Recommended Commands | Notes |
 |---|---|---|
-| Initialize one project | `skills-seed init --mode project` → `skills-seed sync` | Create config, build CodeGraph index, and render `SKILL.md` + `references/reference.md` |
+| Initialize one project | `skills-seed init --mode project` → `skills-seed sync` | Create config, build CodeGraph index, and render `SKILL.md` + single-topic `references/` |
 | Initialize a workspace | `skills-seed init --workspace` → `skills-seed workspace add .` → `skills-seed sync` | Root orchestrates child sync and generates child + root Skills (root `SKILL.md` inlines the child routing table) |
 | Configure LLM credentials | `skills-seed auth` → `skills-seed auth status` | Stores credentials safely in local `~/.skills-seed/config.yaml`, never in the repository |
 | Daily incremental sync | `skills-seed sync` | Fast zero-LLM local sync by default; refreshes Skills and cleans legacy fragments automatically |
@@ -105,7 +105,7 @@ Manage child repository registrations in a workspace-mode root:
 
 ### `skills-seed sync`
 
-Unified sync command that handles local CodeGraph scanning, optional incremental semantic refinement, and compact Skills rendering (each project renders a one-hop `SKILL.md` + single `references/reference.md` and automatically cleans up legacy deep fragment files and empty directories on upgrade; workspace roots inline a child-project routing table in `SKILL.md` and optionally maintain managed relative symlinks when `workspace.expose_child_skills: true`):
+Unified sync command that handles local CodeGraph scanning, optional incremental semantic refinement, and compact Skills rendering (each project renders a one-hop `SKILL.md` + focused on-demand topic pages `references/entries.md`, `constraints.md`, and `architecture.md` plus optional `idl-contracts.md` / `bindings-summary.md`, inlining tiny topics automatically to prevent micro-files, and automatically cleans up legacy deep fragment files, transitional `reference.md`, and empty directories on upgrade; workspace roots inline a child-project routing table in `SKILL.md` and optionally maintain managed relative symlinks when `workspace.expose_child_skills: true`):
 
 - `--dry-run`: Read-only preview of changed files and output readiness without writing storage or output files.
 - `--focus, -f`: Restrict sync to specified relative paths (repeatable).

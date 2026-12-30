@@ -430,25 +430,14 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		profileProject := workspaceProjectByID(profile, project.ID)
 		childSkillDir := relativeWorkspacePath(projectConfig.RootPath, target.OutputPath)
 		skillPath := filepath.ToSlash(filepath.Join(childSkillDir, "SKILL.md"))
-		hasReference := childReferenceFileExists(target.OutputPath, "reference.md")
-		hasIDLContracts := childReferenceFileExists(target.OutputPath, "idl-contracts.md")
-		referencePath := ""
-		if hasReference {
-			referencePath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "reference.md"))
-		}
-		idlContractsPath := ""
-		if hasIDLContracts {
-			idlContractsPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "idl-contracts.md"))
-		}
+		referencePaths := discoverChildReferencePaths(target.OutputPath, childSkillDir)
 		selfManagedConfigPath := filepath.ToSlash(filepath.Join(project.Path, ".skills-seed", "config.yaml"))
 		projects = append(projects, workspaceProjectTemplateData{
 			WorkspaceProjectConfig: project,
 			SkillName:              target.SkillName,
 			SkillPath:              skillPath,
-			ReferencePath:          referencePath,
-			IDLContractsPath:       idlContractsPath,
-			HasReference:           hasReference,
-			HasIDLContracts:        hasIDLContracts,
+			ReferencePaths:         referencePaths,
+			HasReferences:          len(referencePaths) > 0,
 			SkillSummary:           childSkillSummary(filepath.Join(target.OutputPath, "SKILL.md")),
 			Responsibility:         profileProject.Responsibility,
 			Frameworks:             profileProject.Frameworks,
@@ -588,6 +577,25 @@ func workspaceProjectByID(profile *domain.WorkspaceProfile, id string) domain.Wo
 		}
 	}
 	return domain.WorkspaceProject{}
+}
+
+// childReferenceProbeOrder 定义工作区概览探测子仓多主题按需参考页的稳定顺序。
+var childReferenceProbeOrder = []string{
+	"entries.md",
+	"constraints.md",
+	"architecture.md",
+	"idl-contracts.md",
+	"bindings-summary.md",
+}
+
+func discoverChildReferencePaths(childOutputPath, childSkillDir string) []string {
+	refs := make([]string, 0, len(childReferenceProbeOrder))
+	for _, fileName := range childReferenceProbeOrder {
+		if childReferenceFileExists(childOutputPath, fileName) {
+			refs = append(refs, filepath.ToSlash(filepath.Join(childSkillDir, "references", fileName)))
+		}
+	}
+	return refs
 }
 
 func childReferenceFileExists(childOutputPath, fileName string) bool {

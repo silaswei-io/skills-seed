@@ -43,13 +43,17 @@ func TestSyncWithinRootPrunesLegacyV101FragmentsWithoutManifestAndPreservesUserF
 	require.NoError(t, SyncWithinRoot(root, skillDir, manifestPath, func(staging string) error {
 		require.NoError(t, os.MkdirAll(filepath.Join(staging, "references"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("---\nname: \"demo-dev\"\ndescription: \"demo\"\n---\n\n# demo\n"), 0o644))
-		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "reference.md"), []byte("# demo 按需参考\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "entries.md"), []byte("# demo 能力入口完整清单\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "constraints.md"), []byte("# demo 业务约束与模式详情\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "architecture.md"), []byte("# demo 架构、权威规范与工程文档\n"), 0o644))
 		return nil
 	}))
 
-	// 1. 新版扁平产物就位
+	// 1. 新版多主题扁平产物就位
 	require.FileExists(t, filepath.Join(skillDir, "SKILL.md"))
-	require.FileExists(t, filepath.Join(skillDir, "references", "reference.md"))
+	require.FileExists(t, filepath.Join(skillDir, "references", "entries.md"))
+	require.FileExists(t, filepath.Join(skillDir, "references", "constraints.md"))
+	require.FileExists(t, filepath.Join(skillDir, "references", "architecture.md"))
 
 	// 2. 所有 v1.0.1 碎片文件全部自动回收，零残留
 	for _, legacy := range []string{
@@ -123,4 +127,75 @@ func TestIsLegacyManagedSkillFileIgnoresSymlinks(t *testing.T) {
 	}
 
 	require.False(t, isLegacyManagedSkillFile(skillDir, "references/code-navigation.md"))
+}
+
+func TestSyncWithinRootPrunesTransitionalReferenceMDAndPreservesUserAuthoredFile(t *testing.T) {
+	t.Run("prunes generated transitional reference.md in both locales without manifest", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{
+				name:    "zh-CN",
+				content: "# demo 按需参考\n\n**语言**: go | **更新**: 2026-12-30 15:00:00\n\n本页汇总 `SKILL.md` 未内联的剩余能力入口、入口完整契约、模块与业务约束、权威覆盖及仓内工程文档。\n",
+			},
+			{
+				name:    "en-US",
+				content: "# demo On-Demand Reference\n\n**Language**: go | **Updated**: 2026-12-30 15:00:00\n\nThis page consolidates remaining reusable entries not inlined in `SKILL.md`, full entry contracts, module/business constraints, authoritative coverage, and repository engineering docs.\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				skillDir := filepath.Join(root, ".agents", "skills", "demo-dev")
+				require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "references"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(skillDir, "references", "reference.md"), []byte(tc.content), 0o644))
+
+				manifestPath := filepath.Join(root, ".skills-seed", "cache", "generated-skills", "default", "manifest.json")
+				require.NoError(t, SyncWithinRoot(root, skillDir, manifestPath, func(staging string) error {
+					require.NoError(t, os.MkdirAll(filepath.Join(staging, "references"), 0o755))
+					require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("---\nname: \"demo-dev\"\ndescription: \"demo\"\n---\n\n# demo\n"), 0o644))
+					require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "constraints.md"), []byte("# demo 业务约束与模式详情\n"), 0o644))
+					return nil
+				}))
+
+				require.NoFileExists(t, filepath.Join(skillDir, "references", "reference.md"))
+				require.FileExists(t, filepath.Join(skillDir, "references", "constraints.md"))
+			})
+		}
+	})
+
+	t.Run("preserves user-authored references/reference.md without skills-seed fingerprint", func(t *testing.T) {
+		root := t.TempDir()
+		skillDir := filepath.Join(root, ".agents", "skills", "demo-dev")
+		require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "references"), 0o755))
+		userContent := "# Team Reference Notes\n\nCustom API reference maintained manually.\n"
+		require.NoError(t, os.WriteFile(filepath.Join(skillDir, "references", "reference.md"), []byte(userContent), 0o644))
+
+		manifestPath := filepath.Join(root, ".skills-seed", "cache", "generated-skills", "default", "manifest.json")
+		require.NoError(t, SyncWithinRoot(root, skillDir, manifestPath, func(staging string) error {
+			require.NoError(t, os.MkdirAll(filepath.Join(staging, "references"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte("---\nname: \"demo-dev\"\ndescription: \"demo\"\n---\n\n# demo\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(staging, "references", "architecture.md"), []byte("# demo 架构\n"), 0o644))
+			return nil
+		}))
+
+		got, err := os.ReadFile(filepath.Join(skillDir, "references", "reference.md"))
+		require.NoError(t, err)
+		require.Equal(t, userContent, string(got))
+	})
+
+	t.Run("ignores symlinked references/reference.md", func(t *testing.T) {
+		root := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "outside.md")
+		require.NoError(t, os.WriteFile(outside, []byte("# demo 按需参考\n\n**语言**: go | **更新**: 2026-12-30\n"), 0o644))
+
+		skillDir := filepath.Join(root, ".agents", "skills", "demo-dev")
+		require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "references"), 0o755))
+		linkPath := filepath.Join(skillDir, "references", "reference.md")
+		if err := os.Symlink(outside, linkPath); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+
+		require.False(t, isLegacyManagedSkillFile(skillDir, "references/reference.md"))
+	})
 }

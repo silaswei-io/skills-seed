@@ -820,18 +820,20 @@ func selectReusableEntries(
 }
 
 // selectConstraintsAndPatterns 选出 Top 5-8 高风险防踩坑边界与关键业务约束内联至 SKILL.md，
-// 并将未内联的剩余模式按稳定分类紧凑组织到 references/reference.md。
+// 同时将全部模式按稳定分类组织至 references/constraints.md（零丢失 Top 8 的完整锚点、范围、硬约束规则与反例），
+// 并预备一份完整内联视图（inlinedExpanded），在 constraints.md 体量不足独立成页时无损内联回 SKILL.md。
 func selectConstraintsAndPatterns(
 	patterns []domain.Pattern,
 	engineeringRules []domain.EngineeringRule,
 	inlinedMethodKeys map[string]bool,
 	locale string,
-) (inlined []inlineConstraintItem, remainingGroups []referencePatternGroup, remainingCount int) {
+) (inlined []inlineConstraintItem, inlinedExpanded []inlineConstraintItem, allGroups []referencePatternGroup, remainingCount int) {
 	type scoredPattern struct {
 		pattern domain.Pattern
 		dir     string
 		score   float64
 		item    inlineConstraintItem
+		refItem referencePatternItem
 	}
 
 	scored := make([]scoredPattern, 0, len(patterns))
@@ -873,18 +875,38 @@ func selectConstraintsAndPatterns(
 			score -= 25
 		}
 
+		badge := constraintBadge(hard, highRisk, locale)
+		collapsedStatement := collapseWhitespace(statement)
+		refItem := referencePatternItem{
+			Title:               strings.TrimSpace(p.Name),
+			Badge:               badge,
+			Statement:           collapsedStatement,
+			Scope:               strings.TrimSpace(p.ScopePath),
+			Locations:           patternAnchorLocations(p, 4),
+			HardConstraint:      hard,
+			HighRiskOperational: highRisk,
+		}
+		if hard {
+			refItem.Rule = collapseWhitespace(p.Rule)
+			refItem.BadExample = collapseWhitespace(p.BadExample)
+			if strings.EqualFold(refItem.Rule, refItem.Statement) {
+				refItem.Rule = ""
+			}
+		}
+
 		scored = append(scored, scoredPattern{
 			pattern: p,
 			dir:     patternPrimaryDir(p),
 			score:   score,
 			item: inlineConstraintItem{
 				Title:               strings.TrimSpace(p.Name),
-				Badge:               constraintBadge(hard, highRisk, locale),
+				Badge:               badge,
 				Summary:             conciseSingleSentence(statement, maxInlineConstraintRunes),
 				Anchors:             patternAnchorLocations(p, 2),
 				HardConstraint:      hard,
 				HighRiskOperational: highRisk,
 			},
+			refItem: refItem,
 		})
 	}
 
@@ -927,33 +949,25 @@ func selectConstraintsAndPatterns(
 	for i, sp := range scored {
 		if selected[i] {
 			inlined = append(inlined, sp.item)
-			continue
+			inlinedExpanded = append(inlinedExpanded, inlineConstraintItem{
+				Title:               sp.refItem.Title,
+				Badge:               sp.refItem.Badge,
+				Summary:             sp.refItem.Statement,
+				Scope:               sp.refItem.Scope,
+				Anchors:             sp.refItem.Locations,
+				Rule:                sp.refItem.Rule,
+				BadExample:          sp.refItem.BadExample,
+				HardConstraint:      sp.refItem.HardConstraint,
+				HighRiskOperational: sp.refItem.HighRiskOperational,
+			})
+		} else {
+			remainingCount++
 		}
-		remainingCount++
 		cat := string(sp.pattern.Category)
 		if cat == "" {
 			cat = "other"
 		}
-		hard := sp.pattern.AllowsHardConstraint()
-		highRisk := sp.pattern.HighRiskOperational()
-		refItem := referencePatternItem{
-			Title:               strings.TrimSpace(sp.pattern.Name),
-			Badge:               constraintBadge(hard, highRisk, locale),
-			Statement:           collapseWhitespace(knowledge.DisplayPatternText(sp.pattern)),
-			Scope:               strings.TrimSpace(sp.pattern.ScopePath),
-			Locations:           patternAnchorLocations(sp.pattern, 4),
-			HardConstraint:      hard,
-			HighRiskOperational: highRisk,
-		}
-		if hard {
-			refItem.Rule = collapseWhitespace(sp.pattern.Rule)
-			refItem.GoodExample = collapseWhitespace(sp.pattern.GoodExample)
-			refItem.BadExample = collapseWhitespace(sp.pattern.BadExample)
-			if strings.EqualFold(refItem.Rule, refItem.Statement) {
-				refItem.Rule = ""
-			}
-		}
-		byCategory[cat] = append(byCategory[cat], refItem)
+		byCategory[cat] = append(byCategory[cat], sp.refItem)
 	}
 
 	// 若源码模式不足 8 条，补充非命令类的权威工程规则进入内联约束，确保高价值边界 1 跳可见。
@@ -976,13 +990,15 @@ func selectConstraintsAndPatterns(
 				anchors = appendUnique(anchors, cleaned)
 			}
 		}
-		inlined = append(inlined, inlineConstraintItem{
+		ruleItem := inlineConstraintItem{
 			Title:          stringx.FirstNonBlank(rule.Title, rule.Source),
 			Badge:          constraintBadge(true, false, locale),
 			Summary:        conciseSingleSentence(rule.Rule, maxInlineConstraintRunes),
 			Anchors:        anchors,
 			HardConstraint: true,
-		})
+		}
+		inlined = append(inlined, ruleItem)
+		inlinedExpanded = append(inlinedExpanded, ruleItem)
 	}
 
 	categoryOrder := []string{
@@ -1004,7 +1020,7 @@ func selectConstraintsAndPatterns(
 		if len(items) == 0 {
 			continue
 		}
-		remainingGroups = append(remainingGroups, referencePatternGroup{
+		allGroups = append(allGroups, referencePatternGroup{
 			Title: categoryDisplayTitle(cat, locale),
 			Items: items,
 		})
@@ -1017,13 +1033,13 @@ func selectConstraintsAndPatterns(
 	}
 	sort.Strings(extraCats)
 	for _, cat := range extraCats {
-		remainingGroups = append(remainingGroups, referencePatternGroup{
+		allGroups = append(allGroups, referencePatternGroup{
 			Title: categoryDisplayTitle(cat, locale),
 			Items: byCategory[cat],
 		})
 	}
 
-	return inlined, remainingGroups, remainingCount
+	return inlined, inlinedExpanded, allGroups, remainingCount
 }
 
 func buildProfileOverviewSection(profile *domain.ProjectProfile) *profileOverviewSection {
@@ -1089,13 +1105,32 @@ func disambiguatedModuleName(name, rawPath string) string {
 	return name + " (" + cleaned + ")"
 }
 
-func buildOnDemandReferences(locale string, hasRefDoc bool, idlSummary idlContractSummary, bindingsSummary bindingsSummary) []skills.ReferenceItem {
-	items := make([]skills.ReferenceItem, 0, 3)
-	if hasRefDoc {
+func buildOnDemandReferences(
+	locale string,
+	hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc bool,
+	idlSummary idlContractSummary,
+	bindingsSummary bindingsSummary,
+) []skills.ReferenceItem {
+	items := make([]skills.ReferenceItem, 0, 5)
+	if hasEntriesDoc {
 		items = append(items, skills.ReferenceItem{
-			Title:       generatorText(locale, "GeneratorProfileReferenceDetailTitle"),
-			Description: generatorText(locale, "GeneratorProfileReferenceDetailDescription"),
-			Path:        "./references/reference.md",
+			Title:       generatorText(locale, "GeneratorProfileReferenceEntriesTitle"),
+			Description: generatorText(locale, "GeneratorProfileReferenceEntriesDescription"),
+			Path:        "./references/entries.md",
+		})
+	}
+	if hasConstraintsDoc {
+		items = append(items, skills.ReferenceItem{
+			Title:       generatorText(locale, "GeneratorProfileReferenceConstraintsTitle"),
+			Description: generatorText(locale, "GeneratorProfileReferenceConstraintsDescription"),
+			Path:        "./references/constraints.md",
+		})
+	}
+	if hasArchitectureDoc {
+		items = append(items, skills.ReferenceItem{
+			Title:       generatorText(locale, "GeneratorProfileReferenceArchitectureTitle"),
+			Description: generatorText(locale, "GeneratorProfileReferenceArchitectureDescription"),
+			Path:        "./references/architecture.md",
 		})
 	}
 	if !idlSummary.Empty() {

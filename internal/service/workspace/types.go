@@ -59,10 +59,8 @@ type workspaceProjectTemplateData struct {
 	config.WorkspaceProjectConfig
 	SkillName             string
 	SkillPath             string
-	ReferencePath         string
-	IDLContractsPath      string
-	HasReference          bool
-	HasIDLContracts       bool
+	ReferencePaths        []string
+	HasReferences         bool
 	SkillSummary          string
 	Responsibility        string
 	Frameworks            []string

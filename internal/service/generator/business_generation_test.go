@@ -9,13 +9,14 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestGenerateSkillsFlattensManyBusinessRulesIntoSkillAndSingleReference(t *testing.T) {
+func TestGenerateSkillsFlattensManyBusinessRulesIntoSkillAndConstraintsReference(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
 			patterns := make([]domain.Pattern, 0, 32)
@@ -34,19 +35,24 @@ func TestGenerateSkillsFlattensManyBusinessRulesIntoSkillAndSingleReference(t *t
 			output := t.TempDir()
 			require.NoError(t, svc.GenerateSkills(context.Background(), output))
 
-			// 不再生成 patterns/*.md、modules/*.md 碎片页，所有产物收敛到 SKILL.md + references/reference.md。
+			// 不再生成 patterns/*.md、modules/*.md 碎片页或单文件 reference.md，业务约束收敛至 SKILL.md + references/constraints.md。
 			require.NoDirExists(t, filepath.Join(output, "references", "patterns"))
 			require.NoDirExists(t, filepath.Join(output, "references", "modules"))
 			require.NoDirExists(t, filepath.Join(output, "references", "business-methods"))
+			require.NoFileExists(t, filepath.Join(output, "references", "reference.md"))
 
 			skillDoc := readGeneratedFile(t, output, "SKILL.md")
-			refDoc := readGeneratedFile(t, output, "references", "reference.md")
-			combined := skillDoc + "\n" + refDoc
+			constraintsDoc := readGeneratedFile(t, output, "references", "constraints.md")
 			for _, pattern := range patterns {
-				require.Contains(t, combined, pattern.Name)
+				require.Contains(t, constraintsDoc, pattern.Name, "constraints.md must retain all learned patterns without dropping top-8 items")
 			}
-			require.Contains(t, skillDoc, "./references/reference.md")
+			require.Contains(t, skillDoc, "./references/constraints.md")
 			assertNoBrokenMarkdownLinks(t, output)
+
+			audit := skilloutput.AuditGeneratedQuality(output, nil, patterns)
+			require.Zero(t, audit.MicroFiles)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
 		})
 	}
 }
@@ -101,13 +107,14 @@ func TestGenerateSkillsInlinesReviewedReusableCapabilityWithExactLocation(t *tes
 	require.Contains(t, skillDoc, "SM9 加密")
 	require.Contains(t, skillDoc, "EncryptSM9")
 	require.Contains(t, skillDoc, "internal/crypto/sm9.go:20")
-	require.Contains(t, skillDoc, "./references/reference.md")
-
-	refDoc := readGeneratedFile(t, output, "references", "reference.md")
-	require.Contains(t, refDoc, "func EncryptSM9(publicKey []byte, plaintext []byte) ([]byte, error)")
-	require.Contains(t, refDoc, "SM9 public key")
+	// 仅 1 条入口契约不足独立成页，无损内联至 SKILL.md 以杜绝微文件。
+	require.Contains(t, skillDoc, "func EncryptSM9(publicKey []byte, plaintext []byte) ([]byte, error)")
+	require.Contains(t, skillDoc, "SM9 public key")
+	require.NoFileExists(t, filepath.Join(output, "references", "entries.md"))
+	require.NoFileExists(t, filepath.Join(output, "references", "reference.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "business-methods.md"))
 	assertNoBrokenMarkdownLinks(t, output)
+	require.Zero(t, skilloutput.AuditGeneratedQuality(output, nil, []domain.Pattern{*pattern}).MicroFiles)
 }
 
 func TestGenerateSkillsMarksHighRiskBusinessPatternsInSkill(t *testing.T) {
@@ -272,9 +279,58 @@ func TestGenerateSkills_InlinesSameNameEntriesWithDistinctSourceLocations(t *tes
 	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
 	assert.Contains(t, skill, "cmd/server.go:20")
 	assert.Contains(t, skill, "internal/plugin/vpn/run.go:12")
-	refDoc := readGeneratedFile(t, tmpDir, "references", "reference.md")
-	assert.Contains(t, refDoc, "internal/plugin/vpn")
-	assert.Contains(t, refDoc, "func (p *Plugin) Run(ctx context.Context) error")
+	assert.Contains(t, skill, "internal/plugin/vpn")
+	assert.Contains(t, skill, "func (p *Plugin) Run(ctx context.Context) error")
 	require.NoDirExists(t, filepath.Join(tmpDir, "references", "business-methods"))
 	assertNoBrokenMarkdownLinks(t, tmpDir)
+	require.Zero(t, skilloutput.AuditGeneratedQuality(tmpDir, nil, nil).MicroFiles)
+}
+
+func TestGenerateSkillsSplitsSubstantialEntriesIntoEntriesReferenceWithoutMicroFiles(t *testing.T) {
+	methods := make([]domain.BusinessMethod, 0, 18)
+	for i := 0; i < 18; i++ {
+		methods = append(methods, domain.BusinessMethod{
+			Name:          fmt.Sprintf("HandleTask%02d", i),
+			CodeLocation:  domain.CodeLocation{CurrentLocation: fmt.Sprintf("internal/tasks/task_%02d.go:15", i)},
+			Description:   fmt.Sprintf("Executes workflow step %02d with strict validation", i),
+			Usage:         fmt.Sprintf("Reuse HandleTask%02d instead of duplicating task step %02d", i, i),
+			Function:      fmt.Sprintf("func HandleTask%02d(ctx context.Context, id string) error", i),
+			Prerequisites: "initialized task context",
+			Returns:       "error when validation or persistence fails",
+			Type:          "domain",
+		})
+	}
+	mockProfile := &mocks.MockProjectProfileRepository{
+		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
+			return &domain.ProjectProfile{
+				ProjectName:     "worker",
+				Language:        "go",
+				Summary:         "Task orchestration service",
+				BusinessMethods: methods,
+			}, nil
+		},
+	}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, mockProfile, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "worker", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			require.Contains(t, skillMD, "./references/entries.md")
+			require.NotContains(t, skillMD, "./references/reference.md")
+
+			entriesMD := readGeneratedFile(t, outDir, "references", "entries.md")
+			for _, m := range methods {
+				require.Contains(t, entriesMD, m.Function)
+			}
+			assertNoBrokenMarkdownLinks(t, outDir)
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
+			require.Zero(t, audit.MicroFiles)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
 }

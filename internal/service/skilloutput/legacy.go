@@ -35,7 +35,8 @@ var legacyPrunableDirs = []string{
 }
 
 // isLegacyManagedSkillFile 在历史 manifest 缺失（如新鲜克隆、CI 或 reset 后升级同步）时，
-// 结合精确历史路径与常规文件内容指纹保守识别 v1.0.x 遗留碎片文件，绝不误删用户自定义文件或符号链接。
+// 结合精确历史路径与常规文件内容指纹保守识别 v1.0.x 遗留碎片文件及过渡态单文件 references/reference.md，
+// 绝不误删用户自定义文件或符号链接。
 func isLegacyManagedSkillFile(targetRoot, rel string) bool {
 	if strings.TrimSpace(targetRoot) == "" {
 		return false
@@ -44,8 +45,9 @@ func isLegacyManagedSkillFile(targetRoot, rel string) bool {
 	if slashRel == "" || slashRel == "." || strings.HasPrefix(slashRel, "../") || path.IsAbs(slashRel) {
 		return false
 	}
+	isTransitionalRef := slashRel == "references/reference.md"
 	markers, ok := legacyFileSignatureMarkers(slashRel)
-	if !ok {
+	if !isTransitionalRef && !ok {
 		return false
 	}
 	fullPath := filepath.Join(targetRoot, filepath.FromSlash(slashRel))
@@ -58,10 +60,33 @@ func isLegacyManagedSkillFile(targetRoot, rel string) bool {
 		return false
 	}
 	lowerHead := strings.ToLower(head)
+	if isTransitionalRef {
+		return matchesTransitionalReferenceFingerprint(lowerHead)
+	}
 	for _, marker := range markers {
 		if strings.Contains(lowerHead, marker) {
 			return true
 		}
+	}
+	return false
+}
+
+// matchesTransitionalReferenceFingerprint 严格校验过渡态单文件 references/reference.md 的 skills-seed 生成指纹，
+// 避免误删用户自建的同名 references/reference.md 文件。
+func matchesTransitionalReferenceFingerprint(lowerHead string) bool {
+	if strings.Contains(lowerHead, "本页汇总 `skill.md` 未内联的剩余能力入口") ||
+		strings.Contains(lowerHead, "this page consolidates remaining reusable entries not inlined in `skill.md`") {
+		return true
+	}
+	if strings.Contains(lowerHead, "按需参考") &&
+		strings.Contains(lowerHead, "**语言**: ") &&
+		strings.Contains(lowerHead, "**更新**: ") {
+		return true
+	}
+	if strings.Contains(lowerHead, "on-demand reference") &&
+		strings.Contains(lowerHead, "**language**: ") &&
+		strings.Contains(lowerHead, "**updated**: ") {
+		return true
 	}
 	return false
 }

@@ -30,7 +30,7 @@ description: {{yamlQuote (printf "处理 %s 工作区中的需求、问题排查
 {{end}}
 {{end}}## 使用方式
 
-1. 单子项目任务直接读取对应子项目的 `SKILL.md`（按需再读其 `references/reference.md` / `references/idl-contracts.md`），写入限制在该子项目目录内。
+1. 单子项目任务直接读取对应子项目的 `SKILL.md`（按需再读其 `references/entries.md` / `constraints.md` / `architecture.md` / `idl-contracts.md` / `bindings-summary.md`），写入限制在该子项目目录内。
 {{if .HasCrossProjectRules}}2. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先读取 [工作区概览](./references/workspace-overview.md) 与 [跨项目规则](./references/cross-project-rules.md)，再决定变更顺序与并行边界。
 {{else}}2. 契约、共享代码、基础设施、根目录脚本或多子项目任务，先读取 [工作区概览](./references/workspace-overview.md) 确认全部受影响子项目及其 `SKILL.md`，再决定执行顺序。
 {{end}}3. 若概览、子项目 skill、工作流或配置无法确认产品边界或跨项目依赖，先结合仓库证据核实或询问用户，不要编造。

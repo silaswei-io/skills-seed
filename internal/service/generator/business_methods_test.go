@@ -140,10 +140,16 @@ func TestSelectConstraintsAndPatterns_PrioritizesHardAndOperationalRiskAndSplits
 	hard.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "AGENTS.md", Line: 1}}
 	patterns = append(patterns, hard)
 
-	inlined, groups, remaining := selectConstraintsAndPatterns(patterns, nil, nil, "en-US")
+	inlined, expanded, groups, remaining := selectConstraintsAndPatterns(patterns, nil, nil, "en-US")
 	require.Len(t, inlined, maxInlineConstraints)
+	require.Len(t, expanded, maxInlineConstraints)
 	require.Equal(t, 4, remaining)
 	require.NotEmpty(t, groups)
+	totalGrouped := 0
+	for _, g := range groups {
+		totalGrouped += len(g.Items)
+	}
+	require.Equal(t, len(patterns), totalGrouped, "constraints.md groups must keep all patterns without dropping top-8 items")
 	// 硬约束与高风险 operational_risk 必须排在 Top 2
 	require.Equal(t, "No Direct Push", inlined[0].Title)
 	require.Equal(t, "Authoritative", inlined[0].Badge)

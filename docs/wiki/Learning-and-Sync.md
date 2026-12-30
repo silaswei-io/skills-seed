@@ -13,7 +13,7 @@ skills-seed codegraph --project api callers "ValidateCredentials"
 skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
 ```
 
-单仓生成的 `SKILL.md` 为 1 跳高密度入口，直接内联项目定位、目录速览表、Top 15 复用入口、Top 8 高风险边界与 2 行 `codegraph` 实时查询提示；完整能力清单、业务约束与未索引清单收敛到单页 `references/reference.md`（存在 IDL 契约或生成绑定时按需生成 `references/idl-contracts.md` 与 `references/bindings-summary.md`），升级同步时自动回收旧版深层碎片文件与空目录。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
+单仓生成的 `SKILL.md` 为 1 跳高密度入口，直接内联项目定位、目录速览表、Top 15 复用入口、Top 8 高风险边界与 2 行 `codegraph` 实时查询提示；完整明细按单一主题按需拆分为 `references/entries.md`（其余复用入口与完整契约）、`references/constraints.md`（全部业务约束与分类模式）和 `references/architecture.md`（权威规范与覆盖、架构依赖摘要及仓内工程测试文档），存在 IDL 契约或生成绑定时额外按需生成 `references/idl-contracts.md` 与 `references/bindings-summary.md`（体量不足独立成页的主题自动无损内联至 `SKILL.md` 以保证 0 微文件），升级同步时自动回收旧版深层碎片文件、过渡态旧 `reference.md` 与空目录。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
 
 在隔离 Git linked worktree（同时兼容普通 `git worktree`、`git -C <submodule> worktree add` 直接 submodule worktree 与 superproject worktree 内检出的 submodule）中缺少本地 `.codegraph/codegraph.db` 时，`skills-seed codegraph` 会自动校验并绝对只读回退查询主工作树索引（绝不对主仓执行写入、加锁、schema 升级、compact 或删库），保持 `stdout` 纯 JSON，并在 `stderr` 输出回退提示（若 HEAD 分叉或存在未提交脏文件，附过期提醒及 `skills-seed sync` 刷新命令）。
 

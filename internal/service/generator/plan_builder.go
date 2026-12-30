@@ -9,6 +9,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
@@ -31,7 +32,8 @@ func inferTemplateLanguageFromNavigation(index *codegraph.Index, fallback string
 	return fallback
 }
 
-// Build 生成扁平化主 SKILL.md 与极简按需参考页（references/reference.md 及可选 IDL/绑定摘要）的渲染计划。
+// Build 生成扁平化主 SKILL.md 与按单一主题拆分的多页按需参考（entries.md / constraints.md / architecture.md 及可选 IDL/绑定摘要）的渲染计划。
+// 当某主题页渲染后体量落入微文件阈值时，自动将其内容无损内联回 SKILL.md，避免生成微文件并保持零信息丢失。
 func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapshot, opts PlanOptions) (*skillgen.Plan, error) {
 	startedAt := time.Now()
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticOperationStart"),
@@ -115,37 +117,97 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		allContracts       []inlineReusableEntry
 		inlinedMethodKeys  map[string]bool
 		inlinedConstraints []inlineConstraintItem
+		expandedConst      []inlineConstraintItem
 		patternGroups      []referencePatternGroup
 		remainingPatterns  int
-		refData            projectReferenceTemplateData
+		entriesData        projectEntriesTemplateData
+		constraintsData    projectConstraintsTemplateData
+		archData           projectArchitectureTemplateData
+	)
+
+	var (
+		hasEntriesDoc          bool
+		hasConstraintsDoc      bool
+		hasArchitectureDoc     bool
+		remainingReusableCount int
+		inlineEntryContracts   []inlineReusableEntry
+		inlineArch             *projectArchitectureTemplateData
 	)
 
 	if hasKnowledge {
 		dirOverview, hasDirFileCounts = buildDirectoryOverview(opts.Navigation, profile, patterns, profile.BusinessMethods, locale)
 		inlinedEntries, overflowEntries, allContracts, inlinedMethodKeys = selectReusableEntries(profile.BusinessMethods, patterns, opts.Navigation)
-		inlinedConstraints, patternGroups, remainingPatterns = selectConstraintsAndPatterns(patterns, engineeringRules, inlinedMethodKeys, locale)
+		inlinedConstraints, expandedConst, patternGroups, remainingPatterns = selectConstraintsAndPatterns(patterns, engineeringRules, inlinedMethodKeys, locale)
 
-		refData = projectReferenceTemplateData{
+		entriesData = projectEntriesTemplateData{
 			ProjectName:             templateProjectName,
 			Language:                templateLanguage,
 			LastUpdated:             lastUpdated,
-			CodeFenceLanguage:       codeFenceLanguage(templateLanguage),
 			OverflowReusableEntries: overflowEntries,
 			AllEntryContracts:       allContracts,
-			PatternGroups:           patternGroups,
-			EngineeringRules:        engineeringRules,
-			AuthorityCoverage:       profile.AuthorityCoverage,
-			AuthorityPaths:          activeAuthorityPaths,
-			RuleReferences:          referenceRelativeRuleLinks(opts.RuleReferences),
-			ProfileOverview:         buildProfileOverviewSection(profile),
-			RepoDocs:                repoDocs,
+		}
+		constraintsData = projectConstraintsTemplateData{
+			ProjectName:   templateProjectName,
+			Language:      templateLanguage,
+			LastUpdated:   lastUpdated,
+			PatternGroups: patternGroups,
+		}
+		archData = projectArchitectureTemplateData{
+			ProjectName:       templateProjectName,
+			Language:          templateLanguage,
+			LastUpdated:       lastUpdated,
+			EngineeringRules:  engineeringRules,
+			AuthorityCoverage: profile.AuthorityCoverage,
+			AuthorityPaths:    activeAuthorityPaths,
+			RuleReferences:    referenceRelativeRuleLinks(opts.RuleReferences),
+			ProfileOverview:   buildProfileOverviewSection(profile),
+			RepoDocs:          repoDocs,
+		}
+
+		var err error
+		if entriesData.HasContent() {
+			hasEntriesDoc, err = b.shouldEmitReferenceFile("project-reference-entries", entriesData)
+			if err != nil {
+				return nil, err
+			}
+			if hasEntriesDoc {
+				remainingReusableCount = len(overflowEntries)
+			} else {
+				// 主题内容过短不足独立成页时无损内联至 SKILL.md，保证 0 微文件与零契约丢失。
+				if len(overflowEntries) > 0 {
+					inlinedEntries = append(inlinedEntries, overflowEntries...)
+				}
+				inlineEntryContracts = allContracts
+			}
+		}
+
+		if constraintsData.HasContent() {
+			hasConstraintsDoc, err = b.shouldEmitReferenceFile("project-reference-constraints", constraintsData)
+			if err != nil {
+				return nil, err
+			}
+			if !hasConstraintsDoc {
+				// 模式数量少不足独立成页时保留完整陈述、锚点、范围与硬约束规则/反例。
+				inlinedConstraints = expandedConst
+				remainingPatterns = 0
+			}
+		}
+
+		if archData.HasContent() {
+			hasArchitectureDoc, err = b.shouldEmitReferenceFile("project-reference-architecture", archData)
+			if err != nil {
+				return nil, err
+			}
+			if !hasArchitectureDoc {
+				archCopy := archData
+				inlineArch = &archCopy
+			}
 		}
 	}
 
-	hasRefDoc := hasKnowledge && refData.HasContent()
 	var onDemandRefs []skills.ReferenceItem
 	if hasKnowledge {
-		onDemandRefs = buildOnDemandReferences(locale, hasRefDoc, idlSummary, bindingsSummary)
+		onDemandRefs = buildOnDemandReferences(locale, hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc, idlSummary, bindingsSummary)
 	}
 
 	positioning := buildProjectPositioning(
@@ -163,41 +225,49 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	)
 
 	data := skillTemplateData{
-		ProgramVersion:                 opts.ProgramVersion,
-		SkillsTemplatesHash:            opts.SkillsTemplatesHash,
-		ProjectName:                    templateProjectName,
-		SkillName:                      skillName,
-		SkillDescription:               triggerDescription,
-		Language:                       templateLanguage,
-		LastUpdated:                    lastUpdated,
-		PatternCount:                   len(patterns),
-		HasKnowledge:                   hasKnowledge,
-		ProjectPositioning:             positioning,
-		CommandRules:                   commandPolicyRules(profile.EngineeringRules),
-		RuleReferences:                 opts.RuleReferences,
-		WorkflowReferences:             opts.WorkflowReferences,
-		AuthorityPaths:                 activeAuthorityPaths,
-		DirectoryOverview:              dirOverview,
-		HasDirectoryFileCounts:         hasDirFileCounts,
-		ReusableEntries:                inlinedEntries,
-		RemainingReusableCount:         len(overflowEntries),
-		HasReferenceReusableSection:    hasRefDoc && refData.HasReusableSection(),
-		Constraints:                    inlinedConstraints,
-		RemainingConstraintCount:       remainingPatterns,
-		HasReferenceConstraintsSection: hasRefDoc && refData.HasConstraintsSection(),
-		HasNavigation:                  hasNavigation,
-		IndexedFiles:                   indexedFiles,
-		UnindexedFiles:                 unindexedFiles,
-		IndexedSymbols:                 indexedSymbols,
-		SkippedBindingFiles:            bindingsSummary.SkippedFileCount,
-		HasBindingsSummary:             !bindingsSummary.Empty(),
-		References:                     onDemandRefs,
+		ProgramVersion:           opts.ProgramVersion,
+		SkillsTemplatesHash:      opts.SkillsTemplatesHash,
+		ProjectName:              templateProjectName,
+		SkillName:                skillName,
+		SkillDescription:         triggerDescription,
+		Language:                 templateLanguage,
+		LastUpdated:              lastUpdated,
+		PatternCount:             len(patterns),
+		HasKnowledge:             hasKnowledge,
+		ProjectPositioning:       positioning,
+		CommandRules:             commandPolicyRules(profile.EngineeringRules),
+		RuleReferences:           opts.RuleReferences,
+		WorkflowReferences:       opts.WorkflowReferences,
+		AuthorityPaths:           activeAuthorityPaths,
+		DirectoryOverview:        dirOverview,
+		HasDirectoryFileCounts:   hasDirFileCounts,
+		ReusableEntries:          inlinedEntries,
+		RemainingReusableCount:   remainingReusableCount,
+		HasEntriesDoc:            hasEntriesDoc,
+		InlineEntryContracts:     inlineEntryContracts,
+		Constraints:              inlinedConstraints,
+		RemainingConstraintCount: remainingPatterns,
+		HasConstraintsDoc:        hasConstraintsDoc,
+		InlineArchitecture:       inlineArch,
+		HasNavigation:            hasNavigation,
+		IndexedFiles:             indexedFiles,
+		UnindexedFiles:           unindexedFiles,
+		IndexedSymbols:           indexedSymbols,
+		SkippedBindingFiles:      bindingsSummary.SkippedFileCount,
+		HasBindingsSummary:       !bindingsSummary.Empty(),
+		References:               onDemandRefs,
 	}
 
 	p := skillgen.NewPlan(outputPath)
 	p.AddFile("SKILL.md", skillgen.CatalogTemplate, "project-skill", data)
-	if hasRefDoc {
-		p.AddFile("references/reference.md", skillgen.CatalogTemplate, "project-reference", refData)
+	if hasEntriesDoc {
+		p.AddFile("references/entries.md", skillgen.CatalogTemplate, "project-reference-entries", entriesData)
+	}
+	if hasConstraintsDoc {
+		p.AddFile("references/constraints.md", skillgen.CatalogTemplate, "project-reference-constraints", constraintsData)
+	}
+	if hasArchitectureDoc {
+		p.AddFile("references/architecture.md", skillgen.CatalogTemplate, "project-reference-architecture", archData)
 	}
 	if hasKnowledge && !idlSummary.Empty() {
 		p.AddFile("references/idl-contracts.md", skillgen.RelativeTemplate, "project/references/idl-contracts", idlSummary)
@@ -213,6 +283,15 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		"files_count", len(p.Files),
 	)
 	return p, nil
+}
+
+// shouldEmitReferenceFile 预渲染主题参考模板并按与质量体检一致的微文件阈值判断是否独立落盘。
+func (b *planBuilder) shouldEmitReferenceFile(templateID string, data any) (bool, error) {
+	rendered, err := b.skillsLoader.Render(templateID, data)
+	if err != nil {
+		return false, err
+	}
+	return !skilloutput.IsMicroReferenceMarkdown([]byte(rendered)), nil
 }
 
 func commandPolicyRules(rules []domain.EngineeringRule) []domain.EngineeringRule {
@@ -243,15 +322,6 @@ func nonResourceEngineeringRules(rules []domain.EngineeringRule) []domain.Engine
 		out = append(out, rule)
 	}
 	return out
-}
-
-func codeFenceLanguage(language string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("+#-_.", r) {
-			return r
-		}
-		return -1
-	}, strings.ToLower(strings.TrimSpace(language)))
 }
 
 // PlanOptions 封装生成计划所需的项目级参数。

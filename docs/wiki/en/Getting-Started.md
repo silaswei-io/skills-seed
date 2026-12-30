@@ -1,6 +1,6 @@
 # Getting Started
 
-By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders a one-hop high-density `SKILL.md` plus a consolidated `references/reference.md` without calling an LLM (automatically cleaning legacy fragments on upgrade). Use `sync --semantic` or `sync --semantic --focus <path>` for signature-level semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders a one-hop high-density `SKILL.md` plus single-topic on-demand `references/` pages without calling an LLM (automatically cleaning legacy fragments and transitional `reference.md` on upgrade). Use `sync --semantic` or `sync --semantic --focus <path>` for signature-level semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
 
 This page sets up one project. For a multi-repository root, see [Workspace](Workspace.md).
 
@@ -68,7 +68,7 @@ The primary output directory follows `skills.dir` (default `.agents/skills/<proj
 ## Verify the Result
 
 1. Check the terminal summary for successful learning and generation.
-2. Open the generated `SKILL.md` and confirm it inlines positioning, directory overview, top reusable entries, high-risk boundaries, and `codegraph` query hints, with on-demand links to `references/reference.md`, user Rules, and Workflows.
+2. Open the generated `SKILL.md` and confirm it inlines positioning, directory overview, top reusable entries, high-risk boundaries, and `codegraph` query hints, with on-demand links to `references/entries.md`, `constraints.md`, `architecture.md`, user Rules, and Workflows.
 3. Use `skills-seed status` to inspect index, semantic baseline, and learned state; inside isolated Git worktrees you can also run `skills-seed codegraph query <keyword>` to fall back read-only to the main repository index.
 4. In a real change, verify that the target Agent loads the entry Skill and finds the correct module and constraints.
 

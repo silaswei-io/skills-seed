@@ -87,14 +87,19 @@ func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *
 
 	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
 		return &domain.ProjectProfile{
-			ProjectName: "billing",
-			Language:    "go",
-			Summary:     "负责账单结算与出账任务编排",
+			ProjectName:  "billing",
+			Language:     "go",
+			Summary:      "负责账单结算与出账任务编排",
+			Architecture: "Layered billing service",
+			Frameworks:   []string{"gRPC", "cobra"},
 			EngineeringRules: []domain.EngineeringRule{
 				{Title: "Verify", Rule: "Run unit tests before merge", Source: "AGENTS.md", Evidence: []string{"AGENTS.md"}},
 			},
 			AuthorityCoverage: []domain.AuthorityCoverage{
-				{Source: "AGENTS.md"},
+				{Source: "AGENTS.md", Sections: []string{"Testing"}},
+			},
+			KeyModules: []domain.ModuleInfo{
+				{Name: "billing", Path: "internal/billing", Description: "billing orchestration"},
 			},
 		}, nil
 	}}
@@ -115,8 +120,9 @@ func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *
 	require.Contains(t, skillDoc, "`internal/storage/**`")
 	require.NotContains(t, skillDoc, "services/catalog")
 
-	refDoc := readGeneratedFile(t, childSkillOut, "references", "reference.md")
-	require.Contains(t, refDoc, "../"+wantRelFromSkill)
+	archDoc := readGeneratedFile(t, childSkillOut, "references", "architecture.md")
+	require.Contains(t, archDoc, "../"+wantRelFromSkill)
+	require.NoFileExists(t, filepath.Join(childSkillOut, "references", "reference.md"))
 	require.NoFileExists(t, filepath.Join(childSkillOut, "references", "project-spec.md"))
 
 	// 子项目自身技能目录下不冗余复制工作区规则文件，且回链物理文件真实可读。

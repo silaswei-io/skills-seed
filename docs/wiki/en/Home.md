@@ -55,7 +55,7 @@ Agent reads the entry and relevant references before editing
 
 - **Explicit rules win**: User-maintained Rules define mandatory boundaries; source can provide reusable practice and navigation evidence.
 - **Evidence before summary**: Low-frequency examples, guesses, and generic advice must not become project standards.
-- **Load on demand**: Each project `SKILL.md` is a one-hop high-density entry; full details live in a single `references/reference.md` alongside `rules/` and `workflows/`.
+- **Load on demand**: Each project `SKILL.md` is a one-hop high-density entry; full details live in two-hop single-topic pages (`references/entries.md`, `constraints.md`, `architecture.md`) alongside `rules/` and `workflows/`.
 - **Local and reviewable**: Project state, runtime archives, and generated output stay in the repository; inside isolated Git worktrees, `skills-seed codegraph` automatically falls back read-only to the main repository index.
 - **Continuously refreshed**: Knowledge can be added, revised, withdrawn, or downgraded as source changes.
 

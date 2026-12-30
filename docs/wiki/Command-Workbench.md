@@ -24,7 +24,7 @@
 | `auth` | 配置、查看或清理本机全局 LLM API 凭据 | `skills-seed auth status` | 运行 `sync --semantic`、`rule` 或 `workflow` |
 | `workspace add` / `remove` | 为 workspace 登记或移除子项目 | `skills-seed workspace add .` | 在根目录执行 `sync` |
 | `sync --dry-run` | 同步前确认文件范围与产物状态 | `skills-seed sync --dry-run --focus <path>` | 修正过滤或继续同步 |
-| `sync` | 日常完整更新（默认零 LLM 生成 1 跳 `SKILL.md` + `references/reference.md` 并回收旧碎片，可选 `--semantic`） | `skills-seed sync` | 查看生成目录与 `status` |
+| `sync` | 日常完整更新（默认零 LLM 生成 1 跳 `SKILL.md` + 多主题 `references/` 并回收旧碎片与过渡态 `reference.md`，可选 `--semantic`） | `skills-seed sync` | 查看生成目录与 `status` |
 
 `--context` 和 `--context-path` 只补充当前一次同步的背景，不会保存为 Rule、Workflow 或 Pattern。需要长期生效的约束或过程，应分别使用 Rule 和 Workflow。
 

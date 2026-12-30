@@ -111,7 +111,7 @@ func AuditGeneratedQuality(skillDir string, allowedExternalRoots []string, patte
 			slashRel := filepath.ToSlash(rel)
 			if strings.HasPrefix(slashRel, "references/") {
 				audit.ReferenceFiles++
-				if isMicroReferenceMarkdown(content) {
+				if IsMicroReferenceMarkdown(content) {
 					audit.MicroFiles++
 				}
 			}
@@ -205,7 +205,8 @@ func auditPatternsQuality(audit *QualityAudit, patterns []domain.Pattern) {
 	}
 }
 
-func isMicroReferenceMarkdown(content []byte) bool {
+// IsMicroReferenceMarkdown 判断单份参考文档是否落入微文件阈值（字节数 <= 280 或非空行数 < 12）。
+func IsMicroReferenceMarkdown(content []byte) bool {
 	if len(content) <= qualityMicroFileMaxBytes {
 		return true
 	}

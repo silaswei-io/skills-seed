@@ -107,7 +107,7 @@ type directoryOverviewRow struct {
 	Summary   string
 }
 
-// inlineReusableEntry 描述核心可复用能力入口（用于 SKILL.md 内联表及 reference.md 完整契约）。
+// inlineReusableEntry 描述核心可复用能力入口（用于 SKILL.md 内联表及 references/entries.md 完整契约）。
 type inlineReusableEntry struct {
 	Name          string
 	Location      string
@@ -120,28 +120,31 @@ type inlineReusableEntry struct {
 }
 
 // inlineConstraintItem 描述 SKILL.md 中内联的高风险边界或关键业务约束。
+// 当 references/constraints.md 因体量过小合并回 SKILL.md 时，复用 Scope/Rule/BadExample 保留完整信息。
 type inlineConstraintItem struct {
 	Title               string
 	Badge               string
 	Summary             string
+	Scope               string
 	Anchors             []string
+	Rule                string
+	BadExample          string
 	HardConstraint      bool
 	HighRiskOperational bool
 }
 
-// referencePatternGroup 描述 references/reference.md 中按分类组织的剩余模式与约束分组。
+// referencePatternGroup 描述 references/constraints.md 中按分类组织的模式与约束分组。
 type referencePatternGroup struct {
 	Title string
 	Items []referencePatternItem
 }
 
-// referencePatternItem 描述 references/reference.md 中的单条紧凑约束/模式记录。
+// referencePatternItem 描述 references/constraints.md 中的单条紧凑约束/模式记录。
 type referencePatternItem struct {
 	Title               string
 	Badge               string
 	Statement           string
 	Rule                string
-	GoodExample         string
 	BadExample          string
 	Scope               string
 	Locations           []string
@@ -164,73 +167,85 @@ type profileOverviewSection struct {
 
 // skillTemplateData 是单仓扁平化 SKILL.md 的模板视图模型。
 type skillTemplateData struct {
-	ProgramVersion                 string
-	SkillsTemplatesHash            string
-	ProjectName                    string
-	SkillName                      string
-	SkillDescription               string
-	Language                       string
-	LastUpdated                    string
-	PatternCount                   int
-	HasKnowledge                   bool
-	ProjectPositioning             string
-	CommandRules                   []domain.EngineeringRule
-	RuleReferences                 []RuleReference
-	WorkflowReferences             []WorkflowReference
-	AuthorityPaths                 []string
-	DirectoryOverview              []directoryOverviewRow
-	HasDirectoryFileCounts         bool
-	ReusableEntries                []inlineReusableEntry
-	RemainingReusableCount         int
-	HasReferenceReusableSection    bool
-	Constraints                    []inlineConstraintItem
-	RemainingConstraintCount       int
-	HasReferenceConstraintsSection bool
-	HasNavigation                  bool
-	IndexedFiles                   int
-	UnindexedFiles                 int
-	IndexedSymbols                 int
-	SkippedBindingFiles            int
-	HasBindingsSummary             bool
-	References                     []skills.ReferenceItem
+	ProgramVersion           string
+	SkillsTemplatesHash      string
+	ProjectName              string
+	SkillName                string
+	SkillDescription         string
+	Language                 string
+	LastUpdated              string
+	PatternCount             int
+	HasKnowledge             bool
+	ProjectPositioning       string
+	CommandRules             []domain.EngineeringRule
+	RuleReferences           []RuleReference
+	WorkflowReferences       []WorkflowReference
+	AuthorityPaths           []string
+	DirectoryOverview        []directoryOverviewRow
+	HasDirectoryFileCounts   bool
+	ReusableEntries          []inlineReusableEntry
+	RemainingReusableCount   int
+	HasEntriesDoc            bool
+	InlineEntryContracts     []inlineReusableEntry
+	Constraints              []inlineConstraintItem
+	RemainingConstraintCount int
+	HasConstraintsDoc        bool
+	InlineArchitecture       *projectArchitectureTemplateData
+	HasNavigation            bool
+	IndexedFiles             int
+	UnindexedFiles           int
+	IndexedSymbols           int
+	SkippedBindingFiles      int
+	HasBindingsSummary       bool
+	References               []skills.ReferenceItem
 }
 
-// projectReferenceTemplateData 是单仓唯一精简参考页 references/reference.md 的模板视图模型。
-type projectReferenceTemplateData struct {
+// projectEntriesTemplateData 是单仓能力入口完整清单 references/entries.md 的模板视图模型。
+type projectEntriesTemplateData struct {
 	ProjectName             string
 	Language                string
 	LastUpdated             string
-	CodeFenceLanguage       string
 	OverflowReusableEntries []inlineReusableEntry
 	AllEntryContracts       []inlineReusableEntry
-	PatternGroups           []referencePatternGroup
-	EngineeringRules        []domain.EngineeringRule
-	AuthorityCoverage       []domain.AuthorityCoverage
-	AuthorityPaths          []string
-	RuleReferences          []RuleReference
-	ProfileOverview         *profileOverviewSection
-	RepoDocs                repoDocsIndex
 }
 
-// HasContent 判断 references/reference.md 是否存在值得落盘的实质内容，避免生成空壳文件。
-func (d projectReferenceTemplateData) HasContent() bool {
-	return len(d.OverflowReusableEntries) > 0 ||
-		len(d.AllEntryContracts) > 0 ||
-		len(d.PatternGroups) > 0 ||
-		len(d.EngineeringRules) > 0 ||
-		len(d.AuthorityCoverage) > 0 ||
-		d.ProfileOverview != nil ||
-		!d.RepoDocs.Empty()
-}
-
-// HasReusableSection 判断 references/reference.md 是否渲染“能力入口完整清单”章节。
-func (d projectReferenceTemplateData) HasReusableSection() bool {
+// HasContent 判断 references/entries.md 是否存在值得落盘的实质内容，避免生成空壳文件。
+func (d projectEntriesTemplateData) HasContent() bool {
 	return len(d.OverflowReusableEntries) > 0 || len(d.AllEntryContracts) > 0
 }
 
-// HasConstraintsSection 判断 references/reference.md 是否渲染“业务约束与模式详情”章节。
-func (d projectReferenceTemplateData) HasConstraintsSection() bool {
+// projectConstraintsTemplateData 是单仓业务约束与模式详情 references/constraints.md 的模板视图模型。
+type projectConstraintsTemplateData struct {
+	ProjectName   string
+	Language      string
+	LastUpdated   string
+	PatternGroups []referencePatternGroup
+}
+
+// HasContent 判断 references/constraints.md 是否存在值得落盘的实质内容，避免生成空壳文件。
+func (d projectConstraintsTemplateData) HasContent() bool {
 	return len(d.PatternGroups) > 0
+}
+
+// projectArchitectureTemplateData 是单仓架构、权威规范与工程文档 references/architecture.md 的模板视图模型。
+type projectArchitectureTemplateData struct {
+	ProjectName       string
+	Language          string
+	LastUpdated       string
+	EngineeringRules  []domain.EngineeringRule
+	AuthorityCoverage []domain.AuthorityCoverage
+	AuthorityPaths    []string
+	RuleReferences    []RuleReference
+	ProfileOverview   *profileOverviewSection
+	RepoDocs          repoDocsIndex
+}
+
+// HasContent 判断 references/architecture.md 是否存在值得落盘的实质内容，避免生成空壳文件。
+func (d projectArchitectureTemplateData) HasContent() bool {
+	return len(d.EngineeringRules) > 0 ||
+		len(d.AuthorityCoverage) > 0 ||
+		d.ProfileOverview != nil ||
+		!d.RepoDocs.Empty()
 }
 
 type WorkflowReference struct {

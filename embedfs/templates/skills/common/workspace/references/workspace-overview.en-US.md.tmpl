@@ -1,6 +1,6 @@
 # Workspace Overview
 
-This file is the workspace map and AI handoff guide. It defines entry points, paths, and collaboration boundaries. Child architecture, core reusable entries, and high-risk constraints live directly inside each child's `SKILL.md`, with deeper details on demand in `references/reference.md` or `references/idl-contracts.md`.
+This file is the workspace map and AI handoff guide. It defines entry points, paths, and collaboration boundaries. Child architecture, core reusable entries, and high-risk constraints live directly inside each child's `SKILL.md`, with deeper details on demand in `references/entries.md`, `constraints.md`, `architecture.md`, `idl-contracts.md`, or `bindings-summary.md`.
 
 {{if .HasWorkspaceFacts}}
 ## Workspace Facts
@@ -12,7 +12,7 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 {{if .Projects}}| Path Pattern | Child Project | Type / Language | Read First | Default Write Boundary |
 | --- | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReference}} (on demand: `{{.ReferencePath}}`{{if .HasIDLContracts}}, `{{.IDLContractsPath}}`{{end}}){{else if .HasIDLContracts}} (on demand: `{{.IDLContractsPath}}`){{end}} | `{{.Path}}/**` |
+{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReferences}} (on demand: {{range $i, $ref := .ReferencePaths}}{{if $i}}, `{{$ref}}`{{else}}`{{$ref}}`{{end}}{{end}}){{end}} | `{{.Path}}/**` |
 {{end -}}
 {{else}}No child projects configured yet. Check `workspace.projects` in `.skills-seed/config.yaml`.
 {{end}}

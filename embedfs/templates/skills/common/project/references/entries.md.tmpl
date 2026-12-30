@@ -1,0 +1,19 @@
+# {{.ProjectName}} 能力入口完整清单
+
+**语言**: {{.Language}} | **更新**: {{.LastUpdated}}
+
+本页汇总 `SKILL.md` 未内联的其余复用能力入口及全部入口的完整契约（签名、前置条件与返回语义），调用或扩展前请回读对应源码核对。
+
+{{if .OverflowReusableEntries}}## 其余复用入口
+
+| 入口 | 源码位置 | 何时复用 / 禁另写 |
+| --- | --- | --- |
+{{range .OverflowReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
+{{end}}
+{{end}}{{if .AllEntryContracts}}## 入口契约详情
+
+{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}，模块 `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
+{{if .Prerequisites}}  - 前置：{{.Prerequisites}}
+{{end}}{{if .Returns}}  - 返回：{{.Returns}}
+{{end}}{{end}}
+{{end}}

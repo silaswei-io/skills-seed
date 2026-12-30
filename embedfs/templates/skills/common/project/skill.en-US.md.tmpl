@@ -49,16 +49,40 @@ Check these verified entry points before writing new code; reuse or extend exist
 | --- | --- | --- |
 {{range .ReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
 {{end}}
-{{if .HasReferenceReusableSection}}{{if gt .RemainingReusableCount 0}}See [On-Demand Reference · Reusable Entries](./references/reference.md#{{anchor "Reusable Entries"}}) for the remaining {{.RemainingReusableCount}} entries and full signatures, prerequisites, and return semantics.{{else}}See [On-Demand Reference · Reusable Entries](./references/reference.md#{{anchor "Reusable Entries"}}) for full signatures, prerequisites, and return semantics.{{end}}
-{{end}}
+{{if .HasEntriesDoc}}{{if gt .RemainingReusableCount 0}}See [Reusable Entries & Contracts](./references/entries.md) for the remaining {{.RemainingReusableCount}} entries and full signatures, prerequisites, and return semantics.{{else}}See [Reusable Entries & Contracts](./references/entries.md) for full signatures, prerequisites, and return semantics.{{end}}
+{{else if .InlineEntryContracts}}{{range .InlineEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}, module `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
+{{if .Prerequisites}}  - Prerequisites: {{.Prerequisites}}
+{{end}}{{if .Returns}}  - Returns: {{.Returns}}
+{{end}}{{end}}{{end}}
 {{end}}{{if .Constraints}}## High-Risk Pitfalls & Key Constraints
 
 Verify current source and safeguards when changes touch these boundaries; explicit authoritative rules outrank code observations.
 
-{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Anchors}} ({{range $i, $loc := .Anchors}}{{if $i}}, {{end}}`{{$loc}}`{{end}}){{end}}: {{.Summary}}
+{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}} (scope `{{.Scope}}`){{end}}{{if .Anchors}} ({{range $i, $loc := .Anchors}}{{if $i}}, {{end}}`{{$loc}}`{{end}}){{end}}: {{.Summary}}
+{{if and .HardConstraint .Rule}}  - Rule: {{.Rule}}
+{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: `{{.BadExample}}`
+{{end}}{{end}}
+{{if .HasConstraintsDoc}}{{if gt .RemainingConstraintCount 0}}See [Business Constraints & Pattern Details](./references/constraints.md) for the remaining {{.RemainingConstraintCount}} constraints and full pattern details (including source anchors, hard-constraint rules, and anti-patterns).{{else}}See [Business Constraints & Pattern Details](./references/constraints.md) for full source anchors, hard-constraint rules, and anti-patterns.{{end}}
 {{end}}
-{{if and .HasReferenceConstraintsSection (gt .RemainingConstraintCount 0)}}See [On-Demand Reference · Constraints and Patterns](./references/reference.md#{{anchor "Constraints and Patterns"}}) for the remaining {{.RemainingConstraintCount}} module constraints and pattern details.
-{{end}}
+{{end}}{{with .InlineArchitecture}}## Architecture, Authoritative Rules & Engineering Docs
+
+{{if .EngineeringRules}}{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: `{{.Source}}`{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}})
+{{end}}{{end}}{{if .AuthorityCoverage}}- **Authority Sync Coverage**: {{range $i, $cov := .AuthorityCoverage}}{{if $i}}; {{end}}`{{$cov.Source}}`{{if $cov.Sections}} ({{range $j, $section := $cov.Sections}}{{if $j}}, {{end}}{{$section}}{{end}}){{end}}{{end}}
+{{end}}{{if .ProfileOverview}}{{if .ProfileOverview.Architecture}}- **Architecture**: {{.ProfileOverview.Architecture}}
+{{end}}{{if .ProfileOverview.Frameworks}}- **Frameworks/Runtime**: {{range $i, $fw := .ProfileOverview.Frameworks}}{{if $i}}, {{end}}`{{$fw}}`{{end}}
+{{end}}{{if .ProfileOverview.Dependencies}}- **Core Dependencies**: {{range $i, $dep := .ProfileOverview.Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}
+{{end}}{{if .ProfileOverview.ConfigPatterns}}- **Config Conventions**: {{range $i, $cfg := .ProfileOverview.ConfigPatterns}}{{if $i}}; {{end}}{{$cfg}}{{end}}
+{{end}}{{if .ProfileOverview.FrameworkPatterns}}- **Framework Patterns**: {{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}; {{end}}{{$fp}}{{end}}
+{{end}}{{if .ProfileOverview.DataFlow}}- **Data Flow**: {{.ProfileOverview.DataFlow}}
+{{end}}{{if .ProfileOverview.DependencyGraph}}- **Dependency Graph**: {{.ProfileOverview.DependencyGraph}}
+{{end}}{{if .ProfileOverview.Layers}}{{range .ProfileOverview.Layers}}- **Layer {{.Name}}**{{if .Description}}: {{.Description}}{{end}}{{if .Files}} (`{{index .Files 0}}`){{end}}
+{{end}}{{end}}{{if .ProfileOverview.KeyModules}}{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}{{if .Dependencies}} (depends on: {{range $i, $dep := .Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}){{end}}
+{{end}}{{end}}{{end}}{{if not .RepoDocs.Empty}}{{if .RepoDocs.TestingDocs}}{{range .RepoDocs.TestingDocs}}- Testing doc: `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedTestingDocs 0}}- *{{.RepoDocs.OmittedTestingNote}}*
+{{end}}{{end}}{{if .RepoDocs.EngineeringDocs}}{{range .RepoDocs.EngineeringDocs}}- Engineering doc: `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedEngineeringDocs 0}}- *{{.RepoDocs.OmittedEngineeringNote}}*
+{{end}}{{end}}{{if .RepoDocs.StaleNotes}}{{range .RepoDocs.StaleNotes}}- Stale doc (demoted): `{{.Path}}`{{if .Title}} — {{.Title}}{{end}} ({{.MissingPaths}} broken path references)
+{{end}}{{end}}{{end}}
 {{end}}{{if .HasNavigation}}{{if gt .IndexedSymbols 0}}## Live CodeGraph Queries
 
 - Find symbols and entry points: `skills-seed codegraph query "<keyword>"` (auto incremental sync; {{.IndexedFiles}} indexed files{{if .UnindexedFiles}}, {{.UnindexedFiles}} unindexed — inspect source directly{{end}}{{if .SkippedBindingFiles}}, {{.SkippedBindingFiles}} generated binding files skipped{{if .HasBindingsSummary}}, see [Generated Bindings API Summary](./references/bindings-summary.md){{end}}{{end}}).

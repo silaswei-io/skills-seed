@@ -49,16 +49,40 @@ description: {{yamlQuote .SkillDescription}}
 | --- | --- | --- |
 {{range .ReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
 {{end}}
-{{if .HasReferenceReusableSection}}{{if gt .RemainingReusableCount 0}}其余 {{.RemainingReusableCount}} 个能力入口及完整签名、前置条件与返回语义见 [按需参考 · 能力入口完整清单](./references/reference.md#{{anchor "能力入口完整清单"}})。{{else}}完整签名、前置条件与返回语义见 [按需参考 · 能力入口完整清单](./references/reference.md#{{anchor "能力入口完整清单"}})。{{end}}
-{{end}}
+{{if .HasEntriesDoc}}{{if gt .RemainingReusableCount 0}}其余 {{.RemainingReusableCount}} 个能力入口及完整签名、前置条件与返回语义见 [能力入口完整清单](./references/entries.md)。{{else}}完整签名、前置条件与返回语义见 [能力入口完整清单](./references/entries.md)。{{end}}
+{{else if .InlineEntryContracts}}{{range .InlineEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}，模块 `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
+{{if .Prerequisites}}  - 前置：{{.Prerequisites}}
+{{end}}{{if .Returns}}  - 返回：{{.Returns}}
+{{end}}{{end}}{{end}}
 {{end}}{{if .Constraints}}## 高风险边界与关键约束
 
 改动触及下列边界时须回源码核对当前实现与保护条件；显式权威规则优先于代码观察。
 
-{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Anchors}}（{{range $i, $loc := .Anchors}}{{if $i}}、{{end}}`{{$loc}}`{{end}}）{{end}}：{{.Summary}}
+{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}}（范围 `{{.Scope}}`）{{end}}{{if .Anchors}}（{{range $i, $loc := .Anchors}}{{if $i}}、{{end}}`{{$loc}}`{{end}}）{{end}}：{{.Summary}}
+{{if and .HardConstraint .Rule}}  - 规则：{{.Rule}}
+{{end}}{{if and .HardConstraint .BadExample}}  - 反例：`{{.BadExample}}`
+{{end}}{{end}}
+{{if .HasConstraintsDoc}}{{if gt .RemainingConstraintCount 0}}其余 {{.RemainingConstraintCount}} 条约束及全部模式详情（含源码锚点、硬约束规则与反例）见 [业务约束与模式详情](./references/constraints.md)。{{else}}完整源码锚点、硬约束规则与反例见 [业务约束与模式详情](./references/constraints.md)。{{end}}
 {{end}}
-{{if and .HasReferenceConstraintsSection (gt .RemainingConstraintCount 0)}}其余 {{.RemainingConstraintCount}} 条模块约束与模式详情见 [按需参考 · 业务约束与模式详情](./references/reference.md#{{anchor "业务约束与模式详情"}})。
-{{end}}
+{{end}}{{with .InlineArchitecture}}## 架构、权威规范与工程文档
+
+{{if .EngineeringRules}}{{range .EngineeringRules}}- **{{.Title}}**：{{.Rule}}（来源：`{{.Source}}`{{if .Evidence}}；证据：{{range $i, $path := .Evidence}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{end}}）
+{{end}}{{end}}{{if .AuthorityCoverage}}- **权威同步覆盖**：{{range $i, $cov := .AuthorityCoverage}}{{if $i}}；{{end}}`{{$cov.Source}}`{{if $cov.Sections}}（{{range $j, $section := $cov.Sections}}{{if $j}}、{{end}}{{$section}}{{end}}）{{end}}{{end}}
+{{end}}{{if .ProfileOverview}}{{if .ProfileOverview.Architecture}}- **架构**：{{.ProfileOverview.Architecture}}
+{{end}}{{if .ProfileOverview.Frameworks}}- **框架/运行时**：{{range $i, $fw := .ProfileOverview.Frameworks}}{{if $i}}、{{end}}`{{$fw}}`{{end}}
+{{end}}{{if .ProfileOverview.Dependencies}}- **核心依赖**：{{range $i, $dep := .ProfileOverview.Dependencies}}{{if $i}}、{{end}}`{{$dep}}`{{end}}
+{{end}}{{if .ProfileOverview.ConfigPatterns}}- **配置约定**：{{range $i, $cfg := .ProfileOverview.ConfigPatterns}}{{if $i}}；{{end}}{{$cfg}}{{end}}
+{{end}}{{if .ProfileOverview.FrameworkPatterns}}- **框架模式**：{{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}；{{end}}{{$fp}}{{end}}
+{{end}}{{if .ProfileOverview.DataFlow}}- **数据流**：{{.ProfileOverview.DataFlow}}
+{{end}}{{if .ProfileOverview.DependencyGraph}}- **依赖关系**：{{.ProfileOverview.DependencyGraph}}
+{{end}}{{if .ProfileOverview.Layers}}{{range .ProfileOverview.Layers}}- **分层 {{.Name}}**{{if .Description}}：{{.Description}}{{end}}{{if .Files}}（`{{index .Files 0}}`）{{end}}
+{{end}}{{end}}{{if .ProfileOverview.KeyModules}}{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}：{{.Description}}{{end}}{{if .Dependencies}}（依赖：{{range $i, $dep := .Dependencies}}{{if $i}}、{{end}}`{{$dep}}`{{end}}）{{end}}
+{{end}}{{end}}{{end}}{{if not .RepoDocs.Empty}}{{if .RepoDocs.TestingDocs}}{{range .RepoDocs.TestingDocs}}- 测试文档：`{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedTestingDocs 0}}- *{{.RepoDocs.OmittedTestingNote}}*
+{{end}}{{end}}{{if .RepoDocs.EngineeringDocs}}{{range .RepoDocs.EngineeringDocs}}- 工程文档：`{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedEngineeringDocs 0}}- *{{.RepoDocs.OmittedEngineeringNote}}*
+{{end}}{{end}}{{if .RepoDocs.StaleNotes}}{{range .RepoDocs.StaleNotes}}- 已过期文档（已降级）：`{{.Path}}`{{if .Title}} — {{.Title}}{{end}}（{{.MissingPaths}} 处路径引用已失效）
+{{end}}{{end}}{{end}}
 {{end}}{{if .HasNavigation}}{{if gt .IndexedSymbols 0}}## 实时代码图查询
 
 - 查符号与入口：`skills-seed codegraph query "<关键词>"`（自动增量同步，已索引 {{.IndexedFiles}} 文件{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引请直读源码{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}）。

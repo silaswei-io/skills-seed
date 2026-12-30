@@ -116,8 +116,9 @@ func TestLocalCapabilityLinksReviewedSemanticDetail(t *testing.T) {
 	require.Contains(t, skillDoc, "EncryptSM9")
 	require.Contains(t, skillDoc, "sm9.go:2")
 	require.Contains(t, skillDoc, "skills-seed codegraph query")
-	refDoc := readGeneratedFile(t, output, "references", "reference.md")
-	require.Contains(t, refDoc, "func EncryptSM9(key, data []byte) ([]byte, error)")
+	// 单条能力入口契约体量不足独立成页，无损内联至 SKILL.md，不生成微文件。
+	require.Contains(t, skillDoc, "func EncryptSM9(key, data []byte) ([]byte, error)")
+	require.NoFileExists(t, filepath.Join(output, "references", "reference.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "code-navigation.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "business-methods.md"))
 	require.NoDirExists(t, filepath.Join(output, "references", "business-methods"))
