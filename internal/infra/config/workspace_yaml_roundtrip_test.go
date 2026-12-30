@@ -42,6 +42,38 @@ func TestSetWorkspaceConfigAndUpdatePersistExposeChildSkillsRoundTrip(t *testing
 	require.False(t, reloadedAgain.GetWorkspaceConfig().ExposeChildSkills)
 }
 
+func TestLegacyV101WorkspaceConfigWithoutExposeChildSkillsUpgradesCleanly(t *testing.T) {
+	root := t.TempDir()
+	seedPath := filepath.Join(root, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	legacyYAML := `profile:
+  name: "legacy-ws"
+  mode: "workspace"
+  locale: "zh-CN"
+workspace:
+  parallelism: 2
+  projects:
+    - id: "api"
+      path: "api"
+      type: "backend"
+      language: "go"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(legacyYAML), 0o644))
+
+	repo, err := NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	require.False(t, repo.GetWorkspaceConfig().ExposeChildSkills)
+
+	wsCfg := repo.GetWorkspaceConfig()
+	wsCfg.ExposeChildSkills = true
+	require.NoError(t, repo.SetWorkspaceConfig(wsCfg))
+
+	reloaded, err := NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	require.True(t, reloaded.GetWorkspaceConfig().ExposeChildSkills)
+	require.Equal(t, 2, reloaded.GetWorkspaceConfig().Parallelism)
+}
+
 func TestOpenReadOnlyRepositoryNeverCreatesDefaultConfigFile(t *testing.T) {
 	root := t.TempDir()
 	seedPath := filepath.Join(root, ".skills-seed")

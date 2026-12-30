@@ -1,4 +1,4 @@
-{{$h2 := "##"}}{{$h3 := "###"}}{{if .Inlined}}{{$h2 = "###"}}{{$h3 = "####"}}## Architecture, Authoritative Rules & Engineering Docs
+{{$h2 := "##"}}{{$h3 := "###"}}{{if .Inlined}}{{$h2 = "###"}}{{$h3 = "###"}}## Architecture, Authoritative Rules & Engineering Docs
 {{else}}# {{.ProjectName}} Architecture, Authoritative Rules & Engineering Docs
 
 **Language**: {{.Language}} | **Updated**: {{.LastUpdated}}
@@ -36,15 +36,11 @@ Explicit authoritative rules outrank current code and learned summaries; current
 {{end}}{{if .ProfileOverview.FrameworkPatterns}}- **Framework Patterns**: {{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}; {{end}}{{$fp}}{{end}}
 {{end}}{{if .ProfileOverview.DataFlow}}{{if hasNewline .ProfileOverview.DataFlow}}- **Data Flow**:
 
-```text
-{{.ProfileOverview.DataFlow}}
-```
+{{mdCodeBlock "text" .ProfileOverview.DataFlow}}
 {{else}}- **Data Flow**: {{.ProfileOverview.DataFlow}}
 {{end}}{{end}}{{if .ProfileOverview.DependencyGraph}}{{if hasNewline .ProfileOverview.DependencyGraph}}- **Dependency Graph**:
 
-```text
-{{.ProfileOverview.DependencyGraph}}
-```
+{{mdCodeBlock "text" .ProfileOverview.DependencyGraph}}
 {{else}}- **Dependency Graph**: {{.ProfileOverview.DependencyGraph}}
 {{end}}{{end}}{{if .ProfileOverview.Layers}}
 {{$h3}} Architecture Layers

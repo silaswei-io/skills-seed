@@ -66,13 +66,97 @@ func findSeedPathWithinBoundary(
 	return "", false
 }
 
-// isGitBoundaryDir 判断目录是否为 Git 仓库或 linked worktree 顶层（包含 .git 目录或文件）。
+// isGitBoundaryDir 判断目录是否构成应截断 FindSeedPath 向上查找的 Git 仓库/worktree 边界：
+// 1. .git 为目录（独立主仓或嵌套独立仓）或符号链接 -> 截断；
+// 2. .git 为常规文件（gitdir: <target>）：
+//   - 目标含 commondir（linked worktree，如 .worktrees/、.claude/worktrees/、direct submodule worktree）-> 截断；
+//   - 目标位于 .../.git/worktrees/<wt>/modules/...（linked worktree 内的 submodule）-> 截断；
+//   - 目标位于祖先仓 .../.git/modules/...（正常主仓 submodule）-> 不截断，允许向上定位父仓 .skills-seed；
+//   - 其余异常或外部 gitdir -> 保守截断。
 func isGitBoundaryDir(dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(dir, ".git"))
-	return err == nil
+	gitEntry := filepath.Join(dir, ".git")
+	info, err := os.Lstat(gitEntry)
+	if err != nil {
+		return false
+	}
+	if info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return true
+	}
+	gitDir, ok := readGitDirPointer(dir, gitEntry)
+	if !ok {
+		return true
+	}
+	// linked worktree（含直接 submodule worktree）的 gitdir 必含 commondir 文件。
+	if _, statErr := os.Lstat(filepath.Join(gitDir, "commondir")); statErr == nil {
+		return true
+	}
+	// linked worktree 内部的 submodule 位于 .../.git/worktrees/<wt>/modules/...，不得穿越回主仓。
+	if isWorktreeSubmoduleGitDir(gitDir) {
+		return true
+	}
+	// 正常主仓 submodule 位于祖先仓 <super>/.git/modules/...，允许继续向上定位父仓 .skills-seed。
+	if superRoot, isMainSub := mainSuperprojectRootFromModulesGitDir(gitDir); isMainSub {
+		if _, err := CanonicalWithinRoot(superRoot, dir); err == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func readGitDirPointer(dir, gitFile string) (string, bool) {
+	f, err := os.Open(gitFile)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	if n <= 0 {
+		return "", false
+	}
+	firstLine := strings.TrimSpace(strings.SplitN(string(buf[:n]), "\n", 2)[0])
+	const prefix = "gitdir:"
+	if len(firstLine) <= len(prefix) || !strings.EqualFold(firstLine[:len(prefix)], prefix) {
+		return "", false
+	}
+	raw := strings.TrimSpace(firstLine[len(prefix):])
+	if raw == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(dir, filepath.FromSlash(raw))
+	}
+	return filepath.Clean(raw), true
+}
+
+func isWorktreeSubmoduleGitDir(gitDir string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(gitDir)), "/")
+	for i := 0; i+3 < len(parts); i++ {
+		if parts[i] == ".git" && parts[i+1] == "worktrees" && parts[i+3] == "modules" {
+			return true
+		}
+	}
+	return false
+}
+
+func mainSuperprojectRootFromModulesGitDir(gitDir string) (string, bool) {
+	cleaned := filepath.Clean(gitDir)
+	for cur := cleaned; ; {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		if filepath.Base(cur) == "modules" && filepath.Base(parent) == ".git" {
+			superRoot := filepath.Dir(parent)
+			if superRoot != "" && superRoot != parent {
+				return superRoot, true
+			}
+		}
+		cur = parent
+	}
 }
 
 func projectSeedExists(path string) bool {

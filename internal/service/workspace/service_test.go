@@ -1279,3 +1279,92 @@ func TestGenerateWorkspaceSkillsCrossProjectRulesMicroGuardrailAndImpactRoutesEx
 		require.Zero(t, audit.BrokenLinks)
 	})
 }
+
+func TestWorkspaceReverseRenameRootAndChildSymlinksTwoPhase(t *testing.T) {
+	root := t.TempDir()
+	backendSkill := filepath.Join(root, "backend", ".agents", "skills", "backend-dev")
+	require.NoError(t, os.MkdirAll(backendSkill, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "SKILL.md"), []byte("---\nname: \"backend-dev\"\ndescription: \"backend\"\n---\n\n<!-- generated-by: skills-seed v1.0.1 -->\n# Backend\n"), 0o644))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	repo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := repo.Get()
+	cfg.Project.Name = "suite"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Name = "backend-dev" // 初始与子仓技能同名
+	cfg.Skills.Links = []string{".claude/skills"}
+	cfg.Workspace.ExposeChildSkills = true
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, repo.Update(cfg))
+
+	svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, nil, nil, nil)
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	claudeBackend := filepath.Join(root, ".claude", "skills", "backend-dev")
+	targetBefore, err := os.Readlink(claudeBackend)
+	require.NoError(t, err)
+	require.Equal(t, "../../.agents/skills/backend-dev", filepath.ToSlash(targetBefore))
+
+	// P2-5: 根技能改回 suite-workspace-dev 时，两阶段同步应在同一轮内先清理旧根镜像 .claude/skills/backend-dev，
+	// 再一次性创建 .claude/skills/suite-workspace-dev 与子仓暴露软链 .claude/skills/backend-dev，无首轮缺链。
+	cfg = repo.Get()
+	cfg.Skills.Name = "suite-workspace-dev"
+	require.NoError(t, repo.Update(cfg))
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+	targetRoot, err := os.Readlink(filepath.Join(root, ".claude", "skills", "suite-workspace-dev"))
+	require.NoError(t, err)
+	require.Equal(t, "../../.agents/skills/suite-workspace-dev", filepath.ToSlash(targetRoot))
+
+	targetChild, err := os.Readlink(claudeBackend)
+	require.NoError(t, err)
+	require.Equal(t, "../../backend/.agents/skills/backend-dev", filepath.ToSlash(targetChild))
+}
+
+func TestWorkspaceOverviewChildReferencesDriftedScopesRoutingTableAndDetectsRename(t *testing.T) {
+	root := t.TempDir()
+	backendSkill := filepath.Join(root, "backend", ".agents", "skills", "backend-dev")
+	require.NoError(t, os.MkdirAll(filepath.Join(backendSkill, "references"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "SKILL.md"), []byte("---\nname: \"backend-dev\"\ndescription: \"backend\"\n---\n\n# Backend\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "references", "entries.md"), []byte("# Entries\n"), 0o644))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	repo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := repo.Get()
+	cfg.Project.Name = "suite"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, repo.Update(cfg))
+
+	svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, nil, nil, nil)
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	rootOut := filepath.Join(root, ".agents", "skills", "suite-workspace-dev")
+
+	// 初始对齐 -> 无漂移。
+	require.False(t, WorkspaceOverviewChildReferencesDrifted(root, rootOut, cfg.Workspace.Projects, repo))
+
+	// 正文其他章节出现类似路径不会干扰路由表判定。
+	overviewPath := filepath.Join(rootOut, "references", "workspace-overview.md")
+	origOverview, err := os.ReadFile(overviewPath)
+	require.NoError(t, err)
+	extraBody := string(origOverview) + "\n## Notes\n\nMentioned `backend/.agents/skills/backend-dev/references/constraints.md` in prose.\n"
+	require.NoError(t, os.WriteFile(overviewPath, []byte(extraBody), 0o644))
+	require.False(t, WorkspaceOverviewChildReferencesDrifted(root, rootOut, cfg.Workspace.Projects, repo), "prose outside routing table must not trigger false drift")
+
+	// 子仓独立修改 skills.name 改名后，路由表中的 SKILL.md 路径失步必须被检测到。
+	childCfgRepo, err := config.NewRepository(filepath.Join(root, "backend", ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	childCfg := childCfgRepo.Get()
+	childCfg.Project.Name = "backend"
+	childCfg.Skills.Name = "backend-v2"
+	require.NoError(t, childCfgRepo.Update(childCfg))
+	require.True(t, WorkspaceOverviewChildReferencesDrifted(root, rootOut, cfg.Workspace.Projects, repo), "child SKILL.md rename must be detected as drift")
+}

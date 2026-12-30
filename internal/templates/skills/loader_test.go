@@ -461,3 +461,41 @@ func workspaceTemplateData() map[string]interface{} {
 		},
 	}
 }
+
+func TestMarkdownCodePrimitivesAndCommonMarkNormalize(t *testing.T) {
+	t.Run("markdownInlineCode table cases", func(t *testing.T) {
+		cases := []struct {
+			in   string
+			want string
+		}{
+			{in: "", want: ""},
+			{in: "func Foo() error", want: "`func Foo() error`"},
+			{in: "tag `json:\"id\"` [a](b)", want: "``tag `json:\"id\"` [a](b)``"},
+			{in: "`leading-and-trailing`", want: "`` `leading-and-trailing` ``"},
+			{in: "has ``double`` ticks", want: "```has ``double`` ticks```"},
+			{in: "line1\nline2", want: "`line1 line2`"},
+		}
+		for _, tc := range cases {
+			require.Equal(t, tc.want, markdownInlineCode(tc.in), "input=%q", tc.in)
+		}
+	})
+
+	t.Run("markdownCodeBlock uses dynamic fence longer than inner runs", func(t *testing.T) {
+		plain := markdownCodeBlock("text", "A -> B\nB -> C")
+		require.Equal(t, "```text\nA -> B\nB -> C\n```", plain)
+
+		fenced := markdownCodeBlock("text", "```mermaid\ngraph TD\nA-->B\n```")
+		require.Equal(t, "````text\n```mermaid\ngraph TD\nA-->B\n```\n````", fenced)
+
+		quad := markdownCodeBlock("text", "````\ninner\n````")
+		require.Equal(t, "`````text\n````\ninner\n````\n`````", quad)
+	})
+
+	t.Run("normalizeMarkdown follows CommonMark fence rules", func(t *testing.T) {
+		// 4 反引号块内的 3 反引号不得提前闭合外层块，且 4 空格缩进的 ``` 不得开启围栏。
+		raw := "````text\n```mermaid\n\n\nA -> B\n```\n````\n\n\n    ```not-fence\n\n\nafter\n"
+		got := normalizeMarkdown(raw)
+		require.Contains(t, got, "```mermaid\n\n\nA -> B\n```", "blank lines inside 4-backtick fence must be preserved")
+		require.Contains(t, got, "    ```not-fence\n\nafter\n", "4-space indented backticks must not open a fence")
+	})
+}

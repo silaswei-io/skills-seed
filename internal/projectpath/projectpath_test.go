@@ -2,6 +2,7 @@ package projectpath
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -353,6 +354,76 @@ func TestFindSeedPathStopsAtGitWorktreeBoundary(t *testing.T) {
 			require.Error(t, err, "nested worktree %q must never penetrate main repo .skills-seed", relWT)
 		})
 	}
+}
+
+func TestFindSeedPathAllowsMainRepoSubmoduleAndBlocksNestedWorktreeAndWorktreeSubmodule(t *testing.T) {
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v in %s failed: %s", args, dir, string(out))
+	}
+
+	base := t.TempDir()
+	subOrigin := filepath.Join(base, "sub-origin")
+	require.NoError(t, os.MkdirAll(subOrigin, 0o755))
+	runGit(subOrigin, "init", "-b", "main")
+	runGit(subOrigin, "config", "user.name", "Test")
+	runGit(subOrigin, "config", "user.email", "test@example.com")
+	require.NoError(t, os.MkdirAll(filepath.Join(subOrigin, "pkg"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(subOrigin, "pkg", "lib.go"), []byte("package pkg\n"), 0o644))
+	runGit(subOrigin, "add", ".")
+	runGit(subOrigin, "commit", "-m", "init sub")
+
+	super := filepath.Join(base, "super")
+	require.NoError(t, os.MkdirAll(super, 0o755))
+	runGit(super, "init", "-b", "main")
+	runGit(super, "config", "user.name", "Test")
+	runGit(super, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(super, ".gitignore"), []byte("/.skills-seed/\n/.worktrees/\n"), 0o644))
+	runGit(super, "add", ".")
+	runGit(super, "commit", "-m", "init super")
+	runGit(super, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
+	runGit(super, "commit", "-m", "add sub")
+
+	superSeed := filepath.Join(super, ".skills-seed")
+	require.NoError(t, os.MkdirAll(superSeed, 0o755))
+	expectedSuperSeed, err := filepath.EvalSymlinks(superSeed)
+	require.NoError(t, err)
+
+	// R2-P1-1: 正常主仓 submodule 及其深层子目录（自身无 .skills-seed）应继续向上定位父仓 .skills-seed。
+	for _, subDir := range []string{
+		filepath.Join(super, "libs", "sub"),
+		filepath.Join(super, "libs", "sub", "pkg"),
+	} {
+		t.Chdir(subDir)
+		got, findErr := FindSeedPath()
+		require.NoError(t, findErr, "main-repo submodule %s must find parent .skills-seed", subDir)
+		gotResolved, evalErr := filepath.EvalSymlinks(got)
+		require.NoError(t, evalErr)
+		require.Equal(t, expectedSuperSeed, gotResolved)
+	}
+
+	// 独立嵌套 Git 仓库（.git 为目录）必须截断，不穿透父仓。
+	standaloneNested := filepath.Join(super, "standalone-nested")
+	require.NoError(t, os.MkdirAll(filepath.Join(standaloneNested, ".git"), 0o755))
+	t.Chdir(standaloneNested)
+	_, err = FindSeedPath()
+	require.Error(t, err)
+
+	// 真实嵌套 linked worktree 及其内部 submodule 必须截断，严禁穿透命中父仓 .skills-seed。
+	nestedWT := filepath.Join(super, ".worktrees", "feat-r2")
+	runGit(super, "worktree", "add", "-b", "feat/r2", nestedWT)
+	runGit(nestedWT, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	t.Chdir(nestedWT)
+	_, err = FindSeedPath()
+	require.Error(t, err, "real nested linked worktree must stop at git boundary")
+
+	t.Chdir(filepath.Join(nestedWT, "libs", "sub"))
+	_, err = FindSeedPath()
+	require.Error(t, err, "submodule inside nested linked worktree must not penetrate main repo .skills-seed")
 }
 
 func TestFindReadOnlySeedConfigUpTo(t *testing.T) {

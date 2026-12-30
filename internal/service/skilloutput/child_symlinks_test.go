@@ -247,3 +247,62 @@ func TestSyncManagedSymlinksWindowsDegradedIdempotentAndPrunesEmptyDirs(t *testi
 	}
 	require.False(t, ManagedSymlinksOutOfSync(projectRoot, primary, []string{".claude/skills"}, manifest))
 }
+
+func TestR2P14_StaleDegradedSymlinksTriggerSyncOnDisableOrLinkRemoval(t *testing.T) {
+	wsRoot := t.TempDir()
+	rootSkill := filepath.Join(wsRoot, ".agents", "skills", "suite-workspace-dev")
+	childSkill := filepath.Join(wsRoot, "backend", ".agents", "skills", "backend-dev")
+	for _, dir := range []string{rootSkill, childSkill} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Skill\n"), 0o644))
+	}
+	children := []ChildSymlinkSpec{{SkillName: "backend-dev", TargetPath: childSkill}}
+
+	// 1. 模拟 Windows 权限不足（1314）产生降级记录。
+	origCreate := symlinkCreate
+	symlinkCreate = func(_, _ string) error { return syscall.Errno(1314) }
+	t.Cleanup(func() { symlinkCreate = origCreate })
+
+	rootRes, err := SyncManagedSymlinks(wsRoot, rootSkill, []string{".claude/skills"}, nil)
+	require.NoError(t, err)
+	require.Len(t, rootRes.Degraded, 1)
+
+	childRes, err := SyncManagedChildSymlinks(wsRoot, rootSkill, []string{".claude/skills"}, true, children, nil)
+	require.NoError(t, err)
+	require.Len(t, childRes.Degraded, 2)
+
+	manifest := &Manifest{
+		OutputPath:            ".agents/skills/suite-workspace-dev",
+		ManagedSymlinks:       rootRes.Managed,
+		DegradedSymlinks:      rootRes.Degraded,
+		ManagedChildSymlinks:  childRes.Managed,
+		DegradedChildSymlinks: childRes.Degraded,
+	}
+
+	// 开启状态保持幂等。
+	require.False(t, ManagedSymlinksOutOfSync(wsRoot, rootSkill, []string{".claude/skills"}, manifest))
+	require.False(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, []string{".claude/skills"}, true, children, manifest))
+
+	// R2-P1-4: 关闭 expose_child_skills 或移除 skills.links 时，必须因过期 Degraded*Symlinks 返回 true，触发清理 manifest。
+	require.True(t, ManagedSymlinksOutOfSync(wsRoot, rootSkill, nil, manifest), "removing degraded link dir must mark OutOfSync=true")
+	require.True(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, []string{".claude/skills"}, false, children, manifest), "disabling expose_child_skills with degraded records must mark OutOfSync=true")
+	require.True(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, nil, true, children, manifest), "removing degraded link dir from child exposure must mark OutOfSync=true")
+
+	// 关闭同步后清掉 DegradedChildSymlinks；随后开启开发者模式并重新启用 expose_child_skills，必须返回 OutOfSync=true 并正常建链。
+	disabledRes, err := SyncManagedChildSymlinks(wsRoot, rootSkill, []string{".claude/skills"}, false, children, manifest.ManagedChildSymlinks)
+	require.NoError(t, err)
+	require.Empty(t, disabledRes.Degraded)
+	cleanedManifest := &Manifest{
+		OutputPath:            manifest.OutputPath,
+		ManagedChildSymlinks:  disabledRes.Managed,
+		DegradedChildSymlinks: disabledRes.Degraded,
+	}
+	require.False(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, []string{".claude/skills"}, false, children, cleanedManifest))
+
+	symlinkCreate = origCreate
+	require.True(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, []string{".claude/skills"}, true, children, cleanedManifest))
+	reenabledRes, err := SyncManagedChildSymlinks(wsRoot, rootSkill, []string{".claude/skills"}, true, children, cleanedManifest.ManagedChildSymlinks)
+	require.NoError(t, err)
+	require.Len(t, reenabledRes.Managed, 2)
+	require.Empty(t, reenabledRes.Degraded)
+}

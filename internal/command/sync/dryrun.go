@@ -66,7 +66,7 @@ func runWorkspaceSyncDryRun(ctx context.Context, out io.Writer, cont *container.
 	summaries := make([]dryRunProjectSummary, 0, len(focusTargets))
 	for _, target := range focusTargets {
 		project := target.Project
-		childCont, err := syncOpenWorkspaceChild(ctx, workspaceRoot, project)
+		childCont, err := syncOpenWorkspaceChildWithOptions(ctx, workspaceRoot, project, container.Options{ReadOnly: true})
 		if err != nil {
 			return err
 		}

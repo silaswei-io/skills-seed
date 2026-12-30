@@ -195,6 +195,9 @@ func TestAuditP15_InlineArchitecturePreservesResponsibilitiesAllFilesAndStructur
 		require.Contains(t, skillMD, "参考页管线")
 		require.Contains(t, skillMD, "GenerateSkills")
 		require.Contains(t, skillMD, "sync")
+		require.Contains(t, skillMD, "### 架构分层", "inlined architecture subsections must stay at H3 without skipping from H2 to H4")
+		require.Contains(t, skillMD, "### 关键模块")
+		require.NotContains(t, skillMD, "#### 架构分层")
 		require.Zero(t, skilloutput.AuditGeneratedQuality(outDir, nil, nil).MicroFiles)
 		assertNoBrokenMarkdownLinks(t, outDir)
 	})
@@ -327,4 +330,92 @@ func TestAuditP2_FlattenPreservesHardConstraintDescriptionAllAnchorsAndEllipsis(
 	rows, _ := buildDirectoryOverview(nav, profile, nil, nil, "zh-CN")
 	require.Len(t, rows, 1)
 	require.True(t, strings.HasSuffix(rows[0].Summary, "…"), "overlong directory summary should end with ellipsis, got %q", rows[0].Summary)
+}
+
+// R2-P1-3: 多行 DataFlow / DependencyGraph 自带 ``` / ```mermaid 围栏与 [bad](missing.md) 时，
+// 模板通过 mdCodeBlock 动态多反引号围栏安全包裹，不破坏后续章节且完整通过 AuditReadiness。
+func TestAuditR2P13_FencedDataFlowAndDependencyGraphPassReadiness(t *testing.T) {
+	fencedFlow := "```mermaid\ngraph LR\n  Client --> API\n  %% [bad](missing-flow.md)\n```"
+	fencedDep := "````text\ncmd -> service\n[bad](missing-dep.md)\n````"
+
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run("standalone/"+locale, func(t *testing.T) {
+			profileRepo := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+					return &domain.ProjectProfile{
+						ProjectName:     "fenced-demo",
+						Language:        "go",
+						DataFlow:        fencedFlow,
+						DependencyGraph: fencedDep,
+						Layers: []domain.ArchitectureLayer{
+							{Name: "api", Description: "HTTP layer", Responsibilities: []string{"routing"}, Files: []string{"api.go"}},
+						},
+					}, nil
+				},
+			}
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, profileRepo, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "fenced-demo", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			archMD := readGeneratedFile(t, outDir, "references", "architecture.md")
+			require.Contains(t, archMD, "````text\n```mermaid")
+			require.Contains(t, archMD, "`````text\n````text")
+			require.Contains(t, archMD, "HTTP layer", "subsequent sections after fenced DataFlow must remain outside code block")
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+			require.Zero(t, audit.MicroFiles)
+		})
+
+		t.Run("inlined/"+locale, func(t *testing.T) {
+			methods := make([]domain.BusinessMethod, 0, 6)
+			for i := 0; i < 6; i++ {
+				methods = append(methods, domain.BusinessMethod{
+					Name:          "HandleOp" + string(rune('A'+i)),
+					CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/op.go:10"},
+					Description:   "核心业务入口说明_" + string(rune('A'+i)) + "：执行完整状态机校验、事务边界保护与幂等落盘",
+					Usage:         "Call before writing state to ensure invariants hold across all callers and background tasks",
+					Function:      "func HandleOp" + string(rune('A'+i)) + "(ctx context.Context, req OpRequest) (OpResult, error)",
+					Prerequisites: "non-empty request with validated tenant scope",
+					Returns:       "persisted result or domain validation error",
+					Type:          "domain",
+				})
+			}
+			profileRepo := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+					return &domain.ProjectProfile{
+						ProjectName:     "inline-fenced",
+						Language:        "go",
+						DataFlow:        "```\nClient -> API\n[bad](missing-inline.md)\n```",
+						BusinessMethods: methods,
+					}, nil
+				},
+			}
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, profileRepo, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "inline-fenced", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			require.NoFileExists(t, filepath.Join(outDir, "references", "architecture.md"))
+			require.FileExists(t, filepath.Join(outDir, "references", "entries.md"))
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			require.Contains(t, skillMD, "````text\n```")
+			require.Contains(t, skillMD, "./references/entries.md", "following SKILL.md references section must not be swallowed by fence")
+			// P2-1: 内联架构二级标题下不吞后续章节且无多余跳级。
+			if locale == "zh-CN" {
+				require.Contains(t, skillMD, "## 架构、权威规范与工程文档")
+				require.Contains(t, skillMD, "## 按需参考")
+			} else {
+				require.Contains(t, skillMD, "## Architecture, Authoritative Rules & Engineering Docs")
+				require.Contains(t, skillMD, "## On-Demand References")
+			}
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+			require.Zero(t, audit.MicroFiles)
+		})
+	}
 }

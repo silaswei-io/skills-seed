@@ -243,23 +243,37 @@ function validateReadOnlyDatabaseFiles(root) {
 
 function statRegularFileMeta(filePath) {
   try {
-    const stat = fs.lstatSync(filePath);
+    const stat = fs.lstatSync(filePath, { bigint: true });
     if (stat.isSymbolicLink() || !stat.isFile()) {
       throw new Error(`CodeGraph read-only fallback refused: ${path.basename(filePath)} must be a regular file`);
     }
-    return { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
+    return {
+      exists: true,
+      dev: stat.dev,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeNs: stat.mtimeNs,
+      ctimeNs: stat.ctimeNs,
+    };
   } catch (error) {
-    if (error && error.code === 'ENOENT') return { exists: false, size: 0, mtimeMs: 0 };
+    if (error && error.code === 'ENOENT') {
+      return { exists: false, dev: 0n, ino: 0n, size: 0n, mtimeNs: 0n, ctimeNs: 0n };
+    }
     throw error;
   }
 }
 
 function sameSnapshotMeta(a, b) {
-  return a.exists === b.exists && a.size === b.size && a.mtimeMs === b.mtimeMs;
+  return a.exists === b.exists &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs;
 }
 
 function copyRegularFileNoFollow(srcPath, dstPath) {
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
   let inFd;
   try {
     inFd = fs.openSync(srcPath, flags);
@@ -292,6 +306,22 @@ function copyRegularFileNoFollow(srcPath, dstPath) {
     return true;
   } finally {
     fs.closeSync(inFd);
+  }
+}
+
+function prepareIsolatedSnapshotCopy(effectiveDbPath) {
+  // 当隔离临时副本携带热 rollback -journal 或未索引 -wal 时，先仅对隔离副本短暂读写打开执行只读探针，
+  // 让 SQLite 在临时目录内完成回滚恢复或 WAL 索引初始化并立即关闭，再以严格只读方式打开查询（主仓全程物理 0 写）。
+  const hasSnapshotSidecar = hasRegularSidecarFile(effectiveDbPath + '-journal') ||
+    hasRegularSidecarFile(effectiveDbPath + '-wal');
+  if (!hasSnapshotSidecar) return;
+  let prepDb;
+  try {
+    prepDb = new DatabaseSync(effectiveDbPath);
+    prepDb.exec('PRAGMA busy_timeout = 5000');
+    prepDb.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+  } finally {
+    try { prepDb?.close(); } catch {}
   }
 }
 
@@ -358,9 +388,10 @@ function assertStrictReadOnlySchema(db) {
 
 // openStrictReadOnlySession 统一隔离 worktree 绝对只读查询通道：
 // 1. 无 -wal/-shm/-journal 时直接以 immutable=1 单次打开（零创建文件、零 TOCTOU、兼容 0555）；
-// 2. 存在 -wal/-shm/-journal 时通过 O_RDONLY|O_NOFOLLOW 将主库与常规伴随文件快照至 os.tmpdir() 0700 临时目录，
-//    在同一连接上完成 schema 校验与只读查询，并在 cleanup 阶段彻底删除临时目录，确保对主仓物理 0 写、0 建 -shm。
-async function openStrictReadOnlySession(root) {
+// 2. 存在 -wal/-shm/-journal 时通过 O_RDONLY|O_NOFOLLOW|O_NONBLOCK 将主库与常规伴随文件快照至隔离 0700 临时目录
+//    （优先复用 Go 侧托管的 snapshotDir 以防信号泄漏），对隔离副本完成热 journal/WAL 恢复后以 readOnly + query_only=ON 查询，
+//    确保对主仓物理 0 写、0 建 -shm。
+async function openStrictReadOnlySession(root, externalSnapshotDir = '') {
   const checked = validateReadOnlyDatabaseFiles(root);
   if (!checked.exists) {
     throw new Error('CodeGraph index not found in main repository (read-only fallback)');
@@ -370,6 +401,7 @@ async function openStrictReadOnlySession(root) {
     hasRegularSidecarFile(checked.dbPath + '-journal');
 
   let tmpDir = '';
+  let ownsTmpDir = false;
   let effectiveDbPath = checked.dbPath;
   let openTarget = `${pathToFileURL(checked.dbPath).href}?mode=ro&immutable=1`;
   let db = null;
@@ -386,16 +418,30 @@ async function openStrictReadOnlySession(root) {
     graph = null;
     db = null;
     if (tmpDir) {
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      if (ownsTmpDir) {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      } else {
+        for (const name of ['codegraph.db', 'codegraph.db-wal', 'codegraph.db-shm', 'codegraph.db-journal']) {
+          try { fs.rmSync(path.join(tmpDir, name), { force: true }); } catch {}
+        }
+      }
       tmpDir = '';
     }
   };
 
   try {
     if (hasActiveSidecar) {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-seed-cg-ro-'));
-      try { fs.chmodSync(tmpDir, 0o700); } catch {}
+      const provided = typeof externalSnapshotDir === 'string' ? externalSnapshotDir.trim() : '';
+      if (provided) {
+        tmpDir = provided;
+        ownsTmpDir = false;
+      } else {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-seed-cg-ro-'));
+        try { fs.chmodSync(tmpDir, 0o700); } catch {}
+        ownsTmpDir = true;
+      }
       effectiveDbPath = await snapshotDatabaseToTempDir(checked.dbPath, tmpDir);
+      prepareIsolatedSnapshotCopy(effectiveDbPath);
       openTarget = effectiveDbPath;
     }
     const opened = createDatabase(openTarget, { readOnly: true });
@@ -557,7 +603,7 @@ async function main() {
     if (request.action === 'scan') {
       throw new Error('CodeGraph read-only mode forbids scan and write operations');
     }
-    const session = await openStrictReadOnlySession(root);
+    const session = await openStrictReadOnlySession(root, request.snapshotDir);
     try {
       return executeReadOnlyQuery(session.graph, request);
     } finally {

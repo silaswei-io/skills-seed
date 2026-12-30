@@ -529,3 +529,57 @@ func TestDirectWorktreeOfSubmoduleInsideSuperprojectWorktreeChainsToMain(t *test
 	require.True(t, samePathString(filepath.Join(mainSuper, "libs", "sub"), link.MainRoot),
 		"direct worktree of submodule inside superproject worktree should chain to main superproject submodule, got %s", link.MainRoot)
 }
+
+func TestSceneCInitializedSubmoduleAndChainedWorktreeDetectHeadDiverged(t *testing.T) {
+	requireBundleAvailable(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	subOrigin := filepath.Join(base, "sub-origin")
+	initTestGitRepo(t, subOrigin, map[string]string{
+		"pkg/lib.go": "package pkg\nfunc SubEntry() {}\n",
+	})
+
+	mainSuper := filepath.Join(base, "main-super")
+	initTestGitRepo(t, mainSuper, map[string]string{"README.md": "# super\n"})
+	runTestGit(t, mainSuper, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
+	runTestGit(t, mainSuper, "commit", "-m", "add submodule")
+
+	mainSub := filepath.Join(mainSuper, "libs", "sub")
+	_, err := Scan(ctx, mainSub, []string{"pkg/lib.go"}, "embedded")
+	require.NoError(t, err)
+
+	// Scene C: superproject linked worktree 内已初始化 submodule。
+	wtSuper := filepath.Join(base, "wt-super")
+	runTestGit(t, mainSuper, "worktree", "add", "-b", "feat/scene-c", wtSuper)
+	runTestGit(t, wtSuper, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	wtSub := filepath.Join(wtSuper, "libs", "sub")
+
+	// 初始同 HEAD -> HeadDiverged == false。
+	fbSame, err := ResolveWorktreeFallback(ctx, wtSub)
+	require.NoError(t, err)
+	require.NotNil(t, fbSame)
+	require.False(t, fbSame.HeadDiverged)
+
+	// R2-P1-2: 在 Scene C submodule 中新增提交形成 HEAD 分叉 -> 必须准确上报 HeadDiverged == true（含子目录）。
+	runTestGit(t, wtSub, "config", "user.name", "Test User")
+	runTestGit(t, wtSub, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(wtSub, "pkg", "extra.go"), []byte("package pkg\nfunc Extra() {}\n"), 0o644))
+	runTestGit(t, wtSub, "add", ".")
+	runTestGit(t, wtSub, "commit", "-m", "diverge scene c submodule")
+
+	fbDiverged, err := ResolveWorktreeFallback(ctx, wtSub)
+	require.NoError(t, err)
+	require.NotNil(t, fbDiverged)
+	require.True(t, fbDiverged.HeadDiverged, "Scene C initialized submodule with diverged commit must report HeadDiverged=true")
+
+	divergedSubdir, _ := inspectWorktreeStaleness(ctx, filepath.Join(wtSub, "pkg"), filepath.Join(mainSub, "pkg"))
+	require.True(t, divergedSubdir, "Scene C submodule subdirectory with diverged commit must report HeadDiverged=true")
+
+	// 链式 submodule 直接 worktree 同样必须检测 HEAD 分叉。
+	wtSubDirect := filepath.Join(base, "wt-sub-direct")
+	runTestGit(t, wtSub, "worktree", "add", "-b", "feat/chained-diverge", wtSubDirect)
+	fbChained, err := ResolveWorktreeFallback(ctx, wtSubDirect)
+	require.NoError(t, err)
+	require.NotNil(t, fbChained)
+	require.True(t, fbChained.HeadDiverged, "chained submodule worktree with diverged HEAD must report HeadDiverged=true")
+}

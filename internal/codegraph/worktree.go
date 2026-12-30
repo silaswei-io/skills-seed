@@ -662,21 +662,14 @@ func inspectWorktreeStaleness(ctx context.Context, targetRoot, mainRoot string) 
 	}
 
 	mainHead, errMain := defaultGitRunner.headCommit(ctx, mainRoot)
-	if sameRepo {
-		wtHead, errWt := defaultGitRunner.headCommit(ctx, targetRoot)
-		switch {
-		case (errWt == nil) != (errMain == nil):
-			// 一方处于无提交的 orphan 分支而另一方已有 HEAD，视为分叉。
-			headDiverged = true
-		case errWt == nil && errMain == nil && wtHead != mainHead:
-			headDiverged = true
-		}
-	} else {
-		// worktree 内 submodule 尚未初始化（targetRoot 属于 superproject，mainRoot 为已初始化 submodule）时，
-		// 改用 superproject HEAD 的 gitlink 提交与主仓 submodule HEAD 比较，避免不同仓库 SHA 误报分叉。
+	checkedUninitializedSubmodule := false
+	if !sameRepo {
+		// 仅当明确命中「worktree 内未初始化 submodule」（targetRoot 落入 superproject 而 mainRoot 为已初始化 submodule 顶层）时，
+		// 改用 superproject HEAD 的 gitlink 提交与主仓 submodule HEAD 比较，避免跨仓库 SHA 误报分叉。
 		if targetTop, errTop := defaultGitRunner.revParse(ctx, targetRoot, "--show-toplevel"); errTop == nil && targetTop != "" {
 			if mainTop, errMTop := defaultGitRunner.revParse(ctx, mainRoot, "--show-toplevel"); errMTop == nil && samePathString(mainTop, mainRoot) && !samePathString(targetTop, targetRoot) {
 				if subRel, relErr := relativeWithinNoSymlink(targetTop, targetRoot); relErr == nil && subRel != "" && subRel != "." {
+					checkedUninitializedSubmodule = true
 					linkCommit, errLink := defaultGitRunner.gitlinkCommit(ctx, targetTop, subRel)
 					if errMain == nil && mainHead != "" {
 						if errLink != nil || linkCommit == "" || linkCommit != mainHead {
@@ -685,6 +678,17 @@ func inspectWorktreeStaleness(ctx context.Context, targetRoot, mainRoot string) 
 					}
 				}
 			}
+		}
+	}
+	if !checkedUninitializedSubmodule {
+		// 其余全部场景（普通 linked worktree、直接 submodule worktree、Scene C 已初始化 submodule 及链式 submodule worktree）
+		// 均直接比较双方 HEAD，并保留 orphan 分支（一方无 HEAD 提交）分叉判定。
+		wtHead, errWt := defaultGitRunner.headCommit(ctx, targetRoot)
+		switch {
+		case (errWt == nil) != (errMain == nil):
+			headDiverged = true
+		case errWt == nil && errMain == nil && wtHead != mainHead:
+			headDiverged = true
 		}
 	}
 

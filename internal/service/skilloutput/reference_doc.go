@@ -45,7 +45,11 @@ func InlineReferenceMarkdown(rendered string) string {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if !inFence {
-			if ch, n := detectFenceStart(trimmed); n >= 3 {
+			if ch, n := DetectCodeFenceStart(line); n >= 3 {
+				if sawTopHeading && !checkedMetaAfterHeading {
+					checkedMetaAfterHeading = true
+					out = append(out, "")
+				}
 				inFence = true
 				fenceChar = ch
 				fenceLen = n
@@ -53,7 +57,7 @@ func InlineReferenceMarkdown(rendered string) string {
 				continue
 			}
 		} else {
-			if isFenceClose(trimmed, fenceChar, fenceLen) {
+			if IsCodeFenceClose(line, fenceChar, fenceLen) {
 				inFence = false
 				fenceChar = 0
 				fenceLen = 0
@@ -115,35 +119,43 @@ func demoteATXHeading(line string) (string, bool) {
 	return line, true
 }
 
-func detectFenceStart(trimmed string) (byte, int) {
-	if len(trimmed) < 3 {
+// DetectCodeFenceStart 按 CommonMark §4.5 规范检测围栏代码块起始行（仅允许 0-3 个前导空格，
+// 至少 3 个连续 ` 或 ~；反引号围栏的 info string 不得包含反引号）。
+func DetectCodeFenceStart(line string) (byte, int) {
+	trimmedLeft := strings.TrimLeft(line, " ")
+	leadingSpaces := len(line) - len(trimmedLeft)
+	if leadingSpaces > 3 || len(trimmedLeft) < 3 {
 		return 0, 0
 	}
-	ch := trimmed[0]
+	ch := trimmedLeft[0]
 	if ch != '`' && ch != '~' {
 		return 0, 0
 	}
 	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
+	for n < len(trimmedLeft) && trimmedLeft[n] == ch {
 		n++
 	}
 	if n < 3 {
 		return 0, 0
 	}
 	// CommonMark 约定反引号围栏的 info string 不能包含反引号。
-	if ch == '`' && strings.ContainsRune(trimmed[n:], '`') {
+	if ch == '`' && strings.ContainsRune(trimmedLeft[n:], '`') {
 		return 0, 0
 	}
 	return ch, n
 }
 
-func isFenceClose(trimmed string, fenceChar byte, minLen int) bool {
-	if len(trimmed) < minLen || trimmed[0] != fenceChar {
+// IsCodeFenceClose 按 CommonMark §4.5 规范检测围栏代码块闭合行（0-3 个前导空格、
+// 同字符且长度不少于开启围栏，尾部仅允许空白字符）。
+func IsCodeFenceClose(line string, fenceChar byte, minLen int) bool {
+	trimmedLeft := strings.TrimLeft(line, " ")
+	leadingSpaces := len(line) - len(trimmedLeft)
+	if leadingSpaces > 3 || len(trimmedLeft) < minLen || trimmedLeft[0] != fenceChar {
 		return false
 	}
 	n := 0
-	for n < len(trimmed) && trimmed[n] == fenceChar {
+	for n < len(trimmedLeft) && trimmedLeft[n] == fenceChar {
 		n++
 	}
-	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
+	return n >= minLen && strings.TrimSpace(trimmedLeft[n:]) == ""
 }

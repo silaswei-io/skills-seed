@@ -249,6 +249,9 @@ func funcMap() template.FuncMap {
 		"mdCode": func(v interface{}) string {
 			return markdownInlineCode(fmt.Sprint(v))
 		},
+		"mdCodeBlock": func(lang, v interface{}) string {
+			return markdownCodeBlock(fmt.Sprint(lang), fmt.Sprint(v))
+		},
 		"hasNewline": func(v interface{}) bool {
 			return strings.Contains(fmt.Sprint(v), "\n")
 		},
@@ -268,6 +271,30 @@ func markdownInlineCode(raw string) string {
 	if s == "" {
 		return ""
 	}
+	maxRun := longestBacktickRun(s)
+	fence := strings.Repeat("`", maxRun+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
+}
+
+// markdownCodeBlock 按 CommonMark §4.5 规范以 max(3, longestBacktickRun+1) 个反引号围栏安全包裹多行代码块，
+// 防止多行 DataFlow/DependencyGraph 内嵌 ``` / ```mermaid 围栏提前闭合外层代码块并破坏后续章节或触发 AuditReadiness 失败。
+func markdownCodeBlock(lang, raw string) string {
+	body := strings.ReplaceAll(raw, "\r\n", "\n")
+	body = strings.ReplaceAll(body, "\r", "\n")
+	body = strings.TrimRight(body, "\n")
+	fenceLen := longestBacktickRun(body) + 1
+	if fenceLen < 3 {
+		fenceLen = 3
+	}
+	fence := strings.Repeat("`", fenceLen)
+	info := strings.ReplaceAll(strings.TrimSpace(lang), "`", "")
+	return fence + info + "\n" + body + "\n" + fence
+}
+
+func longestBacktickRun(s string) int {
 	maxRun := 0
 	curRun := 0
 	for i := 0; i < len(s); i++ {
@@ -280,11 +307,7 @@ func markdownInlineCode(raw string) string {
 			curRun = 0
 		}
 	}
-	fence := strings.Repeat("`", maxRun+1)
-	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
-		return fence + " " + s + " " + fence
-	}
-	return fence + s + fence
+	return maxRun
 }
 
 func markdownAnchor(value interface{}) string {
@@ -295,16 +318,31 @@ func normalizeMarkdown(content string) string {
 	lines := strings.Split(content, "\n")
 	normalized := make([]string, 0, len(lines))
 	inFence := false
+	fenceChar := byte(0)
+	fenceLen := 0
 	blankCount := 0
 
 	for _, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			inFence = !inFence
-			blankCount = 0
+		if !inFence {
+			if ch, n := skilloutput.DetectCodeFenceStart(line); n >= 3 {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				blankCount = 0
+				normalized = append(normalized, line)
+				continue
+			}
+		} else {
+			if skilloutput.IsCodeFenceClose(line, fenceChar, fenceLen) {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+				blankCount = 0
+			}
 			normalized = append(normalized, line)
 			continue
 		}
-		if !inFence && strings.TrimSpace(line) == "" {
+		if strings.TrimSpace(line) == "" {
 			blankCount++
 			if blankCount > 1 {
 				continue

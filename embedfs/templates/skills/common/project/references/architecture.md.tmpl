@@ -1,4 +1,4 @@
-{{$h2 := "##"}}{{$h3 := "###"}}{{if .Inlined}}{{$h2 = "###"}}{{$h3 = "####"}}## 架构、权威规范与工程文档
+{{$h2 := "##"}}{{$h3 := "###"}}{{if .Inlined}}{{$h2 = "###"}}{{$h3 = "###"}}## 架构、权威规范与工程文档
 {{else}}# {{.ProjectName}} 架构、权威规范与工程文档
 
 **语言**: {{.Language}} | **更新**: {{.LastUpdated}}
@@ -36,15 +36,11 @@
 {{end}}{{if .ProfileOverview.FrameworkPatterns}}- **框架模式**：{{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}；{{end}}{{$fp}}{{end}}
 {{end}}{{if .ProfileOverview.DataFlow}}{{if hasNewline .ProfileOverview.DataFlow}}- **数据流**：
 
-```text
-{{.ProfileOverview.DataFlow}}
-```
+{{mdCodeBlock "text" .ProfileOverview.DataFlow}}
 {{else}}- **数据流**：{{.ProfileOverview.DataFlow}}
 {{end}}{{end}}{{if .ProfileOverview.DependencyGraph}}{{if hasNewline .ProfileOverview.DependencyGraph}}- **依赖关系**：
 
-```text
-{{.ProfileOverview.DependencyGraph}}
-```
+{{mdCodeBlock "text" .ProfileOverview.DependencyGraph}}
 {{else}}- **依赖关系**：{{.ProfileOverview.DependencyGraph}}
 {{end}}{{end}}{{if .ProfileOverview.Layers}}
 {{$h3}} 架构分层

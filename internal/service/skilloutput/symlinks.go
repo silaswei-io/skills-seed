@@ -333,7 +333,7 @@ func ManagedChildSymlinksOutOfSync(workspaceRoot, rootSkillOutputPath string, li
 		degradedByPath = indexManifestSymlinks(manifest.DegradedChildSymlinks)
 	}
 	if !enabled {
-		return len(prevByPath) > 0
+		return len(prevByPath) > 0 || len(degradedByPath) > 0
 	}
 	baseDirs, err := resolveWorkspaceExposureBaseDirs(workspaceRoot, canonRoot, canonRootSkill, linkDirs)
 	if err != nil {
@@ -371,7 +371,132 @@ func ManagedChildSymlinksOutOfSync(workspaceRoot, rootSkillOutputPath string, li
 			return true
 		}
 	}
+	for linkPath := range degradedByPath {
+		if !desiredSet[linkPath] {
+			return true
+		}
+	}
 	return false
+}
+
+// PruneStaleManagedSymlinks 在批量建链前预先清理不再位于 skills.links 中的历史受管软链，
+// 返回仍保留的受管记录、已删除路径及告警，避免工作区根技能与子仓软链互换命名时发生首轮冲突。
+func PruneStaleManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []string, previousManaged []ManagedSymlink) ([]ManagedSymlink, []string, []SymlinkWarning, error) {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(primaryOutputPath) == "" || len(previousManaged) == 0 {
+		return previousManaged, nil, nil, nil
+	}
+	if err := ValidateLinkDirs(projectRoot, linkDirs); err != nil {
+		return nil, nil, nil, err
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(projectRoot, projectRoot)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	canonPrimary, err := projectpath.ResolveCanonicalOutput(projectRoot, primaryOutputPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	primaryRel, err := relWithinRoot(canonRoot, canonPrimary)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	skillName := filepath.Base(canonPrimary)
+	if skillName == "" || skillName == "." || skillName == ".." {
+		return nil, nil, nil, fmt.Errorf("invalid skill directory name %q", skillName)
+	}
+	desiredSet := make(map[string]bool, len(linkDirs))
+	for _, rawDir := range linkDirs {
+		canonBase, err := projectpath.ResolveCanonicalOutput(projectRoot, rawDir)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		linkAbs := filepath.Join(canonBase, skillName)
+		if filepath.Clean(linkAbs) == filepath.Clean(canonPrimary) {
+			continue
+		}
+		linkRel, err := relWithinRoot(canonRoot, linkAbs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		desiredSet[linkRel] = true
+	}
+	return pruneStaleSymlinkRecords(canonRoot, previousManaged, desiredSet, primaryRel, canonPrimary)
+}
+
+// PruneStaleManagedChildSymlinks 在批量建链前预先清理已禁用或不再期望暴露的历史子仓受管软链。
+func PruneStaleManagedChildSymlinks(workspaceRoot, rootSkillOutputPath string, linkDirs []string, enabled bool, children []ChildSymlinkSpec, previousManaged []ManagedSymlink) ([]ManagedSymlink, []string, []SymlinkWarning, error) {
+	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(rootSkillOutputPath) == "" || len(previousManaged) == 0 {
+		return previousManaged, nil, nil, nil
+	}
+	if err := ValidateLinkDirs(workspaceRoot, linkDirs); err != nil {
+		return nil, nil, nil, err
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(workspaceRoot, workspaceRoot)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	canonRootSkill, err := projectpath.ResolveCanonicalOutput(workspaceRoot, rootSkillOutputPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rootSkillRel, err := relWithinRoot(canonRoot, canonRootSkill)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	desiredSet := make(map[string]bool)
+	if enabled && len(children) > 0 {
+		baseDirs, err := resolveWorkspaceExposureBaseDirs(workspaceRoot, canonRoot, canonRootSkill, linkDirs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		validChildren, _, err := resolveExposeChildTargets(workspaceRoot, filepath.Base(canonRootSkill), children)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, baseDir := range baseDirs {
+			for _, child := range validChildren {
+				linkAbs := filepath.Join(baseDir, child.skillName)
+				if filepath.Clean(linkAbs) == filepath.Clean(canonRootSkill) || filepath.Clean(linkAbs) == filepath.Clean(child.canonTarget) {
+					continue
+				}
+				linkRel, err := relWithinRoot(canonRoot, linkAbs)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				desiredSet[linkRel] = true
+			}
+		}
+	}
+	return pruneStaleSymlinkRecords(canonRoot, previousManaged, desiredSet, rootSkillRel, "")
+}
+
+func pruneStaleSymlinkRecords(canonRoot string, previousManaged []ManagedSymlink, desiredSet map[string]bool, protectRel, primaryGuard string) ([]ManagedSymlink, []string, []SymlinkWarning, error) {
+	prevByPath := indexManifestSymlinks(previousManaged)
+	stalePaths := make([]string, 0, len(prevByPath))
+	remaining := make([]ManagedSymlink, 0, len(prevByPath))
+	for linkPath, item := range prevByPath {
+		if linkPath == protectRel || desiredSet[linkPath] {
+			remaining = append(remaining, item)
+			continue
+		}
+		stalePaths = append(stalePaths, linkPath)
+	}
+	sort.Strings(stalePaths)
+	var removed []string
+	var warnings []SymlinkWarning
+	for _, linkPath := range stalePaths {
+		didRemove, warn := removeManagedSymlink(canonRoot, prevByPath[linkPath], primaryGuard)
+		if warn != nil {
+			warnings = append(warnings, *warn)
+		}
+		if didRemove {
+			removed = append(removed, linkPath)
+		}
+	}
+	sort.Slice(remaining, func(i, j int) bool {
+		return remaining[i].LinkPath < remaining[j].LinkPath
+	})
+	return remaining, removed, warnings, nil
 }
 
 type resolvedExposeChild struct {
@@ -582,8 +707,13 @@ func ManagedSymlinksOutOfSync(projectRoot, primaryOutputPath string, linkDirs []
 		}
 	}
 
-	// 若历史受管软链已从 skills.links 移除，则触发同步进行清理。
+	// 若历史受管软链或历史降级记录已从 skills.links 移除，则触发单次同步清理 manifest。
 	for linkPath := range prevByPath {
+		if !desiredSet[linkPath] {
+			return true
+		}
+	}
+	for linkPath := range degradedByPath {
 		if !desiredSet[linkPath] {
 			return true
 		}

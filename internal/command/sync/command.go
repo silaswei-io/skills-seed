@@ -754,15 +754,19 @@ func healStaleWorkspaceLanguages(ctx context.Context, cont *container.Container,
 }
 
 func syncOpenWorkspaceChild(ctx context.Context, projectRoot string, project config.WorkspaceProjectConfig) (*container.Container, error) {
+	return syncOpenWorkspaceChildWithOptions(ctx, projectRoot, project, container.Options{})
+}
+
+func syncOpenWorkspaceChildWithOptions(ctx context.Context, projectRoot string, project config.WorkspaceProjectConfig, opts container.Options) (*container.Container, error) {
 	projectRootPath, err := workspacediscovery.ResolveProjectRoot(projectRoot, project)
 	if err != nil {
 		return nil, err
 	}
-	return commandutil.OpenWorkspaceChildContainer(ctx, projectRootPath, project, commandutil.WorkspaceChildErrorKeys{
+	return commandutil.OpenWorkspaceChildContainerWithOptions(ctx, projectRootPath, project, commandutil.WorkspaceChildErrorKeys{
 		NotInitialized: "LearnWorkspaceChildNotInitialized",
 		NotGitRepo:     "LearnWorkspaceChildNotGitRepo",
 		ModeInvalid:    "LearnWorkspaceChildModeInvalid",
-	})
+	}, opts)
 }
 
 func workspaceProjectScope(project config.WorkspaceProjectConfig) string {
@@ -1178,6 +1182,12 @@ func syncWorkspaceRootOutOfSync(cont *container.Container, workspaceRoot, output
 	}
 	if skilloutput.ManagedChildSymlinksOutOfSync(workspaceRoot, resolvedOutput, cont.ConfigRepo.GetEffectiveSkillsLinks(), wsConfig.ExposeChildSkills, childSpecs, manifest) {
 		return true
+	}
+	if manifest != nil {
+		overviewPath := filepath.Join(resolvedOutput, "references", "workspace-overview.md")
+		if info, statErr := os.Stat(overviewPath); statErr != nil || info.IsDir() {
+			return true
+		}
 	}
 	return ws.WorkspaceOverviewChildReferencesDrifted(workspaceRoot, resolvedOutput, wsConfig.Projects, cont.ConfigRepo)
 }

@@ -200,8 +200,23 @@ func invoke(ctx context.Context, root string, request any, selection string) ([]
 	return runBridge(ctx, root, request, selection)
 }
 
-func invokeReadOnly(ctx context.Context, root string, request any, selection string) ([]byte, error) {
-	return runBridge(ctx, root, request, selection)
+func invokeReadOnly(ctx context.Context, root string, request map[string]any, selection string) ([]byte, error) {
+	// 由 Go 父进程统一托管隔离 0700 快照临时目录并在返回时 defer 清理，
+	// 防止 Node 子进程被信号或超时强杀时在系统临时目录残留主仓数据库副本。
+	snapshotDir, err := os.MkdirTemp("", "skills-seed-cg-ro-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(snapshotDir) }()
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(snapshotDir, 0o700)
+	}
+	payload := make(map[string]any, len(request)+1)
+	for k, v := range request {
+		payload[k] = v
+	}
+	payload["snapshotDir"] = snapshotDir
+	return runBridge(ctx, root, payload, selection)
 }
 
 func runBridge(ctx context.Context, root string, request any, selection string) ([]byte, error) {

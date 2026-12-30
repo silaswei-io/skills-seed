@@ -19,8 +19,13 @@ type WorkspaceChildErrorKeys struct {
 	ModeInvalid    string
 }
 
-// OpenWorkspaceChildContainer 打开已独立初始化的工作区子项目容器。
+// OpenWorkspaceChildContainer 打开已独立初始化的工作区子项目容器（默认读写模式）。
 func OpenWorkspaceChildContainer(ctx context.Context, projectRootPath string, project config.WorkspaceProjectConfig, keys WorkspaceChildErrorKeys) (*container.Container, error) {
+	return OpenWorkspaceChildContainerWithOptions(ctx, projectRootPath, project, keys, container.Options{})
+}
+
+// OpenWorkspaceChildContainerWithOptions 按显式运行选项（读写/只读）打开已独立初始化的工作区子项目容器。
+func OpenWorkspaceChildContainerWithOptions(ctx context.Context, projectRootPath string, project config.WorkspaceProjectConfig, keys WorkspaceChildErrorKeys, opts container.Options) (*container.Container, error) {
 	childSeedPath := filepath.Join(projectRootPath, ".skills-seed")
 	childConfigPath := filepath.Join(childSeedPath, "config.yaml")
 	if _, err := os.Stat(childConfigPath); err != nil {
@@ -42,7 +47,7 @@ func OpenWorkspaceChildContainer(ctx context.Context, projectRootPath string, pr
 		return nil, err
 	}
 
-	childCont, err := container.NewContainer(ctx, childSeedPath)
+	childCont, err := container.NewContainerWithOptions(ctx, childSeedPath, opts)
 	if err != nil {
 		return nil, err
 	}

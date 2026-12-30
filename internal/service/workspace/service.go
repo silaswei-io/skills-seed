@@ -373,8 +373,29 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 			TargetPath: target.OutputPath,
 		})
 	}
-	// 先同步并清理旧子仓软链，再同步根技能镜像软链，避免根技能复用旧子仓名时在 skills.links 发生 1 轮冲突漏链。
-	childSymResult, err := skilloutput.SyncManagedChildSymlinks(
+	logSymlinkWarnings := func(warnings []skilloutput.SymlinkWarning) {
+		for _, warn := range warnings {
+			msg := warn.Message
+			if name := strings.TrimSpace(projectConfig.Name); name != "" {
+				msg = fmt.Sprintf("[%s] %s", name, msg)
+			}
+			logger.Warn(msg)
+		}
+	}
+	// 两阶段受管软链同步：
+	// Phase 1 统一清理两类过期受管软链（根技能镜像 + 子仓暴露软链），消除双向改名互换时的首轮冲突；
+	// Phase 2 统一创建/更新当前期望的两类受管相对软链。
+	remainingRootPrev, _, rootPruneWarns, err := skilloutput.PruneStaleManagedSymlinks(
+		projectConfig.RootPath,
+		outputPath,
+		linkDirs,
+		prevManagedSymlinks,
+	)
+	if err != nil {
+		return err
+	}
+	logSymlinkWarnings(rootPruneWarns)
+	remainingChildPrev, _, childPruneWarns, err := skilloutput.PruneStaleManagedChildSymlinks(
 		projectConfig.RootPath,
 		outputPath,
 		linkDirs,
@@ -385,24 +406,25 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 	if err != nil {
 		return err
 	}
-	for _, warn := range childSymResult.Warnings {
-		msg := warn.Message
-		if name := strings.TrimSpace(projectConfig.Name); name != "" {
-			msg = fmt.Sprintf("[%s] %s", name, msg)
-		}
-		logger.Warn(msg)
-	}
-	symResult, err := skilloutput.SyncManagedSymlinks(projectConfig.RootPath, outputPath, linkDirs, prevManagedSymlinks)
+	logSymlinkWarnings(childPruneWarns)
+
+	childSymResult, err := skilloutput.SyncManagedChildSymlinks(
+		projectConfig.RootPath,
+		outputPath,
+		linkDirs,
+		workspaceConfig.ExposeChildSkills,
+		childSpecs,
+		remainingChildPrev,
+	)
 	if err != nil {
 		return err
 	}
-	for _, warn := range symResult.Warnings {
-		msg := warn.Message
-		if name := strings.TrimSpace(projectConfig.Name); name != "" {
-			msg = fmt.Sprintf("[%s] %s", name, msg)
-		}
-		logger.Warn(msg)
+	logSymlinkWarnings(childSymResult.Warnings)
+	symResult, err := skilloutput.SyncManagedSymlinks(projectConfig.RootPath, outputPath, linkDirs, remainingRootPrev)
+	if err != nil {
+		return err
 	}
+	logSymlinkWarnings(symResult.Warnings)
 	if manifestPath == "" {
 		return nil
 	}
@@ -680,8 +702,8 @@ func childReferenceFileExists(childOutputPath, fileName string) bool {
 	return err == nil
 }
 
-// WorkspaceOverviewChildReferencesDrifted 检查工作区根 references/workspace-overview.md 中记录的子仓按需参考页集合
-// 是否与各子仓当前磁盘产物不一致（例如独立执行子仓 sync 新增或收起某个 references/*.md 后）。
+// WorkspaceOverviewChildReferencesDrifted 仅扫描工作区根 references/workspace-overview.md 的路由表区块，
+// 检查各子仓 SKILL.md 路径与按需参考页集合是否与当前磁盘产物一致（检测子仓改名或独立 sync 增删参考页）。
 func WorkspaceOverviewChildReferencesDrifted(workspaceRoot, rootOutputPath string, projects []config.WorkspaceProjectConfig, cfgReader config.Reader) bool {
 	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(rootOutputPath) == "" || len(projects) == 0 {
 		return false
@@ -695,13 +717,20 @@ func WorkspaceOverviewChildReferencesDrifted(workspaceRoot, rootOutputPath strin
 		}
 		overviewMissing = true
 	}
-	overview := string(data)
+	routingSection := ""
+	if !overviewMissing {
+		routingSection = extractWorkspaceOverviewRoutingTableSection(string(data))
+	}
 	for _, project := range projects {
 		target, resolveErr := workspacediscovery.ResolveChildSkillTarget(workspaceRoot, project, cfgReader)
 		if resolveErr != nil {
 			return true
 		}
 		childSkillDir := relativeWorkspacePath(workspaceRoot, target.OutputPath)
+		skillRel := filepath.ToSlash(filepath.Join(childSkillDir, "SKILL.md"))
+		if !overviewMissing && !strings.Contains(routingSection, "`"+skillRel+"`") {
+			return true
+		}
 		for _, fileName := range childReferenceProbeOrder {
 			refRel := filepath.ToSlash(filepath.Join(childSkillDir, "references", fileName))
 			exists := childReferenceFileExists(target.OutputPath, fileName)
@@ -711,13 +740,35 @@ func WorkspaceOverviewChildReferencesDrifted(workspaceRoot, rootOutputPath strin
 				}
 				continue
 			}
-			mentioned := strings.Contains(overview, "`"+refRel+"`")
+			mentioned := strings.Contains(routingSection, "`"+refRel+"`")
 			if exists != mentioned {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// extractWorkspaceOverviewRoutingTableSection 提取 workspace-overview.md 中 `## 路由表` / `## Routing Table` 节正文，
+// 避免其他章节（如工作区事实、同级根技能等）提及同类路径干扰漂移判定。
+func extractWorkspaceOverviewRoutingTableSection(overview string) string {
+	lines := strings.Split(strings.ReplaceAll(overview, "\r\n", "\n"), "\n")
+	inSection := false
+	var section []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inSection {
+			if trimmed == "## 路由表" || trimmed == "## Routing Table" {
+				inSection = true
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "## ") || strings.HasPrefix(trimmed, "### ") {
+			break
+		}
+		section = append(section, line)
+	}
+	return strings.Join(section, "\n")
 }
 
 func childSkillSummary(skillPath string) string {

@@ -523,6 +523,70 @@ process.stdout.write('ok');
 		require.ErrorIs(t, err, ErrWorktreeUnsafePath)
 	})
 
+	t.Run("R2-P1-5 hot rollback -journal in 0555 main dir succeeds with zero main-dir writes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX chmod 0555 test")
+		}
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc JournalTarget() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+
+		// 切到 DELETE rollback journal 模式并在未提交事务中捕获包含有效回滚头的真实 hot -journal + 主库字节，
+		// 模拟进程异常退出后主仓遗留热 -journal 现场。
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const dbPath = path.join(process.cwd(), '.codegraph', 'codegraph.db');
+const journalPath = dbPath + '-journal';
+const db = new DatabaseSync(dbPath);
+db.exec('PRAGMA journal_mode = DELETE');
+db.exec('PRAGMA synchronous = FULL');
+db.exec('BEGIN IMMEDIATE');
+db.exec("UPDATE nodes SET name = 'UncommittedName' WHERE name = 'JournalTarget'");
+const snapDB = fs.readFileSync(dbPath);
+const snapJournal = fs.readFileSync(journalPath);
+if (snapJournal.length < 28) throw new Error('expected real hot rollback journal, got len=' + snapJournal.length);
+db.exec('ROLLBACK');
+db.close();
+fs.writeFileSync(dbPath, snapDB);
+fs.writeFileSync(journalPath, snapJournal);
+process.stdout.write('ok');
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+
+		indexDir := filepath.Join(root, IndexDir)
+		dbPath := filepath.Join(indexDir, DatabaseFileName)
+		journalPath := dbPath + "-journal"
+		require.FileExists(t, journalPath)
+
+		origDB, err := os.ReadFile(dbPath)
+		require.NoError(t, err)
+		origJournal, err := os.ReadFile(journalPath)
+		require.NoError(t, err)
+
+		require.NoError(t, os.Chmod(dbPath, 0o444))
+		require.NoError(t, os.Chmod(journalPath, 0o444))
+		require.NoError(t, os.Chmod(indexDir, 0o555))
+		t.Cleanup(func() {
+			_ = os.Chmod(indexDir, 0o700)
+			_ = os.Chmod(dbPath, 0o600)
+			_ = os.Chmod(journalPath, 0o600)
+		})
+
+		raw, err := QueryReadOnly(context.Background(), root, "query", []string{"JournalTarget"}, "embedded")
+		require.NoError(t, err, "isolated snapshot copy must recover hot -journal cleanly without SQLITE_READONLY_ROLLBACK")
+		require.Contains(t, string(raw), "JournalTarget", "recovered snapshot must reflect committed pre-crash state")
+		require.NotContains(t, string(raw), "UncommittedName")
+
+		// 验证主仓物理 0 写、-journal 完整未删未改。
+		afterDB, err := os.ReadFile(dbPath)
+		require.NoError(t, err)
+		afterJournal, err := os.ReadFile(journalPath)
+		require.NoError(t, err)
+		require.Equal(t, origDB, afterDB)
+		require.Equal(t, origJournal, afterJournal)
+	})
+
 	t.Run("bridge rejects scan action when readOnly flag is true", func(t *testing.T) {
 		root := t.TempDir()
 		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
