@@ -2,7 +2,7 @@
 
 ## Diagnostic
 
-- **当前位置**: `internal/terminal/logger/logger.go:164`
+- **当前位置**: `internal/terminal/logger/logger.go:165`
 - **位置状态**: `valid`
 - **归属模块**: `internal/terminal/logger`
 - **类型**: common
@@ -46,7 +46,7 @@ func RenderError(w io.Writer, err error)
 
 ## RunStep
 
-- **当前位置**: `internal/terminal/progress/progress.go:583`
+- **当前位置**: `internal/terminal/progress/progress.go:587`
 - **位置状态**: `valid`
 - **归属模块**: `internal/terminal/progress`
 - **类型**: common

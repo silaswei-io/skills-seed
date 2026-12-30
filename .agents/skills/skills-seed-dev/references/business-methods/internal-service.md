@@ -44,6 +44,28 @@ func ReplaceWithinRoot(projectRoot, outputPath string, build func(staging string
 
 ---
 
+## Reset
+
+- **当前位置**: `internal/service/knowledge/reset.go:61`
+- **位置状态**: `valid`
+- **归属模块**: `internal/service/knowledge`
+- **类型**: domain
+- **功能**: 按 Scope 选择知识资源（patterns/rules/workflows/profiles/cache/history），校验 seed 目录与 config 存在后，逐项 os.Rename 到 <seed>.backup/<时间戳>/knowledge/，任一步失败按逆序回滚已移动资源
+
+**入口签名**
+
+```go
+func Reset(seedPath string, scope Scope) (Result, error)
+```
+
+**前置条件**: seedPath 指向含 config 的合法 seed 目录；scope 至少选择一项，否则返回 ErrScopeRequired
+
+**返回值**: 返回 Result{Resources, BackupPath} 与 error；seed 不存在返回 ErrSeedNotFound；移动失败自动回滚并返回包装错误
+
+**使用场景**: 任务涉及重置/清空项目知识库（skills-seed 状态）时应调用此入口而非直接删除文件；删除类操作必须保留备份与回滚语义
+
+---
+
 ## SelectFiles
 
 - **当前位置**: `internal/service/fileanalysis/selection.go:29`

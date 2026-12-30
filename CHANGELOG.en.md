@@ -2,6 +2,36 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.0.1]
+
+> Released: 2026-12-30
+
+### Security & Path Sandboxing
+
+- **Consistent symlink & root containment guards**: Added `Lstat` symlink checks and `CanonicalWithinRoot`/`ResolveProjectRoot` validation to `NewContainer` obsolete `snapshots` cleanup, `resetknowledge.Reset`, `collectWorkspaceChildSeedPaths`, `runtimeclean.Clear`, `status` workspace child inspection, and `rule`/`workflow` storage read/write/script copy paths. Replaced `os.CopyFS` in `workflow.Repository.Save` with a regular-file-only recursive copier and anchored `copyWorkflowScripts` to the authoritative `workflows` root.
+- **Global config & authoritative project root protection**: `ProjectRootFromSeedPath` now overrides `profile.root_path` on config load and container startup. `IsGlobalConfigDir` reuses `resolvePathFromExistingAncestor` with `os.SameFile` and case-insensitive matching on macOS/Windows to protect `~/.skills-seed`.
+- **Safe `logging.logs_path` & config overwrite prevention**: Unified `ResolveLogsDir` across single-project and workspace runs (including `learncurrent/workspace_current`), rejecting `.`, absolute paths, parent traversal, and symlink escapes. `NewRepository` now uses an internal `errConfigFileNotExist` sentinel with `Lstat` checks so unreadable configs, symlink loops, or dangling `logs_path`/`config.yaml` symlinks never overwrite existing `config.yaml`.
+- **Credential & Git remote sanitization**: Restricted `project.api_key_env` to `SKILLS_SEED_*` with same-origin forwarding checks; enhanced `SanitizeGitRemote` to strip authority userinfo containing unescaped special characters (`%`, `@`, `[`, `]`, `^`, spaces) while preserving SCP-style URLs, and applied it in `normalizeProjectConfig`; hardened `SyncManaged` to preserve unmanaged files and re-verify canonical output paths.
+
+### Self-Update Hardening & Cross-Platform Replacement
+
+- **Atomic replacement & permission safety**: Replaced `.cmd` updater scripts on Windows with `.old` atomic swap and rollback; enforced HTTPS, redirect validation, response/archive size caps, and regular-file-only Tar/Zip extraction; `writeExtractedBinary` now adds execute bits only where read bits exist (minimum `0o100`), avoiding widening `0o700` binaries.
+
+### LLM SDK Isolation, Endpoint Normalization & Resilient Retries
+
+- **Disabled implicit SDK environment defaults**: Isolated Anthropic, Gemini, and OpenAI (both official production and custom `BaseURL`) from ambient `*_BASE_URL`, auth tokens, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and `*_CUSTOM_HEADERS` to prevent credential/header leakage or `auth set --verify` hijacking.
+- **Transport & redaction hardening**: Blocked cross-origin redirects with auth-header stripping, rejected non-loopback plaintext `http://`, and expanded `redactError` to mask raw/query-escaped keys and URL passwords. Preserved custom `BaseURL` subpaths and query parameters across OpenAI (`?api-version=`), Anthropic (`?tenant=`), and Gemini (`/v1beta`).
+- **Timeouts, downgrade & diagnostics**: Raised `Probe` `maxOutputTokens` to `512` with explicit `ReasoningEffortOff`; added bounded 4-step Gemini downgrade, `<=128` token thinking disablement, and nil-safe response extraction; cached OpenAI `max_completion_tokens -> max_tokens` and `16384→8192→4096` step-downs with overflow-safe `parseRetryAfter`; reused parent context directly in `deriveAttemptContext` when `remaining <= budget` and preserved `InvocationDiagnosticError` when outer context expires during retry backoff.
+
+### CodeGraph Bridge & Index Isolation
+
+- **Shared DB lock safety**: Set `PRAGMA busy_timeout` in `inspectSchema` and rethrew `SQLITE_BUSY`/`SQLITE_LOCKED`/`EACCES`/`SQLITE_IOERR` without deleting `.codegraph/codegraph.db` even under `needs_upgrade`; masked extended SQLite error codes with `& 0xff` in `isSchemaCorruptError` (covering e.g. `SQLITE_CORRUPT_VTAB = 267`); made unresolved-ref compaction best-effort.
+- **Accurate file isolation & grammar failure detection**: Excluded `size_exceeded` (>4 MiB) and errored files with zero valid non-`file` nodes from `indexed` into `unindexed` without aborting whole-repo scans; added explicit post-sync `getUnavailableGrammarErrors()` checks to fail fast on `.wasm` grammar initialization failures; aligned all 78/78 CodeGraph source extensions and added corrupt embedded-runtime cache self-healing.
+
+### Multilingual Scope Matching, YAML & Concurrency Stability
+
+- Fixed nested `**/<dir>/**` directory pruning and `**/<name>` path-segment boundary matching; completed YAML tags for `WorkspaceDependency`/`WorkspaceReference`; fixed `MultiTracker` race conditions, BoltDB nil-bucket crashes across read-only `View` methods, `retry`/`call_budget` edge cases, and Windows test isolation.
+
 ## [v1.0.0]
 
 ### Major Changes & Architecture

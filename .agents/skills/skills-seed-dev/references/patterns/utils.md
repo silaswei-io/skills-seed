@@ -2,7 +2,7 @@
 
 **分类**: utils
 **模式数量**: 9
-**最后更新**: 2026-12-29 18:48:22
+**最后更新**: 2026-12-30 11:24:12
 
 ---
 
@@ -97,8 +97,8 @@
 
 **证据**: 2 个已验证源码符号，来源 learned_current
 **位置**
-- `internal/terminal/logger/logger.go:164` - Diagnostic（function）
-- `internal/terminal/logger/logger.go:195` - InfoAfterProgress（function）
+- `internal/terminal/logger/logger.go:165` - Diagnostic（function）
+- `internal/terminal/logger/logger.go:196` - InfoAfterProgress（function）
 
 ---
 
@@ -108,8 +108,8 @@
 
 **证据**: 2 个已验证源码符号，来源 learned_current
 **位置**
-- `internal/terminal/progress/progress.go:583` - RunStep（method）
-- `internal/terminal/progress/progress.go:225` - Fail（method）
+- `internal/terminal/progress/progress.go:587` - RunStep（method）
+- `internal/terminal/progress/progress.go:229` - Fail（method）
 
 ---
 

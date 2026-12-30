@@ -11,6 +11,8 @@
 
 - [接口 / 契约模式](../patterns/api.md): 涉及接口、消息、事件、共享 schema、输入输出或适配层返回时继续阅读。
 
+- [状态 / 持久化模式](../patterns/database.md): 涉及状态结构、持久化、事务、查询、缓存或索引边界时继续阅读。
+
 - [错误处理](../patterns/error.md): 涉及错误码、错误包装、失败分支或用户可见错误语义时继续阅读。
 
 ## 可复用解决方案与证据
@@ -23,9 +25,9 @@
 
 **已验证源码**
 
-- `internal/command/init/command.go:703` - applyInitProjectParallelism
-- `internal/command/init/command.go:732` - configureInitializedWorkspace
-- `internal/command/init/command.go:815` - allocateWorkspaceParallelism
+- `internal/command/init/command.go:721` - applyInitProjectParallelism
+- `internal/command/init/command.go:750` - configureInitializedWorkspace
+- `internal/command/init/command.go:833` - allocateWorkspaceParallelism
 
 ---
 
@@ -39,7 +41,7 @@
 
 - `internal/command/init/command.go:286` - parseKnowledgeResetScope
 - `internal/command/init/command.go:324` - runKnowledgeReset
-- `internal/command/init/command.go:960` - resetSkillWithOptions
+- `internal/command/init/command.go:987` - resetSkillWithOptions
 
 ---
 
@@ -51,11 +53,11 @@
 
 **已验证源码**
 
-- `internal/command/init/command.go:470` - initializeSkillWithOptions
-- `internal/command/init/command.go:584` - createInitSeedDirectories
-- `internal/command/init/command.go:571` - ensureInitProjectRoot
-- `internal/command/init/command.go:750` - saveInitialRuntimeState
-- `internal/command/init/command.go:872` - initializeWorkspaceChildAt
-- `internal/command/init/command.go:917` - inheritWorkspaceChildSkills
+- `internal/command/init/command.go:482` - initializeSkillWithOptions
+- `internal/command/init/command.go:599` - createInitSeedDirectories
+- `internal/command/init/command.go:583` - ensureInitProjectRoot
+- `internal/command/init/command.go:768` - saveInitialRuntimeState
+- `internal/command/init/command.go:890` - initializeWorkspaceChildAt
+- `internal/command/init/command.go:944` - inheritWorkspaceChildSkills
 
 ---

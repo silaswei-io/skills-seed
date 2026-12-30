@@ -1,16 +1,16 @@
 ---
 name: "skills-seed-dev"
-description: "处理 skills-seed 项目的需求实现、问题排查、代码修改、测试或审查时使用（栈 go；核心域与主题 Skill、terminal、CleanProjectProfile、prompts、agent、CodeGraph），也适用于业务流程、接口与数据契约、配置、模块边界、项目规则、工作流、生成产物及影响分析；用于定位改动归属、复用现有能力并确认验证边界"
+description: "处理 skills-seed 项目的需求实现、问题排查、代码修改、测试或审查时使用（栈 go；核心域与主题 Skill、terminal、CleanProjectProfile、workspace、knowledge、sourcecode），也适用于业务流程、接口与数据契约、配置、模块边界、项目规则、工作流、生成产物及影响分析；用于定位改动归属、复用现有能力并确认验证边界"
 ---
 
-<!-- generated-by: skills-seed v1.0.0 -->
+<!-- generated-by: skills-seed v1.0.1 -->
 <!-- skills-template-sha256: f25cdf919f53829b8578ae15b5e67860f6ea88cad87f90a6e26589a3a023dce9 -->
 
 # skills-seed 开发技能
 
 **语言**: go
-**最后更新**: 2026-12-29 19:06:20
-**已学习模式**: 41
+**最后更新**: 2026-12-30 11:24:12
+**已学习模式**: 46
 
 这是项目入口 skill，只负责按任务路由到最小必要参考。用户规则、产品/领域规则、架构细节和代码证据进入对应 reference 后再决策。
 
@@ -42,12 +42,17 @@ description: "处理 skills-seed 项目的需求实现、问题排查、代码�
 
 - **[接口 / 契约模式](./references/patterns/api.md)** - 接口、消息、事件、适配层与派生产物
 - **[产品 / 领域模式](./references/patterns/business.md)** - 产品能力、领域行为、状态流转与策略
+- **[状态 / 持久化模式](./references/patterns/database.md)** - 状态、存储、事务、迁移与缓存边界
 
 ### 技术模式
 
 - **[配置模式](./references/patterns/config.md)** - 配置管理
 - **[错误处理](./references/patterns/error.md)** - 错误处理模式
 - **[可复用工具模式](./references/patterns/utils.md)** - 领域中立的复用工具与转换入口
+
+### 高级主题
+
+- **[并发 / 生命周期模式](./references/patterns/concurrency.md)** - 并行执行、同步、一致性窗口与生命周期协调
 
 ## 执行原则
 

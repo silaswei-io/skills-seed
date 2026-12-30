@@ -1,25 +1,26 @@
 # 业务模式地图
 
-**模式数量**: 26
-**最后更新**: 2026-12-29 19:06:20
+**模式数量**: 29
+**最后更新**: 2026-12-30 11:24:12
 
 本页是按模块聚合的业务模式路由。按需求中的模块目录、业务动作或改动路径定位对应模块页，只读取相关模块参考，再回到当前源码确认边界。
 
 ## 相关参考
 
 - [接口 / 契约模式](./api.md): 涉及接口、消息、事件、共享 schema、输入输出或适配层返回时继续阅读。
+- [状态 / 持久化模式](./database.md): 涉及状态结构、持久化、事务、查询、缓存或索引边界时继续阅读。
 - [错误处理](./error.md): 涉及错误码、错误包装、失败分支或用户可见错误语义时继续阅读。
 
 ## 模块路由
 
 ### [internal](../modules/internal.md)（2）
 
-- [bootstrap.Run 运行时初始化与命令注册编排](../modules/internal.md#bootstraprun-运行时初始化与命令注册编排)：`internal/bootstrap/bootstrap.go:37`
-- [repositoryscope 知识采集路径边界](../modules/internal.md#repositoryscope-知识采集路径边界)：`internal/repositoryscope/scope.go:54`
+- [bootstrap.Run 运行时初始化与命令注册编排](../modules/internal.md#bootstraprun-运行时初始化与命令注册编排)：`internal/bootstrap/bootstrap.go:36`
+- [repositoryscope 知识采集路径边界](../modules/internal.md#repositoryscope-知识采集路径边界)：`internal/repositoryscope/scope.go:55`
 
 ### [internal/agent](../modules/internal-agent.md)（1）
 
-- [统一重试执行器与重试进度 context 绑定](../modules/internal-agent.md#统一重试执行器与重试进度-context-绑定)：`internal/agent/retry.go:192`
+- [统一重试执行器与重试进度 context 绑定](../modules/internal-agent.md#统一重试执行器与重试进度-context-绑定)：`internal/agent/retry.go:193`
 
 ### [internal/codegraph](../modules/internal-codegraph.md)（1）
 
@@ -31,9 +32,14 @@
 
 ### [internal/command/init](../modules/internal-command-init.md)（3）
 
-- [agent 并行度在 project 与 workspace 模式下的不同分配规则](../modules/internal-command-init.md#agent-并行度在-project-与-workspace-模式下的不同分配规则)：`internal/command/init/command.go:703`
+- [agent 并行度在 project 与 workspace 模式下的不同分配规则](../modules/internal-command-init.md#agent-并行度在-project-与-workspace-模式下的不同分配规则)：`internal/command/init/command.go:721`
 - [reset 命令的知识范围解析与备份语义](../modules/internal-command-init.md#reset-命令的知识范围解析与备份语义)：`internal/command/init/command.go:286`
-- [初始化 .skills-seed 的前置校验与失败回滚](../modules/internal-command-init.md#初始化-skills-seed-的前置校验与失败回滚)：`internal/command/init/command.go:470`
+- [初始化 .skills-seed 的前置校验与失败回滚](../modules/internal-command-init.md#初始化-skills-seed-的前置校验与失败回滚)：`internal/command/init/command.go:482`
+
+### [internal/command/sync](../modules/internal-command-sync.md)（2）
+
+- [sync --restart 会清除所有 seed 路径的命令状态，--resume 与 --restart 互斥](../modules/internal-command-sync.md#sync---restart-会清除所有-seed-路径的命令状态--resume-与---restart-互斥)：`internal/command/sync/command.go:180`
+- [sync 生成触发条件：学习发生变化或生成产物缺失/哈希过期](../modules/internal-command-sync.md#sync-生成触发条件学习发生变化或生成产物缺失哈希过期)：`internal/command/sync/command.go:849`
 
 ### [internal/domain](../modules/internal-domain.md)（3）
 
@@ -48,7 +54,7 @@
 
 ### [internal/projectpath](../modules/internal-projectpath.md)（1）
 
-- [Skill 输出路径必须限制在项目根目录内（符号链接安全）](../modules/internal-projectpath.md#skill-输出路径必须限制在项目根目录内符号链接安全)：`internal/projectpath/projectpath.go:136`
+- [Skill 输出路径必须限制在项目根目录内（符号链接安全）](../modules/internal-projectpath.md#skill-输出路径必须限制在项目根目录内符号链接安全)：`internal/projectpath/projectpath.go:210`
 
 ### [internal/prompts](../modules/internal-prompts.md)（2）
 
@@ -73,16 +79,17 @@
 
 ### [internal/service/workflow](../modules/internal-service-workflow.md)（2）
 
-- [Workflow Skill 输出整体重建契约](../modules/internal-service-workflow.md#workflow-skill-输出整体重建契约)：`internal/service/workflow/output.go:57`
+- [Workflow Skill 输出整体重建契约](../modules/internal-service-workflow.md#workflow-skill-输出整体重建契约)：`internal/service/workflow/output.go:64`
 - [Workflow 落库前经 optimizer 优化并保留既有 Scripts 与摘要合并语义](../modules/internal-service-workflow.md#workflow-落库前经-optimizer-优化并保留既有-scripts-与摘要合并语义)：`internal/service/workflow/service.go:42`
 
 ### [internal/skillgen](../modules/internal-skillgen.md)（1）
 
 - [Renderer 按 Plan 声明式执行 Skill 落盘渲染](../modules/internal-skillgen.md#renderer-按-plan-声明式执行-skill-落盘渲染)：`internal/skillgen/renderer.go:23`
 
-### [internal/sourcecode](../modules/internal-sourcecode.md)（1）
+### [internal/sourcecode](../modules/internal-sourcecode.md)（2）
 
 - [证据摘要以文件 sha256 计算并强制路径不能逃逸项目根](../modules/internal-sourcecode.md#证据摘要以文件-sha256-计算并强制路径不能逃逸项目根)：`internal/sourcecode/resolver.go:383`
+- [路径分类规则：过程源（测试/CI/操作目录）与用户规则权威路径的判定边界](../modules/internal-sourcecode.md#路径分类规则过程源测试ci操作目录与用户规则权威路径的判定边界)：`internal/sourcecode/file_kind.go:251`
 
 ### [internal/templates/skills](../modules/internal-templates-skills.md)（1）
 

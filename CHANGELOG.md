@@ -2,6 +2,36 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.0.1]
+
+> 发布日期：2026-12-30
+
+### 安全与路径沙箱加固
+
+- **统一路径沙箱与软链防护**：`NewContainer` 移除旧版 `snapshots` 缓存、`resetknowledge.Reset`、`collectWorkspaceChildSeedPaths`、`runtimeclean.Clear`、`status` 工作区子项目探测以及 `rule`/`workflow` 仓储的读/写/脚本复制均补齐 `Lstat` 软链拒绝与 `CanonicalWithinRoot`/`ResolveProjectRoot` 边界校验；`workflow.Repository.Save` 移除保留软链的 `os.CopyFS`，改为仅复制普通文件的递归实现；`copyWorkflowScripts` 改为以权威 `workflows` 根进行校验。
+- **全局配置目录与权威根保护**：`ProjectRootFromSeedPath` 在配置加载与容器打开时强制覆写 `profile.root_path`；`IsGlobalConfigDir` 复用 `resolvePathFromExistingAncestor` 并补齐 `os.SameFile` 与 macOS/Windows 大小写无关比对，避免误删或误初始化 `~/.skills-seed`。
+- **日志目录与配置文件防覆写**：`logging.logs_path` 全面接入 `ResolveLogsDir`（含 `learncurrent/workspace_current`），拒绝 `.`、绝对路径、越界及软链逃逸；`NewRepository` 引入内部哨兵 `errConfigFileNotExist` 并排除悬空 `config.yaml` 软链，杜绝权限错误、软链循环或悬空 `logs_path` 覆写用户既有 `config.yaml`。
+- **凭据与 Git 远程地址脱敏**：严格收窄 `project.api_key_env` 为 `SKILLS_SEED_*` 并纳入同源转发校验；`SanitizeGitRemote` 支持含未转义特殊字符（`%`、`@`、`[`、`]`、`^`、空格）凭据的 URL 剥离，保留 SCP 风格地址并在 `normalizeProjectConfig` 同步脱敏；`SyncManaged` 保留非受管文件并复核规范输出路径。
+
+### 自更新安全与跨平台替换
+
+- **原子替换与权限保护**：`selfupdate` 移除 `.cmd` 脚本改为 Windows `.old` 原子替换与失败回滚；下载链路补齐 HTTPS 与跨源重定向校验、4 处大小上限及 Zip/Tar 仅普通文件校验；解压可执行文件按已有读权限位补对应执行位（始终保底 `0o100`，不放宽 `0o700` 私有权限）。
+
+### LLM SDK 隔离、端点规范化与降级重试
+
+- **彻底禁用 SDK 隐式环境默认项**：Anthropic、Gemini 与 OpenAI（含默认官方端点与自定义 BaseURL）统一禁止继承宿主环境默认 Key/BaseURL/组织与项目头/自定义头，杜绝向第三方网关或官方端点泄漏环境头或劫持 `auth set --verify`。
+- **网络与凭据防护**：三家 SDK 统一阻断跨源重定向并剥离认证头、拒绝非回环明文 `http://`、`redactError` 全路径脱敏原始/编码 Key 与 BaseURL 密码；自定义 BaseURL 规范化保留子路径与查询参数（OpenAI `?api-version=`、Anthropic `?tenant=`、Gemini `/v1beta`）。
+- **稳定性、超时与降级**：`Probe` 提升 `maxOutputTokens` 至 512 且强制 `ReasoningEffortOff`；Gemini 实现 4 步有界独立降级、`<=128` token 自动关闭 thinking 并替换不安全的 `resp.Text()`；OpenAI 实现 `max_completion_tokens -> max_tokens` 与 `16384→8192→4096` 阶梯降档缓存及 `parseRetryAfter` 防溢出；`deriveAttemptContext` 在 `remaining <= budget` 直接复用父上下文，退避期外层 `ctx` 到期完整保留 `InvocationDiagnosticError`。
+
+### CodeGraph 桥接与索引隔离
+
+- **共享数据库锁安全**：`inspectSchema` 设置 `busy_timeout` 并对 `SQLITE_BUSY`/`EACCES` 等锁/权限/IO 错误原样抛出；`needs_upgrade` 打开失败时绝不因锁竞争、权限或 IO 错误删除共享 `.codegraph/codegraph.db`；`isSchemaCorruptError` 按 `& 0xff` 掩码识别扩展损坏码（如 `SQLITE_CORRUPT_VTAB = 267`）；无解引用压缩改为 best-effort。
+- **单文件与语法初始化故障精确分级**：>4 MiB `size_exceeded` 及含错误且无有效非 `file` 节点的文件排除出 `indexed` 归入 `unindexed` 而不中断全仓扫描；扫描后显式校验 `getUnavailableGrammarErrors()`，`.wasm` 语法初始化失败立即中止；补齐 78/78 源码语言扩展名对齐与嵌入运行时损坏缓存自愈。
+
+### 多语言作用域、YAML 与并发稳定性
+
+- 修复嵌套 `**/<dir>/**` 目录剪枝与 `**/<name>` 路径段边界匹配；补齐 `WorkspaceDependency`/`WorkspaceReference` 全部 YAML 标签；修复 `MultiTracker` 并发竞态、BoltDB 全部只读 `View` 方法 nil bucket 崩溃、`retry`/`call_budget` 边界与跨平台单测隔离。
+
 ## [v1.0.0]
 
 ### 重大变更与架构升级

@@ -90,7 +90,7 @@ func GetWithParams(key string, params map[string]interface{}) string
 
 ## NewContainer
 
-- **当前位置**: `internal/container/container.go:105`
+- **当前位置**: `internal/container/container.go:107`
 - **位置状态**: `valid`
 - **归属模块**: `internal/container`
 - **类型**: domain
@@ -112,7 +112,7 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error)
 
 ## RegisterAgentFactoryForTest
 
-- **当前位置**: `internal/container/container.go:84`
+- **当前位置**: `internal/container/container.go:86`
 - **位置状态**: `valid`
 - **归属模块**: `internal/container`
 - **类型**: common
@@ -222,7 +222,7 @@ func ResolveChildSkillTarget(workspaceRoot string, project config.WorkspaceProje
 
 ## ResolveLLMConfig
 
-- **当前位置**: `internal/infra/config/llm_resolve.go:176`
+- **当前位置**: `internal/infra/config/llm_resolve.go:177`
 - **位置状态**: `valid`
 - **归属模块**: `internal/infra/config`
 - **类型**: domain
@@ -244,7 +244,7 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 
 ## ResolveOutput
 
-- **当前位置**: `internal/projectpath/projectpath.go:136`
+- **当前位置**: `internal/projectpath/projectpath.go:210`
 - **位置状态**: `valid`
 - **归属模块**: `internal/projectpath`
 - **类型**: domain
@@ -266,7 +266,7 @@ func ResolveOutput(projectRoot, outputPath string) (string, error)
 
 ## Run
 
-- **当前位置**: `internal/bootstrap/bootstrap.go:37`
+- **当前位置**: `internal/bootstrap/bootstrap.go:36`
 - **位置状态**: `valid`
 - **归属模块**: `internal/bootstrap`
 - **类型**: domain
@@ -286,9 +286,31 @@ func Run() error
 
 ---
 
+## RunProjectTasks
+
+- **当前位置**: `internal/workspace/executor.go:76`
+- **位置状态**: `valid`
+- **归属模块**: `internal/workspace`
+- **类型**: domain
+- **功能**: workspace 模式下将项目按 Path 排序后并发执行任务：并行度<=0 按 1 处理并截断到项目数；任一任务失败即通过 context.WithCancelCause 取消其余 worker；firstProjectTaskError 中父 ctx 错误优先，否则返回首个失败项目（以 ID 或 Path 标识）的格式化错误。
+
+**入口签名**
+
+```go
+func RunProjectTasks(ctx context.Context, projects []config.WorkspaceProjectConfig, parallelism int, task ProjectTask) error
+```
+
+**前置条件**: parallelism<=0 时按 1 处理；task 回调接收派生 ctx 以响应取消；并行度决策复用 EffectiveParallelism（workspace 模式默认=项目数、上限 defaultWorkspaceParallelismCap，配置值优先）。
+
+**返回值**: error：父 ctx 错误优先，否则返回 "项目ID(或Path): 首个任务错误"；无失败返回 nil。
+
+**使用场景**: 需要在 workspace 内对每个子项目并行执行学习/生成等任务并要求 fail-fast 语义时复用，不要另写并发调度（会丢失排序、取消传播与首个失败项目定位）。
+
+---
+
 ## RunRetryingCall
 
-- **当前位置**: `internal/agent/retry.go:192`
+- **当前位置**: `internal/agent/retry.go:193`
 - **位置状态**: `valid`
 - **归属模块**: `internal/agent`
 - **类型**: common
