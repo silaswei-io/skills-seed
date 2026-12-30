@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -395,9 +396,8 @@ func NewRepository(seedPath string, locale string) (*Repository, error) {
 	// 加载配置
 	cfg, err := repo.load()
 	if err != nil {
-		// 如果配置文件不存在，创建默认配置
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) || errors.Is(err, os.ErrNotExist) {
+		// 仅在配置文件确实不存在时创建默认配置，避免权限/IO/符号链接循环等 *os.PathError 覆写已有配置。
+		if errors.Is(err, os.ErrNotExist) {
 			cfg = repo.defaultConfig(locale)
 			if err := repo.save(cfg); err != nil {
 				return nil, err
@@ -444,10 +444,82 @@ func (r *Repository) load() (*Config, error) {
 	}
 
 	r.normalizeConfig(&cfg)
+	seedDir := filepath.Dir(r.configPath)
+	if err := validateLogsPathWithinSeed(seedDir, cfg.Logging.LogsPath); err != nil {
+		return nil, err
+	}
 	if err := validateSkillsConfig(cfg.Skills); err != nil {
 		return nil, err
 	}
+	// 运行时权威 projectRoot 一律从 filepath.Dir(seedPath) 规范推导，不再信任配置内 profile.root_path。
+	if absSeed, err := filepath.Abs(seedDir); err == nil {
+		cleanedSeed := filepath.Clean(absSeed)
+		if filepath.Base(cleanedSeed) == ".skills-seed" {
+			cfg.Project.RootPath = filepath.Clean(filepath.Dir(cleanedSeed))
+		}
+	}
 	return &cfg, nil
+}
+
+func validateLogsPathWithinSeed(seedPath, logsPath string) error {
+	trimmed := strings.TrimSpace(logsPath)
+	if trimmed == "" {
+		return nil
+	}
+	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "~") {
+		return fmt.Errorf("logging.logs_path %q must be a relative path inside %q", logsPath, seedPath)
+	}
+	cleaned := filepath.Clean(trimmed)
+	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("logging.logs_path %q escapes seed directory %q", logsPath, seedPath)
+	}
+	rootPath, err := resolveConfigPathFromAncestor(seedPath)
+	if err != nil {
+		return err
+	}
+	targetPath, err := resolveConfigPathFromAncestor(filepath.Join(seedPath, cleaned))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(rootPath, targetPath)
+	if err != nil {
+		return err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("logging.logs_path %q resolves outside seed directory %q", logsPath, seedPath)
+	}
+	return nil
+}
+
+func resolveConfigPathFromAncestor(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	absPath = filepath.Clean(absPath)
+	current := absPath
+	missingParts := make([]string, 0)
+	for {
+		if _, err := os.Lstat(current); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", fmt.Errorf("no existing ancestor for path %q", path)
+		}
+		missingParts = append(missingParts, filepath.Base(current))
+		current = parent
+	}
+	resolved, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		return "", err
+	}
+	for i := len(missingParts) - 1; i >= 0; i-- {
+		resolved = filepath.Join(resolved, missingParts[i])
+	}
+	return filepath.Clean(resolved), nil
 }
 
 func validateSkillsConfig(skills SkillsConfig) error {
@@ -488,6 +560,9 @@ func rejectDeprecatedConfigKeys(data []byte) error {
 
 // save 保存配置（保留注释）
 func (r *Repository) save(cfg *Config) error {
+	if err := validateLogsPathWithinSeed(filepath.Dir(r.configPath), cfg.Logging.LogsPath); err != nil {
+		return err
+	}
 	if err := validateSkillsConfig(cfg.Skills); err != nil {
 		return err
 	}
@@ -951,9 +1026,23 @@ func (r *Repository) SetProjectLanguage(language string) error {
 	return r.Update(r.config)
 }
 
-// SetGitRemote 设置 Git Remote
+// SanitizeGitRemote 清除 Git Remote URL 中的明文用户信息/凭据（如 https://user:token@host/repo.git）。
+func SanitizeGitRemote(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User == nil {
+		return trimmed
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
+// SetGitRemote 设置 Git Remote（落盘前自动剥离 URL 中的明文凭据）。
 func (r *Repository) SetGitRemote(gitRemote string) error {
-	r.config.Project.GitRemote = gitRemote
+	r.config.Project.GitRemote = SanitizeGitRemote(gitRemote)
 	return r.Update(r.config)
 }
 

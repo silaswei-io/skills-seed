@@ -87,8 +87,8 @@ func InitWithRetention(logDir string, commandName string, level Level, maxLogFil
 	logger = nil
 	logPath = ""
 
-	// 确保日志目录存在
-	if err := os.MkdirAll(logDir, 0755); err != nil {
+	// 确保日志目录存在（收紧权限至 0700，避免本地诊断日志被其他用户读取）
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return err
 	}
 
@@ -97,12 +97,13 @@ func InitWithRetention(logDir string, commandName string, level Level, maxLogFil
 	logFileName := fmt.Sprintf("%s-%s.log", commandName, timestamp)
 	path := filepath.Join(logDir, logFileName)
 
-	// 打开日志文件
+	// 打开日志文件（收紧权限至 0600）
 	var err error
-	file, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	file, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
+	_ = file.Chmod(0o600)
 	logPath = filepath.Clean(path)
 	logLevel = level
 	startedAt = time.Now()
@@ -375,17 +376,18 @@ func writeDiagnosticLocked(msg string, args ...any) {
 }
 
 func openScopedLog(logDir string, commandName string, level Level) (*scopedLog, error) {
-	if err := os.MkdirAll(logDir, 0755); err != nil {
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return nil, err
 	}
 
 	timestamp := time.Now().Format("20060102-150405")
 	logFileName := fmt.Sprintf("%s-%s.log", commandName, timestamp)
 	path := filepath.Join(logDir, logFileName)
-	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
+	_ = logFile.Chmod(0o600)
 
 	return &scopedLog{
 		logger: slog.New(slog.NewJSONHandler(logFile, &slog.HandlerOptions{

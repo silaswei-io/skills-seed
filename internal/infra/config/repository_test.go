@@ -854,8 +854,106 @@ func TestRepository_SetGitRemote(t *testing.T) {
 
 	err = repo.SetGitRemote("https://github.com/test/repo.git")
 	require.NoError(t, err)
-
 	assert.Equal(t, "https://github.com/test/repo.git", repo.Get().Project.GitRemote)
+
+	// 明文 PAT/密码凭据必须在落盘前清除。
+	err = repo.SetGitRemote("https://oauth2:glpat-secret-token@gitlab.example.com/org/repo.git")
+	require.NoError(t, err)
+	assert.Equal(t, "https://gitlab.example.com/org/repo.git", repo.Get().Project.GitRemote)
+
+	raw, readErr := os.ReadFile(filepath.Join(seedPath, "config.yaml"))
+	require.NoError(t, readErr)
+	assert.NotContains(t, string(raw), "glpat-secret-token")
+	assert.NotContains(t, string(raw), "oauth2")
+
+	// SCP 风格 SSH 远程地址保持不变。
+	assert.Equal(t, "git@github.com:org/repo.git", SanitizeGitRemote("git@github.com:org/repo.git"))
+	assert.Equal(t, "https://github.com/org/repo.git", SanitizeGitRemote("https://token-only@github.com/org/repo.git"))
+}
+
+func TestNewRepositoryDoesNotOverwriteUnreadableOrLoopConfig(t *testing.T) {
+	t.Run("symlink loop ELOOP returns error without overwriting", func(t *testing.T) {
+		seedPath := t.TempDir()
+		cfgPath := filepath.Join(seedPath, "config.yaml")
+		require.NoError(t, os.Symlink(cfgPath, cfgPath))
+
+		repo, err := NewRepository(seedPath, "zh-CN")
+		require.Error(t, err)
+		require.Nil(t, repo)
+
+		info, lstatErr := os.Lstat(cfgPath)
+		require.NoError(t, lstatErr)
+		require.NotZero(t, info.Mode()&os.ModeSymlink, "existing symlink must not be overwritten with default config")
+	})
+
+	t.Run("unreadable config file returns error without overwriting", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file read permission checks")
+		}
+		seedPath := t.TempDir()
+		cfgPath := filepath.Join(seedPath, "config.yaml")
+		sentinel := "profile:\n  name: \"precious-user-config\"\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(sentinel), 0o600))
+		require.NoError(t, os.Chmod(cfgPath, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(cfgPath, 0o600) })
+
+		repo, err := NewRepository(seedPath, "zh-CN")
+		require.Error(t, err)
+		require.Nil(t, repo)
+
+		require.NoError(t, os.Chmod(cfgPath, 0o600))
+		after, readErr := os.ReadFile(cfgPath)
+		require.NoError(t, readErr)
+		require.Equal(t, sentinel, string(after))
+	})
+}
+
+func TestNewRepositoryRejectsEscapingLogsPathAndOverridesRootPath(t *testing.T) {
+	parent := t.TempDir()
+	projectRoot := filepath.Join(parent, "repo")
+	outside := filepath.Join(parent, "outside")
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+
+	// 1. 越界 logging.logs_path 必须被拒绝。
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: "demo"
+  locale: "zh-CN"
+logging:
+  enabled: true
+  logs_path: "../../outside"
+`), 0o644))
+	_, err := NewRepository(seedPath, "zh-CN")
+	require.Error(t, err)
+
+	// 2. 符号链接逃逸的 logging.logs_path 必须被拒绝。
+	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath, "link-logs")))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: "demo"
+  locale: "zh-CN"
+logging:
+  enabled: true
+  logs_path: "link-logs"
+`), 0o644))
+	_, err = NewRepository(seedPath, "zh-CN")
+	require.Error(t, err)
+
+	// 3. 合法配置中恶意 profile.root_path 必须被强制覆写为 filepath.Dir(seedPath)。
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: "demo"
+  root_path: "../.."
+  locale: "zh-CN"
+logging:
+  enabled: false
+  logs_path: "runtime/logs"
+`), 0o644))
+	repo, err := NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Clean(projectRoot), repo.GetProjectConfig().RootPath)
 }
 
 func TestRepository_SetRootPath(t *testing.T) {

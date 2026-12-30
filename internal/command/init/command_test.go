@@ -593,3 +593,59 @@ func stripANSI(s string) string {
 	replacer := strings.NewReplacer("\033[37m", "", "\033[33m", "", "\033[31m", "", "\033[0m", "")
 	return replacer.Replace(s)
 }
+
+func TestResetAndInitRejectGlobalConfigDir(t *testing.T) {
+	homeDir := t.TempDir()
+	globalSeed := filepath.Join(homeDir, ".skills-seed")
+	require.NoError(t, os.MkdirAll(globalSeed, 0o700))
+	globalCfgPath := filepath.Join(globalSeed, "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfgPath, []byte("llm:\n  api_key: sk-precious\n"), 0o600))
+	t.Setenv(config.EnvSkillsSeedHome, globalSeed)
+
+	// ensureInitProjectRoot 拒绝操作全局配置目录。
+	require.Error(t, ensureInitProjectRoot(homeDir, globalSeed))
+
+	// 在 $HOME（或 SKILLS_SEED_HOME 父目录）运行 resetSkillWithOptions 必须拒绝并保留 ~/.skills-seed。
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(homeDir))
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	err = resetSkillWithOptions("zh-CN", domain.ModeProject, initializeSkillOptions{})
+	require.Error(t, err)
+	require.FileExists(t, globalCfgPath)
+	require.NoDirExists(t, filepath.Join(homeDir, ".skills-seed.backup"))
+}
+
+func TestGitOriginRemoteStripsCredentials(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte(`[core]
+	repositoryformatversion = 0
+[remote "origin"]
+	url = https://oauth2:glpat-secret-pat@gitlab.example.com/org/repo.git
+`), 0o644))
+
+	got := gitOriginRemote(repo)
+	require.Equal(t, "https://gitlab.example.com/org/repo.git", got)
+	require.NotContains(t, got, "glpat-secret-pat")
+}
+
+func TestInitializeWorkspaceChildAtRejectsEscapingAndSymlinkChild(t *testing.T) {
+	parent := t.TempDir()
+	workspaceRoot := filepath.Join(parent, "ws")
+	outside := filepath.Join(parent, "outside-child")
+	require.NoError(t, os.MkdirAll(workspaceRoot, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, ".git"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(workspaceRoot, "linked")))
+
+	rootRepo, err := config.NewRepository(filepath.Join(workspaceRoot, ".skills-seed"), "zh-CN")
+	require.NoError(t, err)
+
+	err = initializeWorkspaceChildAt(workspaceRoot, config.WorkspaceProjectConfig{ID: "escape", Path: "../outside-child"}, rootRepo, "zh-CN")
+	require.Error(t, err)
+
+	err = initializeWorkspaceChildAt(workspaceRoot, config.WorkspaceProjectConfig{ID: "linked", Path: "linked"}, rootRepo, "zh-CN")
+	require.Error(t, err)
+	require.NoDirExists(t, filepath.Join(outside, ".skills-seed"))
+}

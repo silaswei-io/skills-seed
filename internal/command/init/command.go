@@ -569,6 +569,9 @@ func initializeI18nForInit(locale string) error {
 }
 
 func ensureInitProjectRoot(projectRoot, seedPath string) error {
+	if projectpath.IsGlobalConfigDir(seedPath) {
+		return fmt.Errorf("refusing to initialize project in global configuration directory %q", seedPath)
+	}
 	gitDir := filepath.Join(projectRoot, ".git")
 	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
 		return fmt.Errorf("%s", i18n.GetWithParams("ErrInitNotGitRepo", map[string]interface{}{"Path": projectRoot}))
@@ -624,7 +627,10 @@ func startInitLogger(seedPath string, configRepo *config.Repository, enabled boo
 		return func() {}, nil
 	}
 	loggingConfig := configRepo.GetLoggingConfig()
-	logDir := filepath.Join(seedPath, loggingConfig.LogsPath)
+	logDir, err := projectpath.ResolveLogsDir(seedPath, loggingConfig.LogsPath)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.Get("InitLoggerInitFailed"), err)
+	}
 	logLevel := logger.ParseLevel(loggingConfig.Level)
 	if err := logger.InitWithRetention(logDir, "init", logLevel, loggingConfig.MaxLogFiles); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("InitLoggerInitFailed"), err)
@@ -761,9 +767,9 @@ func gitOriginRemote(projectRoot string) string {
 	cmd.Dir = projectRoot
 	output, err := cmd.Output()
 	if err == nil {
-		return strings.TrimSpace(string(output))
+		return config.SanitizeGitRemote(strings.TrimSpace(string(output)))
 	}
-	return gitOriginRemoteFromConfig(filepath.Join(projectRoot, ".git", "config"))
+	return config.SanitizeGitRemote(gitOriginRemoteFromConfig(filepath.Join(projectRoot, ".git", "config")))
 }
 
 func gitOriginRemoteFromConfig(configPath string) string {
@@ -870,8 +876,17 @@ func EnsureWorkspaceChildInitializedAt(workspaceRoot string, project config.Work
 }
 
 func initializeWorkspaceChildAt(workspaceRoot string, project config.WorkspaceProjectConfig, rootConfigRepo *config.Repository, locale string) error {
-	projectRootPath := workspacediscovery.ProjectRoot(workspaceRoot, project)
+	projectRootPath, err := workspacediscovery.ResolveProjectRoot(workspaceRoot, project)
+	if err != nil {
+		return err
+	}
 	childSeedPath := filepath.Join(projectRootPath, ".skills-seed")
+	if info, lstatErr := os.Lstat(childSeedPath); lstatErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed for child seed directory: %s", childSeedPath)
+	}
+	if _, err := projectpath.CanonicalWithinRoot(workspaceRoot, childSeedPath); err != nil {
+		return err
+	}
 	childConfigPath := filepath.Join(childSeedPath, "config.yaml")
 
 	if _, err := os.Stat(childSeedPath); err == nil {
@@ -987,6 +1002,9 @@ func resetSkillWithOptions(locale, mode string, opts initializeSkillOptions) err
 	}
 
 	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	if projectpath.IsGlobalConfigDir(seedPath) {
+		return fmt.Errorf("refusing to reset global configuration directory %q", seedPath)
+	}
 	if _, err := os.Stat(seedPath); err == nil {
 		// 备份旧 .skills-seed 之前，依据 manifest 安全清理历史受管相对软链（绝不误删用户真实目录或其他技能）。
 		projectLabel := filepath.Base(projectRoot)

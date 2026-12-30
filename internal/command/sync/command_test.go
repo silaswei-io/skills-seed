@@ -1174,3 +1174,60 @@ func TestSyncWorkspaceTwoTierDecoupledParallelism(t *testing.T) {
 	badCmd.SetArgs([]string{"--project-parallelism", "-1"})
 	require.Error(t, badCmd.Execute())
 }
+
+func TestPreSyncWorkspaceRootRulesNonDestructiveAndCanonicalGuard(t *testing.T) {
+	parent := t.TempDir()
+	wsRoot := filepath.Join(parent, "ws")
+	wsSkillDir := filepath.Join(wsRoot, ".agents", "skills", "demo-workspace-dev")
+	rulesDir := filepath.Join(wsSkillDir, "rules")
+	require.NoError(t, os.MkdirAll(rulesDir, 0o755))
+
+	userFile := filepath.Join(rulesDir, "user-owned.md")
+	staleRule := filepath.Join(rulesDir, "stale-rule.md")
+	require.NoError(t, os.WriteFile(userFile, []byte("custom user note"), 0o644))
+	require.NoError(t, os.WriteFile(staleRule, []byte("old rule"), 0o644))
+
+	changed, err := preSyncWorkspaceRootRules(wsRoot, wsSkillDir, []domain.Rule{
+		{ID: "active-rule", Name: "Active", Content: "# Active"},
+	}, []string{"SKILL.md", "rules/stale-rule.md"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.FileExists(t, userFile)
+	require.NoFileExists(t, staleRule)
+	require.FileExists(t, filepath.Join(rulesDir, "active-rule.md"))
+
+	// 工作区根技能路径为指向外部目录的符号链接时，必须拒绝写入。
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	linkedSkillDir := filepath.Join(wsRoot, ".agents", "skills", "workspace-workspace-dev")
+	require.NoError(t, os.Symlink(outside, linkedSkillDir))
+
+	_, err = preSyncWorkspaceRootRules(wsRoot, linkedSkillDir, []domain.Rule{
+		{ID: "active-rule", Name: "Active", Content: "# Active"},
+	}, nil)
+	require.Error(t, err)
+	require.NoDirExists(t, filepath.Join(outside, "rules"))
+}
+
+func TestFocusAndClearSyncStateRejectSymlinkEscapes(t *testing.T) {
+	parent := t.TempDir()
+	projectRoot := filepath.Join(parent, "repo")
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.MkdirAll(projectRoot, 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("keep"), 0o644))
+
+	// 1. --focus 符号链接逃逸项目根目录必须拒绝。
+	require.NoError(t, os.Symlink(outside, filepath.Join(projectRoot, "linked-dir")))
+	_, err := resolveProjectFocusPaths(projectRoot, []string{"linked-dir"})
+	require.Error(t, err)
+
+	// 2. .skills-seed/cache/commands 为符号链接时必须拒绝清空外部目录。
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(filepath.Join(seedPath, "cache"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath, "cache", "commands")))
+
+	err = clearSeedSyncCommandState(seedPath)
+	require.Error(t, err)
+	require.FileExists(t, filepath.Join(outside, "secret.txt"))
+}

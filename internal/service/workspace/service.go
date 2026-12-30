@@ -19,6 +19,7 @@ import (
 	workspacestore "github.com/silaswei-io/skills-seed/internal/infra/storage/workspace"
 	"github.com/silaswei-io/skills-seed/internal/metadata"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
+	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
@@ -80,15 +81,28 @@ type workspaceConfigWriter interface {
 	SetWorkspaceConfig(config.WorkspaceConfig) error
 }
 
+func (g *WorkspaceGenerator) projectRoot(ctx context.Context) string {
+	if seedPath := runtimecontext.SeedPath(ctx); seedPath != "" {
+		if root, err := projectpath.ProjectRootFromSeedPath(seedPath); err == nil && root != "" {
+			return root
+		}
+	}
+	if g.configRepo != nil {
+		return g.configRepo.GetProjectConfig().RootPath
+	}
+	return ""
+}
+
 func (g *WorkspaceGenerator) generateWorkspaceSkills(ctx context.Context, opts WorkspaceGenerateOptions) error {
 	startedAt := time.Now()
 	projectConfig := g.configRepo.GetProjectConfig()
+	projectRoot := g.projectRoot(ctx)
+	projectConfig.RootPath = projectRoot
 	workspaceConfig := g.configRepo.GetWorkspaceConfig()
 	if len(workspaceConfig.Projects) == 0 {
 		return fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
 	}
 
-	projectRoot := projectConfig.RootPath
 	var err error
 	workspaceConfig, err = g.healWorkspaceProjectLanguages(ctx, projectRoot, workspaceConfig)
 	if err != nil {
@@ -160,7 +174,10 @@ func (g *WorkspaceGenerator) resolveWorkspaceRootOutputPath(projectRoot, workspa
 
 func (g *WorkspaceGenerator) analyzeWorkspaceForGenerate(ctx context.Context, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig) (*domain.WorkspaceProfile, *domain.WorkspaceSpec, error) {
 	workspaceName := workspaceNameOrDefault(projectConfig.Name)
-	projectRoot := projectConfig.RootPath
+	projectRoot := g.projectRoot(ctx)
+	if projectRoot == "" {
+		projectRoot = projectConfig.RootPath
+	}
 	locale := g.skillsLoader.GetLocale()
 	if profile, spec, ok, err := g.loadPersistedWorkspaceArtifacts(ctx, workspaceName, projectRoot, workspaceConfig); err != nil {
 		return nil, nil, err
@@ -241,6 +258,9 @@ func workspaceNameOrDefault(name string) string {
 }
 
 func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, outputPath string, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) error {
+	if root := g.projectRoot(ctx); root != "" {
+		projectConfig.RootPath = root
+	}
 	var linkDirs []string
 	if g.configRepo != nil {
 		linkDirs = g.configRepo.GetEffectiveSkillsLinks()
@@ -358,11 +378,17 @@ func workspaceKnowledgeSnapshotHash(data workspaceSkillTemplateData) string {
 }
 
 func (g *WorkspaceGenerator) workspaceTemplateData(ctx context.Context, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) (workspaceSkillTemplateData, error) {
+	if root := g.projectRoot(ctx); root != "" {
+		projectConfig.RootPath = root
+	}
 	outputPath, _ := g.resolveWorkspaceRootOutputPath(projectConfig.RootPath, projectConfig.Name, opts)
 	return g.workspaceTemplateDataWithOutput(ctx, outputPath, projectConfig, workspaceConfig, profile, spec, opts)
 }
 
 func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context, outputPath string, projectConfig config.ProjectConfig, workspaceConfig config.WorkspaceConfig, profile *domain.WorkspaceProfile, spec *domain.WorkspaceSpec, opts WorkspaceGenerateOptions) (workspaceSkillTemplateData, error) {
+	if root := g.projectRoot(ctx); root != "" {
+		projectConfig.RootPath = root
+	}
 	name := workspaceNameOrDefault(projectConfig.Name)
 	projects := make([]workspaceProjectTemplateData, 0, len(workspaceConfig.Projects))
 	for _, project := range workspaceConfig.Projects {

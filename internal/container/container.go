@@ -19,6 +19,7 @@ import (
 	workflowstore "github.com/silaswei-io/skills-seed/internal/infra/storage/workflow"
 	workspacestore "github.com/silaswei-io/skills-seed/internal/infra/storage/workspace"
 	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	promptloader "github.com/silaswei-io/skills-seed/internal/prompts"
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
@@ -108,11 +109,17 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
 	}
+	projectRoot, err := projectpath.ProjectRootFromSeedPath(seedPath)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
+	}
 	// 旧版本保存的完整源码快照不再使用，打开项目时移除该缓存副本。
 	if err := os.RemoveAll(layout.New(seedPath).Cache("snapshots")); err != nil {
 		return nil, fmt.Errorf("remove obsolete source snapshots: %w", err)
 	}
 	cfg := configRepo.Get()
+	// 运行时权威 projectRoot 一律从 filepath.Dir(seedPath) 规范推导，不再信任配置内 profile.root_path。
+	cfg.Project.RootPath = projectRoot
 
 	// 2. 初始化 i18n
 	if err := i18n.Init(configRepo.GetToolLocale()); err != nil {

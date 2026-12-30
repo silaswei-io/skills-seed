@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	skilltemplates "github.com/silaswei-io/skills-seed/internal/templates/skills"
 )
 
@@ -123,29 +126,66 @@ func copyWorkflowScripts(srcDir, dstDir string) error {
 	if err := os.RemoveAll(dstDir); err != nil {
 		return err
 	}
-	if _, err := os.Stat(srcDir); err != nil {
+	srcInfo, err := os.Lstat(srcDir)
+	if err != nil {
 		if os.IsNotExist(err) {
 			return os.MkdirAll(dstDir, 0755)
 		}
 		return err
 	}
-	return filepath.WalkDir(srcDir, func(path string, entry os.DirEntry, err error) error {
+	if srcInfo.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed for workflow scripts directory: %s", srcDir)
+	}
+	if !srcInfo.IsDir() {
+		return fmt.Errorf("workflow scripts path is not a directory: %s", srcDir)
+	}
+	canonicalSrcDir, err := projectpath.CanonicalWithinRoot(srcDir, srcDir)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(canonicalSrcDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(srcDir, path)
+		if entry == nil {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in workflow scripts: %s", path)
+		}
+		canonicalPath, err := projectpath.CanonicalWithinRoot(canonicalSrcDir, path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(canonicalSrcDir, canonicalPath)
 		if err != nil {
 			return err
 		}
 		target := filepath.Join(dstDir, rel)
+		if _, err := projectpath.CanonicalWithinRoot(dstDir, target); err != nil {
+			return err
+		}
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0755)
 		}
-		return copyFile(path, target)
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("non-regular file not allowed in workflow scripts: %s", path)
+		}
+		return copyFile(canonicalPath, target)
 	})
 }
 
 func copyFile(src, dst string) error {
+	linfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed: %s", src)
+	}
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file: %s", src)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -155,18 +195,27 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	perm := info.Mode().Perm()
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
 		return err
 	}
-	return out.Sync()
+	if err := out.Chmod(perm); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func workflowDisplayName(workflow domain.Workflow) string {

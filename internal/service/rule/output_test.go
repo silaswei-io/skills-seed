@@ -146,3 +146,30 @@ func TestApplicableToProjectDoubleStarDirectoryPrefixDoesNotFalseMatchUnrelatedP
 	require.Equal(t, []string{"docs/**"}, scopePathsToChildProject([]string{"**/billing/docs/**"}, "services/billing"))
 	require.Equal(t, []string{"**/go.mod"}, scopePathsToChildProject([]string{"**/go.mod"}, "services/catalog"))
 }
+
+func TestSyncManagedPreservesUnmanagedUserFilesAndCleansExpiredManagedRules(t *testing.T) {
+	output := t.TempDir()
+	rulesDir := filepath.Join(output, "rules")
+	require.NoError(t, os.MkdirAll(rulesDir, 0o755))
+
+	// 用户自建的非受管文件与先前受管的旧规则文件共存。
+	userCustomPath := filepath.Join(rulesDir, "user-custom-note.md")
+	staleManagedPath := filepath.Join(rulesDir, "old-rule.md")
+	require.NoError(t, os.WriteFile(userCustomPath, []byte("keep me"), 0o644))
+	require.NoError(t, os.WriteFile(staleManagedPath, []byte("stale"), 0o644))
+
+	managedFiles := []string{"SKILL.md", "rules/old-rule.md"}
+	require.NoError(t, SyncManaged([]domain.Rule{{ID: "new-rule", Name: "New", Content: "# New"}}, output, managedFiles))
+
+	require.FileExists(t, userCustomPath)
+	userContent, err := os.ReadFile(userCustomPath)
+	require.NoError(t, err)
+	require.Equal(t, "keep me", string(userContent))
+	require.NoFileExists(t, staleManagedPath)
+	require.FileExists(t, filepath.Join(rulesDir, "new-rule.md"))
+
+	// 清空全部规则时，仅删除受管规则，保留用户文件。
+	require.NoError(t, SyncManaged(nil, output, []string{"rules/new-rule.md"}))
+	require.NoFileExists(t, filepath.Join(rulesDir, "new-rule.md"))
+	require.FileExists(t, userCustomPath)
+}

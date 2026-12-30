@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/command/commandutil"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/generator"
@@ -65,7 +65,10 @@ func RunGenerateChild(cont *container.Container, opts GenerateChildOptions) erro
 	if !loggingConfig.Enabled {
 		return generateChild(context.Background(), "")
 	}
-	logDir := filepath.Join(cont.SeedPath, loggingConfig.LogsPath)
+	logDir, err := projectpath.ResolveLogsDir(cont.SeedPath, loggingConfig.LogsPath)
+	if err != nil {
+		return err
+	}
 	return logger.WithScopedLog(context.Background(), logDir, "sync", logger.ParseLevel(loggingConfig.Level), loggingConfig.MaxLogFiles, generateChild)
 }
 
@@ -169,13 +172,13 @@ func outputPathForCurrentTarget(cont *container.Container) string {
 }
 
 func resolveProjectRoot(cont *container.Container) (string, error) {
+	if cont != nil && cont.SeedPath != "" {
+		return projectpath.ProjectRootFromSeedPath(cont.SeedPath)
+	}
 	if cont != nil && cont.ConfigRepo != nil {
 		if root := cont.ConfigRepo.GetProjectConfig().RootPath; root != "" {
 			return root, nil
 		}
-	}
-	if cont != nil && cont.SeedPath != "" {
-		return filepath.Dir(cont.SeedPath), nil
 	}
 	return os.Getwd()
 }

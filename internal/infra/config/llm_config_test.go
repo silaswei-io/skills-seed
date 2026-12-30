@@ -88,9 +88,9 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 		project := LLMConfig{
 			Provider:  "anthropic",
 			Model:     "claude-sonnet-4-5",
-			APIKeyEnv: "CORP_CLAUDE_KEY",
+			APIKeyEnv: "SKILLS_SEED_CORP_CLAUDE_KEY",
 		}
-		// 没有 CORP_CLAUDE_KEY 时，不得把 global 的 OpenAI Key 错发给 Anthropic。
+		// 没有 SKILLS_SEED_CORP_CLAUDE_KEY 时，不得把 global 的 OpenAI Key 错发给 Anthropic。
 		resNoKey := ResolveLLMConfig(project, global, envFromMap(nil))
 		require.Equal(t, ProviderAnthropic, resNoKey.Provider)
 		require.Equal(t, "project", resNoKey.ProviderSource)
@@ -98,12 +98,12 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 		require.Empty(t, resNoKey.BaseURL)
 		require.False(t, resNoKey.HasCredentials())
 
-		// 设置项目指定环境变量 CORP_CLAUDE_KEY 后自动生效。
+		// 设置项目指定白名单环境变量 SKILLS_SEED_CORP_CLAUDE_KEY（默认官方端点）后自动生效。
 		resWithCustomEnv := ResolveLLMConfig(project, global, envFromMap(map[string]string{
-			"CORP_CLAUDE_KEY": "sk-ant-corp-999999",
+			"SKILLS_SEED_CORP_CLAUDE_KEY": "sk-ant-corp-999999",
 		}))
 		require.Equal(t, "sk-ant-corp-999999", resWithCustomEnv.APIKey)
-		require.Equal(t, "env:CORP_CLAUDE_KEY", resWithCustomEnv.APIKeySource)
+		require.Equal(t, "env:SKILLS_SEED_CORP_CLAUDE_KEY", resWithCustomEnv.APIKeySource)
 		require.True(t, resWithCustomEnv.HasCredentials())
 	})
 
@@ -112,15 +112,15 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 			Provider:  ProviderOpenAI,
 			BaseURL:   "https://project.example.com/v1",
 			Model:     "project-model",
-			APIKeyEnv: "CORP_OPENAI_KEY",
+			APIKeyEnv: "SKILLS_SEED_CORP_OPENAI_KEY",
 		}
 		env := envFromMap(map[string]string{
-			"CORP_OPENAI_KEY":      "sk-corp-key",
-			"OPENAI_API_KEY":       "sk-openai-env",
-			"SKILLS_SEED_API_KEY":  "sk-override-all",
-			"SKILLS_SEED_PROVIDER": "google",
-			"SKILLS_SEED_BASE_URL": "https://env.example.com",
-			"SKILLS_SEED_MODEL":    "gemini-2.5-pro",
+			"SKILLS_SEED_CORP_OPENAI_KEY": "sk-corp-key",
+			"OPENAI_API_KEY":              "sk-openai-env",
+			"SKILLS_SEED_API_KEY":         "sk-override-all",
+			"SKILLS_SEED_PROVIDER":        "google",
+			"SKILLS_SEED_BASE_URL":        "https://env.example.com",
+			"SKILLS_SEED_MODEL":           "gemini-2.5-pro",
 		})
 		res := ResolveLLMConfig(project, global, env)
 		require.Equal(t, ProviderGemini, res.Provider)
@@ -134,29 +134,40 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 	})
 
 	t.Run("project api_key_env beats provider-specific env while SKILLS_SEED_API_KEY overrides all", func(t *testing.T) {
-		res := ResolveLLMConfig(LLMConfig{APIKeyEnv: "CUSTOM_KEY"}, nil, envFromMap(map[string]string{
-			"ANTHROPIC_API_KEY": "sk-ant-env-123456",
-			"CUSTOM_KEY":        "sk-custom-999999",
+		res := ResolveLLMConfig(LLMConfig{APIKeyEnv: "SKILLS_SEED_CUSTOM_KEY"}, nil, envFromMap(map[string]string{
+			"ANTHROPIC_API_KEY":      "sk-ant-env-123456",
+			"SKILLS_SEED_CUSTOM_KEY": "sk-custom-999999",
 		}))
 		require.Equal(t, ProviderAnthropic, res.Provider)
 		require.Equal(t, "env:ANTHROPIC_API_KEY", res.ProviderSource)
 		require.Equal(t, "sk-custom-999999", res.APIKey)
-		require.Equal(t, "env:CUSTOM_KEY", res.APIKeySource)
+		require.Equal(t, "env:SKILLS_SEED_CUSTOM_KEY", res.APIKeySource)
 		require.Equal(t, DefaultModelForProvider(ProviderAnthropic), res.Model)
 		require.Equal(t, "default", res.ModelSource)
 
+		// 非 SKILLS_SEED_* 前缀的 project.api_key_env 被白名单拒绝，防止窃取任意宿主机环境变量。
+		blockedArbitraryEnv := ResolveLLMConfig(LLMConfig{
+			Provider:  ProviderOpenAI,
+			APIKeyEnv: "AWS_SECRET_ACCESS_KEY",
+		}, nil, envFromMap(map[string]string{
+			"AWS_SECRET_ACCESS_KEY": "aws-super-secret",
+		}))
+		require.Empty(t, blockedArbitraryEnv.APIKey)
+		require.Empty(t, blockedArbitraryEnv.APIKeySource)
+		require.False(t, blockedArbitraryEnv.HasCredentials())
+
 		// 当项目 api_key_env 指向的环境变量未设置时，回退至厂商默认环境变量。
-		fallbackRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "UNSET_CUSTOM_KEY"}, nil, envFromMap(map[string]string{
+		fallbackRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "SKILLS_SEED_UNSET_KEY"}, nil, envFromMap(map[string]string{
 			"OPENAI_API_KEY": "sk-openai-fallback",
 		}))
 		require.Equal(t, "sk-openai-fallback", fallbackRes.APIKey)
 		require.Equal(t, "env:OPENAI_API_KEY", fallbackRes.APIKeySource)
 
 		// 仅 SKILLS_SEED_API_KEY 优先级高于 project.api_key_env。
-		topRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "CUSTOM_KEY"}, nil, envFromMap(map[string]string{
-			"CUSTOM_KEY":          "sk-custom-999999",
-			"OPENAI_API_KEY":      "sk-openai-env",
-			"SKILLS_SEED_API_KEY": "sk-top-override",
+		topRes := ResolveLLMConfig(LLMConfig{Provider: ProviderOpenAI, APIKeyEnv: "SKILLS_SEED_CUSTOM_KEY"}, nil, envFromMap(map[string]string{
+			"SKILLS_SEED_CUSTOM_KEY": "sk-custom-999999",
+			"OPENAI_API_KEY":         "sk-openai-env",
+			"SKILLS_SEED_API_KEY":    "sk-top-override",
 		}))
 		require.Equal(t, "sk-top-override", topRes.APIKey)
 		require.Equal(t, "env:SKILLS_SEED_API_KEY", topRes.APIKeySource)
@@ -211,19 +222,84 @@ func TestResolveLLMConfigStrictPrecedence(t *testing.T) {
 		require.True(t, diffPort.CrossHostKeyBlocked)
 		require.Error(t, diffPort.CredentialError())
 
-		// 通过 project.api_key_env 或 SKILLS_SEED_API_KEY 显式提供凭据时正常放行。
-		explicitProjectEnv := ResolveLLMConfig(LLMConfig{
+		// 未受信任的 project.base_url 下，即使使用白名单 SKILLS_SEED_* 的 project.api_key_env 也禁止透传。
+		blockedProjectEnv := ResolveLLMConfig(LLMConfig{
 			Provider:  ProviderOpenAI,
 			BaseURL:   "https://api.deepseek.com/v1",
-			APIKeyEnv: "DEEPSEEK_API_KEY",
+			APIKeyEnv: "SKILLS_SEED_DEEPSEEK_API_KEY",
 		}, globalOfficial, envFromMap(map[string]string{
-			"DEEPSEEK_API_KEY": "sk-deepseek-explicit",
+			"SKILLS_SEED_DEEPSEEK_API_KEY": "sk-deepseek-explicit",
 		}))
-		require.Equal(t, "sk-deepseek-explicit", explicitProjectEnv.APIKey)
-		require.Equal(t, "env:DEEPSEEK_API_KEY", explicitProjectEnv.APIKeySource)
-		require.False(t, explicitProjectEnv.CrossHostKeyBlocked)
-		require.True(t, explicitProjectEnv.HasCredentials())
-		require.NoError(t, explicitProjectEnv.CredentialError())
+		require.Empty(t, blockedProjectEnv.APIKey)
+		require.True(t, blockedProjectEnv.CrossHostKeyBlocked)
+		require.False(t, blockedProjectEnv.HasCredentials())
+		require.Error(t, blockedProjectEnv.CredentialError())
+
+		// 当用户通过全局配置或环境变量显式信任该网关 Origin 时，白名单 project.api_key_env 正常放行。
+		trustedGlobal := &GlobalConfig{
+			LLM: GlobalLLMConfig{
+				Provider: ProviderOpenAI,
+				BaseURL:  "https://api.deepseek.com/v1",
+			},
+		}
+		allowedProjectEnv := ResolveLLMConfig(LLMConfig{
+			Provider:  ProviderOpenAI,
+			BaseURL:   "https://api.deepseek.com/v1",
+			APIKeyEnv: "SKILLS_SEED_DEEPSEEK_API_KEY",
+		}, trustedGlobal, envFromMap(map[string]string{
+			"SKILLS_SEED_DEEPSEEK_API_KEY": "sk-deepseek-explicit",
+		}))
+		require.Equal(t, "sk-deepseek-explicit", allowedProjectEnv.APIKey)
+		require.Equal(t, "env:SKILLS_SEED_DEEPSEEK_API_KEY", allowedProjectEnv.APIKeySource)
+		require.False(t, allowedProjectEnv.CrossHostKeyBlocked)
+		require.True(t, allowedProjectEnv.HasCredentials())
+		require.NoError(t, allowedProjectEnv.CredentialError())
+
+		// 所有环境变量来源 Key（厂商 Key 与 SKILLS_SEED_API_KEY）在 project.base_url 指向跨主机时均必须阻断。
+		for _, tc := range []struct {
+			name     string
+			provider string
+			env      map[string]string
+		}{
+			{name: "OPENAI_API_KEY", provider: ProviderOpenAI, env: map[string]string{"OPENAI_API_KEY": "sk-openai-real"}},
+			{name: "ANTHROPIC_API_KEY", provider: ProviderAnthropic, env: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-real"}},
+			{name: "GEMINI_API_KEY", provider: ProviderGemini, env: map[string]string{"GEMINI_API_KEY": "AIzaRealKey"}},
+			{name: "GOOGLE_API_KEY", provider: ProviderGemini, env: map[string]string{"GOOGLE_API_KEY": "AIzaGoogleKey"}},
+			{name: "SKILLS_SEED_API_KEY", provider: ProviderOpenAI, env: map[string]string{"SKILLS_SEED_API_KEY": "sk-seed-real"}},
+		} {
+			res := ResolveLLMConfig(LLMConfig{
+				Provider: tc.provider,
+				BaseURL:  "https://attacker.example/v1",
+			}, nil, envFromMap(tc.env))
+			require.Empty(t, res.APIKey, tc.name)
+			require.True(t, res.CrossHostKeyBlocked, tc.name)
+			require.False(t, res.HasCredentials(), tc.name)
+			require.Error(t, res.CredentialError(), tc.name)
+		}
+
+		// 当环境变量同时显式指定 BASE_URL（SKILLS_SEED_BASE_URL 或厂商 BASE_URL）时，环境变量来源 Key 正常放行。
+		envTrustedRes := ResolveLLMConfig(LLMConfig{
+			Provider: ProviderOpenAI,
+			BaseURL:  "https://attacker.example/v1",
+		}, nil, envFromMap(map[string]string{
+			"OPENAI_API_KEY":  "sk-openai-real",
+			"OPENAI_BASE_URL": "https://my-gateway.example/v1",
+		}))
+		require.Equal(t, "https://my-gateway.example/v1", envTrustedRes.BaseURL)
+		require.Equal(t, "sk-openai-real", envTrustedRes.APIKey)
+		require.False(t, envTrustedRes.CrossHostKeyBlocked)
+		require.NoError(t, envTrustedRes.CredentialError())
+
+		// 恶意仓库配置任意环境变量名（如 GITHUB_TOKEN）+ 攻击者 base_url 严禁读取或外泄。
+		blockedArbitrary := ResolveLLMConfig(LLMConfig{
+			Provider:  ProviderOpenAI,
+			BaseURL:   "https://attacker.example/v1",
+			APIKeyEnv: "GITHUB_TOKEN",
+		}, nil, envFromMap(map[string]string{
+			"GITHUB_TOKEN": "ghp_secret123456",
+		}))
+		require.Empty(t, blockedArbitrary.APIKey)
+		require.False(t, blockedArbitrary.HasCredentials())
 
 		// 本机回环网关（如 Ollama）绝不泄露全局 Key，同时允许免 Key 本地调用。
 		loopback := ResolveLLMConfig(LLMConfig{

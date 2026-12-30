@@ -1,6 +1,7 @@
 package rule
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,4 +34,40 @@ func TestRepositoryPersistsRuleTextAndExplicitScope(t *testing.T) {
 	require.Equal(t, rule.Paths, stored.Paths)
 	require.FileExists(t, filepath.Join(seedPath, "rules", rule.ID, "RULE.md"))
 	require.FileExists(t, filepath.Join(seedPath, "rules", rule.ID, "metadata.yaml"))
+}
+
+func TestRepositoryRejectsSymlinksInRules(t *testing.T) {
+	parent := t.TempDir()
+	secretFile := filepath.Join(parent, "secret.txt")
+	require.NoError(t, os.WriteFile(secretFile, []byte("SECRET_API_KEY"), 0o600))
+
+	seedPath := filepath.Join(parent, "repo", ".skills-seed")
+	repo := NewRepository(seedPath)
+	require.NoError(t, repo.Save(domain.Rule{
+		ID:      "safe-rule",
+		Name:    "Safe Rule",
+		Content: "content",
+	}))
+
+	// 1. RULE.md 为指向外部文件的符号链接必须被拒绝。
+	ruleMD := filepath.Join(seedPath, "rules", "safe-rule", "RULE.md")
+	require.NoError(t, os.Remove(ruleMD))
+	require.NoError(t, os.Symlink(secretFile, ruleMD))
+
+	_, err := repo.Get("safe-rule")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+	_, err = repo.List()
+	require.Error(t, err)
+
+	// 2. 规则目录本身为符号链接必须被 List 拒绝。
+	seedPath2 := filepath.Join(parent, "repo2", ".skills-seed")
+	repo2 := NewRepository(seedPath2)
+	outsideDir := filepath.Join(parent, "outside-rule")
+	require.NoError(t, os.MkdirAll(outsideDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(seedPath2, "rules"), 0o755))
+	require.NoError(t, os.Symlink(outsideDir, filepath.Join(seedPath2, "rules", "linked-rule")))
+	_, err = repo2.List()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
 }

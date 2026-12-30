@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -89,6 +90,18 @@ func TestResolveProjectRootRejectsPathOutsideWorkspaceRoot(t *testing.T) {
 	require.Equal(t, filepath.Join(workspaceRoot, "backend"), projectRoot)
 
 	_, err = ResolveProjectRoot(workspaceRoot, config.WorkspaceProjectConfig{ID: "escaped", Path: "../escaped"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "outside workspace root")
+
+	// 子项目路径为指向工作区外部的符号链接时，同样必须经 CanonicalWithinRoot 拦截。
+	parent := t.TempDir()
+	ws := filepath.Join(parent, "ws")
+	outside := filepath.Join(parent, "outside-repo")
+	require.NoError(t, os.MkdirAll(ws, 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(ws, "linked-child")))
+
+	_, err = ResolveProjectRoot(ws, config.WorkspaceProjectConfig{ID: "linked", Path: "linked-child"})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "outside workspace root")
 }

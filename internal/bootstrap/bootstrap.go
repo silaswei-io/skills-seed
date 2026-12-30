@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -128,7 +127,10 @@ func initLoggerWithCommand(seedPath string, cont *container.Container, commandNa
 	if !loggingConfig.Enabled {
 		return logger.Close()
 	}
-	logDir := filepath.Join(seedPath, loggingConfig.LogsPath)
+	logDir, err := projectpath.ResolveLogsDir(seedPath, loggingConfig.LogsPath)
+	if err != nil {
+		return err
+	}
 	logLevel := logger.ParseLevel(loggingConfig.Level)
 
 	if err := logger.InitWithRetention(logDir, commandName, logLevel, loggingConfig.MaxLogFiles); err != nil {

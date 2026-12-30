@@ -37,3 +37,43 @@ func TestExistsReturnsFalseForRuntimeFile(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, exists)
 }
+
+func TestClearRejectsEmptySeedPathAndSymlinks(t *testing.T) {
+	// 1. 空 seedPath 必须返回错误，绝不误删当前工作目录下的 runtime/。
+	cwd := t.TempDir()
+	cwdRuntime := filepath.Join(cwd, "runtime")
+	require.NoError(t, os.MkdirAll(cwdRuntime, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(cwdRuntime, "keep.txt"), []byte("keep"), 0o644))
+	origWD, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(cwd))
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	require.Error(t, Clear(""))
+	require.Error(t, Clear("   "))
+	require.FileExists(t, filepath.Join(cwdRuntime, "keep.txt"))
+
+	// 2. .skills-seed 本身为外部符号链接时拒绝删除外部目录。
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside")
+	outsideRuntime := filepath.Join(outside, "runtime")
+	require.NoError(t, os.MkdirAll(outsideRuntime, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outsideRuntime, "precious.txt"), []byte("ok"), 0o644))
+
+	repo := filepath.Join(parent, "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	linkedSeed := filepath.Join(repo, ".skills-seed")
+	require.NoError(t, os.Symlink(outside, linkedSeed))
+
+	require.Error(t, Clear(linkedSeed))
+	require.FileExists(t, filepath.Join(outsideRuntime, "precious.txt"))
+
+	// 3. .skills-seed/runtime 为符号链接时拒绝删除外部目录。
+	repo2 := filepath.Join(parent, "repo2")
+	seed2 := filepath.Join(repo2, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seed2, 0o755))
+	require.NoError(t, os.Symlink(outsideRuntime, filepath.Join(seed2, "runtime")))
+
+	require.Error(t, Clear(seed2))
+	require.FileExists(t, filepath.Join(outsideRuntime, "precious.txt"))
+}

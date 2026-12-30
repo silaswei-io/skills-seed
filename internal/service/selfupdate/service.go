@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -33,6 +32,14 @@ const (
 	latestVersion = "latest"
 	// defaultHTTPTimeout 限制一次自更新请求，避免不可达网络无限等待。
 	defaultHTTPTimeout = 2 * time.Minute
+	// defaultMaxMetadataBytes 限制 GitHub Release 元数据响应大小。
+	defaultMaxMetadataBytes int64 = 4 << 20
+	// defaultMaxChecksumBytes 限制 checksums.txt 响应大小。
+	defaultMaxChecksumBytes int64 = 1 << 20
+	// defaultMaxArchiveBytes 限制单次发布归档下载大小。
+	defaultMaxArchiveBytes int64 = 512 << 20
+	// defaultMaxExtractedBinaryBytes 限制解压后单二进制大小，防压缩炸弹。
+	defaultMaxExtractedBinaryBytes int64 = 512 << 20
 )
 
 var (
@@ -77,18 +84,25 @@ type ProgressReporter func(ProgressEvent)
 
 // Service 下载、校验并替换当前可执行文件。
 type Service struct {
-	apiBaseURL string
-	httpClient *http.Client
-	executable func() (string, error)
-	goos       string
-	goarch     string
+	apiBaseURL              string
+	httpClient              *http.Client
+	executable              func() (string, error)
+	goos                    string
+	goarch                  string
+	maxMetadataBytes        int64
+	maxChecksumBytes        int64
+	maxArchiveBytes         int64
+	maxExtractedBinaryBytes int64
 }
 
 // New 创建使用官方 GitHub Releases API 的更新服务。
 func New() *Service {
 	return &Service{
 		apiBaseURL: defaultAPIBaseURL,
-		httpClient: &http.Client{Timeout: defaultHTTPTimeout},
+		httpClient: &http.Client{
+			Timeout:       defaultHTTPTimeout,
+			CheckRedirect: checkHTTPSRedirect,
+		},
 		executable: os.Executable,
 		goos:       runtime.GOOS,
 		goarch:     runtime.GOARCH,
@@ -175,8 +189,12 @@ func (s *Service) loadRelease(ctx context.Context, version string) (release, err
 	if version != latestVersion {
 		path = "/releases/tags/" + url.PathEscape(version)
 	}
+	releaseURL := baseURL + path
+	if err := validateHTTPSURL(releaseURL); err != nil {
+		return release{}, fmt.Errorf("load release: %w", err)
+	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseURL, nil)
 	if err != nil {
 		return release{}, fmt.Errorf("create release request: %w", err)
 	}
@@ -191,8 +209,12 @@ func (s *Service) loadRelease(ctx context.Context, version string) (release, err
 		return release{}, fmt.Errorf("load release: unexpected HTTP status %s", response.Status)
 	}
 
+	data, err := readAllWithLimit(response.Body, s.metadataLimit())
+	if err != nil {
+		return release{}, fmt.Errorf("read release metadata: %w", err)
+	}
 	var value release
-	if err := json.NewDecoder(response.Body).Decode(&value); err != nil {
+	if err := json.Unmarshal(data, &value); err != nil {
 		return release{}, fmt.Errorf("decode release metadata: %w", err)
 	}
 	value.TagName = strings.TrimSpace(value.TagName)
@@ -251,7 +273,7 @@ func (s *Service) install(ctx context.Context, executablePath string, asset, che
 	}()
 
 	reportStage(report, ProgressEvent{Stage: StageInstallAsset})
-	if err := extractBinary(archivePath, assetName, binaryName, candidatePath, executableInfo.Mode().Perm()); err != nil {
+	if err := extractBinaryWithLimit(archivePath, assetName, binaryName, candidatePath, executableInfo.Mode().Perm(), s.extractedBinaryLimit()); err != nil {
 		return false, err
 	}
 	replacementDeferred, err := replaceExecutable(executablePath, candidatePath)
@@ -287,13 +309,112 @@ func (s *Service) executablePath() (string, error) {
 }
 
 func (s *Service) client() *http.Client {
-	if s.httpClient != nil {
-		return s.httpClient
+	base := s.httpClient
+	if base == nil {
+		base = &http.Client{Timeout: defaultHTTPTimeout}
 	}
-	return http.DefaultClient
+	cloned := *base
+	prevCheck := base.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkHTTPSRedirect(req, via); err != nil {
+			return err
+		}
+		if prevCheck != nil {
+			return prevCheck(req, via)
+		}
+		return nil
+	}
+	return &cloned
+}
+
+func (s *Service) metadataLimit() int64 {
+	if s != nil && s.maxMetadataBytes > 0 {
+		return s.maxMetadataBytes
+	}
+	return defaultMaxMetadataBytes
+}
+
+func (s *Service) checksumLimit() int64 {
+	if s != nil && s.maxChecksumBytes > 0 {
+		return s.maxChecksumBytes
+	}
+	return defaultMaxChecksumBytes
+}
+
+func (s *Service) archiveLimit() int64 {
+	if s != nil && s.maxArchiveBytes > 0 {
+		return s.maxArchiveBytes
+	}
+	return defaultMaxArchiveBytes
+}
+
+func (s *Service) extractedBinaryLimit() int64 {
+	if s != nil && s.maxExtractedBinaryBytes > 0 {
+		return s.maxExtractedBinaryBytes
+	}
+	return defaultMaxExtractedBinaryBytes
+}
+
+func validateHTTPSURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return errors.New("update URL is empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid update URL %q: %w", trimmed, err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") || strings.TrimSpace(parsed.Host) == "" {
+		return fmt.Errorf("update URL must use https: %q", trimmed)
+	}
+	return nil
+}
+
+func checkHTTPSRedirect(req *http.Request, via []*http.Request) error {
+	if req == nil || req.URL == nil {
+		return errors.New("redirect target is missing")
+	}
+	if err := validateHTTPSURL(req.URL.String()); err != nil {
+		return fmt.Errorf("redirect blocked: %w", err)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+func readAllWithLimit(reader io.Reader, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, errors.New("invalid read size limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("response exceeds maximum allowed size of %d bytes", limit)
+	}
+	return data, nil
+}
+
+func copyWithLimit(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	if limit <= 0 {
+		return 0, errors.New("invalid copy size limit")
+	}
+	written, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return written, err
+	}
+	if written > limit {
+		return written, fmt.Errorf("content exceeds maximum allowed size of %d bytes", limit)
+	}
+	return written, nil
 }
 
 func (s *Service) download(ctx context.Context, assetURL string) ([]byte, error) {
+	if err := validateHTTPSURL(assetURL); err != nil {
+		return nil, err
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
 		return nil, err
@@ -306,10 +427,13 @@ func (s *Service) download(ctx context.Context, assetURL string) ([]byte, error)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("unexpected HTTP status %s", response.Status)
 	}
-	return io.ReadAll(response.Body)
+	return readAllWithLimit(response.Body, s.checksumLimit())
 }
 
 func (s *Service) downloadTo(ctx context.Context, assetURL, path string, report ProgressReporter) (string, error) {
+	if err := validateHTTPSURL(assetURL); err != nil {
+		return "", err
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
 		return "", err
@@ -348,7 +472,7 @@ func (s *Service) downloadTo(ctx context.Context, assetURL, path string, report 
 		downloaded += int64(size)
 		notifyProgress(false)
 	}}
-	if _, err := io.Copy(io.MultiWriter(file, hash), reader); err != nil {
+	if _, err := copyWithLimit(io.MultiWriter(file, hash), reader, s.archiveLimit()); err != nil {
 		_ = file.Close()
 		return "", err
 	}
@@ -434,19 +558,19 @@ func checksumForAsset(data []byte, assetName string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrReleaseAssetMissing, assetName)
 }
 
-func extractBinary(archivePath, assetName, binaryName, targetPath string, mode os.FileMode) error {
+func extractBinaryWithLimit(archivePath, assetName, binaryName, targetPath string, mode os.FileMode, maxBytes int64) error {
 	root := strings.TrimSuffix(strings.TrimSuffix(assetName, ".tar.gz"), ".zip")
 	expectedPath := root + "/" + binaryName
 	if strings.HasSuffix(assetName, ".tar.gz") {
-		return extractTarGzBinary(archivePath, expectedPath, targetPath, mode)
+		return extractTarGzBinary(archivePath, expectedPath, targetPath, mode, maxBytes)
 	}
 	if strings.HasSuffix(assetName, ".zip") {
-		return extractZipBinary(archivePath, expectedPath, targetPath, mode)
+		return extractZipBinary(archivePath, expectedPath, targetPath, mode, maxBytes)
 	}
 	return fmt.Errorf("%w: archive format for %s", ErrReleaseAssetMissing, assetName)
 }
 
-func extractTarGzBinary(archivePath, expectedPath, targetPath string, mode os.FileMode) error {
+func extractTarGzBinary(archivePath, expectedPath, targetPath string, mode os.FileMode, maxBytes int64) error {
 	file, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -472,12 +596,12 @@ func extractTarGzBinary(archivePath, expectedPath, targetPath string, mode os.Fi
 		if header.Typeflag != tar.TypeReg {
 			return fmt.Errorf("%w: %s is not a regular file", ErrReleaseAssetMissing, expectedPath)
 		}
-		return writeExtractedBinary(targetPath, mode, archive)
+		return writeExtractedBinary(targetPath, mode, archive, maxBytes)
 	}
 	return fmt.Errorf("%w: %s", ErrReleaseAssetMissing, expectedPath)
 }
 
-func extractZipBinary(archivePath, expectedPath, targetPath string, mode os.FileMode) error {
+func extractZipBinary(archivePath, expectedPath, targetPath string, mode os.FileMode, maxBytes int64) error {
 	archive, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return err
@@ -487,61 +611,68 @@ func extractZipBinary(archivePath, expectedPath, targetPath string, mode os.File
 		if entry.Name != expectedPath {
 			continue
 		}
-		if entry.FileInfo().IsDir() {
-			return fmt.Errorf("%w: %s is a directory", ErrReleaseAssetMissing, expectedPath)
+		if !entry.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s is not a regular file", ErrReleaseAssetMissing, expectedPath)
 		}
 		reader, err := entry.Open()
 		if err != nil {
 			return err
 		}
 		defer reader.Close()
-		return writeExtractedBinary(targetPath, mode, reader)
+		return writeExtractedBinary(targetPath, mode, reader, maxBytes)
 	}
 	return fmt.Errorf("%w: %s", ErrReleaseAssetMissing, expectedPath)
 }
 
-func writeExtractedBinary(path string, mode os.FileMode, reader io.Reader) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, mode)
+func writeExtractedBinary(path string, mode os.FileMode, reader io.Reader, maxBytes int64) error {
+	targetMode := mode.Perm() | 0o111
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, targetMode)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(file, reader); err != nil {
-		file.Close()
+	if _, err := copyWithLimit(file, reader, maxBytes); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Chmod(targetMode); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
 		return err
 	}
 	return file.Close()
 }
 
 func replaceExecutable(target, candidate string) (bool, error) {
-	if runtime.GOOS != "windows" {
-		return false, os.Rename(candidate, target)
-	}
-	if err := scheduleWindowsReplacement(target, candidate); err != nil {
-		return false, err
-	}
-	return true, nil
+	return replaceExecutableForOS(runtime.GOOS, target, candidate)
 }
 
-func scheduleWindowsReplacement(target, candidate string) error {
-	script, err := os.CreateTemp(filepath.Dir(target), ".skills-seed-update-*.cmd")
-	if err != nil {
-		return err
+func replaceExecutableForOS(goos, target, candidate string) (bool, error) {
+	if goos != "windows" {
+		return false, os.Rename(candidate, target)
 	}
-	scriptPath := script.Name()
-	content := "@echo off\r\nping 127.0.0.1 -n 2 > nul\r\nmove /Y \"" + candidate + "\" \"" + target + "\" > nul\r\ndel \"%~f0\"\r\n"
-	if _, err := io.WriteString(script, content); err != nil {
-		script.Close()
-		os.Remove(scriptPath)
-		return err
+	if err := replaceExecutableWindows(target, candidate); err != nil {
+		return false, err
 	}
-	if err := script.Close(); err != nil {
-		os.Remove(scriptPath)
-		return err
+	return false, nil
+}
+
+func replaceExecutableWindows(target, candidate string) error {
+	backupPath := target + ".old"
+	if err := os.Remove(backupPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove stale backup executable: %w", err)
 	}
-	command := exec.Command("cmd.exe", "/C", scriptPath)
-	if err := command.Start(); err != nil {
-		os.Remove(scriptPath)
-		return err
+	if err := os.Rename(target, backupPath); err != nil {
+		return fmt.Errorf("move current executable to backup: %w", err)
 	}
+	if err := os.Rename(candidate, target); err != nil {
+		if rollbackErr := os.Rename(backupPath, target); rollbackErr != nil {
+			return fmt.Errorf("replace executable: %w (rollback failed: %v)", err, rollbackErr)
+		}
+		return fmt.Errorf("replace executable: %w", err)
+	}
+	_ = os.Remove(backupPath)
 	return nil
 }

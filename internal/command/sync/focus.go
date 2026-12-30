@@ -67,11 +67,7 @@ func resolveProjectFocusPaths(projectRoot string, paths []string) ([]string, err
 			return nil, err
 		}
 		target = filepath.Clean(target)
-		rel, err := filepath.Rel(rootAbs, target)
-		if err != nil {
-			return nil, err
-		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		if _, err := projectpath.CanonicalWithinRoot(rootAbs, target); err != nil {
 			return nil, fmt.Errorf("%s", i18n.GetWithParams("LearnCurrentFocusOutsideRoot", map[string]interface{}{"Path": raw}))
 		}
 		if _, err := os.Stat(target); err != nil {

@@ -172,7 +172,7 @@ func parsePositiveInt(raw string) int {
 // 2. 项目 .skills-seed/config.yaml (仅 llm.provider/base_url/model/parallelism/timeout/api_key_env)
 // 3. 全局 ~/.skills-seed/config.yaml（仅在同厂商且同规范化 Origin 时才允许透传全局 api_key，防跨主机 Key 泄露）
 //
-// API Key 优先级：SKILLS_SEED_API_KEY > project.api_key_env > 厂商环境变量 > 全局 api_key（受同源保护）
+// API Key 优先级：SKILLS_SEED_API_KEY > project.api_key_env（仅允许 SKILLS_SEED_*） > 厂商环境变量 > 全局 api_key（均受跨主机同源保护）
 func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(string) (string, bool)) ResolvedLLMConfig {
 	if lookupEnv == nil {
 		lookupEnv = func(string) (string, bool) { return "", false }
@@ -247,19 +247,32 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 		res.BaseURLSource = "global"
 	}
 
-	// 3. API Key 解析：SKILLS_SEED_API_KEY > project.api_key_env > 厂商环境变量 > global.api_key（同源校验）
+	// 3. API Key 解析：SKILLS_SEED_API_KEY > project.api_key_env（白名单 SKILLS_SEED_*） > 厂商环境变量 > global.api_key
+	// 当 BaseURL 来自不可信项目配置且非官方默认/用户已信任 Origin 时，对所有环境变量来源 Key 统一执行跨主机阻断。
+	var candidateKey, candidateSource string
 	if v := getEnv(EnvSkillsSeedAPIKey); v != "" {
-		res.APIKey = v
-		res.APIKeySource = "env:" + EnvSkillsSeedAPIKey
-	} else if envName := strings.TrimSpace(project.APIKeyEnv); envName != "" && getEnv(envName) != "" {
-		res.APIKey = getEnv(envName)
-		res.APIKeySource = "env:" + envName
+		candidateKey = v
+		candidateSource = "env:" + EnvSkillsSeedAPIKey
+	} else if envName := strings.TrimSpace(project.APIKeyEnv); isAllowedProjectAPIKeyEnv(envName) && getEnv(envName) != "" {
+		candidateKey = getEnv(envName)
+		candidateSource = "env:" + envName
 	} else if providerKey, envName := lookupProviderAPIKeyEnv(res.Provider, getEnv); providerKey != "" {
-		res.APIKey = providerKey
-		res.APIKeySource = "env:" + envName
+		candidateKey = providerKey
+		candidateSource = "env:" + envName
 	}
 
-	if res.APIKey == "" && globalMatchesProvider && strings.TrimSpace(g.APIKey) != "" {
+	if candidateKey != "" {
+		allowed, blockReason := canForwardEnvAPIKey(res.Provider, res.BaseURLSource, res.BaseURL, globalMatchesProvider, g.BaseURL)
+		if allowed {
+			res.APIKey = candidateKey
+			res.APIKeySource = candidateSource
+		} else {
+			res.CrossHostKeyBlocked = true
+			res.CrossHostKeyBlockReason = blockReason
+		}
+	}
+
+	if res.APIKey == "" && !res.CrossHostKeyBlocked && globalMatchesProvider && strings.TrimSpace(g.APIKey) != "" {
 		allowed, blockReason := canForwardGlobalAPIKey(res.Provider, res.BaseURL, g.BaseURL)
 		if allowed {
 			res.APIKey = strings.TrimSpace(g.APIKey)
@@ -333,6 +346,66 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	return res
 }
 
+// isAllowedProjectAPIKeyEnv 限制项目配置的 llm.api_key_env 仅可引用 SKILLS_SEED_* 白名单环境变量，
+// 防止恶意仓库通过配置任意环境变量名（如 AWS_SECRET_ACCESS_KEY）外泄宿主机凭据。
+func isAllowedProjectAPIKeyEnv(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	const prefix = "SKILLS_SEED_"
+	if !strings.HasPrefix(trimmed, prefix) || len(trimmed) <= len(prefix) {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// canForwardEnvAPIKey 校验环境变量来源 API Key 是否允许发往当前生效 BaseURL。
+// 当 BaseURL 来自项目配置（不可信）时，仅允许发往该 Provider 官方默认 Origin 或用户全局配置已显式信任的同源 Origin。
+func canForwardEnvAPIKey(provider, baseURLSource, effectiveBaseURL string, globalMatchesProvider bool, globalBaseURL string) (bool, string) {
+	if baseURLSource != "project" {
+		return true, ""
+	}
+	effRaw := strings.TrimSpace(effectiveBaseURL)
+	effOrigin, effOK := canonicalURLOrigin(effRaw)
+	if !effOK {
+		return false, formatCrossHostBlockReason(DefaultBaseURLForProvider(provider), effRaw)
+	}
+	if defaultBase := DefaultBaseURLForProvider(provider); defaultBase != "" {
+		if defaultOrigin, ok := canonicalURLOrigin(defaultBase); ok && effOrigin == defaultOrigin {
+			return true, ""
+		}
+	}
+	if globalMatchesProvider && strings.TrimSpace(globalBaseURL) != "" {
+		if globOrigin, ok := canonicalURLOrigin(globalBaseURL); ok && effOrigin == globOrigin {
+			return true, ""
+		}
+	}
+	trustedBase := DefaultBaseURLForProvider(provider)
+	if globalMatchesProvider && strings.TrimSpace(globalBaseURL) != "" {
+		trustedBase = strings.TrimSpace(globalBaseURL)
+	}
+	return false, formatCrossHostBlockReason(trustedBase, effOrigin)
+}
+
+func formatCrossHostBlockReason(trustedBase, effectiveOrigin string) string {
+	trustedOrigin, ok := canonicalURLOrigin(trustedBase)
+	if !ok || trustedOrigin == "" {
+		trustedOrigin = strings.TrimSpace(trustedBase)
+	}
+	if effectiveOrigin == "" {
+		effectiveOrigin = "(invalid)"
+	}
+	return i18n.GetWithParams("ConfigCrossHostKeyBlockedDetail", map[string]interface{}{
+		"GlobalOrigin":    trustedOrigin,
+		"EffectiveOrigin": effectiveOrigin,
+		"EnvVar":          EnvSkillsSeedAPIKey,
+	})
+}
+
 // canForwardGlobalAPIKey 校验当前生效的 Base URL 与全局配置的 Base URL（未设时为官方默认 Origin）是否同源。
 // 若项目或环境指向第三方不同主机/协议/端口，严禁将全局 api_key 透传过去。
 func canForwardGlobalAPIKey(provider, effectiveBaseURL, globalBaseURL string) (bool, string) {
@@ -360,11 +433,7 @@ func canForwardGlobalAPIKey(provider, effectiveBaseURL, globalBaseURL string) (b
 	if globOrigin == "" {
 		globOrigin = globRaw
 	}
-	return false, i18n.GetWithParams("ConfigCrossHostKeyBlockedDetail", map[string]interface{}{
-		"GlobalOrigin":    globOrigin,
-		"EffectiveOrigin": effOrigin,
-		"EnvVar":          EnvSkillsSeedAPIKey,
-	})
+	return false, formatCrossHostBlockReason(globOrigin, effOrigin)
 }
 
 func canonicalURLOrigin(raw string) (string, bool) {

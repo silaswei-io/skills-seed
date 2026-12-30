@@ -1,12 +1,15 @@
 package rule
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 )
 
 const ruleOutputDir = "rules"
@@ -46,7 +49,7 @@ func References(rules []domain.Rule) []Reference {
 	return refs
 }
 
-// Write 把规则原文确定性写入生成的 Skill。
+// Write 把规则原文确定性写入生成的 Skill（通常用于隔离 staging 目录）。
 func Write(rules []domain.Rule, outputPath string) error {
 	dir := filepath.Join(outputPath, filepath.FromSlash(ruleOutputDir))
 	if err := os.RemoveAll(dir); err != nil {
@@ -65,6 +68,78 @@ func Write(rules []domain.Rule, outputPath string) error {
 		content := strings.TrimSpace(rule.Content) + "\n"
 		if err := fileio.WriteFileAtomic(filepath.Join(dir, rule.ID+".md"), []byte(content), 0o644); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// SyncManaged 以非破坏性方式同步线上 Skill 目录的 rules/ 子目录：
+// 仅写入当前规则并清理 managedFiles 中登记的已过期受管规则文件，绝不删除用户在 rules/ 下自建的非受管文件。
+func SyncManaged(rules []domain.Rule, outputPath string, managedFiles []string) error {
+	dir := filepath.Join(outputPath, filepath.FromSlash(ruleOutputDir))
+	if info, err := os.Lstat(dir); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed for rule output directory: %s", dir)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := projectpath.CanonicalWithinRoot(outputPath, dir); err != nil {
+		return err
+	}
+
+	expected := make(map[string]string, len(rules))
+	for _, rule := range rules {
+		id := strings.TrimSpace(rule.ID)
+		if id == "" {
+			continue
+		}
+		expected[id+".md"] = strings.TrimSpace(rule.Content) + "\n"
+	}
+
+	if len(expected) > 0 {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		for fileName, content := range expected {
+			target := filepath.Join(dir, fileName)
+			if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("symlink not allowed for rule output file: %s", target)
+			}
+			if _, err := projectpath.CanonicalWithinRoot(dir, target); err != nil {
+				return err
+			}
+			if err := fileio.WriteFileAtomic(target, []byte(content), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
+	prefix := filepath.ToSlash(ruleOutputDir) + "/"
+	for _, relPath := range managedFiles {
+		cleaned := filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
+		if !strings.HasPrefix(cleaned, prefix) {
+			continue
+		}
+		relInRules := strings.TrimPrefix(cleaned, prefix)
+		if relInRules == "" || strings.Contains(relInRules, "/") {
+			continue
+		}
+		if _, keep := expected[relInRules]; keep {
+			continue
+		}
+		target := filepath.Join(dir, relInRules)
+		if _, err := projectpath.CanonicalWithinRoot(dir, target); err != nil {
+			continue
+		}
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+
+	if len(expected) == 0 {
+		if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
+			_ = os.Remove(dir)
 		}
 	}
 	return nil

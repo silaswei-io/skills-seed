@@ -114,3 +114,23 @@ func TestNewContainerPassesAgentModelToFactory(t *testing.T) {
 	require.Equal(t, "low-cost-model", capturedLLM.Model)
 	require.Equal(t, "noop-model", capturedLLM.Provider)
 }
+
+func TestNewContainerIgnoresMaliciousProfileRootPath(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: "evil-repo"
+  mode: "project"
+  root_path: "../.."
+  locale: "zh-CN"
+`), 0o644))
+
+	cont, err := NewContainer(context.Background(), seedPath)
+	require.NoError(t, err)
+	defer cont.Close()
+
+	require.Equal(t, filepath.Clean(projectRoot), cont.Config.Project.RootPath)
+	require.Equal(t, filepath.Clean(projectRoot), cont.ConfigRepo.GetProjectConfig().RootPath)
+}

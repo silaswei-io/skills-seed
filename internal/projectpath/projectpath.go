@@ -91,6 +91,39 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
+// ProjectRootFromSeedPath 从 .skills-seed 目录路径规范推导权威项目根目录，不再信任配置内 profile.root_path。
+func ProjectRootFromSeedPath(seedPath string) (string, error) {
+	trimmed := strings.TrimSpace(seedPath)
+	if trimmed == "" {
+		return "", fmt.Errorf("seed path is empty")
+	}
+	absSeed, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(filepath.Dir(filepath.Clean(absSeed))), nil
+}
+
+// ResolveLogsDir 校验并解析 logging.logs_path，确保其为 seedPath 内的规范子路径，拒绝绝对路径、.. 越界及符号链接逃逸。
+func ResolveLogsDir(seedPath, logsPath string) (string, error) {
+	trimmedSeed := strings.TrimSpace(seedPath)
+	if trimmedSeed == "" {
+		return "", fmt.Errorf("seed path is empty")
+	}
+	rel := strings.TrimSpace(logsPath)
+	if rel == "" {
+		rel = "runtime/logs"
+	}
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "~") {
+		return "", fmt.Errorf("logging.logs_path %q must be a relative path inside %q", logsPath, seedPath)
+	}
+	cleaned := filepath.Clean(rel)
+	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("logging.logs_path %q escapes seed directory %q", logsPath, seedPath)
+	}
+	return CanonicalWithinRoot(trimmedSeed, filepath.Join(trimmedSeed, cleaned))
+}
+
 // LoadConfig 加载 .skills-seed/config.yaml，不创建 Container。
 func LoadConfig(seedPath string) (*config.Config, error) {
 	configPath := filepath.Join(seedPath, "config.yaml")
@@ -104,6 +137,9 @@ func LoadConfig(seedPath string) (*config.Config, error) {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("UtilsParseConfigFailed"), err)
 	}
 	config.NormalizeLoadedConfig(&cfg)
+	if root, err := ProjectRootFromSeedPath(seedPath); err == nil {
+		cfg.Project.RootPath = root
+	}
 
 	return &cfg, nil
 }
@@ -132,7 +168,7 @@ func Resolve(projectRoot, path string) (string, error) {
 	return filepath.Join(projectRoot, path), nil
 }
 
-// ResolveOutput 解析项目输出路径，并确保输出目录不逃出项目根目录。
+// ResolveOutput 解析项目输出路径，并确保输出目录不逃出项目根目录且不指向项目根目录本身。
 func ResolveOutput(projectRoot, outputPath string) (string, error) {
 	resolvedPath, err := Resolve(projectRoot, outputPath)
 	if err != nil {
@@ -142,24 +178,28 @@ func ResolveOutput(projectRoot, outputPath string) (string, error) {
 		return filepath.Clean(resolvedPath), nil
 	}
 
-	pathAbs, err := ResolveWithinRoot(projectRoot, resolvedPath)
+	canonicalTarget, err := CanonicalWithinRoot(projectRoot, resolvedPath)
 	if err != nil {
 		return "", fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
 			"OutputPath":  outputPath,
 			"ProjectRoot": projectRoot,
 		}))
 	}
-	rootAbs, err := filepath.Abs(projectRoot)
+	canonicalRoot, err := resolvePathFromExistingAncestor(projectRoot)
 	if err != nil {
 		return "", err
 	}
-	if filepath.Clean(pathAbs) == filepath.Clean(rootAbs) {
+	if filepath.Clean(canonicalTarget) == filepath.Clean(canonicalRoot) {
 		return "", fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
 			"OutputPath":  outputPath,
 			"ProjectRoot": projectRoot,
 		}))
 	}
-	return pathAbs, nil
+	pathAbs, err := filepath.Abs(resolvedPath)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(pathAbs), nil
 }
 
 // ResolveCanonicalOutput 解析输出路径并返回已消解符号链接的项目内目标。

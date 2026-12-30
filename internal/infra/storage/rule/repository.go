@@ -3,6 +3,7 @@ package rule
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimefiles"
 	"github.com/silaswei-io/skills-seed/internal/utils/stringx"
 	"gopkg.in/yaml.v3"
@@ -47,6 +49,12 @@ func NewRepository(seedPath string) *Repository {
 
 // List 读取所有规则。
 func (r *Repository) List() ([]domain.Rule, error) {
+	if err := r.ensureRootNoSymlink(); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	entries, err := os.ReadDir(r.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -56,6 +64,9 @@ func (r *Repository) List() ([]domain.Rule, error) {
 	}
 	rules := make([]domain.Rule, 0, len(entries))
 	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlink not allowed in rules directory: %s", entry.Name())
+		}
 		if !entry.IsDir() {
 			continue
 		}
@@ -82,7 +93,7 @@ func (r *Repository) Get(id string) (*domain.Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(r.root, id, ruleFileName))
+	data, err := r.readRegularFile(filepath.Join(r.root, id, ruleFileName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNotFound
@@ -142,7 +153,7 @@ func (r *Repository) Delete(id string) error {
 }
 
 func (r *Repository) readMetadata(id string) (ruleMetadata, error) {
-	data, err := os.ReadFile(filepath.Join(r.root, id, ruleMetaFileName))
+	data, err := r.readRegularFile(filepath.Join(r.root, id, ruleMetaFileName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return ruleMetadata{}, ErrNotFound
@@ -155,6 +166,55 @@ func (r *Repository) readMetadata(id string) (ruleMetadata, error) {
 	}
 	meta.ID = ruleID(meta.ID)
 	return meta, nil
+}
+
+func (r *Repository) ensureRootNoSymlink() error {
+	info, err := os.Lstat(r.root)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed for rules root: %s", r.root)
+	}
+	return nil
+}
+
+func (r *Repository) readRegularFile(target string) ([]byte, error) {
+	if err := r.ensureRootNoSymlink(); err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(r.root, target)
+	if err != nil {
+		return nil, err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return nil, fmt.Errorf("rule path %q escapes repository root %q", target, r.root)
+	}
+	cur := r.root
+	parts := strings.Split(rel, string(filepath.Separator))
+	var finalInfo os.FileInfo
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlink not allowed in rule storage: %s", cur)
+		}
+		finalInfo = info
+	}
+	if finalInfo == nil || !finalInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("rule path %q is not a regular file", target)
+	}
+	canonical, err := projectpath.CanonicalWithinRoot(r.root, target)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(canonical)
 }
 
 func ruleToMetadata(rule domain.Rule) ruleMetadata {

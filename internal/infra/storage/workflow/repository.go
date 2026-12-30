@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/fileio"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimefiles"
 	"github.com/silaswei-io/skills-seed/internal/utils/stringx"
 	"gopkg.in/yaml.v3"
@@ -48,6 +50,12 @@ func NewRepository(seedPath string) *Repository {
 
 // List 读取所有工作流。
 func (r *Repository) List() ([]domain.Workflow, error) {
+	if err := r.ensureRootNoSymlink(); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	entries, err := os.ReadDir(r.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -58,6 +66,9 @@ func (r *Repository) List() ([]domain.Workflow, error) {
 
 	workflows := make([]domain.Workflow, 0, len(entries))
 	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlink not allowed in workflows directory: %s", entry.Name())
+		}
 		if !entry.IsDir() {
 			continue
 		}
@@ -127,7 +138,13 @@ func (r *Repository) Save(workflow domain.Workflow) error {
 	return fileio.ReplaceDir(targetDir, func(staging string) error {
 		stagingScripts := filepath.Join(staging, scriptsDirName)
 		existingScripts := filepath.Join(targetDir, scriptsDirName)
-		if _, err := os.Stat(existingScripts); err == nil {
+		if info, err := os.Lstat(existingScripts); err == nil {
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("symlink not allowed for workflow scripts directory: %s", existingScripts)
+			}
+			if _, err := projectpath.CanonicalWithinRoot(r.root, existingScripts); err != nil {
+				return err
+			}
 			if err := os.CopyFS(stagingScripts, os.DirFS(existingScripts)); err != nil {
 				return err
 			}
@@ -164,26 +181,48 @@ func (r *Repository) ScriptsDir(id string) string {
 
 // Scripts 读取指定工作流的脚本清单。
 func (r *Repository) Scripts(id string) ([]domain.WorkflowScript, error) {
-	scriptsRoot := r.ScriptsDir(id)
-	var scripts []domain.WorkflowScript
-	if _, err := os.Stat(scriptsRoot); err != nil {
+	if err := r.ensureRootNoSymlink(); err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	if err := filepath.WalkDir(scriptsRoot, func(path string, entry os.DirEntry, err error) error {
+	scriptsRoot := r.ScriptsDir(id)
+	if err := r.ensureNoSymlinkPath(scriptsRoot); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	canonicalScriptsRoot, err := projectpath.CanonicalWithinRoot(r.root, scriptsRoot)
+	if err != nil {
+		return nil, err
+	}
+	var scripts []domain.WorkflowScript
+	if err := filepath.WalkDir(canonicalScriptsRoot, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if entry == nil || entry.IsDir() {
+		if entry == nil {
 			return nil
 		}
-		rel, err := filepath.Rel(scriptsRoot, path)
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in workflow scripts: %s", path)
+		}
+		if _, err := projectpath.CanonicalWithinRoot(canonicalScriptsRoot, path); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("non-regular file not allowed in workflow scripts: %s", path)
+		}
+		rel, err := filepath.Rel(canonicalScriptsRoot, path)
 		if err != nil {
 			return err
 		}
-		script, err := workflowScript(scriptsRoot, rel)
+		script, err := workflowScript(canonicalScriptsRoot, rel)
 		if err != nil {
 			return err
 		}
@@ -199,7 +238,7 @@ func (r *Repository) Scripts(id string) ([]domain.WorkflowScript, error) {
 }
 
 func (r *Repository) readMetadata(id string) (workflowMetadata, error) {
-	data, err := os.ReadFile(r.metadataPath(id))
+	data, err := r.readRegularFile(r.metadataPath(id))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return workflowMetadata{}, ErrNotFound
@@ -215,7 +254,7 @@ func (r *Repository) readMetadata(id string) (workflowMetadata, error) {
 }
 
 func (r *Repository) readContent(id string) (string, error) {
-	data, err := os.ReadFile(r.workflowPath(id))
+	data, err := r.readRegularFile(r.workflowPath(id))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", ErrNotFound
@@ -223,6 +262,63 @@ func (r *Repository) readContent(id string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+func (r *Repository) ensureRootNoSymlink() error {
+	info, err := os.Lstat(r.root)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed for workflows root: %s", r.root)
+	}
+	return nil
+}
+
+func (r *Repository) ensureNoSymlinkPath(target string) error {
+	rel, err := filepath.Rel(r.root, target)
+	if err != nil {
+		return err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("workflow path %q escapes repository root %q", target, r.root)
+	}
+	cur := r.root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in workflow storage: %s", cur)
+		}
+	}
+	return nil
+}
+
+func (r *Repository) readRegularFile(target string) ([]byte, error) {
+	if err := r.ensureRootNoSymlink(); err != nil {
+		return nil, err
+	}
+	if err := r.ensureNoSymlinkPath(target); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("workflow path %q is not a regular file", target)
+	}
+	canonical, err := projectpath.CanonicalWithinRoot(r.root, target)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(canonical)
 }
 
 func (r *Repository) workflowPath(id string) string {
@@ -235,11 +331,21 @@ func (r *Repository) metadataPath(id string) string {
 
 func workflowScript(root, rel string) (domain.WorkflowScript, error) {
 	path := filepath.Join(root, rel)
-	data, err := os.ReadFile(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return domain.WorkflowScript{}, err
 	}
-	info, err := os.Stat(path)
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return domain.WorkflowScript{}, fmt.Errorf("symlink not allowed in workflow scripts: %s", path)
+	}
+	if !info.Mode().IsRegular() {
+		return domain.WorkflowScript{}, fmt.Errorf("non-regular file not allowed in workflow scripts: %s", path)
+	}
+	canonical, err := projectpath.CanonicalWithinRoot(root, path)
+	if err != nil {
+		return domain.WorkflowScript{}, err
+	}
+	data, err := os.ReadFile(canonical)
 	if err != nil {
 		return domain.WorkflowScript{}, err
 	}

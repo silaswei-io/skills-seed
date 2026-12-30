@@ -19,7 +19,11 @@ func (g *WorkspaceGenerator) targetSkillOutputPath(projectRoot, skillName string
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(resolvedOutputPath), skillName), nil
+	candidate := filepath.Join(filepath.Dir(resolvedOutputPath), skillName)
+	if _, err := projectpath.ResolveCanonicalOutput(projectRoot, candidate); err != nil {
+		return "", err
+	}
+	return projectpath.ResolveOutput(projectRoot, candidate)
 }
 
 func relativeWorkspacePath(workspaceRoot, path string) string {

@@ -35,9 +35,9 @@ type WorkspacePath struct {
 
 // WorkspaceDependency 描述工作区子项目之间的依赖关系
 type WorkspaceDependency struct {
-	FromProjectID string             `json:"from_project_id"`
-	To            WorkspaceReference `json:"to"`
-	Reason        string             `json:"reason"`
+	FromProjectID string             `json:"from_project_id" yaml:"from_project_id"`
+	To            WorkspaceReference `json:"to" yaml:"to"`
+	Reason        string             `json:"reason" yaml:"reason,omitempty"`
 }
 
 // WorkspaceSpec 是用于渲染根 skills 的工作区级开发规范
@@ -81,8 +81,8 @@ const (
 
 // WorkspaceReference 使用显式类型表达项目、角色或路径引用，避免字符串联合类型。
 type WorkspaceReference struct {
-	Kind  WorkspaceReferenceKind `json:"kind"`
-	Value string                 `json:"value"`
+	Kind  WorkspaceReferenceKind `json:"kind" yaml:"kind"`
+	Value string                 `json:"value" yaml:"value"`
 }
 
 // WorkspaceRuleAuthority 标识规则的权威来源，由程序根据已验证来源确定。

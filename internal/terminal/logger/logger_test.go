@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,4 +99,39 @@ func TestLoggerConsoleOutputWritesToStderrWithoutANSIWhite(t *testing.T) {
 	require.NotContains(t, stderr, "\033[37m", "logger must never emit ansiWhite")
 	require.Contains(t, stderr, "hello warn")
 	require.Contains(t, stderr, "hello error")
+}
+
+func TestLoggerUsesRestrictedPermissions0700And0600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not applicable on Windows")
+	}
+
+	logDir := filepath.Join(t.TempDir(), "restricted-logs")
+	require.NoError(t, InitWithRetention(logDir, "perm", INFO, 5))
+	logPath := CurrentLogPath()
+	require.NoError(t, Close())
+
+	dirInfo, err := os.Stat(logDir)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
+
+	fileInfo, err := os.Stat(logPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), fileInfo.Mode().Perm())
+
+	scopedDir := filepath.Join(t.TempDir(), "scoped-logs")
+	var scopedPath string
+	err = WithScopedLog(context.Background(), scopedDir, "scoped", INFO, 5, func(_ context.Context, path string) error {
+		scopedPath = path
+		return nil
+	})
+	require.NoError(t, err)
+
+	scopedDirInfo, err := os.Stat(scopedDir)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), scopedDirInfo.Mode().Perm())
+
+	scopedFileInfo, err := os.Stat(scopedPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), scopedFileInfo.Mode().Perm())
 }

@@ -9,11 +9,15 @@ import (
 )
 
 func (s *GeneratorService) projectRoot(ctx context.Context) string {
-	projectRoot := ""
-	if s.configRepo != nil {
-		projectRoot = s.configRepo.GetProjectConfig().RootPath
+	if seedPath := runtimecontext.SeedPath(ctx); seedPath != "" {
+		if root, err := projectpath.ProjectRootFromSeedPath(seedPath); err == nil && root != "" {
+			return root
+		}
 	}
-	return stringx.FirstNonBlank(projectRoot, runtimecontext.ProjectRoot(ctx))
+	if s.configRepo != nil {
+		return stringx.FirstNonBlank(s.configRepo.GetProjectConfig().RootPath)
+	}
+	return ""
 }
 
 func (s *GeneratorService) resolveOutputPath(ctx context.Context, outputPath string) (string, error) {

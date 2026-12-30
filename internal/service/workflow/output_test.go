@@ -1,6 +1,9 @@
 package workflow
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
@@ -43,4 +46,42 @@ func TestRenderWorkflowOutputUsesLocalizedTemplate(t *testing.T) {
 	chinese, err := renderWorkflowOutput(workflow, "zh-CN")
 	require.NoError(t, err)
 	require.Contains(t, chinese, "## 脚本")
+}
+
+func TestCopyWorkflowScriptsRejectsSymlinksAndPreservesPermissions(t *testing.T) {
+	parent := t.TempDir()
+	secretFile := filepath.Join(parent, "secret.yaml")
+	require.NoError(t, os.WriteFile(secretFile, []byte("secret"), 0o600))
+
+	srcDir := filepath.Join(parent, "src-scripts")
+	dstDir := filepath.Join(parent, "dst-scripts")
+	require.NoError(t, os.MkdirAll(srcDir, 0o755))
+	regularScript := filepath.Join(srcDir, "run.sh")
+	require.NoError(t, os.WriteFile(regularScript, []byte("#!/bin/sh\necho ok\n"), 0o755))
+
+	// 正常普通脚本应成功复制并保留权限。
+	require.NoError(t, copyWorkflowScripts(srcDir, dstDir))
+	copied := filepath.Join(dstDir, "run.sh")
+	content, err := os.ReadFile(copied)
+	require.NoError(t, err)
+	require.Equal(t, "#!/bin/sh\necho ok\n", string(content))
+	if runtime.GOOS != "windows" {
+		info, statErr := os.Stat(copied)
+		require.NoError(t, statErr)
+		require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	}
+
+	// 包含符号链接脚本时必须拒绝复制，防止外部文件物化写入目标目录。
+	require.NoError(t, os.Symlink(secretFile, filepath.Join(srcDir, "leak.sh")))
+	err = copyWorkflowScripts(srcDir, dstDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+	require.NoFileExists(t, filepath.Join(dstDir, "leak.sh"))
+
+	// srcDir 本身为符号链接也必须拒绝。
+	linkedSrc := filepath.Join(parent, "linked-src")
+	require.NoError(t, os.Symlink(parent, linkedSrc))
+	err = copyWorkflowScripts(linkedSrc, dstDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
 }

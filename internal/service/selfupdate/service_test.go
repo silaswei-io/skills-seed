@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +44,12 @@ func TestUpdateDownloadsVerifiesAndReplacesExecutable(t *testing.T) {
 	content, err := os.ReadFile(executable)
 	require.NoError(t, err)
 	require.Equal(t, []byte("new executable"), content)
+	if runtime.GOOS != "windows" {
+		info, statErr := os.Stat(executable)
+		require.NoError(t, statErr)
+		require.NotZero(t, info.Mode().Perm()&0o111, "updated executable must preserve executable bits")
+		require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	}
 	require.Equal(t, []string{"/releases/latest", "/assets/" + assetName, "/assets/checksums.txt"}, transport.requested)
 	require.Equal(t, []Stage{StageResolveRelease, StageDownloadAsset, StageVerifyAsset, StageInstallAsset}, uniqueStages(events))
 	require.NotEmpty(t, events)
@@ -70,6 +78,137 @@ func TestNewUsesBoundedHTTPClient(t *testing.T) {
 	service := New()
 	require.NotNil(t, service.httpClient)
 	require.Equal(t, 2*time.Minute, service.httpClient.Timeout)
+	require.NotNil(t, service.httpClient.CheckRedirect)
+}
+
+func TestUpdateEnforcesHTTPSAndRejectsInsecureRedirect(t *testing.T) {
+	const version = "v1.2.3"
+	assetName, binaryName, err := releaseAssetName(version, "linux", "amd64")
+	require.NoError(t, err)
+	archive := tarGzAsset(t, assetName, binaryName, []byte("new executable"))
+
+	t.Run("rejects http apiBaseURL", func(t *testing.T) {
+		client, _ := releaseClient(version, assetName, archive, hexDigest(archive))
+		service := testService(client, writeExecutable(t, []byte("old")), "linux", "amd64")
+		service.apiBaseURL = "http://example.invalid"
+		_, err := service.Update(context.Background(), "latest")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "https")
+	})
+
+	t.Run("rejects http asset download URL", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			body := fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}`,
+				version, assetName, "http://example.invalid/assets/"+assetName, "https://example.invalid/assets/checksums.txt")
+			return newHTTPResponse(http.StatusOK, []byte(body)), nil
+		})
+		service := testService(&http.Client{Transport: transport}, writeExecutable(t, []byte("old")), "linux", "amd64")
+		_, err := service.Update(context.Background(), "latest")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "https")
+	})
+
+	t.Run("rejects redirect from https to http", func(t *testing.T) {
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp := newHTTPResponse(http.StatusFound, nil)
+			resp.Header.Set("Location", "http://evil.invalid/release")
+			return resp, nil
+		})
+		service := testService(&http.Client{Transport: transport}, writeExecutable(t, []byte("old")), "linux", "amd64")
+		_, err := service.Update(context.Background(), "latest")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "redirect blocked")
+	})
+}
+
+func TestUpdateEnforcesSizeLimits(t *testing.T) {
+	const version = "v1.2.3"
+	assetName, binaryName, err := releaseAssetName(version, "linux", "amd64")
+	require.NoError(t, err)
+	archive := tarGzAsset(t, assetName, binaryName, bytes.Repeat([]byte("A"), 2048))
+
+	t.Run("rejects oversized archive download", func(t *testing.T) {
+		client, _ := releaseClient(version, assetName, archive, hexDigest(archive))
+		executable := writeExecutable(t, []byte("old"))
+		service := testService(client, executable, "linux", "amd64")
+		service.maxArchiveBytes = 16
+		_, err := service.Update(context.Background(), "latest")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "exceeds maximum allowed size")
+	})
+
+	t.Run("rejects oversized extracted binary", func(t *testing.T) {
+		client, _ := releaseClient(version, assetName, archive, hexDigest(archive))
+		executable := writeExecutable(t, []byte("old"))
+		service := testService(client, executable, "linux", "amd64")
+		service.maxExtractedBinaryBytes = 128
+		_, err := service.Update(context.Background(), "latest")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "exceeds maximum allowed size")
+		content, readErr := os.ReadFile(executable)
+		require.NoError(t, readErr)
+		require.Equal(t, []byte("old"), content)
+	})
+}
+
+func TestExtractZipBinaryRejectsNonRegularEntries(t *testing.T) {
+	const version = "v1.2.3"
+	assetName, binaryName, err := releaseAssetName(version, "windows", "amd64")
+	require.NoError(t, err)
+	expectedPath := strings.TrimSuffix(assetName, ".zip") + "/" + binaryName
+
+	zipPath := filepath.Join(t.TempDir(), "symlink.zip")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	hdr := &zip.FileHeader{
+		Name:   expectedPath,
+		Method: zip.Deflate,
+	}
+	hdr.SetMode(os.ModeSymlink | 0o777)
+	w, err := zw.CreateHeader(hdr)
+	require.NoError(t, err)
+	_, err = w.Write([]byte("/etc/passwd"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, os.WriteFile(zipPath, buf.Bytes(), 0o600))
+
+	targetPath := filepath.Join(t.TempDir(), "candidate.exe")
+	require.NoError(t, os.WriteFile(targetPath, nil, 0o600))
+
+	err = extractZipBinary(zipPath, expectedPath, targetPath, 0o755, defaultMaxExtractedBinaryBytes)
+	require.ErrorIs(t, err, ErrReleaseAssetMissing)
+	require.Contains(t, err.Error(), "not a regular file")
+}
+
+func TestReplaceExecutableWindowsDualRenameAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	// Include cmd metacharacters in filename to prove no cmd.exe shell invocation occurs.
+	target := filepath.Join(dir, "skills-seed&%TEMP%.exe")
+	candidate := filepath.Join(dir, "candidate&%PATH%.exe")
+	require.NoError(t, os.WriteFile(target, []byte("old-win"), 0o755))
+	require.NoError(t, os.WriteFile(candidate, []byte("new-win"), 0o755))
+
+	deferred, err := replaceExecutableForOS("windows", target, candidate)
+	require.NoError(t, err)
+	require.False(t, deferred)
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, []byte("new-win"), got)
+	require.NoFileExists(t, candidate)
+
+	// Rollback when candidate is missing: original target must remain intact.
+	missingCandidate := filepath.Join(dir, "does-not-exist.exe")
+	err = replaceExecutableWindows(target, missingCandidate)
+	require.Error(t, err)
+	gotAfterRollback, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, []byte("new-win"), gotAfterRollback)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestUpdateExplicitVersionUsesTagEndpoint(t *testing.T) {

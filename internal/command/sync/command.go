@@ -203,24 +203,27 @@ func syncCommandStateSeedPaths(cont *container.Container) ([]string, error) {
 	if cont == nil {
 		return nil, nil
 	}
+	if strings.TrimSpace(cont.SeedPath) == "" {
+		return nil, fmt.Errorf("seed path is empty")
+	}
 	seedPaths := []string{cont.SeedPath}
 	if cont.ConfigRepo == nil || cont.ConfigRepo.GetProjectConfig().Mode != domain.ModeWorkspace {
 		return seedPaths, nil
 	}
-	projectRoot := cont.ConfigRepo.GetProjectConfig().RootPath
-	if strings.TrimSpace(projectRoot) == "" {
-		var err error
-		projectRoot, err = os.Getwd()
-		if err != nil {
-			return nil, err
-		}
+	projectRoot, err := resolveProjectRoot(cont)
+	if err != nil {
+		return nil, err
 	}
 	for _, project := range cont.ConfigRepo.GetWorkspaceConfig().Projects {
 		projectRootPath, err := workspacediscovery.ResolveProjectRoot(projectRoot, project)
 		if err != nil {
 			return nil, err
 		}
-		seedPaths = append(seedPaths, filepath.Join(projectRootPath, ".skills-seed"))
+		childSeedPath := filepath.Join(projectRootPath, ".skills-seed")
+		if _, err := projectpath.CanonicalWithinRoot(projectRoot, childSeedPath); err != nil {
+			return nil, err
+		}
+		seedPaths = append(seedPaths, childSeedPath)
 	}
 	return seedPaths, nil
 }
@@ -231,12 +234,70 @@ func clearSyncCommandStates(cont *container.Container, _ string) error {
 		return err
 	}
 	for _, seedPath := range seedPaths {
-		if err := os.Remove(filepath.Join(seedPath, "runtime", "local-supplement.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := clearSeedSyncCommandState(seedPath); err != nil {
 			return err
 		}
-		if err := os.RemoveAll(filepath.Join(seedPath, "cache", "commands")); err != nil {
+	}
+	return nil
+}
+
+func clearSeedSyncCommandState(seedPath string) error {
+	trimmedSeed := strings.TrimSpace(seedPath)
+	if trimmedSeed == "" {
+		return fmt.Errorf("seed path is empty")
+	}
+	seedInfo, err := os.Lstat(trimmedSeed)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if seedInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to clear sync state inside symlinked seed directory %q", trimmedSeed)
+	}
+	projectRoot, err := projectpath.ProjectRootFromSeedPath(trimmedSeed)
+	if err != nil {
+		return err
+	}
+	if _, err := projectpath.CanonicalWithinRoot(projectRoot, trimmedSeed); err != nil {
+		return err
+	}
+
+	supplementPath := filepath.Join(trimmedSeed, "runtime", "local-supplement.json")
+	if info, err := os.Lstat(supplementPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove symlinked sync state file %q", supplementPath)
+		}
+		canonicalSupplement, err := projectpath.CanonicalWithinRoot(trimmedSeed, supplementPath)
+		if err != nil {
 			return err
 		}
+		if err := os.Remove(canonicalSupplement); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	cacheDir := filepath.Join(trimmedSeed, "cache")
+	if info, err := os.Lstat(cacheDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to clear commands inside symlinked cache directory %q", cacheDir)
+	}
+	commandsDir := filepath.Join(cacheDir, "commands")
+	if info, err := os.Lstat(commandsDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to clear symlinked commands directory %q", commandsDir)
+		}
+		canonicalCommands, err := projectpath.CanonicalWithinRoot(trimmedSeed, commandsDir)
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(canonicalCommands); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -376,14 +437,9 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	if len(workspaceConfig.Projects) == 0 {
 		return domain.LearnCurrentResult{}, fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
 	}
-	projectConfig := cont.ConfigRepo.GetProjectConfig()
-	projectRoot := projectConfig.RootPath
-	if strings.TrimSpace(projectRoot) == "" {
-		var err error
-		projectRoot, err = os.Getwd()
-		if err != nil {
-			return domain.LearnCurrentResult{}, err
-		}
+	projectRoot, err := resolveProjectRoot(cont)
+	if err != nil {
+		return domain.LearnCurrentResult{}, err
 	}
 
 	var workspaceRules []domain.Rule
@@ -393,7 +449,12 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 		}
 	}
 	workspaceSkillOutputPath := resolveWorkspaceRootSkillOutputPath(cont, projectRoot)
-	rootRulesChanged, err := preSyncWorkspaceRootRules(workspaceSkillOutputPath, workspaceRules)
+	var managedWorkspaceFiles []string
+	if strings.TrimSpace(cont.SeedPath) != "" {
+		manifestPath := skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget())
+		managedWorkspaceFiles = skilloutput.ReadManagedFiles(manifestPath)
+	}
+	rootRulesChanged, err := preSyncWorkspaceRootRules(projectRoot, workspaceSkillOutputPath, workspaceRules, managedWorkspaceFiles)
 	if err != nil {
 		return domain.LearnCurrentResult{}, err
 	}
@@ -588,8 +649,8 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	childTotals.NoFileChanges = !relationshipsChanged && !languageHealed && len(changedProjects) == 0
 	result := domain.LearnCurrentResult{Summary: childTotals}
 
-	rootMissing := syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
-		syncManagedSymlinksOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
+	rootMissing := syncSkillOutputMissing(projectRoot, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
+		syncManagedSymlinksOutOfSync(cont, projectRoot, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
 		rootRulesChanged || languageHealed
 	shouldGenerateRoot := syncflow.ShouldGenerateAfterLearn(result) || childGenerated || rootMissing
 	if shouldGenerateRoot {
@@ -833,7 +894,10 @@ func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoo
 	}
 	if cont.WorkspaceGeneratorSvc != nil {
 		if out, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(struct{ RootOutputPath string }{}); err == nil && strings.TrimSpace(out) != "" {
-			return out
+			if _, canonErr := projectpath.ResolveCanonicalOutput(workspaceRoot, out); canonErr == nil {
+				return out
+			}
+			return ""
 		}
 	}
 	wsName := strings.TrimSpace(cont.ConfigRepo.GetProjectConfig().Name)
@@ -845,34 +909,68 @@ func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoo
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(resolvedOut), wsSkillName)
+	candidate := filepath.Join(filepath.Dir(resolvedOut), wsSkillName)
+	if _, err := projectpath.ResolveCanonicalOutput(workspaceRoot, candidate); err != nil {
+		return ""
+	}
+	resolvedCandidate, err := projectpath.ResolveOutput(workspaceRoot, candidate)
+	if err != nil {
+		return ""
+	}
+	return resolvedCandidate
 }
 
-// preSyncWorkspaceRootRules 在子项目生成前同步工作区根技能 rules/ 目录：
-// 规则非空时落盘最新规则原文；规则已被清空但残留旧 rules/ 目录时立即清理，并返回根技能规则集是否发生变化。
-func preSyncWorkspaceRootRules(workspaceSkillOutputPath string, workspaceRules []domain.Rule) (bool, error) {
+// preSyncWorkspaceRootRules 在子项目生成前以非破坏性受管方式同步工作区根技能 rules/ 目录：
+// 规则非空时落盘最新规则原文；规则缩减或清空时仅清理 manifest 登记的过期受管规则文件，绝不删除用户自建文件。
+func preSyncWorkspaceRootRules(workspaceRoot, workspaceSkillOutputPath string, workspaceRules []domain.Rule, managedFiles []string) (bool, error) {
 	if strings.TrimSpace(workspaceSkillOutputPath) == "" {
 		return false, nil
 	}
-	rulesDir := filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(ruleoutput.RuleOutputDir()))
-	changed := workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir, workspaceRules)
-
-	if len(workspaceRules) > 0 {
-		if err := ruleoutput.Write(workspaceRules, workspaceSkillOutputPath); err != nil {
+	targetSkillDir := workspaceSkillOutputPath
+	if strings.TrimSpace(workspaceRoot) != "" {
+		canonicalSkillDir, err := projectpath.ResolveCanonicalOutput(workspaceRoot, workspaceSkillOutputPath)
+		if err != nil {
 			return false, err
 		}
-		return changed, nil
+		targetSkillDir = canonicalSkillDir
 	}
-	if _, err := os.Stat(rulesDir); err == nil {
-		if writeErr := ruleoutput.Write(nil, workspaceSkillOutputPath); writeErr != nil {
-			return false, writeErr
-		}
-		return true, nil
+	rulesDir := filepath.Join(targetSkillDir, filepath.FromSlash(ruleoutput.RuleOutputDir()))
+	effectiveManaged := managedFiles
+	if len(effectiveManaged) == 0 {
+		effectiveManaged = linkedWorkspaceRuleFiles(targetSkillDir, rulesDir)
+	}
+	changed := workspaceRootSkillRulesOutOfSync(targetSkillDir, rulesDir, workspaceRules, effectiveManaged)
+
+	if err := ruleoutput.SyncManaged(workspaceRules, targetSkillDir, effectiveManaged); err != nil {
+		return false, err
 	}
 	return changed, nil
 }
 
-func workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir string, workspaceRules []domain.Rule) bool {
+func linkedWorkspaceRuleFiles(workspaceSkillOutputPath, rulesDir string) []string {
+	rootSkillData, err := os.ReadFile(filepath.Join(workspaceSkillOutputPath, "SKILL.md"))
+	if err != nil {
+		return nil
+	}
+	absRulesDir := canonicalizeSyncDir(rulesDir)
+	prefix := filepath.ToSlash(ruleoutput.RuleOutputDir()) + "/"
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, linkTarget := range skilloutput.LocalMarkdownLinkTargets(string(rootSkillData)) {
+		resolved := canonicalizeSyncFilePath(filepath.Join(workspaceSkillOutputPath, filepath.FromSlash(linkTarget)))
+		if filepath.Dir(resolved) != absRulesDir || !strings.EqualFold(filepath.Ext(resolved), ".md") {
+			continue
+		}
+		rel := prefix + filepath.Base(resolved)
+		if !seen[rel] {
+			seen[rel] = true
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+func workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir string, workspaceRules []domain.Rule, managedFiles []string) bool {
 	expectedByID := make(map[string]string, len(workspaceRules))
 	for _, r := range workspaceRules {
 		id := strings.TrimSpace(r.ID)
@@ -882,6 +980,19 @@ func workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir string,
 		expectedByID[id] = strings.TrimSpace(r.Content) + "\n"
 	}
 
+	managedRuleIDs := make(map[string]bool)
+	rulesPrefix := filepath.ToSlash(ruleoutput.RuleOutputDir()) + "/"
+	for _, rel := range managedFiles {
+		cleaned := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+		if !strings.HasPrefix(cleaned, rulesPrefix) {
+			continue
+		}
+		name := strings.TrimPrefix(cleaned, rulesPrefix)
+		if name != "" && !strings.Contains(name, "/") && strings.EqualFold(filepath.Ext(name), ".md") {
+			managedRuleIDs[strings.TrimSuffix(name, filepath.Ext(name))] = true
+		}
+	}
+
 	entries, err := os.ReadDir(rulesDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -889,23 +1000,26 @@ func workspaceRootSkillRulesOutOfSync(workspaceSkillOutputPath, rulesDir string,
 		}
 		return true
 	}
-	actualFiles := 0
+	matchedExpected := 0
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
 			continue
 		}
-		actualFiles++
 		id := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		wantContent, ok := expectedByID[id]
 		if !ok {
-			return true
+			if len(managedRuleIDs) == 0 || managedRuleIDs[id] {
+				return true
+			}
+			continue
 		}
+		matchedExpected++
 		gotBytes, readErr := os.ReadFile(filepath.Join(rulesDir, entry.Name()))
 		if readErr != nil || string(gotBytes) != wantContent {
 			return true
 		}
 	}
-	if actualFiles != len(expectedByID) {
+	if matchedExpected != len(expectedByID) {
 		return true
 	}
 

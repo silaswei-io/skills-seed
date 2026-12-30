@@ -62,5 +62,5 @@ func ProjectRoot(ctx context.Context) string {
 	if seedPath == "" {
 		return ""
 	}
-	return filepath.Dir(seedPath)
+	return filepath.Clean(filepath.Dir(filepath.Clean(seedPath)))
 }

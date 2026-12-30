@@ -1098,3 +1098,27 @@ func TestGenerateWorkspaceSkillsSymlinkMirrorNotDuplicatedAsSiblingSkill(t *test
 	require.FileExists(t, filepath.Join(mirrorPath, "SKILL.md"))
 	require.FileExists(t, filepath.Join(mirrorPath, "references", "workspace-overview.md"))
 }
+
+func TestResolveWorkspaceRootOutputPathRejectsSymlinkWhenProfileNameEmpty(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "ws")
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents", "skills"), 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	// 空 profile.name 改名后（project-workspace-dev），若该路径指向仓库外软链必须被 ResolveCanonicalOutput 拦截。
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, ".agents", "skills", "project-workspace-dev")))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	repo, err := config.NewRepository(seedPath, "en-US")
+	require.NoError(t, err)
+	cfg := repo.Get()
+	cfg.Project.Name = ""
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Skills.Dir = ".agents/skills"
+	require.NoError(t, repo.Update(cfg))
+
+	svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, nil, nil, nil)
+	_, err = svc.ResolveWorkspaceRootOutputPath(WorkspaceGenerateOptions{})
+	require.Error(t, err)
+}

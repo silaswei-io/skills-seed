@@ -213,3 +213,50 @@ func TestRelative(t *testing.T) {
 
 	assert.Equal(t, []string{"internal/service", "cmd/skills-seed"}, result)
 }
+
+func TestResolveOutputRejectsSymlinkPointingToProjectRoot(t *testing.T) {
+	projectRoot := t.TempDir()
+	skillsDir := filepath.Join(projectRoot, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(skillsDir, 0o755))
+	require.NoError(t, os.Symlink(filepath.Join("..", "..", ".."), filepath.Join(skillsDir, "demo")))
+
+	_, err := ResolveOutput(projectRoot, ".agents/skills/demo")
+	require.Error(t, err)
+
+	_, err = ResolveCanonicalOutput(projectRoot, ".agents/skills/demo")
+	require.Error(t, err)
+}
+
+func TestLoadConfigDerivesAuthoritativeProjectRootFromSeedPath(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: demo
+  root_path: "../.."
+  locale: zh-CN
+`), 0o644))
+
+	cfg, err := LoadConfig(seedPath)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Clean(projectRoot), cfg.Project.RootPath)
+}
+
+func TestResolveLogsDirRejectsTraversalAbsoluteAndSymlinkEscape(t *testing.T) {
+	parent := t.TempDir()
+	seedPath := filepath.Join(parent, "repo", ".skills-seed")
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath, "escape-logs")))
+
+	valid, err := ResolveLogsDir(seedPath, "runtime/logs")
+	require.NoError(t, err)
+	require.NotEmpty(t, valid)
+
+	for _, bad := range []string{"../outside", "../../outside", outside, "~/logs", "escape-logs"} {
+		_, err := ResolveLogsDir(seedPath, bad)
+		require.Error(t, err, "expected error for logs_path=%q", bad)
+	}
+}

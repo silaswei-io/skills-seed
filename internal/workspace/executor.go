@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 )
 
 const defaultWorkspaceParallelismCap = 6
@@ -158,7 +158,7 @@ func ProjectRoot(workspaceRoot string, project config.WorkspaceProjectConfig) st
 	return filepath.Join(workspaceRoot, filepath.FromSlash(project.Path))
 }
 
-// ResolveProjectRoot 返回子项目绝对路径，并确保配置路径没有逃逸工作区根目录。
+// ResolveProjectRoot 返回子项目绝对路径，并经 CanonicalWithinRoot 确保配置路径（含中间符号链接）没有逃逸工作区根目录。
 func ResolveProjectRoot(workspaceRoot string, project config.WorkspaceProjectConfig) (string, error) {
 	rootAbs, err := filepath.Abs(workspaceRoot)
 	if err != nil {
@@ -171,11 +171,7 @@ func ResolveProjectRoot(workspaceRoot string, project config.WorkspaceProjectCon
 	rootAbs = filepath.Clean(rootAbs)
 	projectAbs = filepath.Clean(projectAbs)
 
-	relPath, err := filepath.Rel(rootAbs, projectAbs)
-	if err != nil {
-		return "", err
-	}
-	if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) || filepath.IsAbs(relPath) {
+	if _, err := projectpath.CanonicalWithinRoot(rootAbs, projectAbs); err != nil {
 		return "", fmt.Errorf("%s", i18n.GetWithParams("WorkspaceProjectPathOutsideRoot", map[string]interface{}{
 			"Path": project.Path,
 			"Root": workspaceRoot,
