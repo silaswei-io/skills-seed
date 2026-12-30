@@ -37,20 +37,15 @@ func TestRendererCreatesDirectoriesForFiles(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(outputPath, "obsolete"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(outputPath, "obsolete", "file"), []byte("old"), 0o644))
 	plan := NewPlan(outputPath)
-	plan.AddFile("references/idl-contracts.md", RelativeTemplate, "project/references/idl-contracts", struct {
-		TotalFiles            int
-		ServiceCount          int
-		OperationCount        int
-		TypeCount             int
-		DeduplicatedFiles     int
-		Formats               []string
-		Groups                []struct{}
-		ExternalReferenceDocs []string
+	plan.AddFile("references/code-navigation.md", RelativeTemplate, "project/references/code-navigation", struct {
+		Files, Unindexed   int
+		AuthorityPaths     []string
+		HasBusinessMethods bool
 	}{})
 	renderer := NewRenderer(skills.NewLoaderForAgent("codex", "en-US"))
 
 	require.NoError(t, renderer.Render(context.Background(), plan))
-	require.FileExists(t, filepath.Join(outputPath, "references", "idl-contracts.md"))
+	require.FileExists(t, filepath.Join(outputPath, "references", "code-navigation.md"))
 	require.FileExists(t, filepath.Join(outputPath, "obsolete", "file"))
 }
 

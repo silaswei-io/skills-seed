@@ -65,15 +65,16 @@ func TestLocalGenerationWithoutProfile(t *testing.T) {
 			require.NoError(t, service.GenerateSkills(context.Background(), output))
 			entry, err := os.ReadFile(filepath.Join(output, "SKILL.md"))
 			require.NoError(t, err)
-			require.Contains(t, string(entry), "skills-seed codegraph query")
+			require.Contains(t, string(entry), "references/code-navigation.md")
 			require.NotContains(t, string(entry), "**最后更新**: -")
 			require.NotContains(t, string(entry), "**Last updated**: -")
-			require.NotContains(t, string(entry), "references/code-navigation.md")
 			require.NotContains(t, string(entry), "references/project-overview.md")
 			require.NotContains(t, string(entry), "references/project-spec.md")
-			require.NoFileExists(t, filepath.Join(output, "references/code-navigation.md"))
 			require.NoFileExists(t, filepath.Join(output, "references/project-overview.md"))
 			require.NoFileExists(t, filepath.Join(output, "references/project-spec.md"))
+			nav, err := os.ReadFile(filepath.Join(output, "references/code-navigation.md"))
+			require.NoError(t, err)
+			require.Contains(t, string(nav), "skills-seed codegraph query")
 			require.NoFileExists(t, filepath.Join(output, "references/capabilities.md"))
 			require.NoDirExists(t, filepath.Join(output, "references/capabilities"))
 			assertNoBrokenMarkdownLinks(t, output)
@@ -112,16 +113,11 @@ func TestLocalCapabilityLinksReviewedSemanticDetail(t *testing.T) {
 	}}, nil, nil, skills.NewLoader("zh-CN"), cfg, nil, nil)
 	output := filepath.Join(root, ".agents/skills/crypto-dev")
 	require.NoError(t, service.GenerateSkills(context.Background(), output))
-	skillDoc := readGeneratedFile(t, output, "SKILL.md")
-	require.Contains(t, skillDoc, "EncryptSM9")
-	require.Contains(t, skillDoc, "sm9.go:2")
-	require.Contains(t, skillDoc, "skills-seed codegraph query")
-	// 单条能力入口契约体量不足独立成页，无损内联至 SKILL.md，不生成微文件。
-	require.Contains(t, skillDoc, "func EncryptSM9(key, data []byte) ([]byte, error)")
-	require.NoFileExists(t, filepath.Join(output, "references", "reference.md"))
-	require.NoFileExists(t, filepath.Join(output, "references", "code-navigation.md"))
-	require.NoFileExists(t, filepath.Join(output, "references", "business-methods.md"))
-	require.NoDirExists(t, filepath.Join(output, "references", "business-methods"))
+	nav := readGeneratedFile(t, output, "references", "code-navigation.md")
+	require.Contains(t, nav, "./business-methods.md")
+	methodIndex := readGeneratedFile(t, output, "references", "business-methods.md")
+	require.Contains(t, methodIndex, "./business-methods/"+businessMethodModuleFileName(*pattern.BusinessMethod))
+	require.FileExists(t, filepath.Join(output, "references", "business-methods", "sm9.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "capabilities.md"))
 	assertNoBrokenMarkdownLinks(t, output)
 }
@@ -170,11 +166,10 @@ func TestGenerateSkillsReusesPrecomputedScanAndRetainsStaleSignaturePatterns(t *
 		FileChanges:     precomputedChanges,
 	}))
 
-	// 复用生效且旧 stale 知识被保留投影到扁平 SKILL.md（不再生成 modules/*.md 碎片）。
-	skillDoc := readGeneratedFile(t, output, "SKILL.md")
-	require.Contains(t, skillDoc, "Run policy")
-	require.Contains(t, skillDoc, "Run enforces execution boundary")
-	require.NoDirExists(t, filepath.Join(output, "references", "modules"))
+	// 复用生效且旧 stale 知识被保留投影到稳定模块文件。
+	moduleDoc := readGeneratedFile(t, output, "references", "modules", "service.md")
+	require.Contains(t, moduleDoc, "Run policy")
+	require.Contains(t, moduleDoc, "Run enforces execution boundary")
 	assertNoBrokenMarkdownLinks(t, output)
 }
 

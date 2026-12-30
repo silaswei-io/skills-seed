@@ -1,0 +1,53 @@
+# {{.GroupTitle}}
+
+**Category**: {{.Category}}
+**Last Updated**: {{.LastUpdated}}
+
+This page records a reviewed business decision. Confirm its current implementation and applicability at the source entry point.
+
+{{if .RelatedReferences}}
+## Related References
+
+This page only covers product/domain rules. If the task touches cross-boundary conventions such as interface/message returns, state/persistence boundaries, or failure semantics, continue with the matching reference.
+
+{{range .RelatedReferences}}
+- [{{.Title}}]({{.Path}}): {{.Reason}}
+{{end}}
+{{end}}
+
+{{if .PatternObjects}}
+{{if gt (len .PatternObjects) 5}}
+## Table Of Contents
+
+{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{end}}
+{{end}}
+
+## Reusable Solutions And Evidence
+
+Use the evidence below to locate and prefer existing implementations; authoritative rules live in Project Spec.
+
+{{range .PatternObjects}}
+### {{.Name}}
+
+{{if .HighRiskOperational}}**Risk Tag**: `operational_risk` (verify safeguards in source)
+
+{{end}}
+{{if .Description}}{{if .AllowsHardConstraint}}**Description**: {{.Description}}{{else}}**Applicability**: {{.Description}}{{end}}
+
+{{end}}
+{{if .Rule}}**User rule**: {{.Rule}}
+
+{{end}}{{if and .AllowsHardConstraint .BadExample}}**Anti-pattern**: {{mdCode .BadExample}}
+
+{{end}}{{with .RenderableEvidenceLocations}}**Verified Source**
+
+{{range .}}- {{mdCode .DisplayLocation}}{{if .Symbol}} - {{.Symbol}}{{end}}
+{{end}}
+{{end}}{{if .BusinessMethod}}**Verified Entry Point**: {{mdCode .BusinessMethod.DisplayLocation}} - {{.BusinessMethod.Name}}
+{{end}}
+
+---
+
+{{end}}
+{{end}}

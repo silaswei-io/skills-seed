@@ -1,0 +1,19 @@
+# Local code navigation
+
+The local structural index currently covers {{.Files}} files with 0 indexed code symbols (files without structural coverage: {{.Unindexed}}). Symbol queries and call-graph lookups have no indexed targets here; search and inspect source, scripts, templates, and configuration files directly.{{if .SkippedBindingFiles}}
+
+Generated binding files skipped from indexing by generated-file headers: {{.SkippedBindingFiles}}{{if .HasBindingsSummary}} (see [Generated Bindings API Summary](./bindings-summary.md) for exported signatures){{end}}.{{end}}
+
+## Search before implementing
+
+{{if .HasBusinessMethods}}Browse [reviewed capability contracts](./business-methods.md) as needed.
+{{end}}
+1. Read applicable project and nested `AGENTS.md` files, explicit rules, and user instructions to establish edit and command boundaries.
+2. Search source, scripts, templates, configs, and repository engineering/testing docs directly by filename and text, and read the files in place rather than relying on an empty symbol graph.
+3. Prefer reusing or extending existing files, scripts, templates, and dependencies. Before adding a new component, verify nearby implementations and explain the boundary.
+
+{{if .AuthorityPaths}}## Repository instruction and rule sources
+
+Read applicable originals before editing. Follow explicit edit and command boundaries, and verify architectural, path, or implementation descriptions against current source. These paths do not extend rules to other projects.
+{{range .AuthorityPaths}}- `{{.}}`
+{{end}}{{end}}

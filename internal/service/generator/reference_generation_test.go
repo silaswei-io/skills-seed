@@ -11,7 +11,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
-	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
 	"github.com/stretchr/testify/assert"
@@ -33,22 +32,9 @@ func TestGenerateSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *testing.T) 
 	mockProfile := &mocks.MockProjectProfileRepository{
 		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
 			return &domain.ProjectProfile{
-				ProjectName:       "test",
-				Language:          "go",
-				Architecture:      "Layered service",
-				Frameworks:        []string{"cobra", "viper"},
-				Dependencies:      []string{"boltdb", "goldmark"},
-				ConfigPatterns:    []string{"YAML config with defaults"},
-				FrameworkPatterns: []string{"Command-to-service layering"},
-				DataFlow:          "CLI -> service -> storage",
-				DependencyGraph:   "cmd -> internal/service -> internal/infra",
-				Layers: []domain.ArchitectureLayer{
-					{Name: "command", Description: "CLI entrypoints", Files: []string{"internal/command/root.go"}},
-					{Name: "service", Description: "Core orchestration", Files: []string{"internal/service/sync.go"}},
-				},
-				KeyModules: []domain.ModuleInfo{
-					{Name: "generator", Path: "internal/service/generator", Description: "Skill projection engine"},
-				},
+				ProjectName: "test",
+				Language:    "go",
+				Summary:     "Profile-backed project overview",
 				GeneratedAt: "2026-05-19 12:00:00",
 			}, nil
 		},
@@ -62,8 +48,7 @@ func TestGenerateSkillsDoesNotSkipWhenReferenceOutputIsIncomplete(t *testing.T) 
 
 	require.NoError(t, svc.GenerateSkills(ctx, outputPath))
 
-	missingPath := filepath.Join(outputPath, "references", "architecture.md")
-	require.FileExists(t, missingPath)
+	missingPath := filepath.Join(outputPath, "references", "patterns", "error.md")
 	require.NoError(t, os.Remove(missingPath))
 
 	require.NoError(t, svc.GenerateSkills(ctx, outputPath))
@@ -94,7 +79,7 @@ func TestGenerateSkillsDoesNotRequireAIProjectProfile(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestGenerateSkills_InlinesProfilePositioningAndCleansLegacyOverview(t *testing.T) {
+func TestGenerateSkills_RendersProjectOverviewFromProfile(t *testing.T) {
 	pattern := domain.NewPattern("p1", "Error Wrapping", domain.CategoryError)
 	pattern.Confidence = 0.9
 	mockPattern := &mocks.MockPatternRepository{
@@ -105,11 +90,10 @@ func TestGenerateSkills_InlinesProfilePositioningAndCleansLegacyOverview(t *test
 	mockProfile := &mocks.MockProjectProfileRepository{
 		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
 			return &domain.ProjectProfile{
-				ProjectName:  "test",
-				Language:     "go",
-				Summary:      "Handles order lifecycle and billing orchestration",
-				Architecture: "Layered service",
-				GeneratedAt:  "2026-05-19 12:00:00",
+				ProjectName: "test",
+				Language:    "go",
+				Summary:     "Profile-backed project overview",
+				GeneratedAt: "2026-05-19 12:00:00",
 			}, nil
 		},
 	}
@@ -122,97 +106,162 @@ func TestGenerateSkills_InlinesProfilePositioningAndCleansLegacyOverview(t *test
 
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "references"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte("<!-- generated-by: skills-seed v1.0.1 -->\n# Old generated skill\n"), 0644))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "references", "project-overview.md"), []byte("# test 项目概览\n\n**语言**: go\n\n仅列出已保存的导航知识；修改前回到当前源码与适用权威规则确认。\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte("<!-- generated-by: skills-seed v0.13.9 -->\n# Old generated skill\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "references", "project-overview.md"), []byte("old overview"), 0644))
+
+	err := svc.GenerateSkills(context.Background(), tmpDir)
+	assert.NoError(t, err)
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "references", "project-overview.md"))
+	assert.NoError(t, err)
+	assert.Contains(t, string(content), "Profile-backed project overview")
+	assert.NotContains(t, string(content), "old overview")
+}
+
+func TestGenerateSkills_MainSkillReferencesOnlyGeneratedCategories(t *testing.T) {
+	businessPattern := domain.NewPattern("p1", "Business Flow", domain.CategoryBusiness)
+	businessPattern.Confidence = 0.9
+	businessPattern.SetDescription("Use the project business flow")
+	businessPattern.SetRule("Reuse the existing business flow")
+
+	databasePattern := domain.NewPattern("p2", "Repository Query", domain.CategoryDatabase)
+	databasePattern.Confidence = 0.8
+	databasePattern.SetDescription("Use repository query helpers")
+	databasePattern.SetRule("Keep database access in repository code")
+	mockPattern := &mocks.MockPatternRepository{
+		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
+			return []domain.Pattern{*businessPattern, *databasePattern}, nil
+		},
+	}
+
+	svc := newTestService(mockPattern)
+	tmpDir := t.TempDir()
+	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "SKILL.md"))
+	require.NoError(t, err)
+	skill := string(content)
+
+	assert.Contains(t, skill, "./references/patterns/business.md")
+	assert.Contains(t, skill, "./references/patterns/database.md")
+	assert.NotContains(t, skill, "./references/examples/")
+
+	for _, missingCategory := range []string{"naming", "error", "utils", "api", "middleware", "config", "structure", "concurrency"} {
+		assert.NotContains(t, skill, "./references/patterns/"+missingCategory+".md")
+	}
+}
+
+func TestGenerateSkills_RendersRelatedReferencesForCategoryBoundaries(t *testing.T) {
+	businessPattern := domain.NewPattern("operate-log", "Operate Log Domain Rule", domain.CategoryBusiness)
+	businessPattern.Confidence = 0.9
+	businessPattern.SetDescription("操作日志保存审计域规则")
+	businessPattern.SetRule("记录操作日志时保持审计语义完整")
+
+	apiPattern := domain.NewPattern("operation-extra", "Operation Log Response Extra", domain.CategoryAPI)
+	apiPattern.Confidence = 0.92
+	apiPattern.SetDescription("接口响应 Extra 字段承载操作日志 Before/After 数据")
+	apiPattern.SetRule("响应 Extra 使用当前 API 映射约定填充")
+
+	databasePattern := domain.NewPattern("audit-save", "Audit Persistence", domain.CategoryDatabase)
+	databasePattern.Confidence = 0.88
+	databasePattern.SetDescription("审计记录需要持久化")
+	databasePattern.SetRule("持久化审计记录时复用仓储层约定")
+
+	mockPattern := &mocks.MockPatternRepository{
+		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
+			return []domain.Pattern{*businessPattern, *apiPattern, *databasePattern}, nil
+		},
+	}
+
+	svc := newTestService(mockPattern)
+	tmpDir := t.TempDir()
+	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
+
+	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	assert.Contains(t, skill, "## 分层参考书架")
+	assert.Contains(t, skill, "./references/patterns/api.md")
+	assert.Contains(t, skill, "./references/patterns/business.md")
+	assert.Contains(t, skill, "./references/patterns/database.md")
+
+	businessIndex := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
+	assert.Contains(t, businessIndex, "## 相关参考")
+	assert.Contains(t, businessIndex, "[接口 / 契约模式](./api.md)")
+	assert.Contains(t, businessIndex, "接口、消息、事件")
+	assert.Contains(t, businessIndex, "[状态 / 持久化模式](./database.md)")
+	assert.NotContains(t, businessIndex, "./error.md")
+
+	assert.Contains(t, businessIndex, "Operate Log Domain Rule")
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "operate-log-domain-rule.md"))
+
+	api := readGeneratedFile(t, tmpDir, "references", "patterns", "api.md")
+	assert.Contains(t, api, "## 相关参考")
+	assert.Contains(t, api, "[产品 / 领域模式](./business.md)")
+	assert.Contains(t, api, "领域状态")
+	assert.NotContains(t, api, "./middleware.md")
+
+	assertNoBrokenMarkdownLinks(t, tmpDir)
+}
+
+func TestGenerateSkills_RendersEnglishRelatedReferences(t *testing.T) {
+	apiPattern := domain.NewPattern("api-extra", "API Extra", domain.CategoryAPI)
+	apiPattern.Confidence = 0.9
+	apiPattern.SetDescription("API returns Extra payloads")
+	apiPattern.SetRule("Populate Extra from mapped response models")
+
+	businessPattern := domain.NewPattern("audit-domain", "Audit Domain", domain.CategoryBusiness)
+	businessPattern.Confidence = 0.9
+	businessPattern.SetDescription("Audit rules are domain behavior")
+	businessPattern.SetRule("Preserve audit semantics")
+
+	mockPattern := &mocks.MockPatternRepository{
+		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
+			return []domain.Pattern{*apiPattern, *businessPattern}, nil
+		},
+	}
+	loader := skills.NewLoader("en-US")
+	cfg := &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "test", Language: "go"},
+	}
+	svc := newGeneratorService(mockPattern, &mocks.MockProjectProfileRepository{}, loader, cfg)
+	tmpDir := t.TempDir()
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
 	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
-	assert.Contains(t, skill, "Handles order lifecycle and billing orchestration")
-	assert.Contains(t, skill, "Layered service")
-	// 旧版 project-overview.md 已被自动回收，不再残留，且小体量架构摘要无损内联避免微文件。
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-overview.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "reference.md"))
-	require.Zero(t, skilloutput.AuditGeneratedQuality(tmpDir, nil, []domain.Pattern{*pattern}).MicroFiles)
+	assert.Contains(t, skill, "## Reference Shelf")
+	assert.Contains(t, skill, "./references/patterns/api.md")
+	assert.Contains(t, skill, "./references/patterns/business.md")
+
+	api := readGeneratedFile(t, tmpDir, "references", "patterns", "api.md")
+	assert.Contains(t, api, "## Related References")
+	assert.Contains(t, api, "[Product / Domain Patterns](./business.md)")
+	assert.Contains(t, api, "domain state")
+
+	businessIndex := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
+	assert.Contains(t, businessIndex, "Audit Domain")
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "audit-domain.md"))
+
+	assertNoBrokenMarkdownLinks(t, tmpDir)
 }
 
-func TestGenerateSkills_SplitsTopicReferencesAndPreservesZeroMicroFiles(t *testing.T) {
-	patterns := make([]domain.Pattern, 0, 10)
-	for i := 0; i < 10; i++ {
-		p := domain.NewPattern(
-			"p-"+string(rune('a'+i)),
-			"Business Boundary "+string(rune('A'+i)),
-			domain.CategoryBusiness,
-		)
-		p.Confidence = 0.92
-		p.SetDescription("Enforces verified domain invariant " + string(rune('A'+i)) + " before persistence.")
-		p.SetRule("Must enforce invariant " + string(rune('A'+i)))
-		p.EvidenceLocations = []domain.PatternEvidenceLocation{{
-			Path:   "internal/service/certificate/service.go",
-			Line:   20 + i*5,
-			Symbol: "IssueCertificate",
-			Kind:   "method",
-		}}
-		if i == 0 {
-			// 标记为权威硬约束且含反例，验证即使进入 SKILL.md Top 8，其完整规则与反例仍完整保留在 references/constraints.md。
-			p.Source = domain.SourceUserDefined
-			p.SetExamples("IssueCertificate(ctx, req)", "db.InsertRawCertificate(req)")
-			p.ScopePath = "internal/service/certificate"
-		}
-		patterns = append(patterns, *p)
-	}
+func TestGenerateSkills_SplitsProfileReferences(t *testing.T) {
+	pattern := domain.NewPattern("p1", "Business Flow", domain.CategoryBusiness)
+	pattern.Confidence = 0.9
+	pattern.SetDescription("Use the existing business flow")
+	pattern.SetRule("Reuse the documented flow")
 	mockPattern := &mocks.MockPatternRepository{
 		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
-			return patterns, nil
+			return []domain.Pattern{*pattern}, nil
 		},
-	}
-	methods := make([]domain.BusinessMethod, 0, 5)
-	for i := 0; i < 5; i++ {
-		name := "IssueCertificate"
-		if i > 0 {
-			name = "RevokeCertificate" + string(rune('0'+i))
-		}
-		methods = append(methods, domain.BusinessMethod{
-			Name:          name,
-			CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/service/certificate/service.go:42"},
-			Description:   "issues or revokes a certificate after validating request state",
-			Function:      "func (s *Service) " + name + "(ctx context.Context, req *IssueRequest) error",
-			Usage:         "certificate lifecycle flow",
-			Type:          "domain",
-			Prerequisites: "initialized service and valid request",
-			Returns:       "error when validation or persistence fails",
-		})
 	}
 	mockProfile := &mocks.MockProjectProfileRepository{
 		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
 			return &domain.ProjectProfile{
-				ProjectName:       "test",
-				Language:          "go",
-				Summary:           "Certificate issuance and lifecycle engine",
-				Architecture:      "Layered service",
-				Frameworks:        []string{"gRPC", "cobra"},
-				Dependencies:      []string{"boltdb", "x509"},
-				ConfigPatterns:    []string{"YAML config with strict defaults"},
-				FrameworkPatterns: []string{"Layered command -> service -> repository"},
-				DataFlow:          "API -> Service -> Repository",
-				DependencyGraph:   "api -> service -> repository",
-				GeneratedAt:       "2026-05-19 12:00:00",
-				EngineeringRules: []domain.EngineeringRule{
-					{
-						Title:    "禁止直接改生成代码",
-						Rule:     "严禁手改 *_gen.go 文件，必须通过代码生成器重新生成。",
-						Source:   "AGENTS.md",
-						Section:  "Rules",
-						Evidence: []string{"AGENTS.md"},
-					},
-				},
-				AuthorityCoverage: []domain.AuthorityCoverage{
-					{Source: "AGENTS.md", Sections: []string{"Rules", "Testing"}},
-				},
-				Layers: []domain.ArchitectureLayer{
-					{Name: "service", Description: "business orchestration", Responsibilities: []string{"certificate lifecycle"}, Files: []string{"internal/service/certificate/service.go"}},
-					{Name: "repository", Description: "persistence layer", Responsibilities: []string{"state storage"}, Files: []string{"internal/repository/certificate.go"}},
-				},
+				ProjectName:  "test",
+				Language:     "go",
+				Summary:      "Profile-backed project overview",
+				Architecture: "Layered service",
+				GeneratedAt:  "2026-05-19 12:00:00",
 				KeyModules: []domain.ModuleInfo{
 					{
 						Name:             "certificate-service",
@@ -224,7 +273,18 @@ func TestGenerateSkills_SplitsTopicReferencesAndPreservesZeroMicroFiles(t *testi
 						KeyMethods:       []string{"IssueCertificate"},
 					},
 				},
-				BusinessMethods: methods,
+				BusinessMethods: []domain.BusinessMethod{
+					{
+						Name:          "IssueCertificate",
+						CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/service/certificate/service.go:42"},
+						Description:   "issues a certificate after validating request state",
+						Function:      "func (s *Service) IssueCertificate(ctx context.Context, req *IssueRequest) error",
+						Usage:         "certificate issuance flow",
+						Type:          "domain",
+						Prerequisites: "initialized service and valid request",
+						Returns:       "error when validation or persistence fails",
+					},
+				},
 				CommonUtils: []domain.UtilityFunction{
 					{
 						Name:        "NormalizeSerial",
@@ -247,58 +307,117 @@ func TestGenerateSkills_SplitsTopicReferencesAndPreservesZeroMicroFiles(t *testi
 	tmpDir := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
-	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
-	assert.Contains(t, skill, "Certificate issuance and lifecycle engine")
-	assert.Contains(t, skill, "internal/service/certificate")
-	assert.Contains(t, skill, "IssueCertificate")
-	assert.Contains(t, skill, "internal/service/certificate/service.go:42")
-	assert.Contains(t, skill, "./references/entries.md")
-	assert.Contains(t, skill, "./references/constraints.md")
-	assert.Contains(t, skill, "./references/architecture.md")
-	assert.NotContains(t, skill, "./references/reference.md")
-	assert.NotContains(t, skill, "./references/common-utils.md")
-	assert.NotContains(t, skill, "./references/business-methods.md")
-	assert.NotContains(t, skill, "./references/modules.md")
-	assert.NotContains(t, skill, "./references/code-navigation.md")
+	overview, err := os.ReadFile(filepath.Join(tmpDir, "references", "project-overview.md"))
+	require.NoError(t, err)
+	overviewText := string(overview)
+	assert.Contains(t, overviewText, "./business-methods.md")
+	assert.Contains(t, overviewText, "./modules.md")
+	assert.NotContains(t, overviewText, "./common-utils.md")
+	assert.NotContains(t, overviewText, "func (s *Service) IssueCertificate(ctx context.Context, req *IssueRequest) error")
 
-	entriesDoc := readGeneratedFile(t, tmpDir, "references", "entries.md")
-	assert.Contains(t, entriesDoc, "func (s *Service) IssueCertificate(ctx context.Context, req *IssueRequest) error")
-	assert.Contains(t, entriesDoc, "initialized service and valid request")
+	businessMethods, err := os.ReadFile(filepath.Join(tmpDir, "references", "business-methods.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(businessMethods), "IssueCertificate")
+	methodDetails, err := filepath.Glob(filepath.Join(tmpDir, "references", "business-methods", "*.md"))
+	require.NoError(t, err)
+	require.Len(t, methodDetails, 1)
+	methodDetail, err := os.ReadFile(methodDetails[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(methodDetail), "- **位置状态**: `valid`")
+	assert.Contains(t, string(methodDetail), "func (s *Service) IssueCertificate(ctx context.Context, req *IssueRequest) error")
+	assert.NotContains(t, string(businessMethods), "func (s *Service) IssueCertificate")
+	assert.Contains(t, string(businessMethods), "./patterns/business.md")
 
-	constraintsDoc := readGeneratedFile(t, tmpDir, "references", "constraints.md")
-	for _, p := range patterns {
-		assert.Contains(t, constraintsDoc, p.Name)
-	}
-	// 验证 Top 8 权威硬约束的反例与范围在 constraints.md 中零丢失。
-	assert.Contains(t, constraintsDoc, "db.InsertRawCertificate(req)")
-	assert.Contains(t, constraintsDoc, "internal/service/certificate")
+	modules, err := os.ReadFile(filepath.Join(tmpDir, "references", "modules.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(modules), "certificate-service")
+	assert.Contains(t, string(modules), "internal/service/certificate")
 
-	archDoc := readGeneratedFile(t, tmpDir, "references", "architecture.md")
-	assert.Contains(t, archDoc, "严禁手改 *_gen.go 文件")
-	assert.Contains(t, archDoc, "AGENTS.md")
-	assert.Contains(t, archDoc, "certificate-service")
-	assert.Contains(t, archDoc, "internal/service/certificate")
-
-	// 所有旧碎片页及过渡态单文件 reference.md 均不再生成。
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "reference.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-overview.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "business-methods.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "modules.md"))
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "common-utils.md"))
-	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
-	require.NoDirExists(t, filepath.Join(tmpDir, "references", "modules"))
-	require.NoDirExists(t, filepath.Join(tmpDir, "references", "business-methods"))
 
+	skill, err := os.ReadFile(filepath.Join(tmpDir, "SKILL.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(skill), "./references/business-methods.md")
+	assert.Contains(t, string(skill), "./references/modules.md")
+	assert.NotContains(t, string(skill), "./references/common-utils.md")
+
+	_, err = os.Stat(filepath.Join(tmpDir, "references", "examples"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 	assertNoBrokenMarkdownLinks(t, tmpDir)
-	assertNoExcessiveBlankLines(t, tmpDir)
+}
 
-	audit := skilloutput.AuditGeneratedQuality(tmpDir, nil, patterns)
-	require.Equal(t, 4, audit.SkillFiles)
-	require.Equal(t, 3, audit.ReferenceFiles)
-	require.Zero(t, audit.MicroFiles)
-	require.Zero(t, audit.BrokenLinks)
-	require.Zero(t, audit.BrokenAnchors)
+func TestGenerateSkills_RendersCompactActionableSkillReferences(t *testing.T) {
+	pattern := domain.NewPattern("p1", "Business Flow", domain.CategoryBusiness)
+	pattern.Confidence = 0.916
+	pattern.SetDescription("Use the existing business flow")
+	pattern.SetRule("Reuse the documented flow")
+
+	mockPattern := &mocks.MockPatternRepository{
+		GetAllFn: func(ctx context.Context) ([]domain.Pattern, error) {
+			return []domain.Pattern{*pattern}, nil
+		},
+	}
+	mockProfile := &mocks.MockProjectProfileRepository{
+		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
+			return &domain.ProjectProfile{
+				ProjectName: "hsmwebapi",
+				Language:    "go",
+				Summary:     "Profile-backed project overview",
+				GeneratedAt: "2026-05-21 12:00:00",
+				KeyModules: []domain.ModuleInfo{
+					{
+						Name:       "plugins/key_manage",
+						Path:       "plugins/key_manage",
+						KeyMethods: []string{"TODO: 需读取插件内部代码确认", "RegisterKeyManage"},
+					},
+				},
+				BusinessMethods: []domain.BusinessMethod{
+					{
+						Name:          "DuplicatedMethod",
+						CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/service/demo.go:10"},
+						Description:   "method documented once in the split reference",
+						Usage:         "business flow reuse",
+						Type:          "domain",
+						Function:      "func DuplicatedMethod() error",
+						Prerequisites: "initialized demo service",
+						Returns:       "an error when the operation fails",
+					},
+				},
+			}, nil
+		},
+	}
+
+	loader := skills.NewLoaderForAgent("claude", "zh-CN")
+	cfg := &mocks.MockConfigReader{
+		ProjectCfg: config.ProjectConfig{Name: "hsmwebapi", Language: "go"},
+		SkillsCfg:  config.SkillsConfig{},
+	}
+	svc := newGeneratorService(mockPattern, mockProfile, loader, cfg)
+
+	tmpDir := t.TempDir()
+	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
+
+	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	assert.Contains(t, skill, `description: "处理 hsmwebapi 项目的需求实现、问题排查、代码修改、测试或审查时使用`)
+	assert.NotContains(t, skill, "平均置信度")
+	assert.NotContains(t, skill, "91.60000000000001")
+
+	businessPattern := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
+	assert.NotContains(t, businessPattern, "## 业务方法汇总")
+	assert.NotContains(t, businessPattern, "DuplicatedMethod")
+
+	assert.Contains(t, businessPattern, "Business Flow")
+	assert.NotContains(t, businessPattern, "DuplicatedMethod")
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "business-flow.md"))
+
+	businessMethods := readGeneratedFile(t, tmpDir, "references", "business-methods.md")
+	assert.Contains(t, businessMethods, "DuplicatedMethod")
+
+	modules := readGeneratedFile(t, tmpDir, "references", "modules.md")
+	assert.Contains(t, modules, "已验证入口")
+	assert.NotContains(t, modules, "TODO: 需读取插件内部代码确认")
+
+	assertNoExcessiveBlankLines(t, tmpDir)
 }
 
 func TestGenerateSkillsRendersCompactedPatternView(t *testing.T) {
@@ -339,10 +458,10 @@ func TestGenerateSkillsRendersCompactedPatternView(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
-	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
-	assert.Equal(t, 1, strings.Count(skill, "**Error Wrapping**"))
-	assert.Contains(t, skill, "internal/auth/repo.go:10")
-	assert.Contains(t, skill, "internal/order/repo.go:20")
+	errorPatterns := readGeneratedFile(t, tmpDir, "references", "patterns", "error.md")
+	assert.Equal(t, 1, strings.Count(errorPatterns, "**Error Wrapping**"))
+	assert.Contains(t, errorPatterns, "internal/auth/repo.go:10")
+	assert.Contains(t, errorPatterns, "internal/order/repo.go:20")
 }
 
 func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
@@ -382,14 +501,12 @@ func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
 					{Name: "rpcclient", Path: "internal/rpcclient", Description: "typed gRPC wrappers"},
 				},
 				BusinessMethods: []domain.BusinessMethod{{
-					Name:          "ActivatePlan",
-					CodeLocation:  domain.CodeLocation{CurrentLocation: "internal/application/vocab/service.go:1"},
-					Description:   "activates a plan",
-					Function:      "func ActivatePlan()",
-					Usage:         "plan activation",
-					Prerequisites: "loaded plan",
-					Returns:       "error",
-					Type:          "domain",
+					Name:         "ActivatePlan",
+					CodeLocation: domain.CodeLocation{CurrentLocation: "internal/application/vocab/service.go:1"},
+					Description:  "activates a plan",
+					Function:     "func ActivatePlan()",
+					Usage:        "plan activation",
+					Type:         "domain",
 				}},
 			}, nil
 		},
@@ -405,19 +522,37 @@ func TestGenerateSkills_RendersEvidenceScopedGuidance(t *testing.T) {
 
 	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
 	assert.NotContains(t, skill, "## 常用工作流")
+	assert.NotContains(t, skill, "新增或调整 API")
+	assert.NotContains(t, skill, "修改业务流程")
+	assert.NotContains(t, skill, "接入或调整外部依赖")
+	assert.NotContains(t, skill, "验证策略")
 	assert.NotContains(t, skill, "`jzero gen`")
 	assert.NotContains(t, skill, "`go test ./...`")
+	assert.NotContains(t, skill, "`go test ./internal/application/vocab`")
 	assert.NotContains(t, skill, "references/project-spec.md")
-	assert.Contains(t, skill, "jzero generates handlers and types from .api files")
-	assert.NotContains(t, skill, "Do not hand-edit generated handlers or types")
-	assert.Contains(t, skill, "Only one plan can be active")
-	assert.NotContains(t, skill, "Deactivate existing active plans before creating or activating a plan")
-	assert.Contains(t, skill, "ActivatePlan")
-	assert.Contains(t, skill, "显式权威规则优先于代码观察")
+	assert.Contains(t, skill, "显式权威规则")
+	assert.Contains(t, skill, "## 分层参考书架")
 	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
-	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
-	require.NoDirExists(t, filepath.Join(tmpDir, "references", "modules"))
-	assertNoBrokenMarkdownLinks(t, tmpDir)
+
+	api := readGeneratedFile(t, tmpDir, "references", "patterns", "api.md")
+	assert.Contains(t, api, "## 用户规则与可复用解决方案")
+	assert.Contains(t, api, "### 可复用解决方案")
+	assert.Contains(t, api, "jzero generates handlers and types from .api files")
+	assert.NotContains(t, api, "Do not hand-edit generated handlers or types")
+	assert.NotContains(t, api, "使用：命中相同需求时先检查并优先复用这些入口")
+
+	businessIndex := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
+	assert.NotContains(t, businessIndex, "## 规则断言")
+	assert.Contains(t, businessIndex, "## 模块路由")
+	businessDetail := readGeneratedFile(t, tmpDir, "references", "modules", "internal-application-vocab.md")
+	assert.Contains(t, businessDetail, "适用边界")
+	assert.Contains(t, businessDetail, "Only one plan can be active")
+	assert.NotContains(t, businessIndex, "Only one plan can be active")
+	assert.NotContains(t, businessIndex, "复用建议（需按源码复核）")
+	assert.NotContains(t, businessIndex, "适用与实现观察（需按源码复核）")
+	assert.NotContains(t, businessIndex, "Deactivate existing active plans before creating or activating a plan")
+	assert.Contains(t, businessDetail, "ActivatePlan")
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "vocab.md"))
 }
 
 func TestGenerateSkills_DisambiguatesDuplicateModuleHeadings(t *testing.T) {
@@ -449,14 +584,12 @@ func TestGenerateSkills_DisambiguatesDuplicateModuleHeadings(t *testing.T) {
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
-	// 仅 2 个模块体量不足独立成页，无损内联至 SKILL.md 且仍保留消歧后缀、0 微文件。
-	skillDoc := readGeneratedFile(t, tmpDir, "SKILL.md")
-	assert.Contains(t, skillDoc, "**home (handler/home)**")
-	assert.Contains(t, skillDoc, "**home (logic/home)**")
-	assert.Contains(t, skillDoc, "`internal/handler/home`")
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "modules.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "reference.md"))
-	require.Zero(t, skilloutput.AuditGeneratedQuality(tmpDir, nil, nil).MicroFiles)
+	modules := readGeneratedFile(t, tmpDir, "references", "modules.md")
+	assert.NotContains(t, modules, "## home\n")
+	assert.Contains(t, modules, "## home (handler/home)")
+	assert.Contains(t, modules, "## home (logic/home)")
+	assert.Contains(t, modules, "**源码路径**: `internal/handler/home`")
+	assert.Contains(t, modules, "**职责**")
 }
 
 func TestGenerateSkills_FiltersMissingEvidencePaths(t *testing.T) {
@@ -511,16 +644,13 @@ func TestGenerateSkills_FiltersMissingEvidencePaths(t *testing.T) {
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
-	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
-	require.NotContains(t, skill, "Node Metrics", "incomplete semantic evidence must not be projected")
-	require.NotContains(t, skill, "Metrics")
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "entries.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "constraints.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "architecture.md"))
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "reference.md"))
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business.md"), "incomplete semantic evidence must not be projected")
+
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "business-methods.md"))
+	require.NoFileExists(t, filepath.Join(tmpDir, "references", "project-spec.md"))
 }
 
-func TestGenerateSkillsProjectsEngineeringRulesAndReusableMethodsIntoInlineOrSplitOutputWithoutMicroFiles(t *testing.T) {
+func TestGenerateSkillsRendersProjectSpecOnlyWhenEngineeringRulesExistAndDeduplicatesBusinessMethods(t *testing.T) {
 	mockProfile := &mocks.MockProjectProfileRepository{
 		GetFn: func(ctx context.Context) (*domain.ProjectProfile, error) {
 			return &domain.ProjectProfile{
@@ -565,28 +695,13 @@ func TestGenerateSkillsProjectsEngineeringRulesAndReusableMethodsIntoInlineOrSpl
 	outDir := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
 
-	// 小体量仓库（仅 1 条工程规则 + 2 个入口）确保工程规则无损内联且仅呈现 1 次，全部入口描述/签名零丢失且 0 微文件。
 	skillMD := readGeneratedFile(t, outDir, "SKILL.md")
-	combined := skillMD
-	if entriesBytes, err := os.ReadFile(filepath.Join(outDir, "references", "entries.md")); err == nil {
-		combined += "\n" + string(entriesBytes)
-	}
-	require.Contains(t, skillMD, "Login")
-	require.Contains(t, skillMD, "internal/auth/login.go:2")
-	require.Contains(t, skillMD, "Charge")
-	require.Contains(t, skillMD, "禁止直接改生成代码")
-	require.Contains(t, skillMD, "严禁手改 *_gen.go 文件")
-	require.Equal(t, 1, strings.Count(skillMD, "禁止直接改生成代码"), "inlined architecture rule must not duplicate into constraints")
-	require.Contains(t, combined, "func Login() error")
-	require.Contains(t, combined, "func Charge() error")
-	require.Contains(t, combined, "authenticates user credentials")
-	require.Contains(t, combined, "charges customer invoice")
-	require.NoFileExists(t, filepath.Join(outDir, "references", "reference.md"))
-	require.NoFileExists(t, filepath.Join(outDir, "references", "project-spec.md"))
-	require.NoFileExists(t, filepath.Join(outDir, "references", "business-methods.md"))
+	require.Contains(t, skillMD, "[项目规范](./references/project-spec.md)")
+	specMD := readGeneratedFile(t, outDir, "references", "project-spec.md")
+	require.Contains(t, specMD, "严禁手改 *_gen.go 文件")
+
+	methodsMD := readGeneratedFile(t, outDir, "references", "business-methods.md")
+	require.Contains(t, methodsMD, "同一模块或相邻路径下的能力入口已归并分组")
+	require.NotContains(t, methodsMD, "同一模块或相邻路径下的能力入口，优先按本组定位复用能力。")
 	assertNoBrokenMarkdownLinks(t, outDir)
-	audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
-	require.Zero(t, audit.MicroFiles)
-	require.Zero(t, audit.BrokenLinks)
-	require.Zero(t, audit.BrokenAnchors)
 }

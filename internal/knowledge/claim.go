@@ -26,6 +26,7 @@ type Claim struct {
 	Source          domain.Source
 	Scope           string
 	Locations       []string
+	BadExample      string
 }
 
 type ClaimGroup struct {
@@ -74,6 +75,10 @@ func ClaimGroups(patterns []domain.Pattern, locale string) []ClaimGroup {
 func ClaimFromPattern(pattern domain.Pattern, locale string) Claim {
 	decision := EvaluatePatternClaim(pattern)
 	text := claimText(pattern)
+	badExample := ""
+	if pattern.AllowsHardConstraint() {
+		badExample = strings.TrimSpace(pattern.BadExample)
+	}
 	return Claim{
 		Title:           strings.TrimSpace(pattern.Name),
 		Text:            text,
@@ -87,6 +92,7 @@ func ClaimFromPattern(pattern domain.Pattern, locale string) Claim {
 		Source:          pattern.Source,
 		Scope:           scope(pattern),
 		Locations:       locations(pattern, text),
+		BadExample:      badExample,
 	}
 }
 

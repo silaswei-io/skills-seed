@@ -1097,24 +1097,6 @@ other = "Route {{.Project}} workspace child skills and cross-project rules"
 [GeneratorSkillShortDescriptionUnindexed]
 other = "{{.Project}} repository navigation, rules, and engineering docs"
 
-[GeneratorProfileReferenceEntriesTitle]
-other = "Reusable Entries & Contracts"
-
-[GeneratorProfileReferenceEntriesDescription]
-other = "Remaining reusable entries plus full signatures, prerequisites, and return semantics"
-
-[GeneratorProfileReferenceConstraintsTitle]
-other = "Business Constraints & Pattern Details"
-
-[GeneratorProfileReferenceConstraintsDescription]
-other = "All business constraints, high-risk boundaries, and categorized source patterns (with source anchors, hard-constraint rules, and anti-patterns)"
-
-[GeneratorProfileReferenceArchitectureTitle]
-other = "Architecture, Authoritative Rules & Engineering Docs"
-
-[GeneratorProfileReferenceArchitectureDescription]
-other = "Authoritative engineering rules, sync coverage, architecture/dependency summary, and repository engineering/testing docs"
-
 [GeneratorProfileReferenceIDLContractsTitle]
 other = "IDL Contract Summary"
 

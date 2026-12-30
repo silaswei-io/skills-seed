@@ -55,7 +55,7 @@ Agent 在改动前读取入口并按任务加载参考
 
 - **明确规则优先**：用户维护的 Rule 定义强制边界；源码只能提供可复用实践和导航证据。
 - **证据优先于概括**：低频样例、猜测和常识不应被提升为项目规范。
-- **按需加载**：单仓 `SKILL.md` 为 1 跳高密度入口，完整明细按单一主题拆分在 2 跳直达的 `references/entries.md`、`constraints.md`、`architecture.md` 与 `rules/`、`workflows/`。
+- **按需加载**：单仓外层 `SKILL.md` 保持 ~3–5KB 清爽路由，前置 3 条条件触发规则与模块直达检索表，按需 2 跳拉取单个 `references/modules/<mod>.md` 及经典分层 `references/`、`rules/`、`workflows/`。
 - **本地可审阅**：项目状态、运行归档和生成产物均存于项目本地；隔离 Git worktree 中 `skills-seed codegraph` 支持自动只读回退主仓索引。
 - **持续更新**：知识随源码变化被补充、修订、撤销或降级，而非一次生成后永久冻结。
 

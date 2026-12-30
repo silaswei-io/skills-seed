@@ -690,12 +690,13 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
 			root := t.TempDir()
-			// 1. api: 常规子项目，存在 SKILL.md 与 entries.md / constraints.md，遗留的过渡态 reference.md 不应再探测。
+			// 1. api: 常规子项目，存在 SKILL.md 与 project-spec.md / business-methods.md；已退役扁平文件 entries.md/reference.md 不应再探测。
 			apiSkillDir := filepath.Join(root, "api", ".agents", "skills", "api-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(apiSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "SKILL.md"), []byte("# API Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "entries.md"), []byte("# Entries\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "constraints.md"), []byte("# Constraints\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "business-methods.md"), []byte("# Business Methods\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "entries.md"), []byte("# Retired Flat\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "reference.md"), []byte("# Old Transitional\n"), 0o644))
 
 			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在任何 references/*.md。
@@ -703,13 +704,14 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 			require.NoError(t, os.MkdirAll(tplSkillDir, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(tplSkillDir, "SKILL.md"), []byte("# Templates Skill\n"), 0o644))
 
-			// 3. full: 同时存在全部 5 个主题参考页。
+			// 3. full: 同时存在全部 6 个经典分层参考页。
 			fullSkillDir := filepath.Join(root, "full", ".agents", "skills", "full-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(fullSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "SKILL.md"), []byte("# Full Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "entries.md"), []byte("# Entries\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "constraints.md"), []byte("# Constraints\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "architecture.md"), []byte("# Architecture\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-overview.md"), []byte("# Overview\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "business-methods.md"), []byte("# Business Methods\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "modules.md"), []byte("# Modules\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "idl-contracts.md"), []byte("# IDL\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "bindings-summary.md"), []byte("# Bindings\n"), 0o644))
 
@@ -730,23 +732,26 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 			rootSkill := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "SKILL.md")
 			overview := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "references", "workspace-overview.md")
 
-			// 不再引用已退役的 project-spec.md / project-overview.md / reference.md。
-			require.NotContains(t, rootSkill, "references/project-overview.md")
-			require.NotContains(t, rootSkill, "references/project-spec.md")
+			// 不再探测已退役的扁平文件 entries.md / constraints.md / architecture.md / reference.md。
+			require.NotContains(t, rootSkill, "references/entries.md")
+			require.NotContains(t, rootSkill, "references/constraints.md")
+			require.NotContains(t, rootSkill, "references/architecture.md")
 			require.NotContains(t, rootSkill, "references/reference.md")
+			require.NotContains(t, overview, "references/entries.md")
 			require.NotContains(t, overview, "references/reference.md")
-			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/architecture.md")
+			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/project-overview.md")
 			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/idl-contracts.md")
 			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/")
 
-			// 真实存在的链接必须准确按稳定顺序渲染。
+			// 真实存在的经典分层参考链接必须准确按稳定顺序渲染。
 			require.Contains(t, overview, "api/.agents/skills/api-dev/SKILL.md")
-			require.Contains(t, overview, "api/.agents/skills/api-dev/references/entries.md")
-			require.Contains(t, overview, "api/.agents/skills/api-dev/references/constraints.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/project-spec.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/business-methods.md")
 			require.Contains(t, overview, "templates/.agents/skills/templates-dev/SKILL.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/entries.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/constraints.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/architecture.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-spec.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-overview.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/business-methods.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/modules.md")
 			require.Contains(t, overview, "full/.agents/skills/full-dev/references/idl-contracts.md")
 			require.Contains(t, overview, "full/.agents/skills/full-dev/references/bindings-summary.md")
 
@@ -1236,7 +1241,7 @@ func TestGenerateWorkspaceSkillsCrossProjectRulesMicroGuardrailAndImpactRoutesEx
 		require.Zero(t, skilloutput.AuditGeneratedQuality(rootSkillDir, nil, nil).MicroFiles)
 	})
 
-	t.Run("micro cross-project rules are inlined losslessly without micro-file or dead link", func(t *testing.T) {
+	t.Run("explicit cross-project rules emit standalone cross-project-rules.md cleanly", func(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# Rules\n"), 0o644))
@@ -1269,14 +1274,14 @@ func TestGenerateWorkspaceSkillsCrossProjectRulesMicroGuardrailAndImpactRoutesEx
 		require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
 
 		rootSkillDir := filepath.Join(root, ".agents", "skills", "suite-workspace-dev")
-		require.NoFileExists(t, filepath.Join(rootSkillDir, "references", "cross-project-rules.md"))
+		crossRules := readGeneratedFile(t, rootSkillDir, "references", "cross-project-rules.md")
 		skillMD := readGeneratedFile(t, rootSkillDir, "SKILL.md")
-		require.NotContains(t, skillMD, "./references/cross-project-rules.md")
-		require.Contains(t, skillMD, "Contract First")
-		require.Contains(t, skillMD, "Update shared schema before consumer adapters.")
+		require.Contains(t, skillMD, "./references/cross-project-rules.md")
+		require.Contains(t, crossRules, "Contract First")
+		require.Contains(t, crossRules, "Update shared schema before consumer adapters.")
 		audit := skilloutput.AuditGeneratedQuality(rootSkillDir, nil, nil)
-		require.Zero(t, audit.MicroFiles)
 		require.Zero(t, audit.BrokenLinks)
+		require.Zero(t, audit.BrokenAnchors)
 	})
 }
 
@@ -1330,7 +1335,7 @@ func TestWorkspaceOverviewChildReferencesDriftedScopesRoutingTableAndDetectsRena
 	backendSkill := filepath.Join(root, "backend", ".agents", "skills", "backend-dev")
 	require.NoError(t, os.MkdirAll(filepath.Join(backendSkill, "references"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "SKILL.md"), []byte("---\nname: \"backend-dev\"\ndescription: \"backend\"\n---\n\n# Backend\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "references", "entries.md"), []byte("# Entries\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
 
 	seedPath := filepath.Join(root, ".skills-seed")
 	repo, err := config.NewRepository(seedPath, "en-US")
@@ -1355,7 +1360,7 @@ func TestWorkspaceOverviewChildReferencesDriftedScopesRoutingTableAndDetectsRena
 	overviewPath := filepath.Join(rootOut, "references", "workspace-overview.md")
 	origOverview, err := os.ReadFile(overviewPath)
 	require.NoError(t, err)
-	extraBody := string(origOverview) + "\n## Notes\n\nMentioned `backend/.agents/skills/backend-dev/references/constraints.md` in prose.\n"
+	extraBody := string(origOverview) + "\n## Notes\n\nMentioned `backend/.agents/skills/backend-dev/references/project-overview.md` in prose.\n"
 	require.NoError(t, os.WriteFile(overviewPath, []byte(extraBody), 0o644))
 	require.False(t, WorkspaceOverviewChildReferencesDrifted(root, rootOut, cfg.Workspace.Projects, repo), "prose outside routing table must not trigger false drift")
 

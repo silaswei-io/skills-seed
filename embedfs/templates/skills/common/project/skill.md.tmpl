@@ -30,60 +30,39 @@ description: {{yamlQuote .SkillDescription}}
 
 {{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
-{{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}`{{$path}}`{{end}}（改动前按适用范围核对，显式边界高于代码与学习摘要）。
+{{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}`{{$path}}`{{end}}（改动前按适用范围核对，显式规则高于代码与学习摘要）。
 
-{{end}}{{if .HasKnowledge}}{{if .DirectoryOverview}}## 核心目录速览
+{{end}}{{if .HasKnowledge}}## 按需读取规则
 
-{{if .HasDirectoryFileCounts}}| 目录 | 文件数 | 核心职责 / 关键能力 |
-| --- | ---: | --- |
-{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{.FileCount}} | {{mdCell .Summary}} |
-{{end}}{{else}}| 目录 | 核心职责 / 关键能力 |
-| --- | --- |
-{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{mdCell .Summary}} |
-{{end}}{{end}}
-{{end}}{{if .ReusableEntries}}## 核心复用入口
+1. **改动命中特定模块** -> {{if .ModuleIndex}}先按下方「模块知识直达检索表」读取对应的 **1 个** `references/modules/<mod>.md`{{if .References.ProjectSpec}}（涉接口、契约或生成边界先读 [项目规范](./references/project-spec.md)）{{end}}，再回源码核实保护条件。{{else if .References.KeyModules}}先查 [关键模块](./references/modules.md){{if .References.ProjectSpec}} 与 [项目规范](./references/project-spec.md){{end}} 定位改动归属，再回源码核实保护条件。{{else if .References.ProjectSpec}}先读 [项目规范](./references/project-spec.md) 确认权威边界，再按下方书架查阅对应参考并回源码核实。{{else}}先按下方参考书架定位对应分类模式，再回源码核实实现与保护条件。{{end}}
+2. **新增公共工具或核心逻辑** -> {{if .References.BusinessMethods}}先查 [能力入口索引](./references/business-methods.md) 优先复用或扩展已有能力，确认无法满足后再新增。{{else}}先检索附近同类源码与分类模式，优先复用或扩展已有能力，确认无法满足后再新增。{{end}}
+3. **查调用链、调用方或改动影响面** -> {{if and .HasNavigation (gt .IndexedSymbols 0)}}直接运行 `skills-seed codegraph query "<关键词>"` 与 `callers` / `callees` / `impact` / `trace`（详见 [本地代码导航](./references/code-navigation.md)），勿凭记忆猜测。{{else if .HasNavigation}}按 [本地代码导航](./references/code-navigation.md) 结合源码检索核对调用关系，勿凭空猜测。{{else}}直接结合源码检索与测试核对调用关系与影响范围，勿凭空猜测。{{end}}
 
-新增实现前先核对下方入口并优先复用；确认现有能力无法满足后再扩展或新增。
+{{if .ModuleIndex}}## 模块知识直达检索表
 
-| 入口 | 源码位置 | 何时复用 / 禁另写 |
+| 源码目录 | 检索关键词与风险信号 | 直达文档 |
 | --- | --- | --- |
-{{range .ReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
+{{range .ModuleIndex}}| `{{mdCell .Path}}` | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
 {{end}}
-{{if .HasEntriesDoc}}{{if gt .RemainingReusableCount 0}}其余 {{.RemainingReusableCount}} 个能力入口及完整功能说明、签名、前置条件与返回语义见 [能力入口完整清单](./references/entries.md)。{{else}}完整功能说明、签名、前置条件与返回语义见 [能力入口完整清单](./references/entries.md)。{{end}}
-{{else if .InlineEntriesBody}}
-{{.InlineEntriesBody}}
+{{end}}{{if or .ShelfCoreReferences .ShelfPatternReferences}}## 分层参考书架
+
+{{range .ShelfCoreReferences}}- **[{{.Title}}]({{.Path}})** — {{.Description}}
+{{end}}{{if .ShelfPatternReferences}}- **分类模式**: {{range $i, $item := .ShelfPatternReferences}}{{if $i}} · {{end}}[{{$item.Title}}]({{$item.Path}}){{end}}
 {{end}}
-{{end}}{{if .Constraints}}## 高风险边界与关键约束
-
-改动触及下列边界时须回源码核对当前实现与保护条件；显式权威规则优先于代码观察。
-
-{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}}（范围 `{{.Scope}}`）{{end}}{{if .Anchors}}（{{range $i, $loc := .Anchors}}{{if $i}}、{{end}}{{mdCode $loc.Location}}{{if $loc.Symbol}} ({{mdCode $loc.Symbol}}){{end}}{{end}}）{{end}}：{{.Summary}}
-{{if and .HardConstraint .Description}}  - 说明：{{.Description}}
-{{end}}{{if and .HardConstraint .Rule}}  - 规则：{{.Rule}}
-{{end}}{{if and .HardConstraint .BadExample}}  - 反例：{{mdCode .BadExample}}
-{{end}}{{end}}
-{{if .HasConstraintsDoc}}{{if gt .RemainingConstraintCount 0}}其余 {{.RemainingConstraintCount}} 条约束及全部模式详情（含源码锚点、硬约束规则与反例）见 [业务约束与模式详情](./references/constraints.md)。{{else}}完整源码锚点、硬约束规则与反例见 [业务约束与模式详情](./references/constraints.md)。{{end}}
+{{end}}{{else}}{{if .WorkflowReferences}}执行前先从「用户工作流」中选择匹配流程并阅读完整文档；缺少代码模式和项目画像时不要补造项目事实。
+{{else}}仅路由用户维护的规则与工作流；缺少代码模式和项目画像时不要补造项目事实。
+{{end}}{{if .HasNavigation}}
+- **[本地代码导航](./references/code-navigation.md)** — CodeGraph 索引状态与源码定位方式
 {{end}}
-{{end}}{{if .InlineArchitectureBody}}{{.InlineArchitectureBody}}
-
-{{end}}{{if .InlineIDLContracts}}{{.InlineIDLContracts}}
-
-{{end}}{{if .InlineBindingsSummary}}{{.InlineBindingsSummary}}
-
 {{end}}{{if .HasNavigation}}{{if gt .IndexedSymbols 0}}## 实时代码图查询
 
 - 查符号与入口：`skills-seed codegraph query "<关键词>"`（自动增量同步，已索引 {{.IndexedFiles}} 文件{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引请直读源码{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}）。
 - 查调用链与影响面：`skills-seed codegraph callers <id>` / `callees <id>` / `impact <id>` / `trace <from> <to>`（静态图不含动态分派与跨服务，改动前核对源码）。
 {{else}}## 代码定位提示
 
-- 当前仓库扫描 {{.IndexedFiles}} 文件（0 个可查询符号{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}），请直接结合目录速览、源码检索与仓内文档定位实现。
-- 复用已有能力前先读当前源码与测试，勿依赖静态调用图。
+- 当前仓库扫描 {{.IndexedFiles}} 文件（0 个可查询符号{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}），请直接结合目录、源码检索与仓内文档定位实现。
+- 复用或新增能力前先回读当前源码与测试，勿依赖静态调用图。
 {{end}}
-{{end}}{{if .References}}## 按需参考
-
-{{range .References}}- **[{{.Title}}]({{.Path}})** - {{.Description}}
-{{end}}
-{{end}}{{else}}仅路由用户维护的规则与工作流；缺少代码模式和项目画像时不要补造项目事实。
 {{end}}{{if includeSkillsSeedGeneratedNotice}}---
 
 *由 [skills-seed](https://github.com/silaswei-io/skills-seed) 生成。*

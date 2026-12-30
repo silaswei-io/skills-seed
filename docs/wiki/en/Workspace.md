@@ -1,6 +1,6 @@
 # Workspace
 
-By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders each child's one-hop `SKILL.md` + single-topic `references/` (`entries.md`, `constraints.md`, `architecture.md`, etc. on demand) alongside the workspace root `SKILL.md` (with an inline child quick-routing table) without calling an LLM. Use `sync --semantic` or run `sync --semantic --focus <path>` inside a child for semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders each child's lightweight `SKILL.md` (with a direct module retrieval table and conditional read rules) + classic layered `references/` alongside the workspace root `SKILL.md` (with an inline child quick-routing table) without calling an LLM. Use `sync --semantic` or run `sync --semantic --focus <path>` inside a child for semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
 
 Workspace mode is for a root directory containing multiple independent Git projects. It preserves ownership rather than merging all code into one project: children learn their own source, while the root routes work, captures shared constraints, and describes cross-project impact.
 
@@ -14,7 +14,7 @@ Use it when:
 - A request can affect multiple projects and needs ownership and change-order judgment first.
 - Each child should retain independent `.skills-seed` data and final Skills.
 
-Do not use it merely because one Git project has many directories. Use project mode with its one-hop `SKILL.md`, directory overview, and single-topic `references/` instead.
+Do not use it merely because one Git project has many directories. Use project mode with its lightweight `SKILL.md` module retrieval table and layered `references/` instead.
 
 ## Initialize and Manage Child Projects
 

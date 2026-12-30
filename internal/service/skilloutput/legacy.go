@@ -15,30 +15,9 @@ const (
 	maxLegacySignatureReadBytes = 4096
 )
 
-// legacyKnownPatternFiles 记录 v1.0.x 固定生成的分类模式文件名集合（不含扩展名）。
-var legacyKnownPatternFiles = map[string]bool{
-	"api":         true,
-	"business":    true,
-	"concurrency": true,
-	"config":      true,
-	"database":    true,
-	"error":       true,
-	"middleware":  true,
-	"naming":      true,
-	"structure":   true,
-	"utils":       true,
-}
-
-// legacyPrunableDirs 记录 v1.0.x 曾生成的碎片参考子目录；当其中不再包含任何文件时可安全回收。
-var legacyPrunableDirs = []string{
-	"references/business-methods",
-	"references/modules",
-	"references/patterns",
-}
-
-// resolveSafeLegacyPath 是 legacy 文件识别与空目录回收共用的统一安全路径原语：
+// resolveSafeLegacyPath 是历史扁平文件安全识别共用的统一路径原语：
 // 1. 要求 targetRoot 可规范解析；
-// 2. 逐段执行 os.ReadDir 精确区分大小写核对（防止 macOS/Windows 大小写不敏感文件系统误删用户目录如 references/Patterns/）；
+// 2. 逐段执行 os.ReadDir 精确区分大小写核对（防止 macOS/Windows 大小写不敏感文件系统误删用户文件如 references/Entries.md）；
 // 3. 逐段执行 os.Lstat 拒绝任何中间段或末段符号链接；
 // 4. 最终通过 projectpath.CanonicalWithinRoot 二次锁定在 targetRoot 边界内。
 func resolveSafeLegacyPath(targetRoot, slashRel string) (string, os.FileInfo, bool) {
@@ -88,9 +67,10 @@ func resolveSafeLegacyPath(targetRoot, slashRel string) (string, os.FileInfo, bo
 	return canonFull, finalInfo, true
 }
 
-// isLegacyManagedSkillFile 在历史 manifest 缺失（如新鲜克隆、CI 或 reset 后升级同步）时，
-// 结合安全路径校验、精确历史路径与多特征合取指纹保守识别 v1.0.x 遗留碎片文件及过渡态单文件 references/reference.md，
-// 绝不误删用户自定义文件、大小写变体文件或符号链接。
+// isLegacyManagedSkillFile 在历史 manifest 缺失（如新鲜克隆、CI 或 reset 后从 v1.1.0 升级回分层版）时，
+// 结合安全路径校验、精确历史路径与多特征合取指纹保守识别 v1.1.0 遗留扁平文件
+// （references/entries.md、constraints.md、architecture.md 与过渡态 reference.md），
+// 绝不误删用户自定义文件、大小写变体文件、符号链接或经典分层参考文件。
 func isLegacyManagedSkillFile(targetRoot, rel string) bool {
 	if strings.TrimSpace(targetRoot) == "" {
 		return false
@@ -113,96 +93,90 @@ func isLegacyManagedSkillFile(targetRoot, rel string) bool {
 	return matchesLegacySkillFileFingerprint(slashRel, strings.ToLower(head))
 }
 
+// isKnownLegacyManagedPath 仅匹配 v1.1.0 扁平化与早期过渡态曾生成的 4 个历史文件路径。
 func isKnownLegacyManagedPath(slashRel string) bool {
 	switch slashRel {
-	case "references/reference.md",
-		"references/code-navigation.md",
-		"references/business-methods.md",
-		"references/modules.md",
-		"references/project-docs.md",
-		"references/project-overview.md",
-		"references/project-spec.md":
-		return true
-	}
-	dir, base := path.Split(slashRel)
-	if !strings.HasSuffix(base, ".md") {
-		return false
-	}
-	stem := strings.TrimSuffix(base, ".md")
-	if stem == "" {
-		return false
-	}
-	switch dir {
-	case "references/patterns/":
-		return legacyKnownPatternFiles[stem]
-	case "references/modules/", "references/business-methods/":
+	case "references/entries.md",
+		"references/constraints.md",
+		"references/architecture.md",
+		"references/reference.md":
 		return true
 	default:
 		return false
 	}
 }
 
-// matchesLegacySkillFileFingerprint 对所有历史受管路径执行与 v1.0.1 模板头强绑定的多特征合取指纹核验，
+// matchesLegacySkillFileFingerprint 对 v1.1.0 扁平文件与过渡态 reference.md 执行与模板头强绑定的多特征合取指纹核验，
 // 避免无 manifest 升级时误删用户手写的同名文档。
 func matchesLegacySkillFileFingerprint(slashRel, lowerHead string) bool {
 	switch slashRel {
+	case "references/entries.md":
+		return matchesLegacyEntriesFingerprint(lowerHead)
+	case "references/constraints.md":
+		return matchesLegacyConstraintsFingerprint(lowerHead)
+	case "references/architecture.md":
+		return matchesLegacyArchitectureFingerprint(lowerHead)
 	case "references/reference.md":
 		return matchesTransitionalReferenceFingerprint(lowerHead)
-	case "references/code-navigation.md":
-		return hasAnySubstring(lowerHead,
-			"# 本地代码导航",
-			"# local code navigation",
-			"# 代码导航",
-			"# code navigation",
-		)
-	case "references/project-docs.md":
-		return hasAnySubstring(lowerHead,
-			"# 仓内工程与测试文档索引",
-			"# repository engineering & testing docs",
-			"# repository engineering and testing docs",
-		)
-	case "references/modules.md":
-		return (hasTopLevelHeadingSuffix(lowerHead, "关键模块") && hasAnySubstring(lowerHead, "本文件提供模块导航", "模块路径来自当前源码")) ||
-			(hasTopLevelHeadingSuffix(lowerHead, "key modules") && hasAnySubstring(lowerHead, "this file provides module navigation", "module paths come from current source"))
-	case "references/project-overview.md":
-		return (hasTopLevelHeadingSuffix(lowerHead, "项目概览") && hasAnySubstring(lowerHead, "**语言**: ", "仅列出已保存的导航知识", "## 项目概览摘要")) ||
-			(hasTopLevelHeadingSuffix(lowerHead, "project overview") && hasAnySubstring(lowerHead, "**language**: ", "only saved navigation knowledge is listed", "## project overview summary"))
-	case "references/project-spec.md":
-		return (hasTopLevelHeadingSuffix(lowerHead, "项目规范") && hasAnySubstring(lowerHead, "**语言**: ", "**生成时间**: ", "本规范是权威规则入口")) ||
-			(hasTopLevelHeadingSuffix(lowerHead, "project spec") && hasAnySubstring(lowerHead, "**language**: ", "**generated at**: ", "this spec is the authoritative-rule entry point"))
-	case "references/business-methods.md":
-		return (hasTopLevelHeadingSuffix(lowerHead, "能力入口索引") && hasAnySubstring(lowerHead, "按模块和当前位置定位可复用能力", "./business-methods/", "./patterns/business.md")) ||
-			(hasTopLevelHeadingSuffix(lowerHead, "capability entry index") && hasAnySubstring(lowerHead, "find a reusable capability by module and current location", "./business-methods/", "./patterns/business.md")) ||
-			(hasTopLevelHeadingSuffix(lowerHead, "business methods") && hasAnySubstring(lowerHead, "**language**: ", "./business-methods/", "./patterns/business.md"))
-	}
-
-	dir, base := path.Split(slashRel)
-	if !strings.HasSuffix(base, ".md") || strings.TrimSuffix(base, ".md") == "" {
-		return false
-	}
-	switch dir {
-	case "references/patterns/":
-		return hasAnySubstring(lowerHead,
-			"**分类**: ",
-			"**category**: ",
-			"# 业务模式地图",
-			"# business pattern map",
-		)
-	case "references/modules/":
-		return hasAnySubstring(lowerHead,
-			"**分类**: business",
-			"**category**: business",
-		)
-	case "references/business-methods/":
-		return hasAnySubstring(lowerHead,
-			"**当前位置**:",
-			"**current location**:",
-			"**入口签名**",
-			"**entry signature**",
-		)
 	default:
 		return false
 	}
+}
+
+func matchesLegacyEntriesFingerprint(lowerHead string) bool {
+	if hasTopLevelHeadingSuffix(lowerHead, "能力入口完整清单") &&
+		strings.Contains(lowerHead, "**语言**: ") &&
+		strings.Contains(lowerHead, "**更新**: ") &&
+		hasAnySubstring(lowerHead,
+			"本页汇总 `skill.md` 未内联的其余复用能力入口",
+			"## 其余复用入口",
+			"## 入口契约详情",
+		) {
+		return true
+	}
+	if hasTopLevelHeadingSuffix(lowerHead, "reusable entries & contracts") &&
+		strings.Contains(lowerHead, "**language**: ") &&
+		strings.Contains(lowerHead, "**updated**: ") &&
+		hasAnySubstring(lowerHead,
+			"this page lists additional reusable entries not inlined in `skill.md`",
+			"## additional reusable entries",
+			"## entry contracts",
+		) {
+		return true
+	}
+	return false
+}
+
+func matchesLegacyConstraintsFingerprint(lowerHead string) bool {
+	if hasTopLevelHeadingSuffix(lowerHead, "业务约束与模式详情") &&
+		strings.Contains(lowerHead, "**语言**: ") &&
+		strings.Contains(lowerHead, "**更新**: ") &&
+		strings.Contains(lowerHead, "本页汇总项目的全部业务约束、高风险边界与分类源码模式") {
+		return true
+	}
+	if hasTopLevelHeadingSuffix(lowerHead, "business constraints & pattern details") &&
+		strings.Contains(lowerHead, "**language**: ") &&
+		strings.Contains(lowerHead, "**updated**: ") &&
+		strings.Contains(lowerHead, "this page consolidates all business constraints, high-risk boundaries, and categorized source patterns") {
+		return true
+	}
+	return false
+}
+
+func matchesLegacyArchitectureFingerprint(lowerHead string) bool {
+	if hasTopLevelHeadingSuffix(lowerHead, "架构、权威规范与工程文档") &&
+		strings.Contains(lowerHead, "**语言**: ") &&
+		strings.Contains(lowerHead, "**更新**: ") &&
+		strings.Contains(lowerHead, "本页汇总项目的权威工程规则、同步覆盖、架构与依赖摘要及仓内工程与测试文档") {
+		return true
+	}
+	if hasTopLevelHeadingSuffix(lowerHead, "architecture, authoritative rules & engineering docs") &&
+		strings.Contains(lowerHead, "**language**: ") &&
+		strings.Contains(lowerHead, "**updated**: ") &&
+		strings.Contains(lowerHead, "this page consolidates authoritative engineering rules, authority sync coverage, architecture and dependency summaries") {
+		return true
+	}
+	return false
 }
 
 // matchesTransitionalReferenceFingerprint 严格校验过渡态单文件 references/reference.md 的 skills-seed 生成指纹，
@@ -212,12 +186,12 @@ func matchesTransitionalReferenceFingerprint(lowerHead string) bool {
 		strings.Contains(lowerHead, "this page consolidates remaining reusable entries not inlined in `skill.md`") {
 		return true
 	}
-	if strings.Contains(lowerHead, "按需参考") &&
+	if hasTopLevelHeadingSuffix(lowerHead, "按需参考") &&
 		strings.Contains(lowerHead, "**语言**: ") &&
 		strings.Contains(lowerHead, "**更新**: ") {
 		return true
 	}
-	if strings.Contains(lowerHead, "on-demand reference") &&
+	if hasTopLevelHeadingSuffix(lowerHead, "on-demand reference") &&
 		strings.Contains(lowerHead, "**language**: ") &&
 		strings.Contains(lowerHead, "**updated**: ") {
 		return true
@@ -260,28 +234,4 @@ func readFileHead(filePath string, limit int64) (string, error) {
 		return "", err
 	}
 	return string(data), nil
-}
-
-// cleanupEmptyLegacyDirs 清理已经为空的 v1.0.x 遗留碎片子目录（例如同步前已为空目录的场景）。
-// 先验 references 为真实常规目录且无中间软链，再逐目录执行精确大小写匹配与 CanonicalWithinRoot 校验，
-// 仅在目录内零条目时删除，绝不穿透软链逃逸或误删用户目录。
-func cleanupEmptyLegacyDirs(targetRoot string) {
-	refsDir, refsInfo, ok := resolveSafeLegacyPath(targetRoot, "references")
-	if !ok || !refsInfo.IsDir() {
-		return
-	}
-	for _, relDir := range legacyPrunableDirs {
-		fullDir, info, valid := resolveSafeLegacyPath(targetRoot, relDir)
-		if !valid || !info.IsDir() {
-			continue
-		}
-		entries, err := os.ReadDir(fullDir)
-		if err != nil || len(entries) != 0 {
-			continue
-		}
-		_ = os.Remove(fullDir)
-	}
-	if entries, err := os.ReadDir(refsDir); err == nil && len(entries) == 0 {
-		_ = os.Remove(refsDir)
-	}
 }

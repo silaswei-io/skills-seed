@@ -25,10 +25,10 @@
 
 | 场景 | 推荐命令顺序 | 说明 |
 |---|---|---|
-| 初始化单项目 | `skills-seed init --mode project` → `skills-seed sync` | 创建配置、建立 CodeGraph 索引并生成 `SKILL.md` + 多主题 `references/` |
+| 初始化单项目 | `skills-seed init --mode project` → `skills-seed sync` | 创建配置、建立 CodeGraph 索引并生成带模块直达检索表的 `SKILL.md` 与分层 `references/` |
 | 初始化 workspace | `skills-seed init --workspace` → `skills-seed workspace add .` → `skills-seed sync` | 根仓编排子项目同步，再生成子项目和根仓 Skills（根 `SKILL.md` 内联子项目快速路由表） |
 | 配置 LLM 凭据 | `skills-seed auth` → `skills-seed auth status` | 将凭据安全写入本机 `~/.skills-seed/config.yaml`，不写入项目仓库 |
-| 日常增量同步 | `skills-seed sync` | 默认零 LLM 极速本地同步，有实际变化时更新 Skills 并自动回收历史旧碎片 |
+| 日常增量同步 | `skills-seed sync` | 默认零 LLM 极速本地同步，有实际变化时更新 Skills 并安全清理旧版扁平遗留文件 |
 | 预览同步范围 | `skills-seed sync --dry-run` | 只读预览变更文件与生成范围，不写入知识库或输出 |
 | 语义增量精炼 | `skills-seed sync --semantic --focus internal/service` | 仅对导出签名变化且命中范围的模块执行语义精炼 |
 | 隔离 Worktree 查图 | `skills-seed codegraph query "Login"` / `skills-seed codegraph --project api query "Login"` | 本地缺 `.codegraph/codegraph.db` 时自动只读回退主仓索引，`stdout` 纯 JSON，`stderr` 输出回退与过期提示 |
@@ -105,7 +105,7 @@ skills-seed init --workspace --provider anthropic --locale zh-CN
 
 ### `skills-seed sync`
 
-统一同步入口，自动完成 CodeGraph 本地扫描、可选增量语义精炼与精简 Skills 渲染输出（单仓生成 1 跳 `SKILL.md` + 按单一主题按需拆分的 `references/entries.md` / `constraints.md` / `architecture.md` 及可选 `idl-contracts.md` / `bindings-summary.md`，短内容自动无损内联避免微文件，升级时自动回收旧版深层碎片、过渡态旧 `reference.md` 与空目录；工作区根 `SKILL.md` 内联子项目快速路由表，并在显式开启 `workspace.expose_child_skills: true` 时维护子仓技能的受管相对软链）：
+统一同步入口，自动完成 CodeGraph 本地扫描、可选增量语义精炼与分层 Skills 渲染输出（单仓生成轻量清爽的外层 `SKILL.md`——含 3 条按需条件触发规则、模块知识直达检索表、紧凑参考书架与 2 行 `codegraph` 查询提示——以及按需分层 `references/`：`modules/<mod>.md`、`business-methods.md` 与分组详情页、`patterns/*.md`、`modules.md`、`project-overview.md`、`project-spec.md`、`project-docs.md`、`idl-contracts.md`、`bindings-summary.md`、`code-navigation.md`，升级同步时自动安全清理旧版扁平遗留文件；工作区根 `SKILL.md` 内联子项目快速路由表，并在显式开启 `workspace.expose_child_skills: true` 时维护子仓技能的受管相对软链）：
 
 - `--dry-run`：只读预览本次变更文件与生成范围，不写入任何持久化状态或输出文件。
 - `--focus, -f`：仅同步指定相对路径下的文件或目录（可重复传入）。

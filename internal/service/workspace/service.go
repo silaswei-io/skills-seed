@@ -578,9 +578,8 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 	if profile != nil {
 		summary = profile.Summary
 	}
-	// cross-project-rules.md 仅渲染以下字段（ImpactRoutes 由 workspace-overview.md 渲染，不计入此条件），
-	// 随后通过统一 ReferenceDoc 管线预渲染并执行 IsMicroReferenceMarkdown 护栏，不足独立成页时同源无损内联。
-	hasCrossProjectRulesCandidate := len(specRules) > 0 ||
+	// cross-project-rules.md 仅渲染以下字段（ImpactRoutes 由 workspace-overview.md 渲染，不计入此条件）。
+	hasCrossProjectRules := len(specRules) > 0 ||
 		len(guidance) > 0 ||
 		len(routing) > 0 ||
 		len(dependencies) > 0 ||
@@ -590,7 +589,7 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		len(changeOrder) > 0 ||
 		len(parallelGuidance) > 0 ||
 		len(loadMultipleWhen) > 0
-	data := workspaceSkillTemplateData{
+	return workspaceSkillTemplateData{
 		ProgramVersion:       metadata.ProgramVersion,
 		SkillsTemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
 		SkillName:            skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
@@ -616,7 +615,7 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		SiblingSkills:        siblingSkills,
 		HasWorkspaceFacts:    summary != "",
 		HasProjectNotes:      len(projectsWithNotes) > 0,
-		HasCrossProjectRules: hasCrossProjectRulesCandidate,
+		HasCrossProjectRules: hasCrossProjectRules,
 		HasShared:            len(shared) > 0,
 		HasContracts:         len(contracts) > 0,
 		HasInfra:             len(infra) > 0,
@@ -631,19 +630,7 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		HasWorkflowRefs:      len(workflowReferences) > 0,
 		HasRuleRefs:          len(ruleReferences) > 0,
 		HasSiblingSkills:     len(siblingSkills) > 0,
-	}
-	if hasCrossProjectRulesCandidate && g.skillsLoader != nil {
-		renderedCrossRules, renderErr := g.skillsLoader.Render("workspace-reference-cross-project-rules", data)
-		if renderErr != nil {
-			return workspaceSkillTemplateData{}, renderErr
-		}
-		decision := skilloutput.EvaluateReferenceDoc(renderedCrossRules)
-		data.HasCrossProjectRules = decision.Standalone
-		if !decision.Standalone {
-			data.InlineCrossProjectRules = decision.InlineBody
-		}
-	}
-	return data, nil
+	}, nil
 }
 
 func (g *WorkspaceGenerator) loadRules() ([]domain.Rule, error) {
@@ -665,11 +652,12 @@ func workspaceProjectByID(profile *domain.WorkspaceProfile, id string) domain.Wo
 	return domain.WorkspaceProject{}
 }
 
-// childReferenceProbeOrder 定义工作区概览探测子仓多主题按需参考页的稳定顺序。
+// childReferenceProbeOrder 定义工作区概览探测子仓经典分层参考页的稳定顺序。
 var childReferenceProbeOrder = []string{
-	"entries.md",
-	"constraints.md",
-	"architecture.md",
+	"project-spec.md",
+	"project-overview.md",
+	"business-methods.md",
+	"modules.md",
 	"idl-contracts.md",
 	"bindings-summary.md",
 }
@@ -786,34 +774,27 @@ func childSkillSummary(skillPath string) string {
 }
 
 func filterCrossProjectRoutes(routes []domain.WorkspaceRoute, projects []config.WorkspaceProjectConfig) []domain.WorkspaceRoute {
-	singleChildPattern := make(map[string]string, len(projects))
+	projectRootByID := make(map[string]string, len(projects))
 	for _, project := range projects {
-		rel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(project.Path))))
+		rel := strings.Trim(filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(project.Path)))), "/")
 		if rel != "" && rel != "." {
-			singleChildPattern[filepath.ToSlash(filepath.Join(rel, "**"))] = strings.TrimSpace(project.ID)
+			projectRootByID[strings.TrimSpace(project.ID)] = rel
 		}
 	}
 	out := make([]domain.WorkspaceRoute, 0, len(routes))
 	for _, route := range routes {
-		if len(route.ProjectIDs) == 1 && singleChildPattern[route.PathPattern] == strings.TrimSpace(route.ProjectIDs[0]) && isDefaultSingleProjectRouteReason(route.Reason) {
-			continue
+		if len(route.ProjectIDs) == 1 {
+			pid := strings.TrimSpace(route.ProjectIDs[0])
+			if rel, ok := projectRootByID[pid]; ok {
+				pattern := strings.Trim(filepath.ToSlash(strings.TrimSpace(route.PathPattern)), "/")
+				if pattern == rel || strings.HasPrefix(pattern, rel+"/") {
+					continue
+				}
+			}
 		}
 		out = append(out, route)
 	}
 	return out
-}
-
-func isDefaultSingleProjectRouteReason(reason string) bool {
-	trimmed := strings.TrimSpace(reason)
-	if trimmed == "" {
-		return true
-	}
-	for _, locale := range []string{"zh-CN", "en-US"} {
-		if trimmed == strings.TrimSpace(i18n.GetForLocale(locale, "WorkspaceRouteProjectReason")) {
-			return true
-		}
-	}
-	return false
 }
 
 func isDefaultWorkspaceBoundaryRule(rule domain.WorkspaceRule) bool {

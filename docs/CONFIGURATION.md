@@ -17,7 +17,7 @@ skills-seed codegraph --project api callers "ValidateCredentials"
 skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
 ```
 
-单仓生成的 `SKILL.md` 为 1 跳高密度入口（直接内联项目定位、目录速览表、Top 15 高价值复用入口、Top 8 高风险边界与 2 行 `codegraph` 实时查询提示），详细内容按单一主题按需拆分为 `references/entries.md`（其余复用入口与完整契约）、`references/constraints.md`（全部业务约束与分类模式）和 `references/architecture.md`（权威规范与覆盖、架构依赖摘要及仓内工程测试文档）；存在 IDL 契约或生成绑定时额外按需生成 `references/idl-contracts.md` 与 `references/bindings-summary.md`，体量不足独立成页的主题自动无损内联回 `SKILL.md` 以保证 0 微文件。升级同步时会自动回收旧版深层碎片页、过渡态旧 `reference.md` 及空目录，严格保护用户自定义文件与符号链接边界。
+单仓生成轻量清爽的外层 `SKILL.md`（~3–5KB，包含项目定位、前置命令边界与规则/工作流、3 条可执行的按需条件触发规则、2 跳直达的「模块知识直达检索表」、紧凑分层参考书架与 2 行 `codegraph` 实时查询提示），详细知识按经典分层结构按需落盘至 `references/`：`modules/<mod>.md`（单模块 1.5–4KB 业务模式块）、`business-methods.md` 与 `business-methods/*.md`（可复用能力入口与完整契约）、`patterns/*.md`（分类源码模式）、`modules.md`、`project-overview.md`、`project-spec.md`、`project-docs.md`、`code-navigation.md`，以及按需生成的 `idl-contracts.md` 与 `bindings-summary.md`。从旧版扁平产物升级执行 `skills-seed sync` 时，会自动通过 manifest 与严格指纹校验安全清理遗留的扁平参考文件（`references/entries.md`、`constraints.md`、`architecture.md` 与过渡态 `reference.md`），严格保护用户自定义文件与符号链接边界。
 
 索引保存到标准 `.codegraph/`，与其他 CodeGraph 工具复用。skills-seed 只在该目录写入自己的 `navigation.json` 和 `skills-seed.lock`；扫描按入选路径增量更新，不因范围收缩而重建共享数据库。切换运行时前会校验共享数据库的 schema 版本；高于当前运行时的未来 schema 会直接报错停止。
 

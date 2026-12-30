@@ -224,6 +224,14 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			return fmt.Errorf("build verified knowledge snapshot: %w", snapshotErr)
 		}
 	}
+	var summaryResult generationSummary
+	if err := runStep(i18n.Get("ProgressGenerateSummary"), func() error {
+		summaryResult = s.buildDeterministicSummary(snapshot.Patterns)
+		return nil
+	}); err != nil {
+		return err
+	}
+
 	if err := runStep(i18n.Get("ProgressGenerateWriteSkills"), func() error {
 		prevManagedSymlinks := skilloutput.ReadManagedSymlinks(manifestPath)
 		var stagedFiles []skilloutput.ManifestFile
@@ -235,7 +243,7 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 				return err
 			}
 			excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(s.configRepo, projectRoot)
-			plan, err := s.planBuilder.Build(staging, snapshot, PlanOptions{
+			plan, err := s.planBuilder.Build(staging, snapshot, summaryResult, PlanOptions{
 				ProjectRoot:         projectRoot,
 				ExcludeDirs:         excludeDirs,
 				SkillName:           skillgen.ConfiguredSkillName(projectConfig, s.configRepo.GetSkillsConfig()),
@@ -339,24 +347,16 @@ func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeS
 		RequiredContent:      make(map[string][]string),
 		AllowedExternalRoots: allowedExternalRoots,
 	}
-	hasArchitectureDoc := false
 	if plan != nil {
 		for _, file := range plan.Files {
 			requirements.ExpectedFiles = append(requirements.ExpectedFiles, file.Path)
-			if file.Path == "references/architecture.md" {
-				hasArchitectureDoc = true
-			}
 		}
 	}
 	if snapshot.RenderProfile == nil {
 		return requirements
 	}
-	authorityTarget := "SKILL.md"
-	if hasArchitectureDoc {
-		authorityTarget = "references/architecture.md"
-	}
 	for _, rule := range nonResourceEngineeringRules(snapshot.RenderProfile.EngineeringRules) {
-		requirements.RequiredContent[authorityTarget] = append(requirements.RequiredContent[authorityTarget], rule.Rule)
+		requirements.RequiredContent["references/project-spec.md"] = append(requirements.RequiredContent["references/project-spec.md"], rule.Rule)
 	}
 	for _, rule := range snapshot.RenderProfile.EngineeringRules {
 		if rule.CommandPolicy == "" {
@@ -365,7 +365,7 @@ func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeS
 		requirements.RequiredContent["SKILL.md"] = append(requirements.RequiredContent["SKILL.md"], rule.Title, rule.CommandPolicy)
 	}
 	for _, coverage := range snapshot.RenderProfile.AuthorityCoverage {
-		requirements.RequiredContent[authorityTarget] = append(requirements.RequiredContent[authorityTarget], coverage.Source)
+		requirements.RequiredContent["references/project-spec.md"] = append(requirements.RequiredContent["references/project-spec.md"], coverage.Source)
 	}
 	return requirements
 }

@@ -22,7 +22,7 @@ func ReplaceWithinRoot(projectRoot, outputPath string, build func(staging string
 }
 
 // SyncWithinRoot 在 staging 目录构建并通过校验后增量同步到目标目录：
-// 仅删除上一次 manifest 清单内或经指纹核验的 v1.0.x 遗留碎片文件，绝不误删用户自定义文件。
+// 仅删除上一次 manifest 清单内或经指纹核验的 v1.1.0 遗留扁平文件，绝不误删用户自定义文件。
 func SyncWithinRoot(projectRoot, outputPath, manifestPath string, build func(staging string) error) error {
 	managedFiles := readManagedFilesForSync(projectRoot, outputPath, manifestPath)
 	syncOpts := fileio.SyncDirOptions{
@@ -33,11 +33,7 @@ func SyncWithinRoot(projectRoot, outputPath, manifestPath string, build func(sta
 		syncOpts.IsLegacyManaged = func(rel string) bool {
 			return isLegacyManagedSkillFile(outputPath, rel)
 		}
-		if err := fileio.SyncDirWithOptions(outputPath, syncOpts, build); err != nil {
-			return err
-		}
-		cleanupEmptyLegacyDirs(outputPath)
-		return nil
+		return fileio.SyncDirWithOptions(outputPath, syncOpts, build)
 	}
 	if err := detachManagedSymlinkAtOutput(projectRoot, outputPath, manifestPath); err != nil {
 		return err
@@ -59,11 +55,7 @@ func SyncWithinRoot(projectRoot, outputPath, manifestPath string, build func(sta
 		}
 		return nil
 	}
-	if err := fileio.SyncDirWithOptions(canonicalTarget, syncOpts, build); err != nil {
-		return err
-	}
-	cleanupEmptyLegacyDirs(canonicalTarget)
-	return nil
+	return fileio.SyncDirWithOptions(canonicalTarget, syncOpts, build)
 }
 
 // readManagedFilesForSync 读取当前目标 manifest 的受管文件清单；若当前 manifest 缺失，

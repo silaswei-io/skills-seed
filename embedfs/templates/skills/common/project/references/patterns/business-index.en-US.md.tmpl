@@ -1,0 +1,20 @@
+# Business Pattern Map
+
+**Pattern Count**: {{.PatternCount}}
+**Last Updated**: {{.LastUpdated}}
+
+This page routes business rules by stable source module. Match the task's module, business action, or changed path, read only the relevant module reference, then confirm boundaries against current source.
+
+{{if .RelatedReferences}}## Related References
+
+{{range .RelatedReferences}}- [{{.Title}}]({{.Path}}): {{.Reason}}
+{{end}}
+{{end}}
+{{if .Modules}}## Module Index
+
+{{range .Modules}}### [{{.Title}}]({{.ReferencePath}}) ({{len .Items}})
+
+{{range .Items}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}: `{{(index . 0).DisplayLocation}}`{{end}}
+{{end}}
+{{end}}
+{{end}}

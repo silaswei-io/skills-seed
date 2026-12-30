@@ -32,58 +32,37 @@ Read the full workflow before testing, deploying, releasing, or accepting change
 {{end}}
 {{end}}{{if .AuthorityPaths}}**Authoritative repo docs**: {{range $i, $path := .AuthorityPaths}}{{if $i}}, {{end}}`{{$path}}`{{end}} (verify applicable originals before editing; explicit constraints outrank code and learned summaries).
 
-{{end}}{{if .HasKnowledge}}{{if .DirectoryOverview}}## Core Directory Overview
+{{end}}{{if .HasKnowledge}}## On-Demand Read Rules
 
-{{if .HasDirectoryFileCounts}}| Directory | Files | Core Responsibility / Key Capabilities |
-| --- | ---: | --- |
-{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{.FileCount}} | {{mdCell .Summary}} |
-{{end}}{{else}}| Directory | Core Responsibility / Key Capabilities |
-| --- | --- |
-{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{mdCell .Summary}} |
-{{end}}{{end}}
-{{end}}{{if .ReusableEntries}}## Core Reusable Entries
+1. **Editing code in a specific module** -> {{if .ModuleIndex}}Open the single matching `references/modules/<mod>.md` from the Module Retrieval Table below{{if .References.ProjectSpec}} (check [Project Spec](./references/project-spec.md) first for interface, contract, or generation boundaries){{end}}, then verify safeguards in current source.{{else if .References.KeyModules}}Check [Key Modules](./references/modules.md){{if .References.ProjectSpec}} and [Project Spec](./references/project-spec.md){{end}} to locate ownership, then verify safeguards in current source.{{else if .References.ProjectSpec}}Read [Project Spec](./references/project-spec.md) for authoritative boundaries, then use the reference shelf below and verify in current source.{{else}}Use the reference shelf below to locate relevant patterns, then verify safeguards in current source.{{end}}
+2. **Adding shared utilities or core logic** -> {{if .References.BusinessMethods}}Check [Capability Entry Index](./references/business-methods.md) first to reuse or extend existing capabilities before introducing new ones.{{else}}Inspect nearby source and pattern references first to reuse or extend existing capabilities before introducing new ones.{{end}}
+3. **Tracing call chains, callers, or blast radius** -> {{if and .HasNavigation (gt .IndexedSymbols 0)}}Run `skills-seed codegraph query "<keyword>"` along with `callers` / `callees` / `impact` / `trace` (see [Local Code Navigation](./references/code-navigation.md)) instead of guessing.{{else if .HasNavigation}}Follow [Local Code Navigation](./references/code-navigation.md) with direct source search to verify call paths instead of guessing.{{else}}Verify call paths and blast radius via direct source search and tests instead of guessing.{{end}}
 
-Check these verified entry points before writing new code; reuse or extend existing capabilities unless they cannot satisfy the requirement.
+{{if .ModuleIndex}}## Module Knowledge Retrieval Table
 
-| Entry | Source Location | When to Reuse / Avoid Rewriting |
+| Source Directory | Retrieval Keywords & Risk Signals | Direct Doc |
 | --- | --- | --- |
-{{range .ReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
+{{range .ModuleIndex}}| `{{mdCell .Path}}` | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
 {{end}}
-{{if .HasEntriesDoc}}{{if gt .RemainingReusableCount 0}}See [Reusable Entries & Contracts](./references/entries.md) for the remaining {{.RemainingReusableCount}} entries and full descriptions, signatures, prerequisites, and return semantics.{{else}}See [Reusable Entries & Contracts](./references/entries.md) for full descriptions, signatures, prerequisites, and return semantics.{{end}}
-{{else if .InlineEntriesBody}}
-{{.InlineEntriesBody}}
+{{end}}{{if or .ShelfCoreReferences .ShelfPatternReferences}}## Reference Shelf
+
+{{range .ShelfCoreReferences}}- **[{{.Title}}]({{.Path}})** — {{.Description}}
+{{end}}{{if .ShelfPatternReferences}}- **Patterns**: {{range $i, $item := .ShelfPatternReferences}}{{if $i}} · {{end}}[{{$item.Title}}]({{$item.Path}}){{end}}
 {{end}}
-{{end}}{{if .Constraints}}## High-Risk Pitfalls & Key Constraints
-
-Verify current source and safeguards when changes touch these boundaries; explicit authoritative rules outrank code observations.
-
-{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}} (scope `{{.Scope}}`){{end}}{{if .Anchors}} ({{range $i, $loc := .Anchors}}{{if $i}}, {{end}}{{mdCode $loc.Location}}{{if $loc.Symbol}} ({{mdCode $loc.Symbol}}){{end}}{{end}}){{end}}: {{.Summary}}
-{{if and .HardConstraint .Description}}  - Context: {{.Description}}
-{{end}}{{if and .HardConstraint .Rule}}  - Rule: {{.Rule}}
-{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: {{mdCode .BadExample}}
-{{end}}{{end}}
-{{if .HasConstraintsDoc}}{{if gt .RemainingConstraintCount 0}}See [Business Constraints & Pattern Details](./references/constraints.md) for the remaining {{.RemainingConstraintCount}} constraints and full pattern details (including source anchors, hard-constraint rules, and anti-patterns).{{else}}See [Business Constraints & Pattern Details](./references/constraints.md) for full source anchors, hard-constraint rules, and anti-patterns.{{end}}
+{{end}}{{else}}{{if .WorkflowReferences}}Select the matching entry from "User Workflows" and read the full document before executing; do not invent project facts when learned code patterns and profile data are absent.
+{{else}}Routes user-maintained rules and workflows only; do not invent project facts when learned code patterns and profile data are absent.
+{{end}}{{if .HasNavigation}}
+- **[Local Code Navigation](./references/code-navigation.md)** — CodeGraph index status and source navigation guide
 {{end}}
-{{end}}{{if .InlineArchitectureBody}}{{.InlineArchitectureBody}}
-
-{{end}}{{if .InlineIDLContracts}}{{.InlineIDLContracts}}
-
-{{end}}{{if .InlineBindingsSummary}}{{.InlineBindingsSummary}}
-
 {{end}}{{if .HasNavigation}}{{if gt .IndexedSymbols 0}}## Live CodeGraph Queries
 
-- Find symbols and entry points: `skills-seed codegraph query "<keyword>"` (auto incremental sync; {{.IndexedFiles}} indexed files{{if .UnindexedFiles}}, {{.UnindexedFiles}} unindexed — inspect source directly{{end}}{{if .SkippedBindingFiles}}, {{.SkippedBindingFiles}} generated binding files skipped{{if .HasBindingsSummary}}, see [Generated Bindings API Summary](./references/bindings-summary.md){{end}}{{end}}).
-- Trace call chains and blast radius: `skills-seed codegraph callers <id>` / `callees <id>` / `impact <id>` / `trace <from> <to>` (static graph omits dynamic dispatch and cross-service calls; verify in source).
+- Find symbols & entries: `skills-seed codegraph query "<keyword>"` (auto incremental sync; {{.IndexedFiles}} indexed files{{if .UnindexedFiles}}, {{.UnindexedFiles}} unindexed — inspect source directly{{end}}{{if .SkippedBindingFiles}}, {{.SkippedBindingFiles}} generated binding files skipped{{if .HasBindingsSummary}}, see [Generated Bindings API Summary](./references/bindings-summary.md){{end}}{{end}}).
+- Trace calls & impact: `skills-seed codegraph callers <id>` / `callees <id>` / `impact <id>` / `trace <from> <to>` (static graph omits dynamic dispatch and cross-service calls; verify in source).
 {{else}}## Code Navigation
 
-- {{.IndexedFiles}} files scanned with 0 queryable symbols{{if .UnindexedFiles}} ({{.UnindexedFiles}} unindexed){{end}}{{if .SkippedBindingFiles}}, {{.SkippedBindingFiles}} generated binding files skipped{{if .HasBindingsSummary}} (see [Generated Bindings API Summary](./references/bindings-summary.md)){{end}}{{end}}; locate implementations via the directory overview, direct source search, and repository docs.
+- {{.IndexedFiles}} files scanned with 0 queryable symbols{{if .UnindexedFiles}} ({{.UnindexedFiles}} unindexed){{end}}{{if .SkippedBindingFiles}}, {{.SkippedBindingFiles}} generated binding files skipped{{if .HasBindingsSummary}} (see [Generated Bindings API Summary](./references/bindings-summary.md)){{end}}{{end}}; locate implementations via directory structure, direct source search, and repository docs.
 - Verify current source and tests before reusing or introducing components instead of relying on a static call graph.
 {{end}}
-{{end}}{{if .References}}## On-Demand References
-
-{{range .References}}- **[{{.Title}}]({{.Path}})** - {{.Description}}
-{{end}}
-{{end}}{{else}}Routes user-maintained rules and workflows only; do not invent project facts when learned code patterns and profile data are absent.
 {{end}}{{if includeSkillsSeedGeneratedNotice}}---
 
 *Generated by [skills-seed](https://github.com/silaswei-io/skills-seed).*

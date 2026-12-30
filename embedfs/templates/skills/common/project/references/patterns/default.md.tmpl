@@ -1,0 +1,70 @@
+# {{.Category}} 模式概览
+
+**分类**: {{.Category}}
+**模式数量**: {{.PatternCount}}
+**最后更新**: {{.LastUpdated}}
+
+---
+
+## 概述
+
+本页用于定位 {{.Category}} 分类下的 {{.PatternCount}} 个源码证据模式。
+
+{{if .RelatedReferences}}
+## 相关参考
+
+本页只覆盖 {{.Category}} 分类约定；如果任务跨到下列边界，继续读取对应 reference。
+
+{{range .RelatedReferences}}
+- [{{.Title}}]({{.Path}}): {{.Reason}}
+{{end}}
+{{end}}
+
+{{if gt (len .PatternObjects) 5}}
+## 目录
+
+{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{nextAnchor $usedAnchors .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{end}}{{end}}
+{{end}}
+
+{{if .PatternObjects}}
+{{if .ClaimGroups}}
+## 用户规则与可复用解决方案
+
+{{range .ClaimGroups}}
+### {{.Title}}
+
+{{.Description}}
+
+{{range .Claims}}
+- **{{.Title}}**{{if .OperationalRisk}} `[operational_risk]`{{end}}{{if .Text}}: {{.Text}}{{end}}
+  - 证据：{{.EvidenceCount}} 个源码文件{{if .Scope}}，范围 `{{.Scope}}`{{end}}
+  {{if .Locations}}- 位置：{{range .Locations}}{{mdCode .}} {{end}}
+{{end}}{{if .BadExample}}  - 反例：{{mdCode .BadExample}}
+{{end}}{{end}}
+
+{{end}}
+{{else}}
+## 可复用解决方案
+
+{{range .PatternObjects}}
+### {{.Name}}
+
+{{if .HighRiskOperational}}- 风险标签：`operational_risk`（核对源码保护边界）
+{{end}}
+{{if .Description}}{{.Description}}
+{{end}}{{if .Rule}}- 用户规则：{{.Rule}}
+{{end}}{{if and .AllowsHardConstraint .BadExample}}- 反例：{{mdCode .BadExample}}
+{{end}}{{if .EvidenceLocations}}- 位置：{{range .EvidenceLocations}}{{mdCode .DisplayLocation}} {{end}}
+{{end}}
+{{end}}
+{{end}}
+
+{{end}}
+
+{{if includeSkillsSeedGeneratedNotice}}
+---
+
+*此文档由 skills-seed 从 {{len .PatternObjects}} 个模式自动生成*
+{{end}}

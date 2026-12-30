@@ -1,0 +1,26 @@
+# {{if .Group.Heading}}{{.Group.Heading}}{{else}}{{.Group.Title}} Capability Entries{{end}}
+
+{{if .Group.Summary}}{{.Group.Summary}}
+
+{{end}}{{range .Group.Methods}}## {{.DisplayName}}
+
+- **Current Location**: `{{.DisplayLocation}}`
+{{if .LocationStatus}}- **Location Status**: `{{.LocationStatus}}`
+{{end}}{{if .HistoricalDisplayLocation}}- **Historical Location**: `{{.HistoricalDisplayLocation}}`
+{{end}}{{if .Module}}- **Module**: `{{.Module}}`
+{{end}}{{if .Type}}- **Type**: {{.Type}}
+{{end}}{{if .Description}}- **Function**: {{.Description}}
+{{end}}
+{{if .Function}}**Entry Signature**
+
+{{mdCodeBlock $.CodeFenceLanguage .Function}}
+{{end}}
+{{if .Prerequisites}}**Prerequisites**: {{.Prerequisites}}
+{{end}}
+{{if .Returns}}**Returns**: {{.Returns}}
+{{end}}
+{{if .Usage}}**Usage**: {{.Usage}}
+{{end}}
+---
+
+{{end}}

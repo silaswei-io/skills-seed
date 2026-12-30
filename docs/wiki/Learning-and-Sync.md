@@ -13,7 +13,7 @@ skills-seed codegraph --project api callers "ValidateCredentials"
 skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
 ```
 
-单仓生成的 `SKILL.md` 为 1 跳高密度入口，直接内联项目定位、目录速览表、Top 15 复用入口、Top 8 高风险边界与 2 行 `codegraph` 实时查询提示；完整明细按单一主题按需拆分为 `references/entries.md`（其余复用入口与完整契约）、`references/constraints.md`（全部业务约束与分类模式）和 `references/architecture.md`（权威规范与覆盖、架构依赖摘要及仓内工程测试文档），存在 IDL 契约或生成绑定时额外按需生成 `references/idl-contracts.md` 与 `references/bindings-summary.md`（体量不足独立成页的主题自动无损内联至 `SKILL.md` 以保证 0 微文件），升级同步时自动回收旧版深层碎片文件、过渡态旧 `reference.md` 与空目录。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
+单仓生成轻量清爽的外层 `SKILL.md`（~3–5KB，含项目定位、前置命令边界与规则/工作流、3 条可执行的按需条件触发规则、2 跳直达的「模块知识直达检索表」、紧凑分层参考书架与 2 行 `codegraph` 实时查询提示）；详细知识按经典分层结构按需落盘至 `references/`：`modules/<mod>.md`（单模块 1.5–4KB 业务模式块）、`business-methods.md` 与 `business-methods/*.md`（可复用能力入口与完整契约）、`patterns/*.md`（分类源码模式）、`modules.md`、`project-overview.md`、`project-spec.md`、`project-docs.md`、`code-navigation.md`，以及存在 IDL 契约或生成绑定时按需生成的 `idl-contracts.md` 与 `bindings-summary.md`。从旧版扁平产物升级同步时，会自动经 manifest 与严格指纹核验安全清理遗留扁平文件（`references/entries.md`、`constraints.md`、`architecture.md` 与过渡态 `reference.md`）。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
 
 在隔离 Git linked worktree（同时兼容普通 `git worktree`、`git -C <submodule> worktree add` 直接 submodule worktree 与 superproject worktree 内检出的 submodule）中缺少本地 `.codegraph/codegraph.db` 时，`skills-seed codegraph` 会自动校验并绝对只读回退查询主工作树索引（绝不对主仓执行写入、加锁、schema 升级、compact 或删库），保持 `stdout` 纯 JSON，并在 `stderr` 输出回退提示（若 HEAD 分叉或存在未提交脏文件，附过期提醒及 `skills-seed sync` 刷新命令）。
 
@@ -35,7 +35,7 @@ skills-seed sync --semantic --focus internal/order --context "确认取消订单
 
 | 目标 | 命令 | 是否生成 Skills |
 |---|---|---|
-| 日常零 LLM 极速更新索引与产物 | `skills-seed sync` | 是，有变更或缺失产物时刷新并回收旧碎片 |
+| 日常零 LLM 极速更新索引与产物 | `skills-seed sync` | 是，有变更或缺失产物时刷新并安全清理旧版扁平遗留文件 |
 | 签名级增量语义精炼并刷新产物 | `skills-seed sync --semantic` / `--focus <path>` | 是 |
 | 预览哪些文件会参与同步与生成 | `skills-seed sync --dry-run` | 否 |
 | 实时只读查询符号、调用链与影响面 | `skills-seed codegraph query/callers/impact/...` | 否（worktree 缺本地库时只读回退主仓） |

@@ -41,10 +41,10 @@ func TestGenerateSkillsProjectsRuleFromSeedIntoSkillRoot(t *testing.T) {
 	require.FileExists(t, filepath.Join(seedPath, "rules", "foundation", "RULE.md"))
 }
 
-func TestReferenceRelativeRuleLinksResolveFromReferencesDirectory(t *testing.T) {
+func TestProjectSpecRuleReferencesResolveFromReferencesDirectory(t *testing.T) {
 	refs := []RuleReference{{Path: "./rules/foundation.md"}}
 
-	got := referenceRelativeRuleLinks(refs)
+	got := projectSpecRuleReferences(refs)
 
 	require.Equal(t, "../rules/foundation.md", got[0].Path)
 	require.Equal(t, "./rules/foundation.md", refs[0].Path)
@@ -87,19 +87,14 @@ func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *
 
 	profileRepo := &mocks.MockProjectProfileRepository{GetFn: func(context.Context) (*domain.ProjectProfile, error) {
 		return &domain.ProjectProfile{
-			ProjectName:  "billing",
-			Language:     "go",
-			Summary:      "负责账单结算与出账任务编排",
-			Architecture: "Layered billing service",
-			Frameworks:   []string{"gRPC", "cobra"},
+			ProjectName: "billing",
+			Language:    "go",
+			Summary:     "负责账单结算与出账任务编排",
 			EngineeringRules: []domain.EngineeringRule{
 				{Title: "Verify", Rule: "Run unit tests before merge", Source: "AGENTS.md", Evidence: []string{"AGENTS.md"}},
 			},
 			AuthorityCoverage: []domain.AuthorityCoverage{
-				{Source: "AGENTS.md", Sections: []string{"Testing"}},
-			},
-			KeyModules: []domain.ModuleInfo{
-				{Name: "billing", Path: "internal/billing", Description: "billing orchestration"},
+				{Source: "AGENTS.md"},
 			},
 		}, nil
 	}}
@@ -120,10 +115,8 @@ func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *
 	require.Contains(t, skillDoc, "`internal/storage/**`")
 	require.NotContains(t, skillDoc, "services/catalog")
 
-	archDoc := readGeneratedFile(t, childSkillOut, "references", "architecture.md")
-	require.Contains(t, archDoc, "../"+wantRelFromSkill)
-	require.NoFileExists(t, filepath.Join(childSkillOut, "references", "reference.md"))
-	require.NoFileExists(t, filepath.Join(childSkillOut, "references", "project-spec.md"))
+	specDoc := readGeneratedFile(t, childSkillOut, "references", "project-spec.md")
+	require.Contains(t, specDoc, "../"+wantRelFromSkill)
 
 	// 子项目自身技能目录下不冗余复制工作区规则文件，且回链物理文件真实可读。
 	require.NoFileExists(t, filepath.Join(childSkillOut, "rules", "storage-layer-boundary.md"))

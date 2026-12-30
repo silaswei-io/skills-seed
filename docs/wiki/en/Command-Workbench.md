@@ -24,7 +24,7 @@
 | `auth` | Configuring, checking, or clearing global LLM credentials | `skills-seed auth status` | Run `sync --semantic`, `rule`, or `workflow` |
 | `workspace add` / `remove` | Registering or removing workspace child projects | `skills-seed workspace add .` | Run `sync` at the root |
 | `sync --dry-run` | Confirming sync file scope and readiness | `skills-seed sync --dry-run --focus <path>` | Adjust excludes or run `sync` |
-| `sync` | Daily end-to-end refresh (zero-LLM default generating one-hop `SKILL.md` + single-topic `references/` and cleaning legacy fragments & transitional `reference.md`; optional `--semantic`) | `skills-seed sync` | Review output and `status` |
+| `sync` | Daily end-to-end refresh (zero-LLM default generating lightweight `SKILL.md` with module retrieval table + classic layered `references/` and safely cleaning legacy flattened files; optional `--semantic`) | `skills-seed sync` | Review output and `status` |
 
 `--context` and `--context-path` add background only to one sync run. They do not persist as a Rule, Workflow, or Pattern. Use Rules and Workflows for durable constraints and procedures.
 
