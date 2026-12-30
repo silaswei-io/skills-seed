@@ -12,8 +12,8 @@ import (
 )
 
 // ProgramVersion 是 `skills-seed --version` 展示的 CLI 版本。
-// 发布构建可通过 -ldflags="-X github.com/silaswei-io/skills-seed/internal/metadata.ProgramVersion=v1.0.1" 覆盖。
-var ProgramVersion = "v1.0.1"
+// 发布构建可通过 -ldflags="-X github.com/silaswei-io/skills-seed/internal/metadata.ProgramVersion=v1.1.0" 覆盖。
+var ProgramVersion = "v1.1.0"
 
 const (
 	UnavailableHash = "unavailable"

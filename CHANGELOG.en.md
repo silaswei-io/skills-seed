@@ -2,6 +2,30 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.1.0]
+
+> Released: 2026-12-30
+
+### 1-Hop High-Density `SKILL.md`, Topic-Scoped References & Lossless Micro-File Inlining
+
+- **Flattened 1-hop entry with topic-scoped reference pages**: Restructured single-repository Skill output into a high-density `SKILL.md` entry paired with cohesive topic references (`references/entries.md`, `references/constraints.md`, `references/architecture.md`, plus on-demand `idl-contracts.md`, `bindings-summary.md`, and `cross-project-rules.md`), reducing Agent routing hops.
+- **Unified `ReferenceDoc` pre-render & lossless inline pipeline**: Routed all reference pages through a single data model and `IsMicroReferenceMarkdown` guard so compact pages inline losslessly into `SKILL.md` with no dead links, no heading-level skips, and zero micro-files; preserved full `BusinessMethod.Description` and complete `Usage`, full `Layer.Responsibilities` and all `Layer.Files`, hard-constraint descriptions, and all source anchors with zero information loss.
+
+### Safe Legacy Fragment Reclamation & Managed Child Skill Symlinks
+
+- **Automatic legacy fragment cleanup with hardened path primitives**: In-place `sync` automatically reclaims legacy v1.0.1 multi-hop fragments and empty directories using multi-feature conjunctive template-header fingerprints guarded by per-segment `Lstat` symlink rejection, `CanonicalWithinRoot` verification, and exact directory-name matching so user-authored files remain untouched.
+- **Optional `workspace.expose_child_skills` & two-phase managed symlink sync**: Added YAML round-trip support for `workspace.expose_child_skills`, unified managed root/child symlink lifecycle and stale degraded-record convergence (preventing Windows degradation loops), switched workspace root updates to two-phase prune-then-create syncing, and scoped `WorkspaceOverviewChildReferencesDrifted` to the routing table section with child `SKILL.md` rename detection.
+
+### Zero-Write Git / Submodule Worktree Fallback for CodeGraph
+
+- **Read-only main-repo fallback across 4 Git/Submodule worktree topologies**: Refined `isGitBoundaryDir` to stop nested linked worktrees and worktree submodules from leaking into parent `.skills-seed` while allowing normal main-repo submodules to walk upward, and enabled automatic read-only fallback to the main repository's `.codegraph/codegraph.db` with accurate `HEAD`, gitlink, and orphan staleness detection.
+- **Unified `gitRunner` & zero-write SQLite read-only snapshot channel**: Centralized read-only Git execution with full `GIT_*` environment sanitization, `--no-optional-locks`, `-c core.fsmonitor=false`, and `--local`; upgraded `bridge.cjs` strict read-only queries to use Go-managed `0700` snapshot temp directories, `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`, `bigint` metadata checks, and isolated-copy hot `-wal`/`-journal` recovery so main repositories experience physically zero writes and zero created files even under `0555` permissions.
+
+### First-Class ReadOnly Mode & CommonMark-Safe Rendering Primitives
+
+- **Explicit `ReadOnly` runtime mode contract**: Established first-class read-only execution across `bootstrap` and `container` so `codegraph`, `status`, and `sync --dry-run` (including workspace child containers) uniformly skip log writes, obsolete snapshot cleanup, and implicit default `config.yaml` creation.
+- **CommonMark-safe inline code & fenced block primitives**: Added `mdCode` and dynamic multi-backtick `mdCodeBlock` template primitives with unified 0–3-space CommonMark fence parsing and title-metadata boundary handling so embedded backticks or fenced blocks never corrupt Markdown output or readiness audits.
+
 ## [v1.0.1]
 
 > Released: 2026-12-30
