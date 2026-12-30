@@ -110,12 +110,26 @@ function collectDeclaredDependencies(root, graph, files, nodes, indexed, callEdg
   return [...pairs.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
 }
 
+function isSchemaCorruptError(error) {
+  if (!error) return false;
+  const errcode = Number(error.errcode);
+  // 11 = SQLITE_CORRUPT, 26 = SQLITE_NOTADB
+  if (errcode === 11 || errcode === 26) return true;
+  const text = `${error.errstr || ''} ${error.code || ''} ${error.message || ''}`.toLowerCase();
+  return text.includes('sqlite_corrupt') ||
+    text.includes('database disk image is malformed') ||
+    text.includes('sqlite_notadb') ||
+    text.includes('file is not a database') ||
+    text.includes('no such table: schema_versions');
+}
+
 function inspectSchema(root) {
   const database = path.join(root, '.codegraph', 'codegraph.db');
   if (!fs.existsSync(database)) return { status: 'missing', version: 0 };
   let db;
   try {
     db = new DatabaseSync(database, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 5000');
     const row = db.prepare('SELECT MAX(version) AS version FROM schema_versions').get();
     const version = Number(row?.version ?? 0);
     if (version > CURRENT_SCHEMA_VERSION) {
@@ -124,12 +138,12 @@ function inspectSchema(root) {
     if (version <= 0) return { status: 'corrupt', version };
     return { status: version < CURRENT_SCHEMA_VERSION ? 'needs_upgrade' : 'current', version };
   } catch (error) {
-    if (String(error?.message || '').includes('differs from selected runtime schema')) {
-      throw error;
+    if (isSchemaCorruptError(error)) {
+      return { status: 'corrupt', version: 0 };
     }
-    return { status: 'corrupt', version: 0 };
+    throw error;
   } finally {
-    db?.close();
+    try { db?.close(); } catch {}
   }
 }
 
@@ -143,8 +157,10 @@ function removeDatabaseFiles(root) {
 function compactFailedUnresolvedRefs(root) {
   const database = path.join(root, '.codegraph', 'codegraph.db');
   if (!fs.existsSync(database)) return;
-  const db = new DatabaseSync(database);
+  let db;
   try {
+    db = new DatabaseSync(database);
+    db.exec('PRAGMA busy_timeout = 5000');
     const columns = db.prepare('PRAGMA table_info(unresolved_refs)').all();
     if (!Array.isArray(columns) || !columns.some(col => col?.name === 'status')) {
       return;
@@ -160,9 +176,53 @@ function compactFailedUnresolvedRefs(root) {
       }
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     }
+  } catch {
+    // 压缩无解引用为 best-effort 维护操作，遇到锁竞争或只读权限不得丢弃已完成的扫描结果。
   } finally {
-    db.close();
+    try { db?.close(); } catch {}
   }
+}
+
+function isRuntimeFatalErrorEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const severity = String(entry.severity || '').toLowerCase();
+  if (severity === 'warning') return false;
+  const code = String(entry.code || '').toLowerCase();
+  const message = String(entry.message || '').toLowerCase();
+  if (code === 'parser_error') return true;
+  return message.includes('could not acquire file lock') ||
+    message.includes('failed to initialize') ||
+    message.includes('failed to get parser');
+}
+
+// filterScannedFiles 忽略 severity === 'warning' 的非致命告警，将单文件解析失败隔离并排除出 indexed（自动归入 unindexed），
+// 仅在运行时/语法初始化级故障时抛出错误中止全仓扫描。
+function filterScannedFiles(allFiles, allowed, failedFilePaths, syncErrors) {
+  for (const err of (syncErrors || [])) {
+    if (isRuntimeFatalErrorEntry(err)) {
+      throw new Error(`CodeGraph runtime error: ${err.message || err.code || 'unknown error'}`);
+    }
+  }
+  const excluded = new Set((failedFilePaths || []).filter(file => allowed.has(file)));
+  const kept = [];
+  for (const file of (allFiles || [])) {
+    if (!allowed.has(file.path)) continue;
+    const errs = Array.isArray(file.errors) ? file.errors : [];
+    const fatal = errs.find(isRuntimeFatalErrorEntry);
+    if (fatal) {
+      throw new Error(`CodeGraph runtime/grammar error on ${file.path}: ${fatal.message || fatal.code}`);
+    }
+    if (excluded.has(file.path)) {
+      continue;
+    }
+    const hardErrors = errs.filter(entry => String(entry?.severity || 'error').toLowerCase() !== 'warning');
+    if (hardErrors.length > 0 && Number(file.nodeCount ?? 0) === 0) {
+      excluded.add(file.path);
+      continue;
+    }
+    kept.push(file);
+  }
+  return kept;
 }
 
 async function main() {
@@ -189,12 +249,8 @@ async function main() {
         graph = await CodeGraph.init(root, { index: false });
       }
       // 共享标准索引时只筛选本轮快照，不删除其他工具已索引的文件。
-      const result = paths.length > 0 ? await graph.sync({ paths }) : { failedFilePaths: [] };
-      const failedPaths = (result.failedFilePaths || []).filter(file => allowed.has(file));
-      if (failedPaths.length) throw new Error(`CodeGraph could not parse: ${failedPaths.join(', ')}`);
-      const files = graph.getFiles().filter(file => allowed.has(file.path));
-      const failed = files.filter(file => file.errors?.length);
-      if (failed.length) throw new Error(`CodeGraph extraction errors: ${failed.map(file => file.path).join(', ')}`);
+      const result = paths.length > 0 ? await graph.sync({ paths }) : { failedFilePaths: [], errors: [] };
+      const files = filterScannedFiles(graph.getFiles(), allowed, result.failedFilePaths, result.errors);
       const indexed = new Set(files.map(file => file.path));
       const nodes = graph.getNodesInFiles(files.map(file => file.path));
       const callable = nodes.filter(node => node.kind === 'function' || node.kind === 'method' || node.kind === 'route' || node.kind === 'component');

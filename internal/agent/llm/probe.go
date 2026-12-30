@@ -6,10 +6,15 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/silaswei-io/skills-seed/internal/agent"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 )
 
-const defaultProbeTimeout = 15 * time.Second
+const (
+	defaultProbeTimeout = 15 * time.Second
+	// defaultProbeMaxOutputTokens 为推理/思考模型预留充足输出预算，避免 16 tokens 被思考过程耗尽触发 MAX_TOKENS。
+	defaultProbeMaxOutputTokens int64 = 512
+)
 
 // ProbeResult 描述轻量连通性探针的执行结果。
 type ProbeResult struct {
@@ -30,19 +35,25 @@ func ProbeWithHTTPClient(ctx context.Context, cfg config.ResolvedLLMConfig, http
 	if err := config.ValidateLLMProvider(cfg.Provider); err != nil {
 		return ProbeResult{}, err
 	}
+	if err := config.ValidateLLMBaseURL(cfg.BaseURL); err != nil {
+		return ProbeResult{}, err
+	}
 	if !cfg.HasCredentials() {
 		if credErr := cfg.CredentialError(); credErr != nil {
 			return ProbeResult{}, credErr
 		}
 		return ProbeResult{}, fmt.Errorf("missing API key for provider %q", cfg.Provider)
 	}
+	// 探针显式关闭推理思考，避免推理模型在最小连通性校验中浪费 token 或因长度截断失败。
+	cfg.ReasoningEffort = config.ReasoningEffortOff
 
 	probeCtx, cancel := context.WithTimeout(ctx, defaultProbeTimeout)
 	defer cancel()
+	probeCtx = agent.WithMinimumReasoningEffort(probeCtx, config.ReasoningEffortOff)
 
 	a := NewWithHTTPClient(cfg, nil, httpClient)
 	start := time.Now()
-	resp, err := a.callProvider(probeCtx, "Reply with OK.", "", "", "", 16)
+	resp, err := a.callProvider(probeCtx, "Reply with OK.", "", "", "", defaultProbeMaxOutputTokens)
 	duration := time.Since(start)
 	if err != nil {
 		return ProbeResult{

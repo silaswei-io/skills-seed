@@ -89,9 +89,10 @@ func embeddedRuntimeHome(ctx context.Context) (string, error) {
 	cached := embeddedHomeCache[cache]
 	embeddedHomeMu.RUnlock()
 	if cached != "" {
-		if _, err := os.Stat(filepath.Join(cached, ".complete")); err == nil {
+		if _, err := os.Stat(filepath.Join(cached, ".complete")); err == nil && validateRuntime(cached) == nil {
 			return cached, nil
 		}
+		invalidateEmbeddedHome(cache, cached)
 	}
 
 	parent := filepath.Join(cache, "skills-seed", "codegraph", Version)
@@ -127,11 +128,10 @@ func embeddedRuntimeHome(ctx context.Context) (string, error) {
 	}
 	defer lock.Unlock()
 	if _, err := os.Stat(filepath.Join(target, ".complete")); err == nil {
-		if err := validateRuntime(target); err != nil {
-			return "", err
+		if validateRuntime(target) == nil {
+			cacheEmbeddedHome(cache, target)
+			return target, nil
 		}
-		cacheEmbeddedHome(cache, target)
-		return target, nil
 	}
 	staging, err := os.MkdirTemp(parent, ".extract-")
 	if err != nil {
@@ -142,6 +142,10 @@ func embeddedRuntimeHome(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(staging, ".complete"), []byte(digest), 0600); err != nil {
+		return "", err
+	}
+	// 持文件锁下先清理残留或损坏的 target 目录，再原子重命名完成自愈替换。
+	if err := os.RemoveAll(target); err != nil {
 		return "", err
 	}
 	if err := os.Rename(staging, target); err != nil {
@@ -157,6 +161,14 @@ func embeddedRuntimeHome(ctx context.Context) (string, error) {
 func cacheEmbeddedHome(cacheDir, target string) {
 	embeddedHomeMu.Lock()
 	embeddedHomeCache[cacheDir] = target
+	embeddedHomeMu.Unlock()
+}
+
+func invalidateEmbeddedHome(cacheDir, expected string) {
+	embeddedHomeMu.Lock()
+	if embeddedHomeCache[cacheDir] == expected {
+		delete(embeddedHomeCache, cacheDir)
+	}
 	embeddedHomeMu.Unlock()
 }
 

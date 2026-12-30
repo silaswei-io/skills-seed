@@ -2,6 +2,7 @@
 package repositoryscope
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -80,22 +81,50 @@ func matchPattern(filePath, pattern string) bool {
 	}
 	if strings.HasPrefix(pattern, "**/") {
 		suffixPattern := strings.TrimPrefix(pattern, "**/")
+		if suffixPattern == "" {
+			return false
+		}
 		if strings.HasSuffix(suffixPattern, "/**") {
 			dir := strings.TrimSuffix(suffixPattern, "/**")
-			return filePath == dir || strings.HasPrefix(filePath, dir+"/") || strings.Contains(filePath, "/"+dir+"/")
+			if dir == "" {
+				return false
+			}
+			// 同时匹配顶层目录、深层子路径以及嵌套目录本身（如 apps/web/.next），使 WalkDir 可及时 SkipDir 裁剪。
+			return filePath == dir ||
+				strings.HasPrefix(filePath, dir+"/") ||
+				strings.Contains(filePath, "/"+dir+"/") ||
+				strings.HasSuffix(filePath, "/"+dir)
 		}
-		if ok, _ := filepath.Match(suffixPattern, filepath.Base(filePath)); ok {
-			return true
+		// 单段 **/pattern 与多段 **/a/b 均强制路径段边界匹配，避免 **/out 误杀 internal/layout。
+		if !strings.Contains(suffixPattern, "/") {
+			ok, _ := path.Match(suffixPattern, path.Base(filePath))
+			return ok
 		}
-		return strings.HasSuffix(filePath, strings.TrimPrefix(suffixPattern, "*"))
+		return matchPathSuffixSegments(filePath, suffixPattern)
 	}
 	if !strings.Contains(pattern, "/") {
-		if ok, _ := filepath.Match(pattern, filepath.Base(filePath)); ok {
+		if ok, _ := path.Match(pattern, path.Base(filePath)); ok {
 			return true
 		}
 	}
-	ok, _ := filepath.Match(pattern, filePath)
+	ok, _ := path.Match(pattern, filePath)
 	return ok
+}
+
+func matchPathSuffixSegments(filePath, suffixPattern string) bool {
+	fileSegs := strings.Split(filePath, "/")
+	patSegs := strings.Split(suffixPattern, "/")
+	if len(patSegs) == 0 || len(patSegs) > len(fileSegs) {
+		return false
+	}
+	tail := fileSegs[len(fileSegs)-len(patSegs):]
+	for i := range patSegs {
+		ok, err := path.Match(patSegs[i], tail[i])
+		if err != nil || !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func hasDotPrefixedSegment(filePath string) bool {

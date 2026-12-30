@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 )
+
+const defaultOpenAIProductionBaseURL = "https://api.openai.com/v1/"
 
 func (a *Agent) newOpenAIClient() openai.Client {
 	apiKey := strings.TrimSpace(a.cfg.APIKey)
@@ -20,25 +25,76 @@ func (a *Agent) newOpenAIClient() openai.Client {
 		apiKey = "local"
 	}
 	opts := []option.RequestOption{
-		option.WithAPIKey(apiKey),
 		option.WithHTTPClient(a.effectiveHTTPClient()),
 		option.WithMaxRetries(0),
 	}
 	if baseURL := normalizeOpenAIBaseURL(a.cfg.BaseURL); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
+		// 自定义 BaseURL 时清理 SDK 从环境默认继承的组织/项目与自定义头，防止泄漏给第三方网关。
+		opts = append(opts,
+			option.WithHeaderDel("OpenAI-Organization"),
+			option.WithHeaderDel("OpenAI-Project"),
+		)
+		for _, headerName := range openAIEnvCustomHeaderNames() {
+			opts = append(opts, option.WithHeaderDel(headerName))
+		}
+		if parsed, err := url.Parse(baseURL); err == nil && parsed != nil && parsed.RawQuery != "" {
+			// ResolveReference 拼接子路径时会丢弃 BaseURL 上的查询串（如 Azure ?api-version=...），
+			// 提取为显式 WithQueryAdd 保持原查询参数完整传递。
+			for key, vals := range parsed.Query() {
+				for _, val := range vals {
+					opts = append(opts, option.WithQueryAdd(key, val))
+				}
+			}
+			parsed.RawQuery = ""
+			opts = append(opts, option.WithBaseURL(parsed.String()))
+		} else {
+			opts = append(opts, option.WithBaseURL(baseURL))
+		}
+	} else {
+		// BaseURL 为空时显式绑定官方 Production 端点并覆写 DefaultClientOptions 注入的 OPENAI_BASE_URL，
+		// 防止环境变量劫持 auth set 探针或将官方 Key 错发给第三方代理。
+		opts = append(opts,
+			option.WithEnvironmentProduction(),
+			option.WithBaseURL(defaultOpenAIProductionBaseURL),
+		)
 	}
+	opts = append(opts, option.WithAPIKey(apiKey))
 	return openai.NewClient(opts...)
 }
 
+func openAIEnvCustomHeaderNames() []string {
+	raw, ok := os.LookupEnv("OPENAI_CUSTOM_HEADERS")
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var names []string
+	for _, line := range strings.Split(raw, "\n") {
+		if colon := strings.Index(line, ":"); colon > 0 {
+			if name := strings.TrimSpace(line[:colon]); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// normalizeOpenAIBaseURL 使用 url.Parse 仅在 Path 末尾补齐 '/'，不破坏原始查询参数（如 ?api-version=...）。
 func normalizeOpenAIBaseURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
-	if !strings.HasSuffix(trimmed, "/") {
-		return trimmed + "/"
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil {
+		if !strings.HasSuffix(trimmed, "/") {
+			return trimmed + "/"
+		}
+		return trimmed
 	}
-	return trimmed
+	if !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	return u.String()
 }
 
 func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
@@ -47,54 +103,81 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
 
+	maxOut := a.effectiveMaxOutputTokens(maxOutputTokens)
+	useLegacyMaxTokens := a.caps.useOpenAILegacyMaxTokens()
 	params := openai.ChatCompletionNewParams{
-		Model:               model,
-		Messages:            []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
-		MaxCompletionTokens: openai.Int(a.effectiveMaxOutputTokens(maxOutputTokens)),
+		Model:    model,
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage(effectivePrompt)},
 	}
-	if effort, ok := openAIReasoningEffort(a.effectiveReasoningEffort(ctx), a.effectiveModel()); ok {
-		params.ReasoningEffort = effort
+	if useLegacyMaxTokens {
+		params.MaxTokens = openai.Int(maxOut)
+	} else {
+		params.MaxCompletionTokens = openai.Int(maxOut)
+	}
+	if !a.caps.isOpenAIReasoningDisabled() {
+		if effort, ok := openAIReasoningEffort(a.effectiveReasoningEffort(ctx), a.effectiveModel()); ok {
+			if effort == shared.ReasoningEffortNone && a.caps.useOpenAIReasoningMinimal() {
+				effort = shared.ReasoningEffortMinimal
+			}
+			params.ReasoningEffort = effort
+		}
 	}
 
 	schemaStr := strictSchema
 	if strings.TrimSpace(schemaStr) == "" {
 		schemaStr = outputSchema
 	}
-	hasSchema := strings.TrimSpace(schemaStr) != ""
-	if hasSchema {
-		schemaMap, err := unmarshalSchemaMap(schemaStr)
-		if err != nil {
-			return providerResponse{}, err
-		}
-		sanitizeOpenAIStrictSchema(schemaMap)
-		schemaName := sanitizeSchemaName(contractName)
-		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
-			OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{
-				JSONSchema: shared.ResponseFormatJSONSchemaJSONSchemaParam{
-					Name:   schemaName,
-					Strict: openai.Bool(true),
-					Schema: schemaMap,
+	schemaStage := 0
+	if strings.TrimSpace(schemaStr) != "" {
+		schemaStage = a.caps.effectiveOpenAISchemaStage(2) // 2=json_schema, 1=json_object, 0=none
+		switch schemaStage {
+		case 2:
+			schemaMap, err := unmarshalSchemaMap(schemaStr)
+			if err != nil {
+				return providerResponse{}, err
+			}
+			sanitizeOpenAIStrictSchema(schemaMap)
+			schemaName := sanitizeSchemaName(contractName)
+			params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
+				OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{
+					JSONSchema: shared.ResponseFormatJSONSchemaJSONSchemaParam{
+						Name:   schemaName,
+						Strict: openai.Bool(true),
+						Schema: schemaMap,
+					},
 				},
-			},
+			}
+		case 1:
+			jsonObj := shared.NewResponseFormatJSONObjectParam()
+			params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
+				OfJSONObject: &jsonObj,
+			}
 		}
 	}
 
-	schemaStage := 0
-	if hasSchema {
-		schemaStage = 2 // 2=json_schema, 1=json_object, 0=none
-	}
 	hasReasoning := params.ReasoningEffort != ""
-	triedMinimalFallback := false
+	triedMinimalFallback := params.ReasoningEffort == shared.ReasoningEffortMinimal && a.caps.useOpenAIReasoningMinimal()
 
 	completion, err := client.Chat.Completions.New(ctx, params)
 	for err != nil {
+		if !useLegacyMaxTokens && isOpenAIMaxCompletionTokensUnsupported(err) {
+			// 兼容不识别 max_completion_tokens 的旧版 OpenAI 兼容网关：自动回退至 max_tokens 并缓存。
+			params.MaxCompletionTokens = param.Opt[int64]{}
+			params.MaxTokens = openai.Int(maxOut)
+			useLegacyMaxTokens = true
+			a.caps.setOpenAILegacyMaxTokens()
+			completion, err = client.Chat.Completions.New(ctx, params)
+			continue
+		}
 		if hasReasoning && isOpenAIReasoningEffortUnsupported(err) {
 			if params.ReasoningEffort == shared.ReasoningEffortNone && !triedMinimalFallback && isOpenAIReasoningValueUnsupported(err) {
 				params.ReasoningEffort = shared.ReasoningEffortMinimal
 				triedMinimalFallback = true
+				a.caps.setOpenAIReasoningMinimal()
 			} else {
 				params.ReasoningEffort = ""
 				hasReasoning = false
+				a.caps.disableOpenAIReasoning()
 			}
 			completion, err = client.Chat.Completions.New(ctx, params)
 			continue
@@ -108,9 +191,11 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 					OfJSONObject: &jsonObj,
 				}
 				schemaStage = 1
+				a.caps.capOpenAISchemaStage(1)
 			} else {
 				params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
 				schemaStage = 0
+				a.caps.capOpenAISchemaStage(-1)
 			}
 			completion, err = client.Chat.Completions.New(ctx, params)
 			continue
@@ -119,6 +204,7 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 			if hasReasoning {
 				params.ReasoningEffort = ""
 				hasReasoning = false
+				a.caps.disableOpenAIReasoning()
 				completion, err = client.Chat.Completions.New(ctx, params)
 				continue
 			}
@@ -129,10 +215,20 @@ func (a *Agent) callOpenAI(ctx context.Context, prompt, contractName, outputSche
 						OfJSONObject: &jsonObj,
 					}
 					schemaStage = 1
+					a.caps.capOpenAISchemaStage(1)
 				} else {
 					params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
 					schemaStage = 0
+					a.caps.capOpenAISchemaStage(-1)
 				}
+				completion, err = client.Chat.Completions.New(ctx, params)
+				continue
+			}
+			if !useLegacyMaxTokens {
+				params.MaxCompletionTokens = param.Opt[int64]{}
+				params.MaxTokens = openai.Int(maxOut)
+				useLegacyMaxTokens = true
+				a.caps.setOpenAILegacyMaxTokens()
 				completion, err = client.Chat.Completions.New(ctx, params)
 				continue
 			}
@@ -319,6 +415,39 @@ func openAI4xxErrorLower(err error) (string, bool) {
 		return "", false
 	}
 	return strings.ToLower(apiErr.Message + " " + apiErr.RawJSON() + " " + apiErr.Error()), true
+}
+
+func isOpenAIMaxCompletionTokensUnsupported(err error) bool {
+	var apiErr *openai.Error
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	lower := strings.ToLower(apiErr.Message + " " + apiErr.RawJSON() + " " + apiErr.Error())
+	if !strings.Contains(lower, "max_completion_tokens") {
+		return false
+	}
+	for _, marker := range []string{
+		"unrecognized",
+		"unknown field",
+		"unknown parameter",
+		"unexpected field",
+		"extra inputs are not permitted",
+		"not supported",
+		"unsupported",
+		"not allowed",
+		"not permitted",
+		"use 'max_tokens'",
+		"use \"max_tokens\"",
+		"use max_tokens",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func isOpenAIReasoningEffortUnsupported(err error) bool {

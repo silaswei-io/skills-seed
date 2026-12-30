@@ -1,0 +1,264 @@
+package codegraph
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func runBridgeHarness(t *testing.T, home, workDir, extraJS string) (string, string, error) {
+	t.Helper()
+	bridgeBytes, err := runtimeFiles.ReadFile("bridge.cjs")
+	require.NoError(t, err)
+	script := string(bridgeBytes)
+	const entryCall = "main().then("
+	idx := bytes.Index([]byte(script), []byte(entryCall))
+	require.Greater(t, idx, 0)
+	harness := script[:idx] + "\n" + extraJS + "\n"
+
+	node := "node"
+	if runtime.GOOS == "windows" {
+		node += ".exe"
+	}
+	cmd := exec.Command(filepath.Join(home, node), "--disable-warning=ExperimentalWarning", "-e", harness, "skills-seed", home)
+	cmd.Dir = workDir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), err
+}
+
+// P0-6: inspectSchema 仅明确损坏/缺表返回 corrupt，SQLITE_BUSY/权限错误原样抛出且不删除共享库；compactFailedUnresolvedRefs best-effort。
+func TestP06BridgeInspectSchemaAndCompactionLockSafety(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	home, err := runtimeHome(context.Background(), "embedded")
+	require.NoError(t, err)
+
+	t.Run("isSchemaCorruptError classifies corrupt vs busy/permission errors accurately", func(t *testing.T) {
+		stdout, stderr, runErr := runBridgeHarness(t, home, t.TempDir(), `
+const assert = require('node:assert/strict');
+assert.equal(isSchemaCorruptError({ errcode: 11, message: 'database disk image is malformed' }), true);
+assert.equal(isSchemaCorruptError({ errcode: 26, message: 'file is not a database' }), true);
+assert.equal(isSchemaCorruptError({ message: 'no such table: schema_versions' }), true);
+assert.equal(isSchemaCorruptError({ errcode: 5, errstr: 'database is locked', message: 'SQLITE_BUSY: database is locked' }), false);
+assert.equal(isSchemaCorruptError({ errcode: 6, message: 'SQLITE_LOCKED' }), false);
+assert.equal(isSchemaCorruptError({ code: 'EACCES', message: 'unable to open database file' }), false);
+assert.equal(isSchemaCorruptError({ message: 'CodeGraph index schema 99 differs from selected runtime schema 17' }), false);
+process.stdout.write('ok');
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+	})
+
+	t.Run("inspectSchema returns corrupt on non-sqlite file and missing schema_versions table", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, IndexDir), 0o700))
+		dbPath := filepath.Join(root, IndexDir, "codegraph.db")
+		require.NoError(t, os.WriteFile(dbPath, []byte("not-a-valid-sqlite-database"), 0o600))
+
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+process.stdout.write(JSON.stringify(inspectSchema(process.cwd())));
+`)
+		require.NoError(t, runErr, stderr)
+		require.Contains(t, stdout, `"status":"corrupt"`)
+
+		// 合法 SQLite 但缺失 schema_versions 表也应返回 corrupt
+		require.NoError(t, os.Remove(dbPath))
+		stdout, stderr, runErr = runBridgeHarness(t, home, root, `
+const db = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+db.exec('CREATE TABLE other_table (id INTEGER PRIMARY KEY)');
+db.close();
+process.stdout.write(JSON.stringify(inspectSchema(process.cwd())));
+`)
+		require.NoError(t, runErr, stderr)
+		require.Contains(t, stdout, `"status":"corrupt"`)
+	})
+
+	t.Run("inspectSchema sets busy_timeout and throws SQLITE_BUSY without deleting DB when locked", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Run() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+		dbPath := filepath.Join(root, IndexDir, "codegraph.db")
+
+		// 在同一进程内先以 EXCLUSIVE 锁模式持有写事务，模拟外部 CodeGraph 进程独占锁/checkpoint 场景，
+		// 验证 inspectSchema 抛出 locked/busy 错误而非返回 corrupt，同时验证 compactFailedUnresolvedRefs best-effort 不抛错。
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const holder = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+holder.exec('PRAGMA locking_mode = EXCLUSIVE');
+holder.exec('BEGIN EXCLUSIVE');
+holder.exec("UPDATE schema_versions SET description = description");
+try {
+  // 缩短测试等待时间：通过覆写 DatabaseSync.prototype.exec 验证 PRAGMA busy_timeout 被设置且把 5000 改成 50ms。
+  let sawBusyTimeout = false;
+  const origExec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function(sql) {
+    if (String(sql).toLowerCase().includes('busy_timeout')) {
+      sawBusyTimeout = true;
+      return origExec.call(this, 'PRAGMA busy_timeout = 50');
+    }
+    return origExec.call(this, sql);
+  };
+  let inspectThrew = '';
+  try {
+    inspectSchema(process.cwd());
+  } catch (e) {
+    inspectThrew = String(e?.message || e);
+  }
+  if (!sawBusyTimeout) throw new Error('busy_timeout was not set');
+  if (!inspectThrew.toLowerCase().includes('locked') && !inspectThrew.toLowerCase().includes('busy')) {
+    throw new Error('expected locked/busy error, got: ' + inspectThrew);
+  }
+  // compactFailedUnresolvedRefs 必须吞掉锁竞争错误，不中断流程。
+  compactFailedUnresolvedRefs(process.cwd());
+  process.stdout.write('ok');
+} finally {
+  holder.exec('ROLLBACK');
+  holder.exec('PRAGMA locking_mode = NORMAL');
+  holder.close();
+}
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+		require.FileExists(t, dbPath, "shared codegraph.db must never be deleted on SQLITE_BUSY")
+	})
+}
+
+// P0-7: 忽略 severity===warning；单文件解析失败归入 unindexed；仅运行时/初始化故障中止全仓。
+func TestP07BridgeWarningIgnoredAndSingleFileFailureIsolated(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	home, err := runtimeHome(context.Background(), "embedded")
+	require.NoError(t, err)
+
+	t.Run("filterScannedFiles unit behavior", func(t *testing.T) {
+		stdout, stderr, runErr := runBridgeHarness(t, home, t.TempDir(), `
+const assert = require('node:assert/strict');
+const allowed = new Set(['good.go', 'warn.yaml', 'broken.ts', 'failed.py']);
+const kept = filterScannedFiles(
+  [
+    { path: 'good.go', nodeCount: 3, errors: [] },
+    { path: 'warn.yaml', nodeCount: 0, errors: [{ severity: 'warning', code: 'size_exceeded', message: 'exceeds 4 MiB' }] },
+    { path: 'broken.ts', nodeCount: 0, errors: [{ severity: 'error', code: 'parse_error', message: 'syntax error' }] },
+    { path: 'failed.py', nodeCount: 0, errors: [] },
+  ],
+  allowed,
+  ['failed.py'],
+  []
+);
+const keptPaths = kept.map(f => f.path).sort();
+assert.deepEqual(keptPaths, ['good.go', 'warn.yaml']);
+
+// 运行时语法初始化故障（parser_error）必须抛错中止全仓。
+assert.throws(() => {
+  filterScannedFiles(
+    [{ path: 'a.go', nodeCount: 0, errors: [{ severity: 'error', code: 'parser_error', message: 'Failed to get parser for language: go' }] }],
+    new Set(['a.go']),
+    [],
+    []
+  );
+}, /runtime\/grammar error/i);
+
+// sync 级别锁故障必须抛错中止全仓。
+assert.throws(() => {
+  filterScannedFiles([], new Set(['a.go']), [], [{ severity: 'error', message: 'Could not acquire file lock' }]);
+}, /runtime error/i);
+
+process.stdout.write('ok');
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+	})
+
+	t.Run("end-to-end Scan succeeds when repo contains >4MiB warning file alongside normal source", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package app\nfunc Handle() {}\n"), 0o600))
+		// 构造 >4 MiB 的 YAML 文件触发 CodeGraph size_exceeded warning。
+		oversize := strings.Repeat("key: value\n", 410000)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "huge.yaml"), []byte(oversize), 0o600))
+
+		index, err := Scan(context.Background(), root, []string{"main.go", "huge.yaml"}, "embedded")
+		require.NoError(t, err, "oversize warning file must not abort whole-repo scan")
+		var sawMain bool
+		for _, n := range index.Nodes {
+			if n.Path == "main.go" && n.Name == "Handle" {
+				sawMain = true
+			}
+		}
+		require.True(t, sawMain, "healthy source files must still be indexed")
+	})
+}
+
+// P1-17: inferLanguageFromPath 与 CodeGraph EXTENSION_MAP / sourcecode 扩展名对齐
+func TestP117InferLanguageFromPathCoverage(t *testing.T) {
+	cases := map[string]string{
+		"a.mjs":     "javascript",
+		"a.cjs":     "javascript",
+		"a.mts":     "typescript",
+		"a.cts":     "typescript",
+		"a.dart":    "dart",
+		"a.sol":     "solidity",
+		"a.tf":      "terraform",
+		"a.lua":     "lua",
+		"a.luau":    "luau",
+		"a.razor":   "razor",
+		"a.cshtml":  "razor",
+		"a.erl":     "erlang",
+		"a.hrl":     "erlang",
+		"a.ex":      "elixir",
+		"a.exs":     "elixir",
+		"a.hh":      "cpp",
+		"a.hxx":     "cpp",
+		"a.pyi":     "python",
+		"a.pyw":     "python",
+		"a.ets":     "arkts",
+		"a.vb":      "vbnet",
+		"a.sc":      "scala",
+		"a.m":       "objc",
+		"a.mm":      "objc",
+		"a.tofu":    "terraform",
+		"a.tfvars":  "terraform",
+		"a.escript": "erlang",
+	}
+	for file, want := range cases {
+		require.Equal(t, want, inferLanguageFromPath(file), file)
+	}
+}
+
+// P1-18: embeddedRuntimeHome 损坏缓存自愈（.complete 存在但缺少文件时自动清理重建）
+func TestP118EmbeddedRuntimeHomeSelfHealsCorruptCache(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil {
+		t.Skip("run make bundle to embed runtime.zip")
+	}
+	cacheRoot := t.TempDir()
+	// 隔离用户缓存目录（macOS 使用 HOME/Library/Caches，Linux 使用 XDG_CACHE_HOME）。
+	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	t.Setenv("HOME", cacheRoot)
+
+	home1, err := embeddedRuntimeHome(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, validateRuntime(home1))
+
+	// 人为破坏已解压目录（删除关键文件但保留 .complete 标记），模拟缓存半损坏状态。
+	indexJS := filepath.Join(home1, "lib", "dist", "index.js")
+	require.NoError(t, os.Remove(indexJS))
+	require.Error(t, validateRuntime(home1))
+
+	// 再次调用应自动检测到损坏、清理 target 并原子重建恢复可用运行时。
+	home2, err := embeddedRuntimeHome(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, home1, home2)
+	require.NoError(t, validateRuntime(home2))
+	require.FileExists(t, indexJS)
+}

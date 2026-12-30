@@ -196,7 +196,7 @@ func DefaultRetryConfig() RetryConfig {
 
 // EffectiveMaxRetries 返回有效最大重试次数
 func (r RetryConfig) EffectiveMaxRetries() int {
-	if r.MaxRetries == 0 {
+	if r.MaxRetries <= 0 {
 		return DefaultRetryConfig().MaxRetries
 	}
 	return r.MaxRetries
@@ -204,7 +204,7 @@ func (r RetryConfig) EffectiveMaxRetries() int {
 
 // EffectiveInitialInterval 返回有效首次重试等待时间
 func (r RetryConfig) EffectiveInitialInterval() time.Duration {
-	if r.InitialInterval == 0 {
+	if r.InitialInterval <= 0 {
 		return time.Duration(DefaultRetryConfig().InitialInterval) * time.Second
 	}
 	return time.Duration(r.InitialInterval) * time.Second
@@ -212,19 +212,38 @@ func (r RetryConfig) EffectiveInitialInterval() time.Duration {
 
 // EffectiveMaxInterval 返回有效最大等待时间
 func (r RetryConfig) EffectiveMaxInterval() time.Duration {
-	if r.MaxInterval == 0 {
+	if r.MaxInterval <= 0 {
 		return time.Duration(DefaultRetryConfig().MaxInterval) * time.Second
 	}
 	return time.Duration(r.MaxInterval) * time.Second
 }
 
-// WaitDuration 计算第 attempt 次（0-based）重试的等待时间，指数退避
+// WaitDuration 计算第 attempt 次（0-based）重试的等待时间，指数退避。
+// 防止负值配置或大 attempt 导致位移/乘法溢出为负数而退化为零延迟重试。
 func (r RetryConfig) WaitDuration(attempt int) time.Duration {
 	initial := r.EffectiveInitialInterval()
 	maximum := r.EffectiveMaxInterval()
-	wait := initial * time.Duration(1<<uint(attempt)) // initial * 2^attempt
+	if initial <= 0 {
+		initial = time.Duration(DefaultRetryConfig().InitialInterval) * time.Second
+	}
+	if maximum <= 0 {
+		maximum = time.Duration(DefaultRetryConfig().MaxInterval) * time.Second
+	}
+	if maximum < initial {
+		maximum = initial
+	}
+	if attempt <= 0 {
+		return initial
+	}
+	wait := initial
+	for i := 0; i < attempt; i++ {
+		if wait >= maximum || wait > maximum/2 {
+			return maximum
+		}
+		wait *= 2
+	}
 	if wait > maximum {
-		wait = maximum
+		return maximum
 	}
 	return wait
 }

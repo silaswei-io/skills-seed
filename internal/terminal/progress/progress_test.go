@@ -3,6 +3,7 @@ package progress
 import (
 	"bytes"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -372,5 +373,42 @@ func setTerminalWidthForTest(width int) func() {
 	}
 	return func() {
 		terminalWidth = original
+	}
+}
+
+// P1-18: MultiTracker.Start 与并发 Stop()/Complete() 竞争时不得将 nil 通道传入 tick 导致死锁或数据竞争。
+func TestP118MultiTrackerStartConcurrentWithStopDoesNotRaceOrDeadlock(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		captureStderrAndStdout(t, func() {
+			for i := 0; i < 40; i++ {
+				tracker := NewMulti([]string{"repo-a", "repo-b"})
+				tracker.enabled = true
+				var wg sync.WaitGroup
+				wg.Add(3)
+				go func() {
+					defer wg.Done()
+					tracker.Start("repo-a", "running")
+				}()
+				go func() {
+					defer wg.Done()
+					tracker.Complete("repo-a", "done")
+					tracker.Complete("repo-b", "done")
+				}()
+				go func() {
+					defer wg.Done()
+					tracker.Stop()
+				}()
+				wg.Wait()
+				tracker.Stop()
+			}
+		})
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("MultiTracker.Start concurrent with Stop/Complete deadlocked")
 	}
 }

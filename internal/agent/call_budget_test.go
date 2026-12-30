@@ -83,3 +83,39 @@ func TestReviewCallsShareConfiguredBudgetWithAnalysis(t *testing.T) {
 	require.NoError(t, <-done)
 	require.NoError(t, <-done)
 }
+
+// P1-18: acquireCall nil 防护与 sync.Once 幂等释放 + RunRetryingCall panic 时 defer release 不泄漏并发槽位
+func TestP118AcquireCallNilAndSyncOnceAndPanicReleasesSlot(t *testing.T) {
+	// 1) nil ctx / 无 budget ctx / 双重调用 release 均安全不 panic
+	var nilCtx context.Context
+	rel, err := acquireCall(nilCtx)
+	require.NoError(t, err)
+	rel()
+	rel()
+
+	// 2) WithCallBudget 传 nil ctx 安全回落为 context.Background()
+	ctx := WithCallBudget(nilCtx, 1)
+	require.Equal(t, 1, CallBudgetLimit(ctx))
+
+	// 3) 两次调用 release() 只能归还一次令牌，不能阻塞或超发
+	rel1, err := acquireCall(ctx)
+	require.NoError(t, err)
+	rel1()
+	rel1()
+
+	// 4) RunRetryingCall 回调发生 panic 时，defer release() 必须归还并发槽位
+	require.Panics(t, func() {
+		_, _ = RunRetryingCall(ctx, RetryingCallOptions[string]{
+			Call: func(int) (string, string, time.Duration, bool, error) {
+				panic("simulated panic inside call")
+			},
+		})
+	})
+
+	// 槽位已归还，后续调用可立即获取而不超时
+	checkCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	rel2, err := acquireCall(checkCtx)
+	require.NoError(t, err, "budget slot must be released after panic via defer")
+	rel2()
+}

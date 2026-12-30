@@ -2,8 +2,12 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,10 +26,12 @@ const (
 	maxGlobalCooldown        = 30 * time.Second
 	defaultGlobalCooldownCap = 8 * time.Second
 
-	maxTokensFallbackCap      int64 = 8192
 	maxTokensEscalationTarget int64 = 32768
 	maxTokensEscalationCap    int64 = 65536
 )
+
+// maxTokensFallbackSteps 定义 400/422 拒绝过大 max_tokens 时的自适应降档阶梯（16384 -> 8192 -> 4096）。
+var maxTokensFallbackSteps = []int64{8192, 4096}
 
 // defaultRateLimitBackoffSchedule 为 429 速率限制提供默认指数退避梯度（2s -> 5s -> 12s -> 25s -> 40s），
 // 运行时再叠加 ±15% 随机抖动并与 Retry-After 取较大值。
@@ -244,20 +250,68 @@ func wrapHTTPClientWithRetryAfter(base *http.Client) *http.Client {
 	}
 	cloned := *base
 	cloned.Transport = &retryAfterTransport{base: base.Transport}
+	baseCheckRedirect := base.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && !isSameHTTPOrigin(via[0].URL, req.URL) {
+			stripSensitiveRedirectHeaders(req)
+			return fmt.Errorf("refusing cross-origin HTTP redirect from %s to %s",
+				config.RedactURL(via[0].URL.String()),
+				config.RedactURL(req.URL.String()),
+			)
+		}
+		if baseCheckRedirect != nil {
+			return baseCheckRedirect(req, via)
+		}
+		return nil
+	}
 	return &cloned
 }
 
+func isSameHTTPOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	originA, okA := config.CanonicalURLOrigin(a.String())
+	originB, okB := config.CanonicalURLOrigin(b.String())
+	return okA && okB && originA == originB
+}
+
+func stripSensitiveRedirectHeaders(req *http.Request) {
+	if req == nil || req.Header == nil {
+		return
+	}
+	for _, h := range []string{
+		"Authorization",
+		"Proxy-Authorization",
+		"X-Api-Key",
+		"X-Goog-Api-Key",
+		"Api-Key",
+	} {
+		req.Header.Del(h)
+	}
+}
+
 // parseRetryAfter 解析标准 HTTP Retry-After 响应头（支持秒数或 HTTP-date 格式）。
+// 在 float64 -> time.Duration 乘法前拦截 NaN / Inf / 非正数与超限值，防止溢出为负数丢失退避。
 func parseRetryAfter(raw string, now time.Time) time.Duration {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return 0
 	}
 	if secs, err := strconv.ParseFloat(trimmed, 64); err == nil {
-		if secs <= 0 {
+		if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 {
 			return 0
 		}
+		if secs >= maxRetryAfterDuration.Seconds() {
+			return maxRetryAfterDuration
+		}
 		d := time.Duration(secs * float64(time.Second))
+		if d <= 0 {
+			return 0
+		}
 		if d > maxRetryAfterDuration {
 			return maxRetryAfterDuration
 		}
@@ -427,6 +481,15 @@ func computeGlobalCooldown(attempt int, retryAfter time.Duration, schedule []tim
 		return defaultGlobalCooldownCap
 	}
 	return d
+}
+
+func nextDowngradedMaxTokens(current int64) (int64, bool) {
+	for _, step := range maxTokensFallbackSteps {
+		if current > step {
+			return step, true
+		}
+	}
+	return 0, false
 }
 
 func escalatedMaxTokens(current int64) int64 {

@@ -163,18 +163,22 @@ func (t *MultiTracker) Start(name, label string) {
 	task.failed = false
 	task.active = true
 	task.animatePaused = false
+	var stop, stopped chan struct{}
 	shouldStartTicker := t.enabled && t.stop == nil
 	if shouldStartTicker {
-		t.stop = make(chan struct{})
-		t.stopped = make(chan struct{})
+		stop = make(chan struct{})
+		stopped = make(chan struct{})
+		t.stop = stop
+		t.stopped = stopped
 	}
+	enabled := t.enabled
 	t.mu.Unlock()
 
-	if !t.enabled {
+	if !enabled {
 		return
 	}
 	if shouldStartTicker {
-		go t.tick(t.stop, t.stopped)
+		go t.tick(stop, stopped)
 	}
 	t.Render()
 }

@@ -116,6 +116,9 @@ func setCmd(probeFn func(context.Context, config.ResolvedLLMConfig) (llm.ProbeRe
 			if err := config.ValidateLLMProvider(next.LLM.Provider); err != nil {
 				return err
 			}
+			if err := config.ValidateLLMBaseURL(next.LLM.BaseURL); err != nil {
+				return err
+			}
 			resolvedCandidate := config.ResolvedLLMConfig{
 				Provider:        next.LLM.Provider,
 				APIKey:          next.LLM.APIKey,
@@ -289,7 +292,7 @@ func renderAuthStatus(out io.Writer) error {
 		{Key: i18n.Get("AuthStatusFieldReasoningEffort"), Value: reasoningVal, Meta: reasoningMeta},
 	}
 	if resolved.BaseURL != "" {
-		baseURLVal, baseURLMeta := splitValueAndSource(resolved.BaseURL, resolved.BaseURLSource, "")
+		baseURLVal, baseURLMeta := splitValueAndSource(config.RedactURL(resolved.BaseURL), resolved.BaseURLSource, "")
 		rows = append(rows, ui.KVRow{
 			Key:   i18n.Get("AuthStatusFieldBaseURL"),
 			Value: baseURLVal,
@@ -378,7 +381,7 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 		defaultBaseURL = existing.LLM.BaseURL
 	}
 	baseURLInput, err := promptLine(reader, out, i18n.GetWithParams("AuthWizardBaseURLPrompt", map[string]interface{}{
-		"Default": defaultBaseURL,
+		"Default": config.RedactURL(defaultBaseURL),
 	}))
 	if err != nil {
 		return false, err
@@ -388,6 +391,9 @@ func RunInteractiveWizard(ctx context.Context, in io.Reader, out io.Writer, opts
 		baseURL = defaultBaseURL
 	} else if baseURL == "-" {
 		baseURL = ""
+	}
+	if err := config.ValidateLLMBaseURL(baseURL); err != nil {
+		return false, err
 	}
 
 	defaultModel := strings.TrimSpace(opts.DefaultModel)

@@ -313,6 +313,9 @@ func (r *PatternRepository) FindSimilar(ctx context.Context, pattern *domain.Pat
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		mainBucket := tx.Bucket(bucketPatterns)
+		if mainBucket == nil {
+			return nil
+		}
 
 		// 只在相同分类中查找相似模式
 		categoryKey := []byte(searchPattern.Category)
@@ -370,6 +373,9 @@ func (r *PatternRepository) Count(ctx context.Context) (int, error) {
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		mainBucket := tx.Bucket(bucketPatterns)
+		if mainBucket == nil {
+			return nil
+		}
 
 		return mainBucket.ForEach(func(categoryKey, _ []byte) error {
 			categoryBucket := mainBucket.Bucket(categoryKey)
@@ -393,6 +399,9 @@ func (r *PatternRepository) GetAnalyzedFile(ctx context.Context, scope domain.Fi
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(bucketAnalyzedFiles)
+		if bucket == nil {
+			return nil
+		}
 		data := bucket.Get([]byte(scope.KeyForPath(path)))
 		if data == nil {
 			return nil
@@ -417,6 +426,9 @@ func (r *PatternRepository) ListAnalyzedFiles(ctx context.Context, scope domain.
 
 	err := r.db.View(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(bucketAnalyzedFiles)
+		if bucket == nil {
+			return nil
+		}
 		return bucket.ForEach(func(k, v []byte) error {
 			if !bytes.HasPrefix(k, prefix) {
 				return nil

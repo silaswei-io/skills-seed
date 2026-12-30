@@ -316,11 +316,13 @@ func inferLanguageFromPath(path string) string {
 		return "typescript"
 	case ".tsx":
 		return "tsx"
-	case ".js", ".mjs", ".cjs":
+	case ".ets":
+		return "arkts"
+	case ".js", ".mjs", ".cjs", ".xsjs", ".xsjslib":
 		return "javascript"
 	case ".jsx":
 		return "jsx"
-	case ".py", ".pyi":
+	case ".py", ".pyi", ".pyw":
 		return "python"
 	case ".java":
 		return "java"
@@ -332,42 +334,68 @@ func inferLanguageFromPath(path string) string {
 		return "kotlin"
 	case ".c", ".h":
 		return "c"
-	case ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx":
+	case ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".metal", ".cu", ".cuh":
 		return "cpp"
-	case ".php":
+	case ".php", ".module", ".install", ".theme", ".inc":
 		return "php"
-	case ".rb":
+	case ".twig":
+		return "twig"
+	case ".rb", ".rake":
 		return "ruby"
 	case ".swift":
 		return "swift"
 	case ".dart":
 		return "dart"
-	case ".scala":
+	case ".scala", ".sc":
 		return "scala"
-	case ".sol":
-		return "solidity"
-	case ".erl", ".hrl":
-		return "erlang"
+	case ".lua":
+		return "lua"
 	case ".luau":
 		return "luau"
+	case ".m", ".mm":
+		return "objc"
+	case ".r":
+		return "r"
+	case ".sol":
+		return "solidity"
+	case ".erl", ".hrl", ".escript":
+		return "erlang"
+	case ".ex", ".exs":
+		return "elixir"
 	case ".nix":
 		return "nix"
-	case ".pas", ".pp":
+	case ".pas", ".pp", ".dpr", ".dpk", ".lpr", ".dfm", ".fmx":
 		return "pascal"
-	case ".tf":
+	case ".tf", ".tfvars", ".tofu":
 		return "terraform"
+	case ".cfc", ".cfm":
+		return "cfml"
+	case ".cfs":
+		return "cfscript"
+	case ".cbl", ".cob", ".cobol", ".cpy":
+		return "cobol"
+	case ".vb":
+		return "vbnet"
 	case ".vue":
 		return "vue"
 	case ".svelte":
 		return "svelte"
 	case ".astro":
 		return "astro"
+	case ".liquid":
+		return "liquid"
 	case ".razor", ".cshtml":
 		return "razor"
 	case ".proto":
 		return "protobuf"
 	case ".graphql", ".gql":
 		return "graphql"
+	case ".yml", ".yaml":
+		return "yaml"
+	case ".xml":
+		return "xml"
+	case ".properties":
+		return "properties"
 	default:
 		return ""
 	}

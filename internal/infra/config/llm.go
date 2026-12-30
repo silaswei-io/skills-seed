@@ -133,16 +133,26 @@ func DefaultModelForProvider(provider string) string {
 	}
 }
 
-// ProviderBaseURLEnvVar 返回厂商可选的 Base URL 环境变量名。
+// ProviderBaseURLEnvVar 返回厂商首选的 Base URL 环境变量名。
 func ProviderBaseURLEnvVar(provider string) string {
+	vars := ProviderBaseURLEnvVars(provider)
+	if len(vars) == 0 {
+		return ""
+	}
+	return vars[0]
+}
+
+// ProviderBaseURLEnvVars 返回厂商受支持的全部 Base URL 环境变量名（按优先级排序）。
+// 其中 Gemini 同时识别官方 SDK 默认读取的 GOOGLE_GEMINI_BASE_URL，防止绕过跨主机同源保护。
+func ProviderBaseURLEnvVars(provider string) []string {
 	switch NormalizeLLMProvider(provider) {
 	case ProviderOpenAI:
-		return "OPENAI_BASE_URL"
+		return []string{"OPENAI_BASE_URL"}
 	case ProviderAnthropic:
-		return "ANTHROPIC_BASE_URL"
+		return []string{"ANTHROPIC_BASE_URL"}
 	case ProviderGemini:
-		return "GEMINI_BASE_URL"
+		return []string{"GEMINI_BASE_URL", "GOOGLE_GEMINI_BASE_URL"}
 	default:
-		return ""
+		return nil
 	}
 }

@@ -161,3 +161,36 @@ func TestIsEngineeringKnowledge(t *testing.T) {
 		})
 	}
 }
+
+// P1-17: sourceExtensions 与 implementationSourceExtensions 覆盖 CodeGraph 已支持的主流语言与扩展名
+func TestP117SourceAndImplementationExtensionsAligned(t *testing.T) {
+	required := []string{
+		"src/index.mjs",
+		"src/index.cjs",
+		"src/index.mts",
+		"src/index.cts",
+		"lib/app.dart",
+		"contracts/Token.sol",
+		"infra/main.tf",
+		"scripts/init.lua",
+		"scripts/game.luau",
+		"Pages/Home.razor",
+		"Views/Home.cshtml",
+		"src/worker.erl",
+		"include/worker.hrl",
+		"lib/app.ex",
+		"config/runtime.exs",
+		"include/types.hh",
+		"include/types.hxx",
+		"types/pkg.pyi",
+		"gui/app.pyw",
+	}
+	for _, p := range required {
+		require.True(t, IsAnalyzable(p), "IsAnalyzable must accept %s", p)
+		require.True(t, IsImplementationSourcePath(p), "IsImplementationSourcePath must accept %s", p)
+	}
+	// 所有 implementationSourceExtensions 都必须被 sourceExtensions 包含，避免分析门禁静默跳过实现代码。
+	for ext := range implementationSourceExtensions {
+		require.True(t, sourceExtensions[ext], "sourceExtensions missing implementation extension %s", ext)
+	}
+}

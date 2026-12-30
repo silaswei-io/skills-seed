@@ -5,29 +5,76 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-func (a *Agent) newAnthropicClient() anthropic.Client {
+func (a *Agent) newAnthropicClient(ctx context.Context) anthropic.Client {
 	opts := []option.RequestOption{
+		// 禁止 SDK 自动读取 ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL / ANTHROPIC_CUSTOM_HEADERS，
+		// 避免向第三方网关泄漏宿主环境凭据或劫持 auth set 探针。
+		option.WithoutEnvironmentDefaults(),
 		option.WithAPIKey(strings.TrimSpace(a.cfg.APIKey)),
 		option.WithHTTPClient(a.effectiveHTTPClient()),
 		option.WithMaxRetries(0),
 	}
-	if a.timeout > 0 {
-		opts = append(opts, option.WithRequestTimeout(a.timeout))
+	if reqTimeout := a.effectiveAnthropicRequestTimeout(ctx); reqTimeout > 0 {
+		// 显式设置单次尝试超时：既避免 30 分钟整阶段预算绑定到单条连接，
+		// 也满足 anthropic-sdk-go 在 max_tokens>=32768 时对显式 RequestTimeout 的要求。
+		opts = append(opts, option.WithRequestTimeout(reqTimeout))
 	}
-	if baseURL := strings.TrimSpace(a.cfg.BaseURL); baseURL != "" {
+	if baseURL := normalizeAnthropicBaseURL(a.cfg.BaseURL); baseURL != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
+	} else {
+		opts = append(opts, option.WithEnvironmentProduction())
 	}
 	return anthropic.NewClient(opts...)
 }
 
+func (a *Agent) effectiveAnthropicRequestTimeout(ctx context.Context) time.Duration {
+	reqTimeout := a.perAttemptTimeoutCap()
+	if a != nil && a.timeout > 0 && a.timeout < reqTimeout {
+		reqTimeout = a.timeout
+	}
+	if ctx != nil {
+		if deadline, ok := ctx.Deadline(); ok {
+			if remaining := time.Until(deadline); remaining > 0 && remaining < reqTimeout {
+				reqTimeout = remaining
+			}
+		}
+	}
+	return reqTimeout
+}
+
+// normalizeAnthropicBaseURL 使用 url.Parse 规范化 Anthropic 自定义端点，
+// 剥离单个末尾 /v1 段（因为 Anthropic SDK 内部固定拼接 v1/messages），同时保留查询参数与前置路径。
+func normalizeAnthropicBaseURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil {
+		return trimmed
+	}
+	p := strings.TrimRight(u.Path, "/")
+	switch {
+	case p == "/v1":
+		u.Path = ""
+	case strings.HasSuffix(p, "/v1"):
+		u.Path = strings.TrimSuffix(p, "/v1")
+	default:
+		u.Path = p
+	}
+	return u.String()
+}
+
 func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
-	client := a.newAnthropicClient()
+	client := a.newAnthropicClient(ctx)
 	maxTokens := a.effectiveMaxOutputTokens(maxOutputTokens)
 
 	effectivePrompt := structuredPromptWithSchema(prompt, outputSchema, strictSchema)
@@ -44,7 +91,7 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 	if strings.TrimSpace(schemaStr) == "" {
 		schemaStr = outputSchema
 	}
-	hasSchema := strings.TrimSpace(schemaStr) != ""
+	hasSchema := strings.TrimSpace(schemaStr) != "" && !a.caps.isAnthropicOutputConfigDisabled()
 	if hasSchema {
 		schemaMap, err := unmarshalSchemaMap(schemaStr)
 		if err != nil {
@@ -59,9 +106,11 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 	}
 
 	hasThinking := false
-	if thinkingParam, ok := anthropicThinkingParam(a.effectiveReasoningEffort(ctx), maxTokens); ok {
-		params.Thinking = thinkingParam
-		hasThinking = true
+	if !a.caps.isAnthropicThinkingDisabled() {
+		if thinkingParam, ok := anthropicThinkingParam(a.effectiveReasoningEffort(ctx), maxTokens); ok {
+			params.Thinking = thinkingParam
+			hasThinking = true
+		}
 	}
 
 	msg, err := client.Messages.New(ctx, params)
@@ -70,6 +119,7 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 			// 兼容不支持 thinking 参数的 Anthropic 模型或代理：仅剥离 thinking 重试，保留 output_config。
 			params.Thinking = anthropic.ThinkingConfigParamUnion{}
 			hasThinking = false
+			a.caps.disableAnthropicThinking()
 			msg, err = client.Messages.New(ctx, params)
 			continue
 		}
@@ -78,6 +128,7 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 			// 保留已内嵌完整严格 Schema 的提示词与客户端严格校验重新请求。
 			params.OutputConfig = anthropic.OutputConfigParam{}
 			hasSchema = false
+			a.caps.disableAnthropicOutputConfig()
 			msg, err = client.Messages.New(ctx, params)
 			continue
 		}
@@ -85,12 +136,14 @@ func (a *Agent) callAnthropic(ctx context.Context, prompt, outputSchema, strictS
 			if hasThinking {
 				params.Thinking = anthropic.ThinkingConfigParamUnion{}
 				hasThinking = false
+				a.caps.disableAnthropicThinking()
 				msg, err = client.Messages.New(ctx, params)
 				continue
 			}
 			if hasSchema {
 				params.OutputConfig = anthropic.OutputConfigParam{}
 				hasSchema = false
+				a.caps.disableAnthropicOutputConfig()
 				msg, err = client.Messages.New(ctx, params)
 				continue
 			}

@@ -213,8 +213,10 @@ func RunRetryingCall[T any](ctx context.Context, opts RetryingCallOptions[T]) (T
 		if err != nil {
 			return zero, err
 		}
-		result, retryOutput, callDuration, retryable, err := opts.Call(attemptNumber)
-		release()
+		result, retryOutput, callDuration, retryable, err := func() (T, string, time.Duration, bool, error) {
+			defer release()
+			return opts.Call(attemptNumber)
+		}()
 		if err == nil {
 			if retried {
 				ReportRetryRecoveredForContext(ctx, RetryInfo{

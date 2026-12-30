@@ -1,6 +1,9 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 // defaultAutoParallelism 在未显式配置并发数时使用保守稳健默认值 2，防止低并发 API Key 触发 429 限流。
 const defaultAutoParallelism = 2
@@ -22,7 +25,10 @@ type callBudget struct {
 
 // WithCallBudget 为同一次运行及其子项目共享 Agent 调用上限；嵌套调用不扩大额度。
 func WithCallBudget(ctx context.Context, parallelism int) context.Context {
-	if _, ok := ctx.Value(callBudgetKey{}).(*callBudget); ok {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if budget, ok := ctx.Value(callBudgetKey{}).(*callBudget); ok && budget != nil {
 		return ctx
 	}
 	limit := EffectiveParallelism(parallelism)
@@ -44,8 +50,11 @@ func CallBudgetLimit(ctx context.Context) int {
 }
 
 func acquireCall(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	budget, ok := ctx.Value(callBudgetKey{}).(*callBudget)
-	if !ok {
+	if !ok || budget == nil || budget.calls == nil {
 		return func() {}, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
@@ -53,7 +62,10 @@ func acquireCall(ctx context.Context) (func(), error) {
 	}
 	select {
 	case budget.calls <- struct{}{}:
-		return func() { <-budget.calls }, nil
+		var once sync.Once
+		return func() {
+			once.Do(func() { <-budget.calls })
+		}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -236,8 +237,8 @@ func ResolveLLMConfig(project LLMConfig, global *GlobalConfig, lookupEnv func(st
 	if v := getEnv(EnvSkillsSeedBaseURL); v != "" {
 		res.BaseURL = v
 		res.BaseURLSource = "env:" + EnvSkillsSeedBaseURL
-	} else if envName := ProviderBaseURLEnvVar(res.Provider); envName != "" && getEnv(envName) != "" {
-		res.BaseURL = getEnv(envName)
+	} else if envVal, envName := lookupProviderBaseURLEnv(res.Provider, getEnv); envVal != "" {
+		res.BaseURL = envVal
 		res.BaseURLSource = "env:" + envName
 	} else if v := strings.TrimSpace(project.BaseURL); v != "" {
 		res.BaseURL = v
@@ -436,6 +437,11 @@ func canForwardGlobalAPIKey(provider, effectiveBaseURL, globalBaseURL string) (b
 	return false, formatCrossHostBlockReason(globOrigin, effOrigin)
 }
 
+// CanonicalURLOrigin 返回 URL 的规范化 Origin（小写 scheme + host + 非默认端口），供同源与重定向校验复用。
+func CanonicalURLOrigin(raw string) (string, bool) {
+	return canonicalURLOrigin(raw)
+}
+
 func canonicalURLOrigin(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -464,6 +470,58 @@ func canonicalURLOrigin(raw string) (string, bool) {
 		return scheme + "://[" + host + "]", true
 	}
 	return scheme + "://" + host, true
+}
+
+func lookupProviderBaseURLEnv(provider string, getEnv func(string) string) (string, string) {
+	for _, envName := range ProviderBaseURLEnvVars(provider) {
+		if v := getEnv(envName); v != "" {
+			return v, envName
+		}
+	}
+	return "", ""
+}
+
+// ValidateLLMBaseURL 校验自定义 LLM Base URL 的传输安全性。
+// 空值表示使用厂商官方 HTTPS 端点；非空值必须是合法 URL，且除本机回环地址外默认拒绝明文 http://，防止 API Key 明文传输。
+func ValidateLLMBaseURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid LLM base URL %q: %w", RedactURL(trimmed), err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	host := strings.TrimSpace(parsed.Hostname())
+	if (scheme != "https" && scheme != "http") || host == "" {
+		return fmt.Errorf("invalid LLM base URL %q: must use https:// (or http:// for loopback)", RedactURL(trimmed))
+	}
+	if scheme == "http" && !IsLoopbackBaseURL(trimmed) {
+		return fmt.Errorf("insecure non-loopback HTTP LLM base URL %q is not allowed; use https:// or a loopback address", RedactURL(trimmed))
+	}
+	return nil
+}
+
+// RedactURL 对 URL 中的 userinfo（用户名/密码或凭据令牌）执行脱敏，避免在终端状态或错误日志中泄露代理凭据。
+func RedactURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed == nil || parsed.User == nil {
+		return trimmed
+	}
+	if _, hasPassword := parsed.User.Password(); hasPassword {
+		return parsed.Redacted()
+	}
+	if parsed.User.Username() != "" {
+		cloned := *parsed
+		cloned.User = url.User("xxxxx")
+		return cloned.String()
+	}
+	return parsed.Redacted()
 }
 
 func lookupProviderAPIKeyEnv(provider string, getEnv func(string) string) (string, string) {
@@ -509,5 +567,11 @@ func IsLoopbackBaseURL(raw string) bool {
 		return false
 	}
 	host := strings.ToLower(parsed.Hostname())
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
 }

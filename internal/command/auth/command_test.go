@@ -482,3 +482,52 @@ llm:
 	require.Contains(t, out.String(), "推理强度")
 	require.Contains(t, out.String(), "off (default)")
 }
+
+// P1-7: auth set 拒绝非回环明文 http:// BaseURL；auth status 脱敏 BaseURL 中的 userinfo 凭据。
+func TestP17AuthSetRejectsInsecureHTTPAndStatusRedactsURLUserinfo(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	homeDir := filepath.Join(t.TempDir(), "home")
+	t.Setenv(config.EnvSkillsSeedHome, homeDir)
+	t.Setenv(config.EnvSkillsSeedAPIKey, "")
+	t.Setenv(config.EnvSkillsSeedProvider, "")
+	t.Setenv(config.EnvSkillsSeedBaseURL, "")
+	t.Setenv(config.EnvSkillsSeedModel, "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+
+	var out bytes.Buffer
+	cmd := NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{
+		"set",
+		"--provider", "openai",
+		"--base-url", "http://remote-proxy.example.com/v1",
+		"--api-key", "sk-secret-1234",
+	})
+	err := cmd.Execute()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "insecure non-loopback HTTP")
+
+	// 带 user:pass 的 https:// BaseURL 允许保存，但 auth status 展示必须对密码脱敏。
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{
+		"set",
+		"--provider", "openai",
+		"--base-url", "https://alice:super-secret-pw@proxy.example.com/v1",
+		"--api-key", "sk-secret-1234567890",
+	})
+	require.NoError(t, cmd.Execute())
+
+	out.Reset()
+	cmd = NewCmd(WizardOptions{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"status"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "https://alice:xxxxx@proxy.example.com/v1")
+	require.NotContains(t, out.String(), "super-secret-pw")
+}

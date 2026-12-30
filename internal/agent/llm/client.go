@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
@@ -19,6 +21,10 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
 	"github.com/silaswei-io/skills-seed/internal/utils/jsonx"
 )
+
+// defaultPerAttemptTimeout 是单次 LLM HTTP 尝试的默认超时上限，
+// 防止单条假死连接耗尽整阶段 30 分钟预算并锁死并发槽位。
+const defaultPerAttemptTimeout = 180 * time.Second
 
 // TokenUsage 记录单次 LLM API 调用的 token 消耗。
 type TokenUsage struct {
@@ -39,15 +45,226 @@ type providerResponse struct {
 	MaxTokensRejected bool
 }
 
+// providerCapabilities 在 *Agent 生命周期内缓存已验证的参数降级结果，
+// 避免 429/5xx 重试或后续任务重复触发多轮无效 400/422 探测并放大 RPM 消耗。
+type providerCapabilities struct {
+	mu                            sync.Mutex
+	maxTokensCap                  int64
+	openAILegacyMaxTokens         bool
+	openAIReasoningDisabled       bool
+	openAIReasoningMinimal        bool
+	openAISchemaStageCap          int // 0=未限制, 1=json_object, -1=禁用 response_format
+	anthropicThinkingDisabled     bool
+	anthropicOutputConfigDisabled bool
+	geminiThinkingDisabled        bool
+	geminiSchemaDisabled          bool
+	geminiMIMETypeDisabled        bool
+}
+
+func (c *providerCapabilities) maxTokensLimit() int64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxTokensCap
+}
+
+func (c *providerCapabilities) recordMaxTokensCap(limit int64) {
+	if c == nil || limit <= 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.maxTokensCap == 0 || limit < c.maxTokensCap {
+		c.maxTokensCap = limit
+	}
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) useOpenAILegacyMaxTokens() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.openAILegacyMaxTokens
+}
+
+func (c *providerCapabilities) setOpenAILegacyMaxTokens() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.openAILegacyMaxTokens = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isOpenAIReasoningDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.openAIReasoningDisabled
+}
+
+func (c *providerCapabilities) disableOpenAIReasoning() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.openAIReasoningDisabled = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) useOpenAIReasoningMinimal() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.openAIReasoningMinimal
+}
+
+func (c *providerCapabilities) setOpenAIReasoningMinimal() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.openAIReasoningMinimal = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) effectiveOpenAISchemaStage(desired int) int {
+	if c == nil || desired <= 0 {
+		return desired
+	}
+	c.mu.Lock()
+	capStage := c.openAISchemaStageCap
+	c.mu.Unlock()
+	if capStage < 0 {
+		return 0
+	}
+	if capStage > 0 && desired > capStage {
+		return capStage
+	}
+	return desired
+}
+
+func (c *providerCapabilities) capOpenAISchemaStage(stage int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if stage < 0 {
+		c.openAISchemaStageCap = -1
+	} else if c.openAISchemaStageCap == 0 || (c.openAISchemaStageCap > 0 && stage < c.openAISchemaStageCap) {
+		c.openAISchemaStageCap = stage
+	}
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isAnthropicThinkingDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.anthropicThinkingDisabled
+}
+
+func (c *providerCapabilities) disableAnthropicThinking() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.anthropicThinkingDisabled = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isAnthropicOutputConfigDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.anthropicOutputConfigDisabled
+}
+
+func (c *providerCapabilities) disableAnthropicOutputConfig() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.anthropicOutputConfigDisabled = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isGeminiThinkingDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.geminiThinkingDisabled
+}
+
+func (c *providerCapabilities) disableGeminiThinking() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.geminiThinkingDisabled = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isGeminiSchemaDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.geminiSchemaDisabled
+}
+
+func (c *providerCapabilities) disableGeminiSchema() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.geminiSchemaDisabled = true
+	c.mu.Unlock()
+}
+
+func (c *providerCapabilities) isGeminiMIMETypeDisabled() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.geminiMIMETypeDisabled
+}
+
+func (c *providerCapabilities) disableGeminiMIMEType() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.geminiMIMETypeDisabled = true
+	c.mu.Unlock()
+}
+
 // Agent 是基于官方第三方 Go SDK 的多厂商 LLM 实现（OpenAI/兼容网关、Anthropic、Gemini）。
 type Agent struct {
 	cfg               config.ResolvedLLMConfig
 	timeout           time.Duration
+	perAttemptTimeout time.Duration
 	promptLoader      promptloader.Renderer
 	httpClient        *http.Client
 	limiter           *llmLimiter
 	rateLimitSchedule []time.Duration
 	jitterFn          func() float64
+	caps              providerCapabilities
 }
 
 // New 使用解析后的多厂商 LLM 配置创建 Agent。
@@ -111,6 +328,9 @@ func (a *Agent) AvailabilityError() error {
 
 // InvokeStructured 执行带动态 JSON Schema 约束、重试、结构修复与 token 诊断的 LLM 调用。
 func (a *Agent) InvokeStructured(ctx context.Context, in agent.StructuredInvoke) (agent.StructuredResult, error) {
+	if err := config.ValidateLLMBaseURL(a.cfg.BaseURL); err != nil {
+		return agent.StructuredResult{}, err
+	}
 	if !a.IsAvailable() {
 		if credErr := a.cfg.CredentialError(); credErr != nil {
 			return agent.StructuredResult{}, credErr
@@ -196,6 +416,9 @@ func (a *Agent) doCall(
 	task agent.RuntimeTask,
 	tokenState *adaptiveMaxTokensState,
 ) (singleCallResult, time.Duration, bool, error) {
+	attemptCtx, attemptCancel, attemptBudget := a.deriveAttemptContext(ctx)
+	defer attemptCancel()
+
 	logger.Diagnostic(i18n.Get("LoggerDiagnosticAgentCallStart"),
 		"agent", a.Name(),
 		"provider", a.cfg.Provider,
@@ -203,24 +426,32 @@ func (a *Agent) doCall(
 		"reasoning_effort", a.effectiveReasoningEffort(ctx),
 		"operation", operation,
 		"timeout", a.timeout,
+		"attempt_timeout", attemptBudget,
 		"prompt_length", len(prompt),
 		"attempt", attempt,
 	)
 
 	startTime := time.Now()
-	resp, err := a.callProviderAdaptive(ctx, prompt, contractName, outputSchema, strictSchema, tokenState)
+	resp, err := a.callProviderAdaptive(attemptCtx, prompt, contractName, outputSchema, strictSchema, tokenState)
 	duration := time.Since(startTime)
 
 	if err != nil {
-		normErr := agent.NormalizeInvocationError(err, ctx.Err(), duration.Round(time.Second))
+		outerDone := ctx.Err() != nil
+		// 外层阶段 ctx 到期/取消时以外层错误归一化并立即终止（保留完整 InvocationDiagnosticError）；
+		// 仅当外层 ctx 仍有效且单次尝试超时时才允许发起下一次重试。
+		effectiveCtxErr := ctx.Err()
+		if effectiveCtxErr == nil {
+			effectiveCtxErr = attemptCtx.Err()
+		}
+		normErr := agent.NormalizeInvocationError(err, effectiveCtxErr, duration.Round(time.Second))
 		sanitizedErr := a.redactError(normErr)
 		rateLimited := resp.RateLimited || isRateLimitStatusOrMessage(resp.Status, resp.Content, normErr.Error())
-		if rateLimited {
+		if rateLimited && !outerDone {
 			cooldown := computeGlobalCooldown(attempt-1, resp.RetryAfter, a.rateLimitSchedule)
 			a.effectiveLimiter().triggerCooldown(cooldown)
 			agent.ReportCooldownForContext(ctx, a.Name(), cooldown)
 		}
-		retryable := rateLimited || resp.Retryable || isRetryableCallError(normErr)
+		retryable := !outerDone && (rateLimited || resp.Retryable || isRetryableCallError(normErr))
 		archive := agent.SaveAgentOutputForContext(ctx, agent.AgentOutputArchiveOptions{
 			Agent:     a.Name(),
 			Operation: operation,
@@ -341,17 +572,26 @@ func (a *Agent) callProviderAdaptive(
 	if state.limit <= 0 {
 		state.limit = a.effectiveMaxOutputTokens(0)
 	}
+	if capLimit := a.caps.maxTokensLimit(); capLimit > 0 && state.limit > capLimit {
+		state.limit = capLimit
+		state.downgraded = true
+	}
 
 	resp, err := a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, state.limit)
 	if err == nil {
 		return resp, nil
 	}
 
-	// 若厂商以 400/422 拒绝过大的 max_tokens（超出该模型上限），自动回退降档至 8192 重试一次。
-	if resp.MaxTokensRejected && !state.downgraded && !state.escalated && state.limit > maxTokensFallbackCap {
+	// 若厂商以 400/422 拒绝过大的 max_tokens（超出该模型上限），按 16384 -> 8192 -> 4096 阶梯自动降档并在 *Agent 级缓存。
+	for resp.MaxTokensRejected && !state.escalated {
+		nextLimit, ok := nextDowngradedMaxTokens(state.limit)
+		if !ok {
+			break
+		}
 		previous := state.limit
-		state.limit = maxTokensFallbackCap
+		state.limit = nextLimit
 		state.downgraded = true
+		a.caps.recordMaxTokensCap(nextLimit)
 		logger.DiagnosticWarn("LLM max_tokens rejected by provider; downgrading and retrying",
 			"agent", a.Name(),
 			"provider", a.cfg.Provider,
@@ -359,12 +599,18 @@ func (a *Agent) callProviderAdaptive(
 			"rejected_max_tokens", previous,
 			"fallback_max_tokens", state.limit,
 		)
-		return a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, state.limit)
+		resp, err = a.callProvider(ctx, prompt, contractName, outputSchema, strictSchema, state.limit)
+		if err == nil {
+			return resp, nil
+		}
 	}
 
 	// 若遇到 stop_reason=max_tokens / finish_reason=length / MAX_TOKENS 截断，允许带更宽输出上限（默认 32768）重试一次。
 	if resp.Truncated && !state.escalated && !state.downgraded {
 		escalated := escalatedMaxTokens(state.limit)
+		if capLimit := a.caps.maxTokensLimit(); capLimit > 0 && escalated > capLimit {
+			escalated = capLimit
+		}
 		if escalated > state.limit {
 			previous := state.limit
 			state.limit = escalated
@@ -391,6 +637,9 @@ func (a *Agent) callProviderAdaptive(
 }
 
 func (a *Agent) callProvider(ctx context.Context, prompt, contractName, outputSchema, strictSchema string, maxOutputTokens int64) (providerResponse, error) {
+	if err := config.ValidateLLMBaseURL(a.cfg.BaseURL); err != nil {
+		return providerResponse{}, err
+	}
 	release, err := a.effectiveLimiter().acquire(ctx, a.effectiveParallelism(ctx))
 	if err != nil {
 		return providerResponse{}, err
@@ -430,11 +679,40 @@ func (a *Agent) effectiveParallelism(ctx context.Context) int {
 	return limit
 }
 
+func (a *Agent) perAttemptTimeoutCap() time.Duration {
+	if a != nil && a.perAttemptTimeout > 0 {
+		return a.perAttemptTimeout
+	}
+	return defaultPerAttemptTimeout
+}
+
+func (a *Agent) deriveAttemptContext(parent context.Context) (context.Context, context.CancelFunc, time.Duration) {
+	budget := a.perAttemptTimeoutCap()
+	if a != nil && a.timeout > 0 && a.timeout < budget {
+		budget = a.timeout
+	}
+	if deadline, ok := parent.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return parent, func() {}, 0
+		}
+		if remaining < budget {
+			budget = remaining
+		}
+	}
+	attemptCtx, cancel := context.WithTimeout(parent, budget)
+	return attemptCtx, cancel, budget
+}
+
 func (a *Agent) effectiveMaxOutputTokens(override int64) int64 {
 	if override > 0 {
 		return override
 	}
-	return int64(a.cfg.EffectiveMaxTokens())
+	limit := int64(a.cfg.EffectiveMaxTokens())
+	if capLimit := a.caps.maxTokensLimit(); capLimit > 0 && limit > capLimit {
+		return capLimit
+	}
+	return limit
 }
 
 func (a *Agent) effectiveModel() string {
@@ -449,14 +727,52 @@ func (a *Agent) effectiveHTTPClient() *http.Client {
 }
 
 func (a *Agent) redactError(err error) error {
-	if err == nil || strings.TrimSpace(a.cfg.APIKey) == "" {
+	if err == nil {
+		return nil
+	}
+	original := err.Error()
+	msg := original
+
+	if rawKey := a.cfg.APIKey; strings.TrimSpace(rawKey) != "" {
+		trimmedKey := strings.TrimSpace(rawKey)
+		masked := config.MaskAPIKey(trimmedKey)
+		for _, candidate := range []string{
+			rawKey,
+			trimmedKey,
+			url.QueryEscape(trimmedKey),
+			url.PathEscape(trimmedKey),
+		} {
+			if candidate != "" && strings.Contains(msg, candidate) {
+				msg = strings.ReplaceAll(msg, candidate, masked)
+			}
+		}
+	}
+
+	if rawBase := strings.TrimSpace(a.cfg.BaseURL); rawBase != "" {
+		if parsed, parseErr := url.Parse(rawBase); parseErr == nil && parsed != nil && parsed.User != nil {
+			redactedBase := config.RedactURL(rawBase)
+			msg = strings.ReplaceAll(msg, rawBase, redactedBase)
+			msg = strings.ReplaceAll(msg, parsed.String(), redactedBase)
+			if pass, ok := parsed.User.Password(); ok && pass != "" {
+				msg = strings.ReplaceAll(msg, pass, "xxxxx")
+				if escapedPass := url.QueryEscape(pass); escapedPass != "" && escapedPass != pass {
+					msg = strings.ReplaceAll(msg, escapedPass, "xxxxx")
+				}
+			}
+			if userInfo := parsed.User.String(); userInfo != "" {
+				redactedUser := "xxxxx"
+				if _, ok := parsed.User.Password(); ok && parsed.User.Username() != "" {
+					redactedUser = parsed.User.Username() + ":xxxxx"
+				}
+				msg = strings.ReplaceAll(msg, userInfo+"@", redactedUser+"@")
+			}
+		}
+	}
+
+	if msg == original {
 		return err
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, a.cfg.APIKey) {
-		return err
-	}
-	return errors.New(strings.ReplaceAll(msg, a.cfg.APIKey, config.MaskAPIKey(a.cfg.APIKey)))
+	return errors.New(msg)
 }
 
 func archiveDiagnosticPath(archive agent.AgentOutputArchive) string {
