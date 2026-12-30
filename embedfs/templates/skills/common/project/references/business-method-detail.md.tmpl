@@ -4,10 +4,10 @@
 
 {{end}}{{range .Group.Methods}}## {{.DisplayName}}
 
-- **当前位置**: `{{.DisplayLocation}}`
-{{if .LocationStatus}}- **位置状态**: `{{.LocationStatus}}`
-{{end}}{{if .HistoricalDisplayLocation}}- **历史位置**: `{{.HistoricalDisplayLocation}}`
-{{end}}{{if .Module}}- **归属模块**: `{{.Module}}`
+- **当前位置**: {{mdCode .DisplayLocation}}
+{{if .LocationStatus}}- **位置状态**: {{mdCode .LocationStatus}}
+{{end}}{{if .HistoricalDisplayLocation}}- **历史位置**: {{mdCode .HistoricalDisplayLocation}}
+{{end}}{{if .Module}}- **归属模块**: {{mdCode .Module}}
 {{end}}{{if .Type}}- **类型**: {{.Type}}
 {{end}}{{if .Description}}- **功能**: {{.Description}}
 {{end}}

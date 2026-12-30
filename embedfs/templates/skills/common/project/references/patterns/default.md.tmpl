@@ -23,8 +23,8 @@
 {{if gt (len .PatternObjects) 5}}
 ## 目录
 
-{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{nextAnchor $usedAnchors .Title}})
-{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{mdLinkText .Title}}](#{{nextAnchor $usedAnchors .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{mdLinkText .Name}}](#{{nextAnchor $usedAnchors .Name}})
 {{end}}{{end}}
 {{end}}
 
@@ -49,7 +49,7 @@
 ## 可复用解决方案
 
 {{range .PatternObjects}}
-### {{.Name}}
+### {{mdLinkText .Name}}
 
 {{if .HighRiskOperational}}- 风险标签：`operational_risk`（核对源码保护边界）
 {{end}}

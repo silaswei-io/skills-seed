@@ -30,7 +30,7 @@ description: {{yamlQuote .SkillDescription}}
 
 {{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
-{{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}`{{$path}}`{{end}}（改动前按适用范围核对，显式规则高于代码与学习摘要）。
+{{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}{{mdCode $path}}{{end}}（改动前按适用范围核对，显式规则高于代码与学习摘要）。
 
 {{end}}{{if .HasKnowledge}}## 按需读取规则
 
@@ -42,15 +42,14 @@ description: {{yamlQuote .SkillDescription}}
 
 | 源码目录 | 检索关键词与风险信号 | 直达文档 |
 | --- | --- | --- |
-{{range .ModuleIndex}}| `{{mdCell .Path}}` | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
+{{range .ModuleIndex}}| {{mdCell (mdCode .Path)}} | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
 {{end}}
 {{end}}{{if or .ShelfCoreReferences .ShelfPatternReferences}}## 分层参考书架
 
 {{range .ShelfCoreReferences}}- **[{{.Title}}]({{.Path}})** — {{.Description}}
 {{end}}{{if .ShelfPatternReferences}}- **分类模式**: {{range $i, $item := .ShelfPatternReferences}}{{if $i}} · {{end}}[{{$item.Title}}]({{$item.Path}}){{end}}
 {{end}}
-{{end}}{{else}}{{if .WorkflowReferences}}执行前先从「用户工作流」中选择匹配流程并阅读完整文档；缺少代码模式和项目画像时不要补造项目事实。
-{{else}}仅路由用户维护的规则与工作流；缺少代码模式和项目画像时不要补造项目事实。
+{{end}}{{else}}{{if .WorkflowReferences}}执行前先从「用户工作流」中选择匹配流程并阅读完整文档；与当前用户指令冲突时以当前指令为准。
 {{end}}{{if .HasNavigation}}
 - **[本地代码导航](./references/code-navigation.md)** — CodeGraph 索引状态与源码定位方式
 {{end}}

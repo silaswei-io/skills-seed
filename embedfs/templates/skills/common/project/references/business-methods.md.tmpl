@@ -9,7 +9,7 @@
 
 {{if .Summary}}{{.Summary}}
 
-{{end}}{{range .Methods}}- [{{.DisplayName}}]({{.ReferencePath}}){{if .Usage}} - {{.Usage}}{{else if .Description}} - {{.Description}}{{end}} - `{{.DisplayLocation}}`
+{{end}}{{range .Methods}}- [{{mdLinkText .DisplayName}}]({{.ReferencePath}}){{if .Usage}} - {{.Usage}}{{else if .Description}} - {{.Description}}{{end}} - {{mdCode .DisplayLocation}}
 {{end}}
 {{end}}
 {{if includeSkillsSeedGeneratedNotice}}*此文档由 skills-seed 自动生成*

@@ -71,7 +71,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		templateLanguage = "go"
 	}
 	hasKnowledge := !opts.ResourceOnly || !bindingsSummary.Empty()
-	references := referenceAvailability(profile, patterns, hasKnowledge)
+	references := referenceAvailability(profile, hasKnowledge)
 	idlSummary := buildIDLContractSummary(opts.Navigation)
 	repoDocs := discoverRepoDocs(opts.ProjectRoot, opts.ExcludeDirs)
 	repoDocs.populateOmittedNotes(locale)
@@ -129,7 +129,6 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		Language:               templateLanguage,
 		HasKnowledge:           hasKnowledge,
 		HasNavigation:          hasNavigation,
-		HasPatterns:            len(patterns) > 0,
 		PatternCount:           len(patterns),
 		LastUpdated:            knowledgeUpdatedAt(profile, patterns),
 		IndexedFiles:           indexedFiles,

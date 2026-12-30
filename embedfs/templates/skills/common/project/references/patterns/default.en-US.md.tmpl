@@ -23,8 +23,8 @@ This page only covers {{.Category}} category conventions. If the task crosses on
 {{if gt (len .PatternObjects) 5}}
 ## Table Of Contents
 
-{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{.Title}}](#{{nextAnchor $usedAnchors .Title}})
-{{end}}{{else}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{$usedAnchors := newAnchorTracker}}{{if .ClaimGroups}}{{range .ClaimGroups}}- [{{mdLinkText .Title}}](#{{nextAnchor $usedAnchors .Title}})
+{{end}}{{else}}{{range .PatternObjects}}- [{{mdLinkText .Name}}](#{{nextAnchor $usedAnchors .Name}})
 {{end}}{{end}}
 {{end}}
 
@@ -49,7 +49,7 @@ This page only covers {{.Category}} category conventions. If the task crosses on
 ## Reusable Solutions
 
 {{range .PatternObjects}}
-### {{.Name}}
+### {{mdLinkText .Name}}
 
 {{if .HighRiskOperational}}- Risk tag: `operational_risk` (verify safeguards in source)
 {{end}}

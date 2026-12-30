@@ -303,16 +303,9 @@ func (l *Loader) templateAgentNames() []string {
 
 func funcMap() template.FuncMap {
 	return template.FuncMap{
-		"mul": func(a, b interface{}) float64 {
-			return toFloat(a) * toFloat(b)
-		},
-		"upper": func(v interface{}) string {
-			return strings.ToUpper(fmt.Sprint(v))
-		},
 		"add": func(a, b interface{}) int {
 			return int(toFloat(a) + toFloat(b))
 		},
-		"anchor": markdownAnchor,
 		"newAnchorTracker": func() map[string]bool {
 			return make(map[string]bool)
 		},
@@ -335,13 +328,26 @@ func funcMap() template.FuncMap {
 		"mdCodeBlock": func(lang, v interface{}) string {
 			return markdownCodeBlock(fmt.Sprint(lang), fmt.Sprint(v))
 		},
-		"hasNewline": func(v interface{}) bool {
-			return strings.Contains(fmt.Sprint(v), "\n")
+		"mdLinkText": func(v interface{}) string {
+			return markdownLinkText(fmt.Sprint(v))
 		},
 		"includeSkillsSeedGeneratedNotice": func() bool {
 			return config.DefaultIncludeSkillsSeedGeneratedNotice
 		},
 	}
+}
+
+// markdownLinkText 转义 Markdown 链接标签文本中的方括号与换行，
+// 防止标题或模块名内嵌 `[text](url)` 截断外层 Markdown 链接或泄漏失效链接。
+func markdownLinkText(raw string) string {
+	s := strings.NewReplacer(
+		"\r\n", " ",
+		"\n", " ",
+		"\r", " ",
+		"[", `\[`,
+		"]", `\]`,
+	).Replace(raw)
+	return strings.TrimSpace(s)
 }
 
 // markdownInlineCode 按 CommonMark §6.1 规范用安全多反引号定界包裹行内代码片段，
@@ -391,10 +397,6 @@ func longestBacktickRun(s string) int {
 		}
 	}
 	return maxRun
-}
-
-func markdownAnchor(value interface{}) string {
-	return skilloutput.GFMHeadingAnchor(fmt.Sprint(value))
 }
 
 func normalizeMarkdown(content string) string {

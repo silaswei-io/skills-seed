@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	profilestore "github.com/silaswei-io/skills-seed/internal/infra/storage/profile"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
@@ -339,6 +341,189 @@ func TestOuterSkillRAGModuleTableConditionalRulesAndSignalSanitization(t *testin
 			audit := skilloutput.AuditGeneratedQuality(outDir, nil, []domain.Pattern{*riskPat, *wsPat, *errPat})
 			require.Zero(t, audit.BrokenLinks)
 			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
+}
+
+// 盲审 P1-1: ScopePath / EvidenceLocation / BusinessMethod / KeyModule 含反引号、竖线及反引号+链接片段时，
+// SKILL.md 模块检索表、business.md、modules/*.md、business-methods*.md、modules.md 全链路通过 CommonMark mdCode/mdCell/mdLinkText 安全渲染且 0 断链。
+func TestAuditBlindReviewP11_BacktickPipeAndLinkInScopePathAndEvidenceLocation(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			patSimple := domain.NewPattern("p-bt-simple", "Handle `Backtick`", domain.CategoryBusiness)
+			patSimple.Source = domain.SourceUserDefined
+			patSimple.Confidence = 0.95
+			patSimple.ScopePath = "pkg/a`b"
+			patSimple.SetDescription("Handles paths containing a single backtick.")
+			patSimple.SetRule("Always escape backticks with mdCode.")
+			patSimple.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: "pkg/a`b/handler.go", Line: 10, Symbol: "HandleBacktick", Kind: "function"},
+			}
+
+			patScopeAttack := domain.NewPattern("p-bt-scope", "See [Docs](https://example.com) Rule", domain.CategoryBusiness)
+			patScopeAttack.Source = domain.SourceUserDefined
+			patScopeAttack.Confidence = 0.95
+			patScopeAttack.ScopePath = "pkg/a`[evil](missing-skill.md)`b/sub"
+			patScopeAttack.SetDescription("Protects SKILL.md module table and business-index link labels.")
+			patScopeAttack.SetRule("Escape nested links and code spans.")
+			patScopeAttack.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: "internal/clean.go", Line: 10, Symbol: "CleanHandler", Kind: "function"},
+			}
+
+			evilPipePath := "pkg/a|b`[evil](missing-biz.md)`c/sub"
+			evilFileLoc := evilPipePath + "/handler.go:10"
+			patPipeAttack := domain.NewPattern("p-bt-pipe", "Pipe And Backtick Boundary", domain.CategoryBusiness)
+			patPipeAttack.Source = domain.SourceUserDefined
+			patPipeAttack.Confidence = 0.95
+			patPipeAttack.ScopePath = evilPipePath
+			patPipeAttack.SetDescription("Protects table pipes and raw backtick links across all layered templates.")
+			patPipeAttack.SetRule("Never emit bare single backticks around dynamic paths.")
+			patPipeAttack.EvidenceLocations = []domain.PatternEvidenceLocation{
+				{Path: evilPipePath + "/handler.go", Line: 10, Symbol: "HandlePipe", Kind: "function"},
+			}
+			patPipeAttack.BusinessMethod = &domain.BusinessMethod{
+				Name:          "HandlePipe",
+				CodeLocation:  domain.CodeLocation{CurrentLocation: evilFileLoc},
+				Description:   "handles pipe and backtick paths safely",
+				Usage:         "call for special path normalization",
+				Type:          "domain",
+				Function:      "func HandlePipe(p string) error",
+				Prerequisites: "non-empty path",
+				Returns:       "error",
+			}
+
+			mockPattern := &mocks.MockPatternRepository{
+				GetAllFn: func(context.Context) ([]domain.Pattern, error) {
+					return []domain.Pattern{*patSimple, *patScopeAttack, *patPipeAttack}, nil
+				},
+			}
+			mockProfile := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+					return &domain.ProjectProfile{
+						ProjectName:     "escape-demo",
+						Language:        "go",
+						BusinessMethods: []domain.BusinessMethod{*patPipeAttack.BusinessMethod},
+						KeyModules: []domain.ModuleInfo{
+							{Name: "pipe-mod", Path: evilPipePath, Description: "special path module"},
+						},
+					}, nil
+				},
+			}
+
+			svc := newGeneratorService(mockPattern, mockProfile, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "escape-demo", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir), "AuditReadiness must pass with backticks, pipes, and link fragments in ScopePath/EvidenceLocation")
+
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			require.Contains(t, skillMD, "``pkg/a`b``")
+			require.Contains(t, skillMD, `\|`)
+
+			bizIndex := readGeneratedFile(t, outDir, "references", "patterns", "business.md")
+			require.Contains(t, bizIndex, `See \[Docs\](https://example.com) Rule`, "nested markdown link in pattern name must be escaped so outer module link stays intact")
+			require.Contains(t, bizIndex, "``pkg/a`b/handler.go:10``")
+
+			bmIndex := readGeneratedFile(t, outDir, "references", "business-methods.md")
+			require.Contains(t, bmIndex, "``"+evilFileLoc+"``")
+
+			modulesMD := readGeneratedFile(t, outDir, "references", "modules.md")
+			require.Contains(t, modulesMD, "``"+evilPipePath+"``")
+
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, []domain.Pattern{*patSimple, *patScopeAttack, *patPipeAttack})
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
+}
+
+// 盲审 P1-2: 无 AuthorityPaths（无 AGENTS.md）仓库与 0 符号仓库生成的 references/code-navigation.md
+// 均自然稳定 >= 13 非空行且不触发 IsMicroReferenceMarkdown，微文件率保持 0.0%。
+func TestAuditBlindReviewP12_CodeNavigationWithoutAuthorityPathsNeverMicroFile(t *testing.T) {
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run("indexed-no-authority/"+locale, func(t *testing.T) {
+			projectRoot := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "main.go"), []byte("package main\nfunc Serve() {}\n"), 0o644))
+			nav := &codegraph.Index{
+				Files: []codegraph.File{{Path: "main.go", Language: "go"}},
+				Nodes: []codegraph.Node{{ID: "n1", Kind: "function", Name: "Serve", Path: "main.go", Line: 2, EndLine: 2, Exported: true}},
+			}
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, &mocks.MockProjectProfileRepository{}, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "no-agents", Language: "go", RootPath: projectRoot},
+			})
+			outDir := filepath.Join(projectRoot, ".agents", "skills", "no-agents-dev")
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				NavigationIndex: nav,
+				NavigationHash:  "nav-no-agents",
+			}))
+
+			navBytes := []byte(readGeneratedFile(t, outDir, "references", "code-navigation.md"))
+			require.False(t, skilloutput.IsMicroReferenceMarkdown(navBytes), "code-navigation.md without AuthorityPaths must not be classified as micro-file")
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
+			require.Zero(t, audit.MicroFiles)
+			require.Zero(t, audit.BrokenLinks)
+		})
+
+		t.Run("unindexed-zero-symbols-no-authority/"+locale, func(t *testing.T) {
+			projectRoot := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "notes.txt"), []byte("hello\n"), 0o644))
+			nav := &codegraph.Index{
+				Unindexed: []string{"notes.txt"},
+			}
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, &mocks.MockProjectProfileRepository{}, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "zero-sym", Language: "unknown", RootPath: projectRoot},
+			})
+			outDir := filepath.Join(projectRoot, ".agents", "skills", "zero-sym-dev")
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				NavigationIndex: nav,
+				NavigationHash:  "nav-zero-sym",
+			}))
+
+			navText := readGeneratedFile(t, outDir, "references", "code-navigation.md")
+			require.NotContains(t, navText, "skills-seed codegraph query")
+			require.NotContains(t, navText, "skills-seed codegraph callers")
+			require.False(t, skilloutput.IsMicroReferenceMarkdown([]byte(navText)), "unindexed code-navigation.md without AuthorityPaths must not be classified as micro-file")
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, nil)
+			require.Zero(t, audit.MicroFiles)
+			require.Zero(t, audit.BrokenLinks)
+		})
+	}
+}
+
+// 盲审 P2: 纯资源项目无重复文案、truncateDisplayWidth 严格按 ASCII 词边界回退不半词断字。
+func TestAuditBlindReviewP2_ResourceOnlyNoDuplicateTextAndWordBoundaryTruncation(t *testing.T) {
+	// 1. ASCII 词边界回退：前缀宽度 < 8（如 "初始化 " 宽 7）仍须完整回退，绝不产出 ".skills-see…"。
+	got := truncateDisplayWidth("初始化 .skills-seed 的前置校验与失败回滚", 20)
+	require.NotContains(t, got, ".skills-see")
+	require.Equal(t, "初始化…", got)
+
+	got22 := truncateDisplayWidth("初始化 .skills-seed 的前置校验与失败回滚", 22)
+	require.Contains(t, got22, ".skills-seed")
+	require.NotContains(t, got22, ".skills-see…")
+
+	// 2. 纯资源项目（无学习模式、无工作流）SKILL.md 绝不连续重复两段 "不要补造项目事实" / "do not invent project facts"。
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			rule := domain.Rule{ID: "r1", Name: "No Direct Push", Content: "Never push directly to main."}
+			profileRepo := &mocks.MockProjectProfileRepository{
+				GetFn: func(context.Context) (*domain.ProjectProfile, error) {
+					return nil, profilestore.ErrProfileNotFound
+				},
+			}
+			svc := newGeneratorService(&mocks.MockPatternRepository{}, profileRepo, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "rules-only", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkillsWithOptions(context.Background(), outDir, GenerateOptions{
+				ProjectedRules: []domain.Rule{rule},
+			}))
+
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			if locale == "zh-CN" {
+				require.Equal(t, 1, strings.Count(skillMD, "不要补造项目事实"))
+			} else {
+				require.Equal(t, 1, strings.Count(skillMD, "do not invent project facts"))
+			}
 		})
 	}
 }

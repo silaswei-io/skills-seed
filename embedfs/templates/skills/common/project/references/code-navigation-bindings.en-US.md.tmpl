@@ -10,8 +10,22 @@ This is the CodeGraph query entry, not business rules or a claim of completed se
 {{if .Files}}2. Search by capability, type or interface using `skills-seed codegraph query "keywords"`. Queries incrementally refresh the local index without AI. If CodeGraph is unavailable, search current source symbols and their call sites directly.
 3. Use the returned symbol IDs with `skills-seed codegraph callers <id>`, `callees <id>` or `impact <id>`. Read the actual source and tests at the reported locations.
 4. Use `skills-seed codegraph trace <from-id> <to-id>` for static call paths. Dynamic dispatch, reflection, messaging and cross-service boundaries may be incomplete; no path does not prove no business relationship.
-5. Reuse or extend existing implementations and dependencies first. Before adding a component, explain which candidates were checked, why they cannot satisfy the requirement and what boundary the new component needs. A similar name or an empty search is insufficient evidence.{{else}}2. No source symbols are currently indexed; search source, scripts, templates, configs, and repository engineering/testing docs directly by filename and text, and read the files in place.
-3. Reuse or extend existing implementations and dependencies first. Before adding a component, explain which candidates were checked, why they cannot satisfy the requirement and what boundary the new component needs. A similar name or an empty search is insufficient evidence.{{end}}
+5. Reuse or extend existing implementations and dependencies first. Before adding a component, explain which candidates were checked, why they cannot satisfy the requirement and what boundary the new component needs. A similar name or an empty search is insufficient evidence.
+
+## Quick Commands
+
+- Search symbols & entries: `skills-seed codegraph query "<keyword>"`
+- Inspect signature & range: `skills-seed codegraph node <symbol-id>`
+- Inspect callers & callees: `skills-seed codegraph callers <symbol-id>` / `callees <symbol-id>`
+- Analyze blast radius & paths: `skills-seed codegraph impact <symbol-id>` / `trace <from-id> <to-id>`{{else}}2. No source symbols are currently indexed; search source, scripts, templates, configs, and repository engineering/testing docs directly by filename and text, and read the files in place.
+3. Reuse or extend existing implementations and dependencies first. Before adding a component, explain which candidates were checked, why they cannot satisfy the requirement and what boundary the new component needs. A similar name or an empty search is insufficient evidence.
+
+## Quick Local Verification Checklist
+
+- Locate files & modules: map target directories, scripts, and configs by filename and path.
+- Search references: run full-text search for symbols, config keys, and template anchors.
+- Inspect tests & docs: read nearby tests and `docs/` files before changing behavior.
+- Check build & validation: inspect `README`, `Makefile`, CI, and scripts for verification commands.{{end}}
 
 Files without structural coverage: {{.Unindexed}}. Missing index coverage does not imply missing business capabilities; read source when needed. Full structure stays in the local index instead of being copied into this Skill.
 
@@ -20,5 +34,5 @@ Generated binding files skipped from indexing by generated-file headers: {{.Skip
 {{if .AuthorityPaths}}## Repository instruction and rule sources
 
 Read applicable originals before editing. Follow explicit edit and command boundaries, and verify architectural, path, or implementation descriptions against current source. These paths do not extend rules to other projects.
-{{range .AuthorityPaths}}- `{{.}}`
+{{range .AuthorityPaths}}- {{mdCode .}}
 {{end}}{{end}}

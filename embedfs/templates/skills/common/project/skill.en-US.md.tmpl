@@ -30,7 +30,7 @@ Read the full workflow before testing, deploying, releasing, or accepting change
 
 {{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
-{{end}}{{if .AuthorityPaths}}**Authoritative repo docs**: {{range $i, $path := .AuthorityPaths}}{{if $i}}, {{end}}`{{$path}}`{{end}} (verify applicable originals before editing; explicit constraints outrank code and learned summaries).
+{{end}}{{if .AuthorityPaths}}**Authoritative repo docs**: {{range $i, $path := .AuthorityPaths}}{{if $i}}, {{end}}{{mdCode $path}}{{end}} (verify applicable originals before editing; explicit constraints outrank code and learned summaries).
 
 {{end}}{{if .HasKnowledge}}## On-Demand Read Rules
 
@@ -42,15 +42,14 @@ Read the full workflow before testing, deploying, releasing, or accepting change
 
 | Source Directory | Retrieval Keywords & Risk Signals | Direct Doc |
 | --- | --- | --- |
-{{range .ModuleIndex}}| `{{mdCell .Path}}` | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
+{{range .ModuleIndex}}| {{mdCell (mdCode .Path)}} | {{mdCell .Signals}} | [{{.LinkLabel}}]({{.DocPath}}) |
 {{end}}
 {{end}}{{if or .ShelfCoreReferences .ShelfPatternReferences}}## Reference Shelf
 
 {{range .ShelfCoreReferences}}- **[{{.Title}}]({{.Path}})** — {{.Description}}
 {{end}}{{if .ShelfPatternReferences}}- **Patterns**: {{range $i, $item := .ShelfPatternReferences}}{{if $i}} · {{end}}[{{$item.Title}}]({{$item.Path}}){{end}}
 {{end}}
-{{end}}{{else}}{{if .WorkflowReferences}}Select the matching entry from "User Workflows" and read the full document before executing; do not invent project facts when learned code patterns and profile data are absent.
-{{else}}Routes user-maintained rules and workflows only; do not invent project facts when learned code patterns and profile data are absent.
+{{end}}{{else}}{{if .WorkflowReferences}}Select the matching entry from "User Workflows" and read the full document before executing; follow the current user instruction if it conflicts.
 {{end}}{{if .HasNavigation}}
 - **[Local Code Navigation](./references/code-navigation.md)** — CodeGraph index status and source navigation guide
 {{end}}

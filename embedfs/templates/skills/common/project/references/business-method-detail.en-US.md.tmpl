@@ -4,10 +4,10 @@
 
 {{end}}{{range .Group.Methods}}## {{.DisplayName}}
 
-- **Current Location**: `{{.DisplayLocation}}`
-{{if .LocationStatus}}- **Location Status**: `{{.LocationStatus}}`
-{{end}}{{if .HistoricalDisplayLocation}}- **Historical Location**: `{{.HistoricalDisplayLocation}}`
-{{end}}{{if .Module}}- **Module**: `{{.Module}}`
+- **Current Location**: {{mdCode .DisplayLocation}}
+{{if .LocationStatus}}- **Location Status**: {{mdCode .LocationStatus}}
+{{end}}{{if .HistoricalDisplayLocation}}- **Historical Location**: {{mdCode .HistoricalDisplayLocation}}
+{{end}}{{if .Module}}- **Module**: {{mdCode .Module}}
 {{end}}{{if .Type}}- **Type**: {{.Type}}
 {{end}}{{if .Description}}- **Function**: {{.Description}}
 {{end}}

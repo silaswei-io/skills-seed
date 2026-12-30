@@ -1,4 +1,4 @@
-# {{.GroupTitle}}
+# {{mdLinkText .GroupTitle}}
 
 **Category**: {{.Category}}
 **Last Updated**: {{.LastUpdated}}
@@ -19,7 +19,7 @@ This page only covers product/domain rules. If the task touches cross-boundary c
 {{if gt (len .PatternObjects) 5}}
 ## Table Of Contents
 
-{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{mdLinkText .Name}}](#{{nextAnchor $usedAnchors .Name}})
 {{end}}
 {{end}}
 
@@ -28,7 +28,7 @@ This page only covers product/domain rules. If the task touches cross-boundary c
 Use the evidence below to locate and prefer existing implementations; authoritative rules live in Project Spec.
 
 {{range .PatternObjects}}
-### {{.Name}}
+### {{mdLinkText .Name}}
 
 {{if .HighRiskOperational}}**Risk Tag**: `operational_risk` (verify safeguards in source)
 

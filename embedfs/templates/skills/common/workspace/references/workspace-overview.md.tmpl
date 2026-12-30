@@ -12,7 +12,7 @@
 
 {{if .Projects}}| 路径模式 | 子项目 | 类型 / 语言 | 读取内容 | 默认写入边界 |
 | --- | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReferences}}（按需：{{range $i, $ref := .ReferencePaths}}{{if $i}}、`{{$ref}}`{{else}}`{{$ref}}`{{end}}{{end}}）{{end}} | `{{.Path}}/**` |
+{{range .Projects -}}| {{mdCell (mdCode (printf "%s/**" .Path))}} | {{mdCell (mdCode .ID)}} | {{mdCell (mdCode .Type)}} / {{mdCell (mdCode .Language)}} | {{mdCell (mdCode .SkillPath)}}{{if .HasReferences}}（按需：{{range $i, $ref := .ReferencePaths}}{{if $i}}、{{mdCell (mdCode $ref)}}{{else}}{{mdCell (mdCode $ref)}}{{end}}{{end}}）{{end}} | {{mdCell (mdCode (printf "%s/**" .Path))}} |
 {{end -}}
 {{else}}暂未配置子项目。请先检查 `.skills-seed/config.yaml` 的 `workspace.projects`。
 {{end}}

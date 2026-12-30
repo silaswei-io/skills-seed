@@ -361,14 +361,6 @@ func extractMethodLocationLine(rawLocation string) string {
 	return ""
 }
 
-func businessMethodModuleFileName(method domain.BusinessMethod) string {
-	module := businessMethodModule(method)
-	if module == "" {
-		module = "project"
-	}
-	return stableModuleSlug(module) + ".md"
-}
-
 func businessMethodGroupTitle(module, locale string) string {
 	if module == "" || module == "project" {
 		return generatorText(locale, "GeneratorBusinessMethodProjectGroupTitle")

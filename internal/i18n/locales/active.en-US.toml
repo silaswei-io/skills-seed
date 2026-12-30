@@ -1079,24 +1079,6 @@ other = "Use for template maintenance, scaffold layout updates, generation conve
 [GeneratorSkillDescriptionResourceOnly]
 other = "Use for checking user-maintained rules, executing workflows, or reviewing guidance in {{.Project}}{{if .Traits}} (configured resources - {{.Traits}}){{end}}; routes explicit constraints and procedures without learned source patterns"
 
-[GeneratorSkillShortDescriptionDefault]
-other = "Develop {{.Project}} using learned conventions and boundaries"
-
-[GeneratorSkillShortDescriptionEnriched]
-other = "{{.Project}} ({{.Traits}}) development and convention routing"
-
-[GeneratorSkillShortDescriptionTemplate]
-other = "Maintain {{.Project}} templates and scaffold generation conventions"
-
-[GeneratorSkillShortDescriptionResourceOnly]
-other = "Route {{.Project}} user-maintained rules and workflows"
-
-[GeneratorSkillShortDescriptionWorkspace]
-other = "Route {{.Project}} workspace child skills and cross-project rules"
-
-[GeneratorSkillShortDescriptionUnindexed]
-other = "{{.Project}} repository navigation, rules, and engineering docs"
-
 [GeneratorProfileReferenceIDLContractsTitle]
 other = "IDL Contract Summary"
 

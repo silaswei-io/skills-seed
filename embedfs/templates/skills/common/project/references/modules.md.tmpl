@@ -13,7 +13,7 @@
 {{range .KeyModules}}
 ## {{.DisplayName}}
 
-- **源码路径**: `{{.Path}}`
+- **源码路径**: {{mdCode .Path}}
 {{if .Description}}- **职责**: {{.Description}}
 {{end}}{{if .Responsibilities}}- **职责线索**:
 {{range .Responsibilities}}  - {{.}}

@@ -120,7 +120,6 @@ type skillTemplateData struct {
 	Language               string
 	HasNavigation          bool
 	HasKnowledge           bool
-	HasPatterns            bool
 	PatternCount           int
 	LastUpdated            string
 	IndexedFiles           int
@@ -214,12 +213,11 @@ func (p patternRenderModel) AllowsHardConstraint() bool {
 }
 
 type ReferenceAvailability struct {
-	Enabled          bool
-	ProjectSpec      bool
-	ProjectOverview  bool
-	BusinessMethods  bool
-	KeyModules       bool
-	BusinessPatterns bool
+	Enabled         bool
+	ProjectSpec     bool
+	ProjectOverview bool
+	BusinessMethods bool
+	KeyModules      bool
 }
 
 type WorkflowReference struct {

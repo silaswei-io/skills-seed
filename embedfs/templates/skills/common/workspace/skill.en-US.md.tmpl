@@ -26,7 +26,7 @@ Read matching workspace workflow documents before executing workspace-level proc
 
 | Path Pattern | Child Project | Type / Language | Child Skill |
 | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}` |
+{{range .Projects -}}| {{mdCell (mdCode (printf "%s/**" .Path))}} | {{mdCell (mdCode .ID)}} | {{mdCell (mdCode .Type)}} / {{mdCell (mdCode .Language)}} | {{mdCell (mdCode .SkillPath)}} |
 {{end}}
 {{end}}## Usage
 

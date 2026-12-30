@@ -292,7 +292,6 @@ func fullLayeredRAGSkillData() map[string]interface{} {
 		"LastUpdated":         "2026-12-30 12:00:00",
 		"PatternCount":        12,
 		"HasKnowledge":        true,
-		"HasPatterns":         true,
 		"HasNavigation":       true,
 		"IndexedFiles":        42,
 		"UnindexedFiles":      2,
@@ -304,12 +303,11 @@ func fullLayeredRAGSkillData() map[string]interface{} {
 		"WorkflowReferences":  []map[string]interface{}{{"Name": "Release", "Path": "./workflows/release.md", "Summary": "Release checklist", "Description": "Release checklist", "RouteTerms": []string{"release"}}},
 		"AuthorityPaths":      []string{"AGENTS.md"},
 		"References": map[string]interface{}{
-			"Enabled":          true,
-			"ProjectSpec":      true,
-			"ProjectOverview":  true,
-			"BusinessMethods":  true,
-			"KeyModules":       true,
-			"BusinessPatterns": true,
+			"Enabled":         true,
+			"ProjectSpec":     true,
+			"ProjectOverview": true,
+			"BusinessMethods": true,
+			"KeyModules":      true,
 		},
 		"ModuleIndex": []map[string]interface{}{
 			{
@@ -417,6 +415,49 @@ func TestMarkdownCodePrimitivesAndCommonMarkNormalize(t *testing.T) {
 
 		quad := markdownCodeBlock("text", "````\ninner\n````")
 		require.Equal(t, "`````text\n````\ninner\n````\n`````", quad)
+	})
+
+	t.Run("markdownLinkText escapes brackets and newlines", func(t *testing.T) {
+		require.Equal(t, `See \[Docs\](https://example.com) Rule`, markdownLinkText("See [Docs](https://example.com)\nRule"))
+		require.Equal(t, "internal/workspace", markdownLinkText("internal/workspace"))
+	})
+
+	t.Run("workspace table paths with backticks pipes and link fragments pass AuditReadiness", func(t *testing.T) {
+		for _, locale := range []string{"zh-CN", "en-US"} {
+			loader := NewLoader(locale)
+			wsData := workspaceTemplateData()
+			wsData["Projects"] = []map[string]interface{}{
+				{
+					"ID":        "a`b|c",
+					"Path":      "apps/a`[evil](missing-ws.md)`b|c",
+					"Type":      "backend",
+					"Language":  "go",
+					"SkillPath": "apps/a`[evil](missing-ws.md)`b|c/.agents/skills/dev/SKILL.md",
+					"ReferencePaths": []string{
+						"apps/a`[evil](missing-ws.md)`b|c/.agents/skills/dev/references/project-spec.md",
+					},
+					"HasReferences": true,
+				},
+			}
+			skillMD, err := loader.Render("workspace-skill", wsData)
+			require.NoError(t, err)
+			overviewMD, err := loader.Render("workspace-reference-overview", wsData)
+			require.NoError(t, err)
+			rulesMD, err := loader.Render("workspace-reference-cross-project-rules", wsData)
+			require.NoError(t, err)
+
+			require.Contains(t, skillMD, `\|`)
+			require.Contains(t, overviewMD, `\|`)
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "references"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(skillMD), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "workspace-overview.md"), []byte(overviewMD), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "references", "cross-project-rules.md"), []byte(rulesMD), 0o644))
+			require.NoError(t, skilloutput.AuditReadiness(root, skilloutput.ReadinessRequirements{
+				ExpectedFiles: []string{"SKILL.md", "references/workspace-overview.md", "references/cross-project-rules.md"},
+			}))
+		}
 	})
 
 	t.Run("normalizeMarkdown follows CommonMark fence rules", func(t *testing.T) {

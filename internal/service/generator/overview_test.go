@@ -30,7 +30,7 @@ func TestLearnedCoverageSummaryReportsTotalWithoutFixedPreview(t *testing.T) {
 
 func TestCapabilityEntriesDoNotInventModuleCoverage(t *testing.T) {
 	profile := &domain.ProjectProfile{BusinessMethods: []domain.BusinessMethod{{Name: "Reserve"}, {Name: "Cancel"}}}
-	refs := referenceAvailability(profile, nil, true)
+	refs := referenceAvailability(profile, true)
 	assert.True(t, refs.BusinessMethods)
 	assert.False(t, refs.ProjectOverview)
 	assert.Zero(t, learnedResponsibilityTotal(profile))

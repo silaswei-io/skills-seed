@@ -12,9 +12,9 @@ This page routes business rules by stable source module. Match the task's module
 {{end}}
 {{if .Modules}}## Module Index
 
-{{range .Modules}}### [{{.Title}}]({{.ReferencePath}}) ({{len .Items}})
+{{range .Modules}}### [{{mdLinkText .Title}}]({{.ReferencePath}}) ({{len .Items}})
 
-{{range .Items}}- [{{.Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}: `{{(index . 0).DisplayLocation}}`{{end}}
+{{range .Items}}- [{{mdLinkText .Name}}]({{.ReferencePath}}){{with .EvidenceLocations}}: {{mdCode (index . 0).DisplayLocation}}{{end}}
 {{end}}
 {{end}}
 {{end}}

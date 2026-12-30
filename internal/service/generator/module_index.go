@@ -13,8 +13,8 @@ import (
 const (
 	maxPositioningWidth      = 150
 	maxSingleModuleTitleLen  = 34
-	maxMultiModuleTitleLen   = 20
-	maxModuleSignalRowWidth  = 46
+	maxMultiModuleTitleLen   = 22
+	maxModuleSignalRowWidth  = 48
 	maxModuleSignalItems     = 2
 	maxModuleExtraSymbolHint = 1
 )
@@ -237,7 +237,7 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		if addedSymbols >= maxModuleExtraSymbolHint {
 			break
 		}
-		sym := primaryModuleItemSymbol(item)
+		sym := sanitizeModuleSignalTerm(primaryModuleItemSymbol(item))
 		if sym == "" || strings.Contains(allJoinedLower, strings.ToLower(sym)) {
 			continue
 		}
@@ -371,13 +371,13 @@ func truncateDisplayWidth(s string, maxWidth int) string {
 		cur += rw
 		cut = i + 1
 	}
-	// 若切点落在 ASCII 英文单词中间，回退到该单词起始边界，杜绝 "operati…" 类半词断字。
+	// 若切点落在 ASCII 英文单词中间，回退到该单词起始边界，杜绝 "operati…" / ".skills-see…" 类半词断字。
 	if cut > 0 && cut < len(runes) && isASCIIWordRune(runes[cut-1]) && isASCIIWordRune(runes[cut]) {
 		wordStart := cut - 1
 		for wordStart > 0 && isASCIIWordRune(runes[wordStart-1]) {
 			wordStart--
 		}
-		if wordStart > 0 && displayWidth(string(runes[:wordStart])) >= 8 {
+		if wordStart > 0 && displayWidth(strings.TrimSpace(string(runes[:wordStart]))) >= 4 {
 			cut = wordStart
 		}
 	}

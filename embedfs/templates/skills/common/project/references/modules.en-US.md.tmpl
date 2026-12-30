@@ -13,7 +13,7 @@ This file provides module navigation. Module paths come from current source, and
 {{range .KeyModules}}
 ## {{.DisplayName}}
 
-- **Source path**: `{{.Path}}`
+- **Source path**: {{mdCode .Path}}
 {{if .Description}}- **Responsibility**: {{.Description}}
 {{end}}{{if .Responsibilities}}- **Responsibility hints**:
 {{range .Responsibilities}}  - {{.}}

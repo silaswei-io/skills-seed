@@ -12,7 +12,7 @@ This file is the workspace map and AI handoff guide. It defines entry points, pa
 
 {{if .Projects}}| Path Pattern | Child Project | Type / Language | Read First | Default Write Boundary |
 | --- | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReferences}} (on demand: {{range $i, $ref := .ReferencePaths}}{{if $i}}, `{{$ref}}`{{else}}`{{$ref}}`{{end}}{{end}}){{end}} | `{{.Path}}/**` |
+{{range .Projects -}}| {{mdCell (mdCode (printf "%s/**" .Path))}} | {{mdCell (mdCode .ID)}} | {{mdCell (mdCode .Type)}} / {{mdCell (mdCode .Language)}} | {{mdCell (mdCode .SkillPath)}}{{if .HasReferences}} (on demand: {{range $i, $ref := .ReferencePaths}}{{if $i}}, {{mdCell (mdCode $ref)}}{{else}}{{mdCell (mdCode $ref)}}{{end}}{{end}}){{end}} | {{mdCell (mdCode (printf "%s/**" .Path))}} |
 {{end -}}
 {{else}}No child projects configured yet. Check `workspace.projects` in `.skills-seed/config.yaml`.
 {{end}}

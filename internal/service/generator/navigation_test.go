@@ -116,7 +116,7 @@ func TestLocalCapabilityLinksReviewedSemanticDetail(t *testing.T) {
 	nav := readGeneratedFile(t, output, "references", "code-navigation.md")
 	require.Contains(t, nav, "./business-methods.md")
 	methodIndex := readGeneratedFile(t, output, "references", "business-methods.md")
-	require.Contains(t, methodIndex, "./business-methods/"+businessMethodModuleFileName(*pattern.BusinessMethod))
+	require.Contains(t, methodIndex, "./business-methods/sm9.md")
 	require.FileExists(t, filepath.Join(output, "references", "business-methods", "sm9.md"))
 	require.NoFileExists(t, filepath.Join(output, "references", "capabilities.md"))
 	assertNoBrokenMarkdownLinks(t, output)

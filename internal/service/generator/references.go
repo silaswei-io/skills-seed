@@ -60,7 +60,7 @@ func patternsForSkillTemplates(patterns []domain.Pattern) []domain.Pattern {
 	return patternview.Render(patterns)
 }
 
-func referenceAvailability(profile *domain.ProjectProfile, patterns []domain.Pattern, enabled bool) ReferenceAvailability {
+func referenceAvailability(profile *domain.ProjectProfile, enabled bool) ReferenceAvailability {
 	refs := ReferenceAvailability{Enabled: enabled}
 	if !enabled {
 		return refs
@@ -71,12 +71,6 @@ func referenceAvailability(profile *domain.ProjectProfile, patterns []domain.Pat
 			len(profile.Layers)+len(profile.Frameworks)+len(profile.Dependencies)+len(profile.KeyModules)+len(profile.ConfigPatterns)+len(profile.FrameworkPatterns) > 0
 		refs.BusinessMethods = len(profile.BusinessMethods) > 0
 		refs.KeyModules = len(profile.KeyModules) > 0
-	}
-	for _, pattern := range patterns {
-		if pattern.Category == domain.CategoryBusiness {
-			refs.BusinessPatterns = true
-			break
-		}
 	}
 	return refs
 }

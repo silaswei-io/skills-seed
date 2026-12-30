@@ -1,4 +1,4 @@
-# {{.GroupTitle}}
+# {{mdLinkText .GroupTitle}}
 
 **分类**: {{.Category}}
 **最后更新**: {{.LastUpdated}}
@@ -19,7 +19,7 @@
 {{if gt (len .PatternObjects) 5}}
 ## 目录
 
-{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{.Name}}](#{{nextAnchor $usedAnchors .Name}})
+{{$usedAnchors := newAnchorTracker}}{{range .PatternObjects}}- [{{mdLinkText .Name}}](#{{nextAnchor $usedAnchors .Name}})
 {{end}}
 {{end}}
 
@@ -28,7 +28,7 @@
 按证据定位并优先复用已有实现；权威规则见项目规范。
 
 {{range .PatternObjects}}
-### {{.Name}}
+### {{mdLinkText .Name}}
 
 {{if .HighRiskOperational}}**风险标签**: `operational_risk`（核对源码保护边界）
 
