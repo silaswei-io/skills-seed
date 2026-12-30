@@ -55,6 +55,7 @@ type childProjectStatus struct {
 	Path        string
 	Language    string
 	Initialized bool
+	PathErr     error
 	CodeGraph   codeGraphStatus
 	Baseline    semanticBaselineStatus
 	Patterns    patternOverview
@@ -231,13 +232,17 @@ func renderWorkspaceStatus(ctx context.Context, out io.Writer, cont *container.C
 }
 
 func inspectWorkspaceChild(ctx context.Context, workspaceRoot string, project config.WorkspaceProjectConfig) childProjectStatus {
-	childRoot := workspacediscovery.ProjectRoot(workspaceRoot, project)
-	childSeed := filepath.Join(childRoot, ".skills-seed")
 	item := childProjectStatus{
 		ID:       project.ID,
 		Path:     project.Path,
 		Language: project.Language,
 	}
+	childRoot, err := workspacediscovery.ResolveProjectRoot(workspaceRoot, project)
+	if err != nil {
+		item.PathErr = err
+		return item
+	}
+	childSeed := filepath.Join(childRoot, ".skills-seed")
 	if _, err := os.Stat(layout.New(childSeed).Config()); err == nil {
 		item.Initialized = true
 	}
@@ -248,6 +253,17 @@ func inspectWorkspaceChild(ctx context.Context, workspaceRoot string, project co
 }
 
 func buildChildStatusRow(p ui.Palette, item childProjectStatus) ([]string, []string) {
+	lang := strings.TrimSpace(item.Language)
+	if lang == "" {
+		lang = "—"
+	}
+	if item.PathErr != nil {
+		diagnostics := []string{i18n.GetWithParams("StatusWorkspaceChildDiagnostic", map[string]interface{}{
+			"ID":     item.ID,
+			"Detail": "path: " + item.PathErr.Error(),
+		})}
+		return []string{item.ID, item.Path, lang, p.Error(i18n.Get("StatusStateError")), p.Dim("—"), p.Dim("—"), p.Dim("—")}, diagnostics
+	}
 	initState := p.IconDot() + " " + p.Dim(i18n.Get("StatusStateMissing"))
 	if item.Initialized {
 		initState = p.IconOK() + " " + i18n.Get("StatusStateReady")
@@ -291,10 +307,6 @@ func buildChildStatusRow(p ui.Palette, item childProjectStatus) ([]string, []str
 		}))
 	}
 
-	lang := strings.TrimSpace(item.Language)
-	if lang == "" {
-		lang = "—"
-	}
 	return []string{item.ID, item.Path, lang, initState, cgState, sbState, patternsState}, diagnostics
 }
 

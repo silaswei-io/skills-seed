@@ -393,3 +393,21 @@ func tarGzAsset(t *testing.T, assetName, binaryName string, content []byte) []by
 	require.NoError(t, gzipWriter.Close())
 	return buffer.Bytes()
 }
+
+func TestExecutableModePreservesPrivacyBits(t *testing.T) {
+	require.Equal(t, os.FileMode(0o700), executableMode(0o700))
+	require.Equal(t, os.FileMode(0o700), executableMode(0o600))
+	require.Equal(t, os.FileMode(0o750), executableMode(0o640))
+	require.Equal(t, os.FileMode(0o755), executableMode(0o644))
+	require.Equal(t, os.FileMode(0o755), executableMode(0o755))
+	require.Equal(t, os.FileMode(0o100), executableMode(0o000))
+
+	if runtime.GOOS != "windows" {
+		target := filepath.Join(t.TempDir(), "skills-seed-bin")
+		require.NoError(t, os.WriteFile(target, nil, 0o600))
+		require.NoError(t, writeExtractedBinary(target, 0o700, strings.NewReader("#!/bin/sh\n"), defaultMaxExtractedBinaryBytes))
+		info, err := os.Stat(target)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "0700 private binary must not be widened to 0711")
+	}
+}

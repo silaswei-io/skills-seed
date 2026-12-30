@@ -28,7 +28,19 @@ func (a *Agent) newAnthropicClient(ctx context.Context) anthropic.Client {
 		opts = append(opts, option.WithRequestTimeout(reqTimeout))
 	}
 	if baseURL := normalizeAnthropicBaseURL(a.cfg.BaseURL); baseURL != "" {
-		opts = append(opts, option.WithBaseURL(baseURL))
+		if parsed, err := url.Parse(baseURL); err == nil && parsed != nil && parsed.RawQuery != "" {
+			// anthropic-sdk-go 内部通过 base.Parse("v1/messages") 拼接路径时会丢弃 BaseURL 上的查询串，
+			// 提取为显式 WithQueryAdd 保持原查询参数（如 ?tenant=a）完整传递。
+			for key, vals := range parsed.Query() {
+				for _, val := range vals {
+					opts = append(opts, option.WithQueryAdd(key, val))
+				}
+			}
+			parsed.RawQuery = ""
+			opts = append(opts, option.WithBaseURL(parsed.String()))
+		} else {
+			opts = append(opts, option.WithBaseURL(baseURL))
+		}
 	} else {
 		opts = append(opts, option.WithEnvironmentProduction())
 	}

@@ -56,4 +56,30 @@ func TestRepositoryRejectsSymlinksInWorkflowAndScripts(t *testing.T) {
 	_, err = repo2.Get("release")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "symlink")
+
+	// 3. Save 必须拒绝 scripts/ 内部符号链接（不能由 os.CopyFS 原样保留）。
+	err = repo1.Save(domain.Workflow{ID: "deploy", Name: "Deploy v2", Content: "updated"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+
+	// 4. workflows 根目录本身为外部符号链接时，Save 必须拒绝写入外部目录。
+	outside := filepath.Join(parent, "outside-workflows")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	seedPath3 := filepath.Join(parent, "repo3", ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath3, 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath3, "workflows")))
+	repo3 := NewRepository(seedPath3)
+	err = repo3.Save(domain.Workflow{ID: "escape", Name: "Escape", Content: "payload"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+	require.NoDirExists(t, filepath.Join(outside, "escape"))
+
+	// 5. targetDir 本身为符号链接时，Save 必须拒绝替换。
+	seedPath4 := filepath.Join(parent, "repo4", ".skills-seed")
+	require.NoError(t, os.MkdirAll(filepath.Join(seedPath4, "workflows"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath4, "workflows", "linked")))
+	repo4 := NewRepository(seedPath4)
+	err = repo4.Save(domain.Workflow{ID: "linked", Name: "Linked", Content: "payload"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
 }

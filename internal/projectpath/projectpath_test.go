@@ -3,6 +3,8 @@ package projectpath
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
@@ -215,16 +217,59 @@ func TestRelative(t *testing.T) {
 }
 
 func TestResolveOutputRejectsSymlinkPointingToProjectRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	projectRoot := t.TempDir()
 	skillsDir := filepath.Join(projectRoot, ".agents", "skills")
 	require.NoError(t, os.MkdirAll(skillsDir, 0o755))
-	require.NoError(t, os.Symlink(filepath.Join("..", "..", ".."), filepath.Join(skillsDir, "demo")))
+	// 相对于 .agents/skills，两层 ".." 精确指向 projectRoot 本身，覆盖 root equality 防线。
+	require.NoError(t, os.Symlink(filepath.Join("..", ".."), filepath.Join(skillsDir, "demo")))
 
 	_, err := ResolveOutput(projectRoot, ".agents/skills/demo")
 	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot be the project root")
 
 	_, err = ResolveCanonicalOutput(projectRoot, ".agents/skills/demo")
 	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot be the project root")
+}
+
+func TestIsGlobalConfigDirSymlinkHomeAndCaseInsensitivity(t *testing.T) {
+	t.Run("detects non-existent ~/.skills-seed under symlinked HOME", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		base := t.TempDir()
+		realHome := filepath.Join(base, "real-home")
+		linkHome := filepath.Join(base, "link-home")
+		require.NoError(t, os.MkdirAll(realHome, 0o755))
+		require.NoError(t, os.Symlink(realHome, linkHome))
+
+		t.Setenv("SKILLS_SEED_HOME", "")
+		t.Setenv("HOME", linkHome)
+
+		// ~/.skills-seed 尚不存在时，realHome/.skills-seed 与 linkHome/.skills-seed 均应识别为全局目录。
+		require.True(t, IsGlobalConfigDir(filepath.Join(realHome, ".skills-seed")))
+		require.True(t, IsGlobalConfigDir(filepath.Join(linkHome, ".skills-seed")))
+	})
+
+	t.Run("case-insensitive comparison on darwin and windows", func(t *testing.T) {
+		if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+			t.Skip("case-insensitive filesystem check applies to darwin/windows")
+		}
+		base := t.TempDir()
+		home := filepath.Join(base, "MixedCaseUser")
+		require.NoError(t, os.MkdirAll(home, 0o755))
+		t.Setenv("SKILLS_SEED_HOME", "")
+		t.Setenv("HOME", home)
+		if runtime.GOOS == "windows" {
+			t.Setenv("USERPROFILE", home)
+		}
+
+		lowerPath := filepath.Join(base, strings.ToLower("MixedCaseUser"), ".skills-seed")
+		require.True(t, IsGlobalConfigDir(lowerPath))
+	})
 }
 
 func TestLoadConfigDerivesAuthoritativeProjectRootFromSeedPath(t *testing.T) {
@@ -250,13 +295,22 @@ func TestResolveLogsDirRejectsTraversalAbsoluteAndSymlinkEscape(t *testing.T) {
 	require.NoError(t, os.MkdirAll(seedPath, 0o755))
 	require.NoError(t, os.MkdirAll(outside, 0o755))
 	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath, "escape-logs")))
+	require.NoError(t, os.Symlink(".", filepath.Join(seedPath, "self-logs")))
 
 	valid, err := ResolveLogsDir(seedPath, "runtime/logs")
 	require.NoError(t, err)
 	require.NotEmpty(t, valid)
 
-	for _, bad := range []string{"../outside", "../../outside", outside, "~/logs", "escape-logs"} {
+	for _, bad := range []string{".", "runtime/..", "../outside", "../../outside", outside, "~/logs", "escape-logs", "self-logs"} {
 		_, err := ResolveLogsDir(seedPath, bad)
 		require.Error(t, err, "expected error for logs_path=%q", bad)
 	}
+
+	// seedPath 本身为逃逸符号链接时必须被拒绝。
+	symlinkSeedParent := filepath.Join(parent, "repo-link")
+	require.NoError(t, os.MkdirAll(symlinkSeedParent, 0o755))
+	symlinkSeed := filepath.Join(symlinkSeedParent, ".skills-seed")
+	require.NoError(t, os.Symlink(outside, symlinkSeed))
+	_, err = ResolveLogsDir(symlinkSeed, "runtime/logs")
+	require.Error(t, err, "symlinked seedPath must be rejected")
 }

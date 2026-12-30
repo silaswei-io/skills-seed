@@ -127,7 +127,20 @@ func (r *Repository) Save(rule domain.Rule) error {
 	if content == "" {
 		return fmt.Errorf("rule content is required")
 	}
+	if err := r.ensureRootNoSymlink(); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	targetDir := filepath.Join(r.root, rule.ID)
+	if info, err := os.Lstat(targetDir); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed for rule directory: %s", targetDir)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := projectpath.CanonicalWithinRoot(r.root, targetDir); err != nil {
+		return err
+	}
 	return fileio.ReplaceDir(targetDir, func(staging string) error {
 		meta, err := yaml.Marshal(ruleToMetadata(rule))
 		if err != nil {

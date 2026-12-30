@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/silaswei-io/skills-seed/internal/i18n"
@@ -63,25 +64,41 @@ func IsGlobalConfigDir(path string) bool {
 		return false
 	}
 	if globalDir, err := config.GlobalConfigDir(); err == nil && globalDir != "" {
-		if normalizeComparePath(globalDir) == target {
+		if sameConfigDirPath(path, target, globalDir) {
 			return true
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if normalizeComparePath(filepath.Join(home, ".skills-seed")) == target {
+		if sameConfigDirPath(path, target, filepath.Join(home, ".skills-seed")) {
 			return true
 		}
 	}
 	return false
 }
 
+func sameConfigDirPath(rawTarget, normalizedTarget, candidate string) bool {
+	if rawInfo, err := os.Stat(rawTarget); err == nil {
+		if candInfo, err := os.Stat(candidate); err == nil && os.SameFile(rawInfo, candInfo) {
+			return true
+		}
+	}
+	normalizedCandidate := normalizeComparePath(candidate)
+	if normalizedCandidate == "" {
+		return false
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(normalizedTarget, normalizedCandidate)
+	}
+	return normalizedTarget == normalizedCandidate
+}
+
 func normalizeComparePath(p string) string {
+	if resolved, err := resolvePathFromExistingAncestor(p); err == nil {
+		return filepath.Clean(resolved)
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return filepath.Clean(p)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved)
 	}
 	return filepath.Clean(abs)
 }
@@ -104,7 +121,7 @@ func ProjectRootFromSeedPath(seedPath string) (string, error) {
 	return filepath.Clean(filepath.Dir(filepath.Clean(absSeed))), nil
 }
 
-// ResolveLogsDir 校验并解析 logging.logs_path，确保其为 seedPath 内的规范子路径，拒绝绝对路径、.. 越界及符号链接逃逸。
+// ResolveLogsDir 校验并解析 logging.logs_path，确保其为 seedPath 内的规范子路径，拒绝绝对路径、"."、.. 越界及符号链接逃逸。
 func ResolveLogsDir(seedPath, logsPath string) (string, error) {
 	trimmedSeed := strings.TrimSpace(seedPath)
 	if trimmedSeed == "" {
@@ -118,10 +135,31 @@ func ResolveLogsDir(seedPath, logsPath string) (string, error) {
 		return "", fmt.Errorf("logging.logs_path %q must be a relative path inside %q", logsPath, seedPath)
 	}
 	cleaned := filepath.Clean(rel)
-	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("logging.logs_path %q escapes seed directory %q", logsPath, seedPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("logging.logs_path %q must be a subdirectory inside seed directory %q", logsPath, seedPath)
 	}
-	return CanonicalWithinRoot(trimmedSeed, filepath.Join(trimmedSeed, cleaned))
+	absSeed, err := filepath.Abs(trimmedSeed)
+	if err != nil {
+		return "", err
+	}
+	absSeed = filepath.Clean(absSeed)
+	if info, lerr := os.Lstat(absSeed); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("seed directory %q must not be a symlink", seedPath)
+	} else if lerr != nil && !os.IsNotExist(lerr) {
+		return "", lerr
+	}
+	canonicalSeed, err := CanonicalWithinRoot(filepath.Dir(absSeed), absSeed)
+	if err != nil {
+		return "", err
+	}
+	canonicalTarget, err := CanonicalWithinRoot(absSeed, filepath.Join(absSeed, cleaned))
+	if err != nil {
+		return "", err
+	}
+	if filepath.Clean(canonicalTarget) == filepath.Clean(canonicalSeed) {
+		return "", fmt.Errorf("logging.logs_path %q must be a subdirectory inside seed directory %q", logsPath, seedPath)
+	}
+	return canonicalTarget, nil
 }
 
 // LoadConfig 加载 .skills-seed/config.yaml，不创建 Container。
@@ -190,10 +228,10 @@ func ResolveOutput(projectRoot, outputPath string) (string, error) {
 		return "", err
 	}
 	if filepath.Clean(canonicalTarget) == filepath.Clean(canonicalRoot) {
-		return "", fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+		return "", fmt.Errorf("%s: output path %q cannot be the project root", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
 			"OutputPath":  outputPath,
 			"ProjectRoot": projectRoot,
-		}))
+		}), outputPath)
 	}
 	pathAbs, err := filepath.Abs(resolvedPath)
 	if err != nil {

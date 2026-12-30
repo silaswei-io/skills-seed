@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -255,6 +256,12 @@ func RunRetryingCall[T any](ctx context.Context, opts RetryingCallOptions[T]) (T
 
 		select {
 		case <-ctx.Done():
+			if err != nil {
+				if errors.Is(err, ctx.Err()) {
+					return zero, err
+				}
+				return zero, fmt.Errorf("%w: %w", err, ctx.Err())
+			}
 			return zero, ctx.Err()
 		case <-time.After(waitDuration):
 		}

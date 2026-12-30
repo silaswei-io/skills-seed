@@ -48,16 +48,77 @@ func TestP06BridgeInspectSchemaAndCompactionLockSafety(t *testing.T) {
 		stdout, stderr, runErr := runBridgeHarness(t, home, t.TempDir(), `
 const assert = require('node:assert/strict');
 assert.equal(isSchemaCorruptError({ errcode: 11, message: 'database disk image is malformed' }), true);
+assert.equal(isSchemaCorruptError({ errcode: 267, message: 'vtab corrupt' }), true);
 assert.equal(isSchemaCorruptError({ errcode: 26, message: 'file is not a database' }), true);
 assert.equal(isSchemaCorruptError({ message: 'no such table: schema_versions' }), true);
 assert.equal(isSchemaCorruptError({ errcode: 5, errstr: 'database is locked', message: 'SQLITE_BUSY: database is locked' }), false);
+assert.equal(isSchemaCorruptError({ errcode: 261, message: 'busy recovery' }), false);
 assert.equal(isSchemaCorruptError({ errcode: 6, message: 'SQLITE_LOCKED' }), false);
 assert.equal(isSchemaCorruptError({ code: 'EACCES', message: 'unable to open database file' }), false);
 assert.equal(isSchemaCorruptError({ message: 'CodeGraph index schema 99 differs from selected runtime schema 17' }), false);
+
+// needs_upgrade 遇锁竞争/权限/IO 错误绝不允许删库重建，仅 corrupt 或明确迁移不兼容才允许。
+const needsUpgrade = { status: 'needs_upgrade', version: 1 };
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 5, message: 'SQLITE_BUSY: database is locked' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 261, message: 'SQLITE_BUSY_RECOVERY' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 6, message: 'SQLITE_LOCKED' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 8, message: 'SQLITE_READONLY' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 10, message: 'SQLITE_IOERR' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { code: 'EACCES', message: 'permission denied' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { code: 'EMFILE', message: 'too many open files' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { errcode: 267, message: 'SQLITE_CORRUPT_VTAB' }), true);
+assert.equal(shouldRebuildDatabaseOnOpenError(needsUpgrade, { message: 'no such column: provenance' }), true);
+assert.equal(shouldRebuildDatabaseOnOpenError({ status: 'corrupt', version: 0 }, { errcode: 5, message: 'SQLITE_BUSY' }), false);
+assert.equal(shouldRebuildDatabaseOnOpenError({ status: 'current', version: 17 }, { errcode: 11, message: 'corrupt' }), true);
 process.stdout.write('ok');
 `)
 		require.NoError(t, runErr, stderr)
 		require.Equal(t, "ok", stdout)
+	})
+
+	t.Run("needs_upgrade preserves DB and rethrows when CodeGraph.open hits SQLITE_BUSY", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Run() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+		dbPath := filepath.Join(root, IndexDir, "codegraph.db")
+
+		// 将 schema_versions 降为旧版本触发 needs_upgrade，同时 stub CodeGraph.open 抛出 SQLITE_BUSY。
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const assert = require('node:assert/strict');
+const db = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+db.exec('DELETE FROM schema_versions');
+db.exec("INSERT INTO schema_versions (version, applied_at, description) VALUES (1, 1, 'old')");
+db.close();
+
+const schema = inspectSchema(process.cwd());
+assert.equal(schema.status, 'needs_upgrade');
+
+const origOpen = CodeGraph.open;
+CodeGraph.open = async () => {
+  const err = new Error('SQLITE_BUSY: database is locked');
+  err.errcode = 5;
+  throw err;
+};
+const origReadFileSync = fs.readFileSync;
+fs.readFileSync = (fd, enc) => {
+  if (fd === 0) return JSON.stringify({ action: 'scan', paths: ['main.go'] });
+  return origReadFileSync(fd, enc);
+};
+
+main().then(
+  () => { process.stderr.write('unexpected success'); process.exit(1); },
+  (err) => {
+    CodeGraph.open = origOpen;
+    fs.readFileSync = origReadFileSync;
+    assert.match(String(err?.message || err), /SQLITE_BUSY/);
+    process.stdout.write('ok');
+  }
+);
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+		require.FileExists(t, dbPath, "needs_upgrade + SQLITE_BUSY must never delete shared codegraph.db")
 	})
 
 	t.Run("inspectSchema returns corrupt on non-sqlite file and missing schema_versions table", func(t *testing.T) {
@@ -145,20 +206,27 @@ func TestP07BridgeWarningIgnoredAndSingleFileFailureIsolated(t *testing.T) {
 	t.Run("filterScannedFiles unit behavior", func(t *testing.T) {
 		stdout, stderr, runErr := runBridgeHarness(t, home, t.TempDir(), `
 const assert = require('node:assert/strict');
-const allowed = new Set(['good.go', 'warn.yaml', 'broken.ts', 'failed.py']);
+const allowed = new Set(['good.go', 'warn.yaml', 'partial.ts', 'onlyfile.ts', 'broken.ts', 'failed.py']);
+const nonFileCounts = new Map([
+  ['partial.ts', 2],
+  ['onlyfile.ts', 0],
+]);
 const kept = filterScannedFiles(
   [
     { path: 'good.go', nodeCount: 3, errors: [] },
     { path: 'warn.yaml', nodeCount: 0, errors: [{ severity: 'warning', code: 'size_exceeded', message: 'exceeds 4 MiB' }] },
+    { path: 'partial.ts', nodeCount: 3, errors: [{ severity: 'warning', code: 'partial_parse', message: 'minor warning' }] },
+    { path: 'onlyfile.ts', nodeCount: 1, errors: [{ severity: 'error', code: 'parse_error', message: 'syntax error after synthetic file node' }] },
     { path: 'broken.ts', nodeCount: 0, errors: [{ severity: 'error', code: 'parse_error', message: 'syntax error' }] },
     { path: 'failed.py', nodeCount: 0, errors: [] },
   ],
   allowed,
   ['failed.py'],
-  []
+  [],
+  nonFileCounts
 );
 const keptPaths = kept.map(f => f.path).sort();
-assert.deepEqual(keptPaths, ['good.go', 'warn.yaml']);
+assert.deepEqual(keptPaths, ['good.go', 'partial.ts']);
 
 // 运行时语法初始化故障（parser_error）必须抛错中止全仓。
 assert.throws(() => {
@@ -174,6 +242,12 @@ assert.throws(() => {
 assert.throws(() => {
   filterScannedFiles([], new Set(['a.go']), [], [{ severity: 'error', message: 'Could not acquire file lock' }]);
 }, /runtime error/i);
+
+// 不可用 grammar/wasm 初始化故障必须显式抛错中止。
+assert.doesNotThrow(() => assertNoUnavailableGrammars({}));
+assert.throws(() => {
+  assertNoUnavailableGrammars({ go: 'ENOENT: tree-sitter-go.wasm' });
+}, /grammar\/wasm initialization failed/i);
 
 process.stdout.write('ok');
 `)
@@ -197,6 +271,10 @@ process.stdout.write('ok');
 			}
 		}
 		require.True(t, sawMain, "healthy source files must still be indexed")
+		require.Contains(t, index.Unindexed, "huge.yaml", "size_exceeded file must be reported in Unindexed")
+		for _, f := range index.Files {
+			require.NotEqual(t, "huge.yaml", f.Path, "size_exceeded file must not be reported in indexed Files")
+		}
 	})
 }
 
@@ -242,9 +320,10 @@ func TestP118EmbeddedRuntimeHomeSelfHealsCorruptCache(t *testing.T) {
 		t.Skip("run make bundle to embed runtime.zip")
 	}
 	cacheRoot := t.TempDir()
-	// 隔离用户缓存目录（macOS 使用 HOME/Library/Caches，Linux 使用 XDG_CACHE_HOME）。
+	// 隔离用户缓存目录（macOS 使用 HOME/Library/Caches，Linux 使用 XDG_CACHE_HOME，Windows 使用 LocalAppData）。
 	t.Setenv("XDG_CACHE_HOME", cacheRoot)
 	t.Setenv("HOME", cacheRoot)
+	t.Setenv("LocalAppData", cacheRoot)
 
 	home1, err := embeddedRuntimeHome(context.Background())
 	require.NoError(t, err)

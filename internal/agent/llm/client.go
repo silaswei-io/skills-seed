@@ -696,8 +696,9 @@ func (a *Agent) deriveAttemptContext(parent context.Context) (context.Context, c
 		if remaining <= 0 {
 			return parent, func() {}, 0
 		}
-		if remaining < budget {
-			budget = remaining
+		if remaining <= budget {
+			// 外层剩余预算不大于单次尝试上限时直接复用 parent，避免冗余子 timer 抢先到期引发竞态。
+			return parent, func() {}, remaining
 		}
 	}
 	attemptCtx, cancel := context.WithTimeout(parent, budget)

@@ -5,6 +5,13 @@ const { DatabaseSync } = require('node:sqlite');
 const { CodeGraph, setLogger, silentLogger } = require(path.join(process.argv[2], 'lib/dist/index.js'));
 const { CURRENT_SCHEMA_VERSION } = require(path.join(process.argv[2], 'lib/dist/db/migrations.js'));
 const { loadGoModule, findGoModuleForImport, goModulePackageDir } = require(path.join(process.argv[2], 'lib/dist/resolution/go-module.js'));
+let getUnavailableGrammarErrors = () => ({});
+try {
+  const grammars = require(path.join(process.argv[2], 'lib/dist/extraction/grammars.js'));
+  if (typeof grammars?.getUnavailableGrammarErrors === 'function') {
+    getUnavailableGrammarErrors = grammars.getUnavailableGrammarErrors;
+  }
+} catch {}
 setLogger(silentLogger);
 
 function posixDirOf(filePath) {
@@ -110,17 +117,75 @@ function collectDeclaredDependencies(root, graph, files, nodes, indexed, callEdg
   return [...pairs.values()].sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
 }
 
+function primarySQLiteErrorCode(error) {
+  if (!error || error.errcode === undefined || error.errcode === null) return 0;
+  const raw = Number(error.errcode);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return raw & 0xff;
+}
+
 function isSchemaCorruptError(error) {
   if (!error) return false;
-  const errcode = Number(error.errcode);
-  // 11 = SQLITE_CORRUPT, 26 = SQLITE_NOTADB
-  if (errcode === 11 || errcode === 26) return true;
+  const primary = primarySQLiteErrorCode(error);
+  // 11 = SQLITE_CORRUPT (含扩展码如 SQLITE_CORRUPT_VTAB = 267), 26 = SQLITE_NOTADB
+  if (primary === 11 || primary === 26) return true;
   const text = `${error.errstr || ''} ${error.code || ''} ${error.message || ''}`.toLowerCase();
   return text.includes('sqlite_corrupt') ||
     text.includes('database disk image is malformed') ||
     text.includes('sqlite_notadb') ||
     text.includes('file is not a database') ||
     text.includes('no such table: schema_versions');
+}
+
+function isTransientOrAccessDBError(error) {
+  if (!error) return false;
+  const primary = primarySQLiteErrorCode(error);
+  // 3 = SQLITE_PERM, 5 = SQLITE_BUSY, 6 = SQLITE_LOCKED, 8 = SQLITE_READONLY,
+  // 10 = SQLITE_IOERR, 13 = SQLITE_FULL, 14 = SQLITE_CANTOPEN
+  if (primary === 3 || primary === 5 || primary === 6 || primary === 8 || primary === 10 || primary === 13 || primary === 14) {
+    return true;
+  }
+  const code = String(error.code || '').toUpperCase();
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EMFILE' || code === 'ENFILE' || code === 'EBUSY' || code === 'EROFS' || code === 'ENOSPC' || code === 'EIO') {
+    return true;
+  }
+  const text = `${error.errstr || ''} ${error.code || ''} ${error.message || ''}`.toLowerCase();
+  return text.includes('sqlite_busy') ||
+    text.includes('sqlite_locked') ||
+    text.includes('sqlite_readonly') ||
+    text.includes('sqlite_perm') ||
+    text.includes('sqlite_ioerr') ||
+    text.includes('sqlite_cantopen') ||
+    text.includes('sqlite_full') ||
+    text.includes('database is locked') ||
+    text.includes('database table is locked') ||
+    text.includes('readonly database') ||
+    text.includes('permission denied') ||
+    text.includes('unable to open database file') ||
+    text.includes('eacces') ||
+    text.includes('emfile');
+}
+
+function isSchemaMigrationIncompatibleError(error) {
+  if (!error || isTransientOrAccessDBError(error)) return false;
+  if (isSchemaCorruptError(error)) return true;
+  const primary = primarySQLiteErrorCode(error);
+  // 17 = SQLITE_SCHEMA
+  if (primary === 17) return true;
+  const text = `${error.errstr || ''} ${error.code || ''} ${error.message || ''}`.toLowerCase();
+  return text.includes('no such table') ||
+    text.includes('no such column') ||
+    text.includes('duplicate column name') ||
+    text.includes('has no column named') ||
+    text.includes('malformed database schema') ||
+    text.includes('migration');
+}
+
+function shouldRebuildDatabaseOnOpenError(schema, openError) {
+  if (!openError || isTransientOrAccessDBError(openError)) return false;
+  if (schema?.status === 'corrupt' || isSchemaCorruptError(openError)) return true;
+  if (schema?.status === 'needs_upgrade' && isSchemaMigrationIncompatibleError(openError)) return true;
+  return false;
 }
 
 function inspectSchema(root) {
@@ -195,9 +260,17 @@ function isRuntimeFatalErrorEntry(entry) {
     message.includes('failed to get parser');
 }
 
-// filterScannedFiles 忽略 severity === 'warning' 的非致命告警，将单文件解析失败隔离并排除出 indexed（自动归入 unindexed），
+function assertNoUnavailableGrammars(unavailableErrors) {
+  const entries = Object.entries(unavailableErrors || {}).filter(([, msg]) => Boolean(msg));
+  if (entries.length > 0) {
+    const detail = entries.map(([lang, msg]) => `${lang}: ${msg}`).join('; ');
+    throw new Error(`CodeGraph grammar/wasm initialization failed: ${detail}`);
+  }
+}
+
+// filterScannedFiles 将 size_exceeded 或含错误且无有效非 file 节点的文件排除出 indexed（自动归入 unindexed），
 // 仅在运行时/语法初始化级故障时抛出错误中止全仓扫描。
-function filterScannedFiles(allFiles, allowed, failedFilePaths, syncErrors) {
+function filterScannedFiles(allFiles, allowed, failedFilePaths, syncErrors, nonFileNodeCountByPath) {
   for (const err of (syncErrors || [])) {
     if (isRuntimeFatalErrorEntry(err)) {
       throw new Error(`CodeGraph runtime error: ${err.message || err.code || 'unknown error'}`);
@@ -215,10 +288,19 @@ function filterScannedFiles(allFiles, allowed, failedFilePaths, syncErrors) {
     if (excluded.has(file.path)) {
       continue;
     }
-    const hardErrors = errs.filter(entry => String(entry?.severity || 'error').toLowerCase() !== 'warning');
-    if (hardErrors.length > 0 && Number(file.nodeCount ?? 0) === 0) {
+    const hasSizeExceeded = errs.some(entry => String(entry?.code || '').toLowerCase() === 'size_exceeded');
+    if (hasSizeExceeded) {
       excluded.add(file.path);
       continue;
+    }
+    if (errs.length > 0) {
+      const effectiveNodeCount = nonFileNodeCountByPath && typeof nonFileNodeCountByPath.has === 'function' && nonFileNodeCountByPath.has(file.path)
+        ? Number(nonFileNodeCountByPath.get(file.path) ?? 0)
+        : Number(file.nodeCount ?? 0);
+      if (effectiveNodeCount <= 0) {
+        excluded.add(file.path);
+        continue;
+      }
     }
     kept.push(file);
   }
@@ -241,7 +323,7 @@ async function main() {
         try {
           graph = await CodeGraph.open(root, { sync: false });
         } catch (openError) {
-          if (schema.status !== 'needs_upgrade' && schema.status !== 'corrupt') throw openError;
+          if (!shouldRebuildDatabaseOnOpenError(schema, openError)) throw openError;
           removeDatabaseFiles(root);
           graph = await CodeGraph.init(root, { index: false });
         }
@@ -250,7 +332,23 @@ async function main() {
       }
       // 共享标准索引时只筛选本轮快照，不删除其他工具已索引的文件。
       const result = paths.length > 0 ? await graph.sync({ paths }) : { failedFilePaths: [], errors: [] };
-      const files = filterScannedFiles(graph.getFiles(), allowed, result.failedFilePaths, result.errors);
+      assertNoUnavailableGrammars(getUnavailableGrammarErrors());
+      const rawFiles = graph.getFiles();
+      const errorFilePaths = rawFiles
+        .filter(file => allowed.has(file.path) && Array.isArray(file.errors) && file.errors.length > 0)
+        .map(file => file.path);
+      const nonFileNodeCounts = new Map();
+      if (errorFilePaths.length > 0) {
+        for (const filePath of errorFilePaths) {
+          nonFileNodeCounts.set(filePath, 0);
+        }
+        for (const node of graph.getNodesInFiles(errorFilePaths)) {
+          if (node && node.filePath && node.kind !== 'file') {
+            nonFileNodeCounts.set(node.filePath, (nonFileNodeCounts.get(node.filePath) || 0) + 1);
+          }
+        }
+      }
+      const files = filterScannedFiles(rawFiles, allowed, result.failedFilePaths, result.errors, nonFileNodeCounts);
       const indexed = new Set(files.map(file => file.path));
       const nodes = graph.getNodesInFiles(files.map(file => file.path));
       const callable = nodes.filter(node => node.kind === 'function' || node.kind === 'method' || node.kind === 'route' || node.kind === 'component');

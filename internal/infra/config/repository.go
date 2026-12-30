@@ -404,6 +404,8 @@ type Repository struct {
 	config     *Config
 }
 
+var errConfigFileNotExist = errors.New("config file does not exist")
+
 // NewRepository 创建配置仓储
 func NewRepository(seedPath string, locale string) (*Repository, error) {
 	configPath := filepath.Join(seedPath, "config.yaml")
@@ -415,8 +417,8 @@ func NewRepository(seedPath string, locale string) (*Repository, error) {
 	// 加载配置
 	cfg, err := repo.load()
 	if err != nil {
-		// 仅在配置文件确实不存在时创建默认配置，避免权限/IO/符号链接循环等 *os.PathError 覆写已有配置。
-		if errors.Is(err, os.ErrNotExist) {
+		// 仅在 config.yaml 文件自身确实不存在（非悬空软链、非 logs_path ENOENT、非权限/IO 错误）时创建默认配置。
+		if errors.Is(err, errConfigFileNotExist) {
 			cfg = repo.defaultConfig(locale)
 			if err := repo.save(cfg); err != nil {
 				return nil, err
@@ -451,6 +453,12 @@ func (r *Repository) Update(cfg *Config) error {
 func (r *Repository) load() (*Config, error) {
 	data, err := os.ReadFile(r.configPath)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// 先用 Lstat 排除悬空 config.yaml 符号链接，仅当文件自身不存在时标记 errConfigFileNotExist。
+			if _, lstatErr := os.Lstat(r.configPath); os.IsNotExist(lstatErr) {
+				return nil, fmt.Errorf("%s: %w (%w)", i18n.Get("ConfigReadFailed"), errConfigFileNotExist, err)
+			}
+		}
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ConfigReadFailed"), err)
 	}
 	if err := rejectDeprecatedConfigKeys(data); err != nil {
@@ -489,14 +497,35 @@ func validateLogsPathWithinSeed(seedPath, logsPath string) error {
 		return fmt.Errorf("logging.logs_path %q must be a relative path inside %q", logsPath, seedPath)
 	}
 	cleaned := filepath.Clean(trimmed)
-	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("logging.logs_path %q escapes seed directory %q", logsPath, seedPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("logging.logs_path %q must be a subdirectory inside seed directory %q", logsPath, seedPath)
 	}
-	rootPath, err := resolveConfigPathFromAncestor(seedPath)
+	absSeed, err := filepath.Abs(seedPath)
 	if err != nil {
 		return err
 	}
-	targetPath, err := resolveConfigPathFromAncestor(filepath.Join(seedPath, cleaned))
+	absSeed = filepath.Clean(absSeed)
+	if info, lerr := os.Lstat(absSeed); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("seed directory %q must not be a symlink", seedPath)
+	} else if lerr != nil && !os.IsNotExist(lerr) {
+		return lerr
+	}
+	parentPath, err := resolveConfigPathFromAncestor(filepath.Dir(absSeed))
+	if err != nil {
+		return err
+	}
+	rootPath, err := resolveConfigPathFromAncestor(absSeed)
+	if err != nil {
+		return err
+	}
+	seedRel, err := filepath.Rel(parentPath, rootPath)
+	if err != nil {
+		return err
+	}
+	if seedRel == ".." || strings.HasPrefix(seedRel, ".."+string(filepath.Separator)) || filepath.IsAbs(seedRel) {
+		return fmt.Errorf("seed directory %q resolves outside its parent directory", seedPath)
+	}
+	targetPath, err := resolveConfigPathFromAncestor(filepath.Join(absSeed, cleaned))
 	if err != nil {
 		return err
 	}
@@ -504,7 +533,7 @@ func validateLogsPathWithinSeed(seedPath, logsPath string) error {
 	if err != nil {
 		return err
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("logging.logs_path %q resolves outside seed directory %q", logsPath, seedPath)
 	}
 	return nil
@@ -860,6 +889,7 @@ func normalizeProjectConfig(cfg *Config) {
 	if cfg.Project.Mode != domain.ModeProject && cfg.Project.Mode != domain.ModeWorkspace {
 		cfg.Project.Mode = domain.ModeProject
 	}
+	cfg.Project.GitRemote = SanitizeGitRemote(cfg.Project.GitRemote)
 }
 
 func normalizeLocale(locale string) string {
@@ -1051,12 +1081,31 @@ func SanitizeGitRemote(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User == nil {
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		if parsed.User == nil {
+			return trimmed
+		}
+		parsed.User = nil
+		return parsed.String()
+	}
+	// 当凭据含未转义特殊字符（如 %、@、[、]、^、空格）导致 url.Parse 失败时，
+	// 对带 "://" 的 URL 手动剥离 authority 段至最后一个 "@" 的全部 userinfo，同时保留 SCP 风格地址不变。
+	schemeIdx := strings.Index(trimmed, "://")
+	if schemeIdx <= 0 {
 		return trimmed
 	}
-	parsed.User = nil
-	return parsed.String()
+	restStart := schemeIdx + len("://")
+	rest := trimmed[restStart:]
+	authEnd := len(rest)
+	if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
+		authEnd = idx
+	}
+	authority := rest[:authEnd]
+	atIdx := strings.LastIndex(authority, "@")
+	if atIdx < 0 {
+		return trimmed
+	}
+	return trimmed[:restStart] + authority[atIdx+1:] + rest[authEnd:]
 }
 
 // SetGitRemote 设置 Git Remote（落盘前自动剥离 URL 中的明文凭据）。

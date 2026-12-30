@@ -53,14 +53,15 @@ func TestCopyWorkflowScriptsRejectsSymlinksAndPreservesPermissions(t *testing.T)
 	secretFile := filepath.Join(parent, "secret.yaml")
 	require.NoError(t, os.WriteFile(secretFile, []byte("secret"), 0o600))
 
-	srcDir := filepath.Join(parent, "src-scripts")
+	workflowsRoot := filepath.Join(parent, "workflows")
+	srcDir := filepath.Join(workflowsRoot, "deploy", "scripts")
 	dstDir := filepath.Join(parent, "dst-scripts")
 	require.NoError(t, os.MkdirAll(srcDir, 0o755))
 	regularScript := filepath.Join(srcDir, "run.sh")
 	require.NoError(t, os.WriteFile(regularScript, []byte("#!/bin/sh\necho ok\n"), 0o755))
 
 	// 正常普通脚本应成功复制并保留权限。
-	require.NoError(t, copyWorkflowScripts(srcDir, dstDir))
+	require.NoError(t, copyWorkflowScripts(workflowsRoot, srcDir, dstDir))
 	copied := filepath.Join(dstDir, "run.sh")
 	content, err := os.ReadFile(copied)
 	require.NoError(t, err)
@@ -73,15 +74,25 @@ func TestCopyWorkflowScriptsRejectsSymlinksAndPreservesPermissions(t *testing.T)
 
 	// 包含符号链接脚本时必须拒绝复制，防止外部文件物化写入目标目录。
 	require.NoError(t, os.Symlink(secretFile, filepath.Join(srcDir, "leak.sh")))
-	err = copyWorkflowScripts(srcDir, dstDir)
+	err = copyWorkflowScripts(workflowsRoot, srcDir, dstDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "symlink")
 	require.NoFileExists(t, filepath.Join(dstDir, "leak.sh"))
 
 	// srcDir 本身为符号链接也必须拒绝。
-	linkedSrc := filepath.Join(parent, "linked-src")
+	linkedSrc := filepath.Join(workflowsRoot, "linked-wf", "scripts")
+	require.NoError(t, os.MkdirAll(filepath.Dir(linkedSrc), 0o755))
 	require.NoError(t, os.Symlink(parent, linkedSrc))
-	err = copyWorkflowScripts(linkedSrc, dstDir)
+	err = copyWorkflowScripts(workflowsRoot, linkedSrc, dstDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+
+	// 祖先目录 workflows/<id> 为指向外部的符号链接（scripts 本身非软链）也必须被权威根拦截。
+	outsideWf := filepath.Join(parent, "outside-wf")
+	require.NoError(t, os.MkdirAll(filepath.Join(outsideWf, "scripts"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outsideWf, "scripts", "evil.sh"), []byte("echo evil\n"), 0o755))
+	require.NoError(t, os.Symlink(outsideWf, filepath.Join(workflowsRoot, "escape-wf")))
+	err = copyWorkflowScripts(workflowsRoot, filepath.Join(workflowsRoot, "escape-wf", "scripts"), dstDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "symlink")
 }

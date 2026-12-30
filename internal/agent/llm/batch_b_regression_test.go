@@ -141,11 +141,13 @@ func TestP05SDKDisablesImplicitEnvironmentDefaults(t *testing.T) {
 		require.Empty(t, capturedHeaders.Get("OpenAI-Project"))
 		require.Empty(t, capturedHeaders.Get("X-Corp-Proxy"))
 
-		// 2) BaseURL 为空时必须发往官方 api.openai.com，不被 OPENAI_BASE_URL 劫持
+		// 2) BaseURL 为空时必须发往官方 api.openai.com，不被 OPENAI_BASE_URL 劫持，且同样剥离环境头
 		var capturedHost string
+		var prodHeaders http.Header
 		mockClient := &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				capturedHost = req.URL.Host
+				prodHeaders = req.Header.Clone()
 				return jsonHTTPResponse(http.StatusOK, `{"id":"c2","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`), nil
 			}),
 		}
@@ -160,6 +162,10 @@ func TestP05SDKDisablesImplicitEnvironmentDefaults(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "OK", resp.Content)
 		require.Equal(t, "api.openai.com", capturedHost)
+		require.Equal(t, "Bearer sk-prod-key", prodHeaders.Get("Authorization"))
+		require.Empty(t, prodHeaders.Get("OpenAI-Organization"))
+		require.Empty(t, prodHeaders.Get("OpenAI-Project"))
+		require.Empty(t, prodHeaders.Get("X-Corp-Proxy"))
 	})
 }
 
@@ -285,9 +291,10 @@ func TestP19CustomBaseURLNormalization(t *testing.T) {
 	})
 
 	t.Run("anthropic /v1 baseURL sends /v1/messages without double /v1/v1", func(t *testing.T) {
-		var capturedPath string
+		var capturedPath, capturedQuery string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			capturedPath = r.URL.Path
+			capturedQuery = r.URL.RawQuery
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn"}`))
 		}))
@@ -296,13 +303,14 @@ func TestP19CustomBaseURLNormalization(t *testing.T) {
 		a := NewWithHTTPClient(config.ResolvedLLMConfig{
 			Provider: config.ProviderAnthropic,
 			APIKey:   "sk-ant-test",
-			BaseURL:  srv.URL + "/v1",
+			BaseURL:  srv.URL + "/v1?tenant=a",
 			Model:    "claude-sonnet-4-5",
 		}, nil, srv.Client())
 		a.limiter = newLLMLimiter()
 		_, err := a.callAnthropic(context.Background(), "hi", "", "", 256)
 		require.NoError(t, err)
 		require.Equal(t, "/v1/messages", capturedPath)
+		require.Equal(t, "tenant=a", capturedQuery)
 	})
 
 	t.Run("gemini /v1beta baseURL sends /v1beta/models/... without double version", func(t *testing.T) {
@@ -582,6 +590,29 @@ func TestP112PerAttemptTimeoutRetryAndOuterDeadlineDiagnostic(t *testing.T) {
 		var diagErr *agent.DiagnosticError
 		require.ErrorAs(t, err, &diagErr, "outer stage timeout must preserve DiagnosticError")
 		require.Equal(t, agent.DiagnosticInvocationFailed, diagErr.Kind)
+	})
+
+	t.Run("deriveAttemptContext reuses parent directly when remaining <= budget", func(t *testing.T) {
+		a := New(config.ResolvedLLMConfig{
+			Provider: config.ProviderOpenAI,
+			APIKey:   "sk-test",
+			Model:    "gpt-4o-mini",
+			Timeout:  10,
+		}, nil)
+		a.perAttemptTimeout = 5 * time.Second
+
+		parentShort, cancelShort := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelShort()
+		attemptShort, cancelAttemptShort, _ := a.deriveAttemptContext(parentShort)
+		defer cancelAttemptShort()
+		require.Equal(t, parentShort, attemptShort, "must reuse parent context directly when remaining <= budget")
+
+		parentLong, cancelLong := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancelLong()
+		attemptLong, cancelAttemptLong, dur := a.deriveAttemptContext(parentLong)
+		defer cancelAttemptLong()
+		require.NotEqual(t, parentLong, attemptLong, "must derive bounded child context when remaining > budget")
+		require.Equal(t, 5*time.Second, dur)
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -869,10 +870,41 @@ func TestRepository_SetGitRemote(t *testing.T) {
 	// SCP 风格 SSH 远程地址保持不变。
 	assert.Equal(t, "git@github.com:org/repo.git", SanitizeGitRemote("git@github.com:org/repo.git"))
 	assert.Equal(t, "https://github.com/org/repo.git", SanitizeGitRemote("https://token-only@github.com/org/repo.git"))
+
+	// 凭据包含未转义特殊字符（%、@、[、]、^、空格）时 url.Parse 会失败，仍须剥离 authority 段至最后一个 "@" 的 userinfo。
+	assert.Equal(t, "https://gitlab.example.com/org/repo.git", SanitizeGitRemote("https://user:100%pass@gitlab.example.com/org/repo.git"))
+	assert.Equal(t, "https://gitlab.example.com:8443/org/repo.git?ref=main#top", SanitizeGitRemote("https://user:p@ss [1]^2@gitlab.example.com:8443/org/repo.git?ref=main#top"))
+	assert.Equal(t, "ssh://github.com/org/repo.git", SanitizeGitRemote("ssh://git:sec%ret@github.com/org/repo.git"))
+	assert.Equal(t, "https://gitlab.example.com/org/@team/repo.git", SanitizeGitRemote("https://gitlab.example.com/org/@team/repo.git"))
+
+	// normalizeProjectConfig / repo.Update 与存量配置加载均应自动脱敏 GitRemote。
+	cfg := repo.Get()
+	cfg.Project.GitRemote = "https://alice:100%secret@gitlab.example.com/team/app.git"
+	require.NoError(t, repo.Update(cfg))
+	assert.Equal(t, "https://gitlab.example.com/team/app.git", repo.Get().Project.GitRemote)
+	raw, readErr = os.ReadFile(filepath.Join(seedPath, "config.yaml"))
+	require.NoError(t, readErr)
+	assert.NotContains(t, string(raw), "100%secret")
+	assert.NotContains(t, string(raw), "alice")
+
+	// 存量 config.yaml 含明文凭据，经 NewRepository 加载后内存中应脱敏。
+	legacySeed := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(legacySeed, "config.yaml"), []byte(`
+profile:
+  name: "legacy"
+  git_remote: "https://bob:p@ss%word@example.com/org/repo.git"
+  locale: "zh-CN"
+`), 0o644))
+	legacyRepo, err := NewRepository(legacySeed, "zh-CN")
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/org/repo.git", legacyRepo.Get().Project.GitRemote)
 }
 
 func TestNewRepositoryDoesNotOverwriteUnreadableOrLoopConfig(t *testing.T) {
 	t.Run("symlink loop ELOOP returns error without overwriting", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX symlink loop semantics differ on Windows")
+		}
 		seedPath := t.TempDir()
 		cfgPath := filepath.Join(seedPath, "config.yaml")
 		require.NoError(t, os.Symlink(cfgPath, cfgPath))
@@ -886,7 +918,46 @@ func TestNewRepositoryDoesNotOverwriteUnreadableOrLoopConfig(t *testing.T) {
 		require.NotZero(t, info.Mode()&os.ModeSymlink, "existing symlink must not be overwritten with default config")
 	})
 
+	t.Run("dangling config.yaml symlink returns error without overwriting", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		seedPath := t.TempDir()
+		cfgPath := filepath.Join(seedPath, "config.yaml")
+		require.NoError(t, os.Symlink(filepath.Join(seedPath, "nonexistent-target.yaml"), cfgPath))
+
+		repo, err := NewRepository(seedPath, "zh-CN")
+		require.Error(t, err)
+		require.Nil(t, repo)
+
+		info, lstatErr := os.Lstat(cfgPath)
+		require.NoError(t, lstatErr)
+		require.NotZero(t, info.Mode()&os.ModeSymlink, "dangling config.yaml symlink must not be overwritten")
+	})
+
+	t.Run("dangling logs_path symlink returns error without overwriting existing config.yaml", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		seedPath := t.TempDir()
+		cfgPath := filepath.Join(seedPath, "config.yaml")
+		sentinel := "profile:\n  name: \"precious-dangling-logs-config\"\n  locale: \"zh-CN\"\nlogging:\n  enabled: true\n  logs_path: \"link-logs\"\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(sentinel), 0o600))
+		require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "does-not-exist"), filepath.Join(seedPath, "link-logs")))
+
+		repo, err := NewRepository(seedPath, "zh-CN")
+		require.Error(t, err)
+		require.Nil(t, repo)
+
+		after, readErr := os.ReadFile(cfgPath)
+		require.NoError(t, readErr)
+		require.Equal(t, sentinel, string(after), "existing config.yaml must never be overwritten when logs_path is a dangling symlink")
+	})
+
 	t.Run("unreadable config file returns error without overwriting", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX chmod 0000 does not block file reads on Windows")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("root bypasses file read permission checks")
 		}
@@ -927,6 +998,36 @@ logging:
 `), 0o644))
 	_, err := NewRepository(seedPath, "zh-CN")
 	require.Error(t, err)
+
+	// 1b. logs_path 指向 "." / "runtime/.." 或 seedPath 为软链均必须被拒绝。
+	for _, badLogsPath := range []string{".", "runtime/.."} {
+		require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte(`
+profile:
+  name: "demo"
+  locale: "zh-CN"
+logging:
+  enabled: true
+  logs_path: "`+badLogsPath+`"
+`), 0o644))
+		_, err = NewRepository(seedPath, "zh-CN")
+		require.Error(t, err, "logs_path=%q must be rejected", badLogsPath)
+	}
+	if runtime.GOOS != "windows" {
+		symlinkSeedParent := filepath.Join(parent, "repo-symlink-seed")
+		require.NoError(t, os.MkdirAll(symlinkSeedParent, 0o755))
+		symlinkSeed := filepath.Join(symlinkSeedParent, ".skills-seed")
+		require.NoError(t, os.Symlink(outside, symlinkSeed))
+		require.NoError(t, os.WriteFile(filepath.Join(outside, "config.yaml"), []byte(`
+profile:
+  name: "demo"
+  locale: "zh-CN"
+logging:
+  enabled: true
+  logs_path: "runtime/logs"
+`), 0o644))
+		_, err = NewRepository(symlinkSeed, "zh-CN")
+		require.Error(t, err, "symlinked seedPath must be rejected")
+	}
 
 	// 2. 符号链接逃逸的 logging.logs_path 必须被拒绝。
 	require.NoError(t, os.Symlink(outside, filepath.Join(seedPath, "link-logs")))

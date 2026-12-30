@@ -51,7 +51,18 @@ func TestClearRejectsEmptySeedPathAndSymlinks(t *testing.T) {
 
 	require.Error(t, Clear(""))
 	require.Error(t, Clear("   "))
+	require.Error(t, Clear("."))
+	require.Error(t, Clear(cwd))
 	require.FileExists(t, filepath.Join(cwdRuntime, "keep.txt"))
+
+	// 1b. 全局配置目录 ~/.skills-seed / SKILLS_SEED_HOME 绝不允许清理。
+	globalHome := filepath.Join(t.TempDir(), ".skills-seed")
+	globalRuntime := filepath.Join(globalHome, "runtime")
+	require.NoError(t, os.MkdirAll(globalRuntime, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(globalRuntime, "auth.tmp"), []byte("keep"), 0o644))
+	t.Setenv("SKILLS_SEED_HOME", globalHome)
+	require.Error(t, Clear(globalHome))
+	require.FileExists(t, filepath.Join(globalRuntime, "auth.tmp"))
 
 	// 2. .skills-seed 本身为外部符号链接时拒绝删除外部目录。
 	parent := t.TempDir()

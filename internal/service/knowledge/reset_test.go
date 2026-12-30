@@ -116,6 +116,34 @@ func TestResetPatternsAndCacheMoveSemanticBaselineAndSupplementAndPreserveGenera
 	require.FileExists(t, seedLayout.Cache("generated-skills", "codex", "manifest.json"))
 }
 
+func TestResetRejectsSymlinkedSeedAndIntermediateDirs(t *testing.T) {
+	parent := t.TempDir()
+	victim := filepath.Join(parent, "victim")
+	require.NoError(t, os.MkdirAll(victim, 0o755))
+	victimFile := filepath.Join(victim, "navigation.json")
+	require.NoError(t, os.WriteFile(victimFile, []byte(`{"victim":true}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(victim, "config.yaml"), []byte("profile:\n  name: victim\n"), 0o644))
+
+	// 1. seedPath 本身为符号链接时拒绝重置，且不移动外部文件。
+	repo1 := filepath.Join(parent, "repo1")
+	require.NoError(t, os.MkdirAll(repo1, 0o755))
+	linkedSeed := filepath.Join(repo1, ".skills-seed")
+	require.NoError(t, os.Symlink(victim, linkedSeed))
+	_, err := Reset(linkedSeed, AllScope())
+	require.Error(t, err)
+	require.FileExists(t, victimFile)
+
+	// 2. 中间目录 .skills-seed/cache 为符号链接时拒绝重置，且不移动外部 navigation.json。
+	repo2 := filepath.Join(parent, "repo2")
+	seed2 := filepath.Join(repo2, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seed2, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seed2, "config.yaml"), []byte("profile:\n  name: repo2\n"), 0o644))
+	require.NoError(t, os.Symlink(victim, filepath.Join(seed2, "cache")))
+	_, err = Reset(seed2, Scope{Cache: true})
+	require.Error(t, err)
+	require.FileExists(t, victimFile)
+}
+
 func writeResetFixture(t *testing.T, seedPath string, seedLayout layout.Layout) {
 	t.Helper()
 	for path, content := range map[string]string{

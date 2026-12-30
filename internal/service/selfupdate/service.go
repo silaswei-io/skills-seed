@@ -624,8 +624,21 @@ func extractZipBinary(archivePath, expectedPath, targetPath string, mode os.File
 	return fmt.Errorf("%w: %s", ErrReleaseAssetMissing, expectedPath)
 }
 
+func executableMode(mode os.FileMode) os.FileMode {
+	perm := mode.Perm()
+	// 仅对已有读权限位补对应执行位，始终保底 owner 执行位 0o100，不放宽 0700 私有二进制权限。
+	execBits := os.FileMode(0o100)
+	if perm&0o040 != 0 {
+		execBits |= 0o010
+	}
+	if perm&0o004 != 0 {
+		execBits |= 0o001
+	}
+	return perm | execBits
+}
+
 func writeExtractedBinary(path string, mode os.FileMode, reader io.Reader, maxBytes int64) error {
-	targetMode := mode.Perm() | 0o111
+	targetMode := executableMode(mode)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, targetMode)
 	if err != nil {
 		return err

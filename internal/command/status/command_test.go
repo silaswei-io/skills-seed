@@ -233,6 +233,58 @@ func TestStatusReportsLockedAndCorruptedStorageExplicitly(t *testing.T) {
 	require.NotContains(t, out.String(), "共 0 条")
 }
 
+func TestStatusWorkspaceRejectsEscapingChildProjectPath(t *testing.T) {
+	require.NoError(t, i18n.Init("en-US"))
+
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside-secret-repo")
+	outsideSeed := filepath.Join(outside, ".skills-seed")
+	require.NoError(t, os.MkdirAll(outsideSeed, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outsideSeed, "config.yaml"), []byte("profile:\n  name: secret\n"), 0o644))
+	outsideDB := layout.New(outsideSeed).ProjectDB()
+	patRepo, err := boltdb.NewPatternRepository(outsideDB)
+	require.NoError(t, err)
+	require.NoError(t, patRepo.Save(context.Background(), &domain.Pattern{
+		ID:          "secret-pat",
+		Name:        "Secret",
+		Category:    domain.CategoryStructure,
+		Description: "desc",
+		Rule:        "rule",
+		Confidence:  0.9,
+		Status:      domain.PatternStatusActive,
+	}))
+	require.NoError(t, patRepo.Close())
+
+	wsRoot := filepath.Join(parent, "workspace")
+	wsSeed := filepath.Join(wsRoot, ".skills-seed")
+	cfgRepo, err := config.NewRepository(wsSeed, "en-US")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Project.Name = "demo-ws"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = wsRoot
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "escape", Path: "../outside-secret-repo", Language: "go"},
+	}
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont := &container.Container{
+		SeedPath:   wsSeed,
+		Config:     cfgRepo.Get(),
+		ConfigRepo: cfgRepo,
+	}
+	var out bytes.Buffer
+	cmd := Cmd(cont)
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+
+	text := out.String()
+	require.Contains(t, text, "escape")
+	require.Contains(t, text, "path:")
+	// 严禁读取外部仓库的 initialized 状态或 pattern 数量。
+	require.NotContains(t, text, i18n.Get("StatusStateReady"))
+}
+
 func TestStatusDisplaysPrimarySkillsPathAndConfiguredLinks(t *testing.T) {
 	require.NoError(t, i18n.Init("en-US"))
 

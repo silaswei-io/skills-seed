@@ -56,6 +56,10 @@ func LoadReferences(repo domain.WorkflowRepository, locale string) ([]Reference,
 	return refs, nil
 }
 
+type workflowRootProvider interface {
+	Root() string
+}
+
 // Write 把 .skills-seed/workflows 确定性复制到生成的 skill 目录。
 func Write(repo domain.WorkflowRepository, outputPath, locale string) error {
 	if repo == nil {
@@ -82,6 +86,10 @@ func Write(repo domain.WorkflowRepository, outputPath, locale string) error {
 	if err := os.MkdirAll(scriptsRoot, 0755); err != nil {
 		return err
 	}
+	var authWorkflowsRoot string
+	if provider, ok := repo.(workflowRootProvider); ok {
+		authWorkflowsRoot = provider.Root()
+	}
 	for _, workflow := range workflows {
 		if strings.TrimSpace(workflow.ID) == "" {
 			continue
@@ -93,7 +101,12 @@ func Write(repo domain.WorkflowRepository, outputPath, locale string) error {
 		if err := fileio.WriteFileAtomic(workflowOutputPath(outputPath, workflow.ID), []byte(content), 0644); err != nil {
 			return err
 		}
-		if err := copyWorkflowScripts(repo.ScriptsDir(workflow.ID), workflowScriptOutputDir(outputPath, workflow.ID)); err != nil {
+		srcDir := repo.ScriptsDir(workflow.ID)
+		workflowsRoot := authWorkflowsRoot
+		if strings.TrimSpace(workflowsRoot) == "" && strings.TrimSpace(srcDir) != "" {
+			workflowsRoot = filepath.Dir(filepath.Dir(filepath.Clean(srcDir)))
+		}
+		if err := copyWorkflowScripts(workflowsRoot, srcDir, workflowScriptOutputDir(outputPath, workflow.ID)); err != nil {
 			return err
 		}
 	}
@@ -122,8 +135,24 @@ func renderWorkflowOutput(workflow domain.Workflow, locale string) (string, erro
 	return skilltemplates.NewLoader(locale).RenderRelative("shared/workflow-reference", data)
 }
 
-func copyWorkflowScripts(srcDir, dstDir string) error {
+func copyWorkflowScripts(workflowsRoot, srcDir, dstDir string) error {
 	if err := os.RemoveAll(dstDir); err != nil {
+		return err
+	}
+	if strings.TrimSpace(workflowsRoot) == "" {
+		return fmt.Errorf("workflows root is empty")
+	}
+	if rootInfo, err := os.Lstat(workflowsRoot); err == nil {
+		if rootInfo.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed for workflows root: %s", workflowsRoot)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := ensureNoSymlinkBetween(workflowsRoot, srcDir); err != nil {
+		if os.IsNotExist(err) {
+			return os.MkdirAll(dstDir, 0755)
+		}
 		return err
 	}
 	srcInfo, err := os.Lstat(srcDir)
@@ -139,7 +168,7 @@ func copyWorkflowScripts(srcDir, dstDir string) error {
 	if !srcInfo.IsDir() {
 		return fmt.Errorf("workflow scripts path is not a directory: %s", srcDir)
 	}
-	canonicalSrcDir, err := projectpath.CanonicalWithinRoot(srcDir, srcDir)
+	canonicalSrcDir, err := projectpath.CanonicalWithinRoot(workflowsRoot, srcDir)
 	if err != nil {
 		return err
 	}
@@ -152,6 +181,9 @@ func copyWorkflowScripts(srcDir, dstDir string) error {
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return fmt.Errorf("symlink not allowed in workflow scripts: %s", path)
+		}
+		if _, err := projectpath.CanonicalWithinRoot(workflowsRoot, path); err != nil {
+			return err
 		}
 		canonicalPath, err := projectpath.CanonicalWithinRoot(canonicalSrcDir, path)
 		if err != nil {
@@ -173,6 +205,39 @@ func copyWorkflowScripts(srcDir, dstDir string) error {
 		}
 		return copyFile(canonicalPath, target)
 	})
+}
+
+func ensureNoSymlinkBetween(root, target string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(filepath.Clean(absRoot), filepath.Clean(absTarget))
+	if err != nil {
+		return err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("workflow scripts path %q escapes workflows root %q", target, root)
+	}
+	cur := filepath.Clean(absRoot)
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in workflow scripts path: %s", cur)
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string) error {

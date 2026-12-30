@@ -134,3 +134,23 @@ profile:
 	require.Equal(t, filepath.Clean(projectRoot), cont.Config.Project.RootPath)
 	require.Equal(t, filepath.Clean(projectRoot), cont.ConfigRepo.GetProjectConfig().RootPath)
 }
+
+func TestNewContainerRejectsSymlinkedSnapshotsRemoval(t *testing.T) {
+	parent := t.TempDir()
+	victim := filepath.Join(parent, "victim")
+	victimSnapshots := filepath.Join(victim, "snapshots")
+	require.NoError(t, os.MkdirAll(victimSnapshots, 0o755))
+	sentinel := filepath.Join(victimSnapshots, "keep.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("precious"), 0o644))
+
+	projectRoot := filepath.Join(parent, "repo")
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "config.yaml"), []byte("profile:\n  name: demo\n  locale: zh-CN\n"), 0o644))
+	require.NoError(t, os.Symlink(victim, filepath.Join(seedPath, "cache")))
+
+	cont, err := NewContainer(context.Background(), seedPath)
+	require.Error(t, err)
+	require.Nil(t, cont)
+	require.FileExists(t, sentinel, "opening container must never remove external directory through cache symlink")
+}

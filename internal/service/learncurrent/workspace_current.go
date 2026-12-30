@@ -15,6 +15,7 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/knowledge/maintained"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
@@ -263,7 +264,10 @@ func (r *learnWorkspaceCurrentRun) runChild(ctx context.Context, childCont *cont
 	}
 	var err error
 	if loggingConfig.Enabled {
-		logDir := filepath.Join(childCont.SeedPath, loggingConfig.LogsPath)
+		logDir, logErr := projectpath.ResolveLogsDir(childCont.SeedPath, loggingConfig.LogsPath)
+		if logErr != nil {
+			return result, logPath, logErr
+		}
 		err = logger.WithScopedLog(ctx, logDir, "learn", logger.ParseLevel(loggingConfig.Level), loggingConfig.MaxLogFiles, runChild)
 	} else {
 		err = runChild(ctx, "")

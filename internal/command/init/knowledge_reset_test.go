@@ -173,3 +173,34 @@ workspace:
 		require.NoDirExists(t, filepath.Join(wsRoot, child, ".skills-seed", "runtime"))
 	}
 }
+
+func TestCollectWorkspaceChildSeedPathsSkipsSymlinkedChildSeed(t *testing.T) {
+	parent := t.TempDir()
+	outside := filepath.Join(parent, "outside-victim")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "config.yaml"), []byte("profile:\n  name: victim\n"), 0o644))
+
+	wsRoot := filepath.Join(parent, "ws")
+	rootSeed := filepath.Join(wsRoot, ".skills-seed")
+	require.NoError(t, os.MkdirAll(rootSeed, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(rootSeed, "config.yaml"), []byte(`profile:
+  name: ws
+  mode: workspace
+workspace:
+  projects:
+    - id: linked
+      path: linked
+    - id: ok
+      path: ok
+`), 0o644))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(wsRoot, "linked"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(wsRoot, "linked", ".skills-seed")))
+
+	okSeed := filepath.Join(wsRoot, "ok", ".skills-seed")
+	require.NoError(t, os.MkdirAll(okSeed, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(okSeed, "config.yaml"), []byte("profile:\n  name: ok\n"), 0o644))
+
+	got := collectWorkspaceChildSeedPaths(rootSeed, true)
+	require.Equal(t, []string{filepath.Clean(okSeed)}, got)
+}

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 )
 
 var (
@@ -60,34 +62,79 @@ func Reset(seedPath string, scope Scope) (Result, error) {
 	if scope.Empty() {
 		return Result{}, ErrScopeRequired
 	}
-	info, err := os.Stat(seedPath)
+	absSeed, err := filepath.Abs(strings.TrimSpace(seedPath))
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve skills-seed path: %w", err)
+	}
+	absSeed = filepath.Clean(absSeed)
+	if projectpath.IsGlobalConfigDir(absSeed) {
+		return Result{}, fmt.Errorf("refusing to reset global config directory %q", absSeed)
+	}
+	info, err := os.Lstat(absSeed)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return Result{}, ErrSeedNotFound
 		}
 		return Result{}, fmt.Errorf("inspect skills-seed state: %w", err)
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return Result{}, fmt.Errorf("refusing to reset symlinked skills-seed directory %q", absSeed)
+	}
 	if !info.IsDir() {
 		return Result{}, fmt.Errorf("%w: %s is not a directory", ErrSeedNotFound, seedPath)
 	}
-	seedLayout := layout.New(seedPath)
-	if _, err := os.Stat(seedLayout.Config()); err != nil {
+	projectRoot, err := projectpath.ProjectRootFromSeedPath(absSeed)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve project root: %w", err)
+	}
+	if _, err := projectpath.CanonicalWithinRoot(projectRoot, absSeed); err != nil {
+		return Result{}, fmt.Errorf("skills-seed path escapes project root: %w", err)
+	}
+	seedLayout := layout.New(absSeed)
+	cfgInfo, err := os.Lstat(seedLayout.Config())
+	if err != nil {
 		if os.IsNotExist(err) {
 			return Result{}, ErrSeedNotFound
 		}
 		return Result{}, fmt.Errorf("inspect skills-seed config: %w", err)
 	}
+	if cfgInfo.Mode()&os.ModeSymlink != 0 {
+		return Result{}, fmt.Errorf("refusing to reset when config.yaml is a symlink: %s", seedLayout.Config())
+	}
 
 	resources := selectedResources(seedLayout, scope)
-	backupPath := knowledgeBackupPath(seedPath)
+	backupPath := knowledgeBackupPath(absSeed)
+	backupRoot := filepath.Join(filepath.Dir(absSeed), filepath.Base(absSeed)+".backup")
+	if binfo, berr := os.Lstat(backupRoot); berr == nil && binfo.Mode()&os.ModeSymlink != 0 {
+		return Result{}, fmt.Errorf("refusing to write backup through symlinked directory %q", backupRoot)
+	} else if berr != nil && !os.IsNotExist(berr) {
+		return Result{}, fmt.Errorf("inspect knowledge backup root: %w", berr)
+	}
+
 	moved := make([]resource, 0, len(resources))
 	for _, item := range resources {
-		if _, err := os.Lstat(item.path); err != nil {
+		if err := ensureNoSymlinkAncestors(absSeed, item.path); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			rollbackMovedResources(moved, backupPath)
 			return Result{}, fmt.Errorf("inspect %s: %w", item.id, err)
+		}
+		itemInfo, err := os.Lstat(item.path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			rollbackMovedResources(moved, backupPath)
+			return Result{}, fmt.Errorf("inspect %s: %w", item.id, err)
+		}
+		if itemInfo.Mode()&os.ModeSymlink != 0 {
+			rollbackMovedResources(moved, backupPath)
+			return Result{}, fmt.Errorf("refusing to move symlinked knowledge resource %s: %s", item.id, item.path)
+		}
+		if _, err := projectpath.CanonicalWithinRoot(absSeed, item.path); err != nil {
+			rollbackMovedResources(moved, backupPath)
+			return Result{}, fmt.Errorf("knowledge resource %s escapes seed directory: %w", item.id, err)
 		}
 		target := filepath.Join(backupPath, item.relative)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -110,6 +157,35 @@ func Reset(seedPath string, scope Scope) (Result, error) {
 		result.Resources = append(result.Resources, item.id)
 	}
 	return result, nil
+}
+
+func ensureNoSymlinkAncestors(root, target string) error {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("path %q escapes root %q", target, root)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) <= 1 {
+		return nil
+	}
+	cur := root
+	for _, part := range parts[:len(parts)-1] {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in intermediate directory %q", cur)
+		}
+	}
+	return nil
 }
 
 func selectedResources(seedLayout layout.Layout, scope Scope) []resource {

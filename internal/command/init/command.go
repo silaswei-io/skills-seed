@@ -399,14 +399,26 @@ func collectWorkspaceChildSeedPaths(rootSeedPath string, onlyExistingSeed bool) 
 			continue
 		}
 		childSeed := filepath.Clean(filepath.Join(childRoot, ".skills-seed"))
-		if seen[childSeed] {
+		if seen[childSeed] || projectpath.IsGlobalConfigDir(childSeed) {
 			continue
 		}
-		if onlyExistingSeed {
-			info, statErr := os.Stat(childSeed)
-			if statErr != nil || !info.IsDir() {
+		info, lstatErr := os.Lstat(childSeed)
+		if lstatErr == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
 				continue
 			}
+			if onlyExistingSeed && !info.IsDir() {
+				continue
+			}
+		} else if os.IsNotExist(lstatErr) {
+			if onlyExistingSeed {
+				continue
+			}
+		} else {
+			continue
+		}
+		if _, canonErr := projectpath.CanonicalWithinRoot(workspaceRoot, childSeed); canonErr != nil {
+			continue
 		}
 		seen[childSeed] = true
 		childSeeds = append(childSeeds, childSeed)

@@ -70,4 +70,21 @@ func TestRepositoryRejectsSymlinksInRules(t *testing.T) {
 	_, err = repo2.List()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "symlink")
+
+	// 3. rules 根目录本身为符号链接时，Save 必须拒绝写向外部目录。
+	outsideRules := filepath.Join(parent, "outside-rules")
+	require.NoError(t, os.MkdirAll(outsideRules, 0o755))
+	seedPath3 := filepath.Join(parent, "repo3", ".skills-seed")
+	require.NoError(t, os.MkdirAll(seedPath3, 0o755))
+	require.NoError(t, os.Symlink(outsideRules, filepath.Join(seedPath3, "rules")))
+	repo3 := NewRepository(seedPath3)
+	err = repo3.Save(domain.Rule{ID: "escape", Name: "Escape", Content: "payload"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
+	require.NoDirExists(t, filepath.Join(outsideRules, "escape"))
+
+	// 4. 目标规则目录本身为符号链接时，Save 必须拒绝。
+	err = repo2.Save(domain.Rule{ID: "linked-rule", Name: "Linked", Content: "payload"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "symlink")
 }

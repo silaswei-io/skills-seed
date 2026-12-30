@@ -377,3 +377,27 @@ func TestRunRetryingCallRetriesUnderLearningSupplementAndUsesWaitForAttempt(t *t
 	require.Equal(t, 3, calls)
 	require.Equal(t, []time.Duration{time.Millisecond, 2 * time.Millisecond}, waited)
 }
+
+func TestRunRetryingCallPreservesDiagnosticErrorWhenContextExpiresDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+
+	archive := AgentOutputArchive{ManifestPath: "/tmp/runtime/attempt-1.manifest.json"}
+	cause := errors.New("HTTP 429 rate limit exceeded")
+	diagIn := NewInvocationDiagnosticError("openai", "OptimizeRule", 1, cause, "", "429", archive)
+
+	_, err := RunRetryingCall(ctx, RetryingCallOptions[string]{
+		AgentName: "openai",
+		Operation: "OptimizeRule",
+		Policy:    retryPolicyStub{maxRetries: 3, wait: 2 * time.Second},
+		Call: func(int) (string, string, time.Duration, bool, error) {
+			return "", "HTTP 429 rate limit exceeded", 5 * time.Millisecond, true, diagIn
+		},
+	})
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var diagOut *DiagnosticError
+	require.ErrorAs(t, err, &diagOut, "backoff ctx expiration must preserve DiagnosticError")
+	require.Equal(t, archive.ManifestPath, diagOut.Archive.ManifestPath)
+	require.Equal(t, DiagnosticInvocationFailed, diagOut.Kind)
+}

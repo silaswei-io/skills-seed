@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +47,11 @@ type workflowMetadata struct {
 // NewRepository 创建工作流仓储。
 func NewRepository(seedPath string) *Repository {
 	return &Repository{root: filepath.Join(seedPath, workflowDirName)}
+}
+
+// Root 返回工作流仓储根目录路径。
+func (r *Repository) Root() string {
+	return r.root
 }
 
 // List 读取所有工作流。
@@ -134,7 +140,20 @@ func (r *Repository) Save(workflow domain.Workflow) error {
 	if content == "" {
 		content = "# " + strings.TrimSpace(workflow.Name)
 	}
+	if err := r.ensureRootNoSymlink(); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	targetDir := filepath.Join(r.root, workflow.ID)
+	if info, err := os.Lstat(targetDir); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed for workflow directory: %s", targetDir)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := projectpath.CanonicalWithinRoot(r.root, targetDir); err != nil {
+		return err
+	}
 	return fileio.ReplaceDir(targetDir, func(staging string) error {
 		stagingScripts := filepath.Join(staging, scriptsDirName)
 		existingScripts := filepath.Join(targetDir, scriptsDirName)
@@ -142,10 +161,13 @@ func (r *Repository) Save(workflow domain.Workflow) error {
 			if info.Mode()&fs.ModeSymlink != 0 {
 				return fmt.Errorf("symlink not allowed for workflow scripts directory: %s", existingScripts)
 			}
+			if !info.IsDir() {
+				return fmt.Errorf("workflow scripts path is not a directory: %s", existingScripts)
+			}
 			if _, err := projectpath.CanonicalWithinRoot(r.root, existingScripts); err != nil {
 				return err
 			}
-			if err := os.CopyFS(stagingScripts, os.DirFS(existingScripts)); err != nil {
+			if err := copyDirRegularFilesOnly(r.root, existingScripts, stagingScripts); err != nil {
 				return err
 			}
 		} else if os.IsNotExist(err) {
@@ -160,6 +182,91 @@ func (r *Repository) Save(workflow domain.Workflow) error {
 		}
 		return fileio.WriteFileAtomic(filepath.Join(staging, workflowFileName), []byte(content+"\n"), 0o644)
 	})
+}
+
+func copyDirRegularFilesOnly(authRoot, srcDir, dstDir string) error {
+	canonicalSrcDir, err := projectpath.CanonicalWithinRoot(authRoot, srcDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	return filepath.WalkDir(canonicalSrcDir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry == nil {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("symlink not allowed in workflow scripts: %s", path)
+		}
+		if _, err := projectpath.CanonicalWithinRoot(authRoot, path); err != nil {
+			return err
+		}
+		canonicalPath, err := projectpath.CanonicalWithinRoot(canonicalSrcDir, path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(canonicalSrcDir, canonicalPath)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		dstPath := filepath.Join(dstDir, rel)
+		if _, err := projectpath.CanonicalWithinRoot(dstDir, dstPath); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(dstPath, 0o755)
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("non-regular file not allowed in workflow scripts: %s", path)
+		}
+		return copyRegularFile(canonicalPath, dstPath)
+	})
+}
+
+func copyRegularFile(src, dst string) error {
+	linfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("symlink not allowed in workflow scripts: %s", src)
+	}
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("non-regular file not allowed in workflow scripts: %s", src)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	perm := info.Mode().Perm()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Chmod(perm); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // Delete 删除指定工作流及其关联脚本目录。

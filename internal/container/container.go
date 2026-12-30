@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/silaswei-io/skills-seed/internal/agent"
@@ -113,8 +114,8 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
 	}
-	// 旧版本保存的完整源码快照不再使用，打开项目时移除该缓存副本。
-	if err := os.RemoveAll(layout.New(seedPath).Cache("snapshots")); err != nil {
+	// 旧版本保存的完整源码快照不再使用，打开项目时在安全校验后移除该缓存副本。
+	if err := removeObsoleteSourceSnapshots(projectRoot, seedPath); err != nil {
 		return nil, fmt.Errorf("remove obsolete source snapshots: %w", err)
 	}
 	cfg := configRepo.Get()
@@ -234,4 +235,49 @@ func (c *Container) Close() error {
 // GetLoggingConfig 获取日志配置
 func (c *Container) GetLoggingConfig() config.LoggingConfig {
 	return c.ConfigRepo.GetLoggingConfig()
+}
+
+func removeObsoleteSourceSnapshots(projectRoot, seedPath string) error {
+	absSeed, err := filepath.Abs(seedPath)
+	if err != nil {
+		return err
+	}
+	absSeed = filepath.Clean(absSeed)
+	if info, err := os.Lstat(absSeed); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove snapshots inside symlinked seed directory %q", absSeed)
+		}
+	} else if os.IsNotExist(err) {
+		return nil
+	} else {
+		return err
+	}
+	cacheDir := layout.New(absSeed).Cache()
+	if info, err := os.Lstat(cacheDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove snapshots inside symlinked cache directory %q", cacheDir)
+		}
+	} else if os.IsNotExist(err) {
+		return nil
+	} else {
+		return err
+	}
+	snapshotsPath := layout.New(absSeed).Cache("snapshots")
+	if info, err := os.Lstat(snapshotsPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove symlinked snapshots directory %q", snapshotsPath)
+		}
+	} else if os.IsNotExist(err) {
+		return nil
+	} else {
+		return err
+	}
+	if _, err := projectpath.CanonicalWithinRoot(absSeed, snapshotsPath); err != nil {
+		return err
+	}
+	canonicalSnapshots, err := projectpath.CanonicalWithinRoot(projectRoot, snapshotsPath)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(canonicalSnapshots)
 }

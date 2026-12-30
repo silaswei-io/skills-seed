@@ -27,16 +27,15 @@ func (a *Agent) newOpenAIClient() openai.Client {
 	opts := []option.RequestOption{
 		option.WithHTTPClient(a.effectiveHTTPClient()),
 		option.WithMaxRetries(0),
+		// 无论是否配置自定义 BaseURL，一律清理 SDK 从环境默认继承的组织/项目与自定义头，
+		// 防止向官方端点或第三方网关泄漏宿主环境头或触发 401/403 验证失败。
+		option.WithHeaderDel("OpenAI-Organization"),
+		option.WithHeaderDel("OpenAI-Project"),
+	}
+	for _, headerName := range openAIEnvCustomHeaderNames() {
+		opts = append(opts, option.WithHeaderDel(headerName))
 	}
 	if baseURL := normalizeOpenAIBaseURL(a.cfg.BaseURL); baseURL != "" {
-		// 自定义 BaseURL 时清理 SDK 从环境默认继承的组织/项目与自定义头，防止泄漏给第三方网关。
-		opts = append(opts,
-			option.WithHeaderDel("OpenAI-Organization"),
-			option.WithHeaderDel("OpenAI-Project"),
-		)
-		for _, headerName := range openAIEnvCustomHeaderNames() {
-			opts = append(opts, option.WithHeaderDel(headerName))
-		}
 		if parsed, err := url.Parse(baseURL); err == nil && parsed != nil && parsed.RawQuery != "" {
 			// ResolveReference 拼接子路径时会丢弃 BaseURL 上的查询串（如 Azure ?api-version=...），
 			// 提取为显式 WithQueryAdd 保持原查询参数完整传递。
