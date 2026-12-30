@@ -482,3 +482,84 @@ func TestCodeGraphWorkspaceProjectSubmoduleWorktreeFallbackAndErrors(t *testing.
 		require.NoDirExists(t, filepath.Join(wtAPI, graph.IndexDir))
 	}
 }
+
+func TestCodeGraphUninitializedWorktreeDeepSubdirFindsSubprojectConfigAndPropagatesUnsafe(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+	ctx := context.Background()
+
+	base := t.TempDir()
+	mainWS := filepath.Join(base, "main-ws")
+	apiDir := filepath.Join(mainWS, "services", "api")
+	deepSub := filepath.Join(apiDir, "pkg", "handler")
+	require.NoError(t, os.MkdirAll(deepSub, 0o755))
+	runGitForCmdTest(t, mainWS, "init", "-b", "main")
+	runGitForCmdTest(t, mainWS, "config", "user.name", "Test")
+	runGitForCmdTest(t, mainWS, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(mainWS, ".gitignore"), []byte("/.skills-seed/\n/services/api/.skills-seed/\n/services/api/.codegraph/\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(deepSub, "order.go"), []byte("package handler\nfunc DeepHandler() {}\n"), 0o644))
+	runGitForCmdTest(t, mainWS, "add", ".")
+	runGitForCmdTest(t, mainWS, "commit", "-m", "init")
+
+	_, err := graph.Scan(ctx, apiDir, []string{"pkg/handler/order.go"}, "embedded")
+	require.NoError(t, err)
+
+	// 在主仓工作区与 services/api 分别写入配置（工作区不提供 --project 时进入深层子目录也应向上找到 services/api 配置）。
+	wsRepo, err := config.NewRepository(filepath.Join(mainWS, ".skills-seed"), "zh-CN")
+	require.NoError(t, err)
+	wsCfg := wsRepo.Get()
+	wsCfg.Project.Name = "ws"
+	wsCfg.Project.Mode = domain.ModeWorkspace
+	wsCfg.Project.RootPath = mainWS
+	wsCfg.CodeGraph.Runtime = "embedded"
+	wsCfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "api", Path: "services/api", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, wsRepo.Update(wsCfg))
+
+	apiRepo, err := config.NewRepository(filepath.Join(apiDir, ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	apiCfg := apiRepo.Get()
+	apiCfg.Project.Name = "api"
+	apiCfg.Project.Mode = domain.ModeProject
+	apiCfg.Project.Locale = "en-US"
+	apiCfg.Project.RootPath = apiDir
+	apiCfg.CodeGraph.Runtime = "embedded"
+	require.NoError(t, apiRepo.Update(apiCfg))
+
+	wtWS := filepath.Join(base, "wt-ws")
+	runGitForCmdTest(t, mainWS, "worktree", "add", "-b", "feat/deep-sub", wtWS)
+
+	// 1. 进入 <wt>/services/api/pkg/handler 深层子目录，无需传 --project 即可自动定位 services/api 并只读回退主仓索引。
+	t.Chdir(filepath.Join(wtWS, "services", "api", "pkg", "handler"))
+	var out, errBuf bytes.Buffer
+	cmd := Cmd(nil)
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"query", "DeepHandler"})
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, out.String(), "DeepHandler")
+
+	// 2. 若主仓子项目 .skills-seed 为指向外部的符号链接，未初始化与已初始化工作区模式均不得静默吞掉安全错误。
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(base, "outside-seed")
+		require.NoError(t, os.MkdirAll(outside, 0o755))
+		require.NoError(t, os.RemoveAll(filepath.Join(apiDir, ".skills-seed")))
+		require.NoError(t, os.Symlink(outside, filepath.Join(apiDir, ".skills-seed")))
+
+		t.Chdir(wtWS)
+		cmd = Cmd(nil)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--project", "api", "query", "DeepHandler"})
+		err = cmd.Execute()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "已拦截不安全路径或非常规数据库文件")
+
+		initCont := &container.Container{SeedPath: filepath.Join(mainWS, ".skills-seed"), Config: wsRepo.Get(), ConfigRepo: wsRepo}
+		cmdInit := Cmd(initCont)
+		cmdInit.SetArgs([]string{"--project", "api", "query", "DeepHandler"})
+		err = cmdInit.Execute()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "已拦截不安全路径或非常规数据库文件")
+	}
+}

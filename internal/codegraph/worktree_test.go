@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -379,4 +380,152 @@ func TestQueryReadOnlyStrictlyZeroWritesOnReadOnlyMainIndex(t *testing.T) {
 	afterBytes, err := os.ReadFile(dbPath)
 	require.NoError(t, err)
 	require.Equal(t, beforeSum, sha256.Sum256(afterBytes), "main codegraph.db content must remain byte-for-byte unchanged")
+}
+
+func TestSanitizedGitEnvFiltersConfigAndDiscoveryVars(t *testing.T) {
+	injected := map[string]string{
+		"GIT_DIR":                          "/tmp/evil-git",
+		"GIT_WORK_TREE":                    "/tmp/evil-wt",
+		"GIT_COMMON_DIR":                   "/tmp/evil-common",
+		"GIT_INDEX_FILE":                   "/tmp/evil-index",
+		"GIT_OBJECT_DIRECTORY":             "/tmp/evil-obj",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES": "/tmp/evil-alt",
+		"GIT_CONFIG":                       "/tmp/evil-cfg",
+		"GIT_CONFIG_GLOBAL":                "/tmp/evil-global",
+		"GIT_CONFIG_SYSTEM":                "/tmp/evil-system",
+		"GIT_CONFIG_NOSYSTEM":              "1",
+		"GIT_CONFIG_PARAMETERS":            "'core.worktree=/tmp/evil'",
+		"GIT_CONFIG_COUNT":                 "1",
+		"GIT_CONFIG_KEY_0":                 "core.worktree",
+		"GIT_CONFIG_VALUE_0":               "/tmp/evil",
+		"GIT_CEILING_DIRECTORIES":          "/tmp",
+		"GIT_DISCOVERY_ACROSS_FILESYSTEM":  "1",
+		"GIT_PREFIX":                       "sub/",
+	}
+	for k, v := range injected {
+		t.Setenv(k, v)
+	}
+	t.Setenv("SKILLS_SEED_TEST_KEEP", "ok")
+
+	env := sanitizedGitEnv()
+	seen := make(map[string]bool, len(env))
+	for _, kv := range env {
+		key := kv
+		if eq := strings.IndexByte(kv, '='); eq >= 0 {
+			key = kv[:eq]
+		}
+		seen[key] = true
+	}
+	for k := range injected {
+		require.False(t, seen[k], "sanitizedGitEnv must strip %s", k)
+	}
+	require.True(t, seen["SKILLS_SEED_TEST_KEEP"])
+}
+
+func TestEnsureNoSymlinkSegmentsHandlesAliasPrefixAndBlocksInnerSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires POSIX")
+	}
+	base := t.TempDir()
+	realRoot := filepath.Join(base, "private-root")
+	aliasParent := filepath.Join(base, "alias-parent")
+	require.NoError(t, os.MkdirAll(filepath.Join(realRoot, "repo", "pkg", "sub"), 0o755))
+	require.NoError(t, os.Symlink(realRoot, aliasParent))
+
+	canonRepo, err := filepath.EvalSymlinks(filepath.Join(realRoot, "repo"))
+	require.NoError(t, err)
+	aliasTarget := filepath.Join(aliasParent, "repo", "pkg", "sub")
+
+	// 模拟 macOS /private/var (base) vs /var (target) 前缀差异，合法子路径必须通过。
+	require.NoError(t, ensureNoSymlinkSegments(canonRepo, aliasTarget))
+	rel, err := relativeWithinNoSymlink(canonRepo, aliasTarget)
+	require.NoError(t, err)
+	require.Equal(t, "pkg/sub", rel)
+
+	// 根内中间段若为符号链接，即使经系统别名访问仍必须拒绝。
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(realRoot, "repo", "escape")))
+	err = ensureNoSymlinkSegments(canonRepo, filepath.Join(aliasParent, "repo", "escape", "child"))
+	require.ErrorIs(t, err, ErrWorktreeUnsafePath)
+}
+
+func TestUninitializedMainSubmoduleReturnsMainIndexNotFoundNotUnsafe(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	subOrigin := filepath.Join(base, "sub-origin")
+	initTestGitRepo(t, subOrigin, map[string]string{"lib.go": "package lib\nfunc Lib() {}\n"})
+
+	mainSuper := filepath.Join(base, "main-super")
+	initTestGitRepo(t, mainSuper, map[string]string{"README.md": "# super\n"})
+	runTestGit(t, mainSuper, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
+	runTestGit(t, mainSuper, "commit", "-m", "add submodule")
+
+	wtSuper := filepath.Join(base, "wt-super")
+	runTestGit(t, mainSuper, "worktree", "add", "-b", "feat/sub-uninit", wtSuper)
+	runTestGit(t, wtSuper, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	// 模拟主仓 submodule 未初始化（仅保留空目录、不含 .git）。
+	mainSubDir := filepath.Join(mainSuper, "libs", "sub")
+	require.NoError(t, os.RemoveAll(mainSubDir))
+	require.NoError(t, os.MkdirAll(mainSubDir, 0o755))
+
+	wtSubDir := filepath.Join(wtSuper, "libs", "sub")
+	_, err := ResolveWorktreeFallback(ctx, wtSubDir)
+	require.ErrorIs(t, err, ErrWorktreeMainIndexNotFound, "uninitialized main submodule must return ErrWorktreeMainIndexNotFound, not ErrWorktreeUnsafePath")
+	require.NotErrorIs(t, err, ErrWorktreeUnsafePath)
+}
+
+func TestUninitializedWorktreeSubmoduleAndOrphanBranchStaleness(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	subOrigin := filepath.Join(base, "sub-origin")
+	initTestGitRepo(t, subOrigin, map[string]string{"lib.go": "package lib\nfunc Lib() {}\n"})
+
+	mainSuper := filepath.Join(base, "main-super")
+	initTestGitRepo(t, mainSuper, map[string]string{"README.md": "# super\n"})
+	runTestGit(t, mainSuper, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
+	runTestGit(t, mainSuper, "commit", "-m", "add submodule")
+
+	// 在 superproject worktree 中故意不初始化 submodule（wtSuper/libs/sub 为空目录）。
+	wtSuper := filepath.Join(base, "wt-super")
+	runTestGit(t, mainSuper, "worktree", "add", "-b", "feat/uninit-wt-sub", wtSuper)
+	wtSubDir := filepath.Join(wtSuper, "libs", "sub")
+	mainSubDir := filepath.Join(mainSuper, "libs", "sub")
+
+	diverged, _ := inspectWorktreeStaleness(ctx, wtSubDir, mainSubDir)
+	require.False(t, diverged, "uninitialized worktree submodule matching superproject gitlink commit must not falsely report HeadDiverged")
+
+	// orphan 分支（无 HEAD 提交）必须视为 HeadDiverged=true。
+	orphanWT := filepath.Join(base, "wt-orphan")
+	runTestGit(t, mainSuper, "worktree", "add", "--orphan", "-b", "orphan-branch", orphanWT)
+	orphanDiverged, _ := inspectWorktreeStaleness(ctx, orphanWT, mainSuper)
+	require.True(t, orphanDiverged, "orphan branch without HEAD must report HeadDiverged=true")
+}
+
+func TestDirectWorktreeOfSubmoduleInsideSuperprojectWorktreeChainsToMain(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	subOrigin := filepath.Join(base, "sub-origin")
+	initTestGitRepo(t, subOrigin, map[string]string{"lib.go": "package lib\nfunc Chained() {}\n"})
+
+	mainSuper := filepath.Join(base, "main-super")
+	initTestGitRepo(t, mainSuper, map[string]string{"README.md": "# super\n"})
+	runTestGit(t, mainSuper, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
+	runTestGit(t, mainSuper, "commit", "-m", "add submodule")
+
+	// 1. 先建 superproject linked worktree 并初始化其中的 submodule。
+	wtSuper := filepath.Join(base, "wt-super")
+	runTestGit(t, mainSuper, "worktree", "add", "-b", "feat/super-wt", wtSuper)
+	runTestGit(t, wtSuper, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+	// 2. 再从 superproject worktree 内的 submodule 创建直接 linked worktree。
+	wtSubDirect := filepath.Join(base, "wt-sub-direct")
+	runTestGit(t, filepath.Join(wtSuper, "libs", "sub"), "worktree", "add", "-b", "feat/sub-direct", wtSubDirect)
+
+	link, err := ResolveWorktreeLink(ctx, wtSubDirect)
+	require.NoError(t, err)
+	require.NotNil(t, link)
+	require.True(t, link.Submodule)
+	require.True(t, samePathString(filepath.Join(mainSuper, "libs", "sub"), link.MainRoot),
+		"direct worktree of submodule inside superproject worktree should chain to main superproject submodule, got %s", link.MainRoot)
 }

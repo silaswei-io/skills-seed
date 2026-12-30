@@ -7,8 +7,9 @@
 {{range .PatternGroups}}## {{.Title}}
 
 {{range .Items}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}}（范围 `{{.Scope}}`）{{end}}：{{.Statement}}
-{{if .Locations}}  - 源码锚点：{{range $i, $loc := .Locations}}{{if $i}}、{{end}}`{{$loc}}`{{end}}
+{{if .Locations}}  - 源码锚点：{{range $i, $loc := .Locations}}{{if $i}}、{{end}}{{mdCode $loc.Location}}{{if $loc.Symbol}} ({{mdCode $loc.Symbol}}){{end}}{{end}}
+{{end}}{{if and .HardConstraint .Description}}  - 说明：{{.Description}}
 {{end}}{{if and .HardConstraint .Rule}}  - 规则：{{.Rule}}
-{{end}}{{if and .HardConstraint .BadExample}}  - 反例：`{{.BadExample}}`
+{{end}}{{if and .HardConstraint .BadExample}}  - 反例：{{mdCode .BadExample}}
 {{end}}{{end}}
 {{end}}

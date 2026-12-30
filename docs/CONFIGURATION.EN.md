@@ -267,6 +267,7 @@ User rules and workflows live outside `config.yaml` under `.skills-seed/rules/<i
 | `.skills-seed/store/project.db` | Persisted patterns, metrics, and file fingerprints |
 | `.skills-seed/store/documents/` | Profiles, specs, semantic baseline (`semantic-baseline.json`), and changelog |
 | `.skills-seed/cache/commands/<command>/state.json` | Resumable checkpoint for interrupted commands |
+| `.skills-seed/cache/generated-skills/<target>/manifest.json` | Generated-Skills version, template/knowledge hashes, and managed symlink manifest (preserved by `reset --runtime`) |
 | `.skills-seed/runtime/logs/` | File logs written only when `logging.enabled: true` |
 | `.skills-seed/runtime/rendered-prompts/` | Rendered prompts and manifests |
 | `.skills-seed/runtime/agent-outputs/` | Archived LLM outputs |
@@ -275,7 +276,7 @@ User rules and workflows live outside `config.yaml` under `.skills-seed/rules/<i
 
 | Field | Default | Description |
 |---|---:|---|
-| `enabled` | `false` | Write runtime log files; read-only commands (`status`, `sync --dry-run`) never write file logs |
+| `enabled` | `false` | Write runtime log files; read-only commands (`status`, `codegraph`, `sync --dry-run`) never write file logs |
 | `level` | `DEBUG` | Log level: `DEBUG`, `INFO`, `WARN`, or `ERROR` |
 | `logs_path` | `runtime/logs` | Must be a safe relative subdirectory inside `.skills-seed` |
 | `max_log_files` | `30` | Maximum retained log files before automatic cleanup |

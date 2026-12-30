@@ -35,7 +35,7 @@
 └── workflows/
 ```
 
-实际目录会随项目模式、IDL/绑定文件、已有知识和用户资源变化。从旧版升级执行 `skills-seed sync` 时，无论是否存在 `.skills-seed/runtime/` 清单（含新鲜克隆、CI 或 `reset` 后场景），系统都会自动回收历史深层碎片文件（如旧版 `project-overview.md`、`project-spec.md`、`modules/`、`business-methods/`、`code-navigation.md`、`patterns/`）、过渡态旧 `reference.md`（经指纹核验）及空目录，同时严格保护用户自定义文件与符号链接边界。
+实际目录会随项目模式、IDL/绑定文件、已有知识和用户资源变化。从旧版升级执行 `skills-seed sync` 时，无论是否存在 `.skills-seed/cache/generated-skills/<target>/manifest.json` 清单（含新鲜克隆、CI 或 `reset` 后场景），系统都会自动回收历史深层碎片文件（如旧版 `project-overview.md`、`project-spec.md`、`modules/`、`business-methods/`、`code-navigation.md`、`patterns/`）、过渡态旧 `reference.md`（经指纹核验）及空目录，同时严格保护用户自定义文件与符号链接边界。
 
 CodeGraph 的结构事实保存在 `.codegraph/`，不再把完整符号表复制到 Skill 页面。`SKILL.md` 直接给出 2 行实时查图提示（`skills-seed codegraph query/callers/callees/impact/trace`），在隔离 Git worktree（含 submodule worktree）缺本地 `.codegraph` 时会自动只读回退主仓索引。
 

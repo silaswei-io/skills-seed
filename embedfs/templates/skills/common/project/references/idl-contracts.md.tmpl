@@ -7,9 +7,9 @@
 ### `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}}
 {{range .Services}}
 - **service `{{.Name}}`** (`L{{.Line}}`){{range .RPCs}}
-  - `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+  - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
   - *其余 {{.OmittedOperations}} 个 RPC 请直接查看原始契约文件*{{end}}{{end}}{{if .Operations}}{{range .Operations}}
-- `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+- {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
 - *其余 {{.OmittedOperations}} 个接口/操作请直接查看原始契约文件*{{end}}{{end}}{{if .TopTypes}}
 - 顶层消息/类型 ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}、`{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} 等共 {{.TotalTopTypeCount}} 项{{end}}{{end}}
 {{end}}{{end}}{{if .ExternalReferenceDocs}}

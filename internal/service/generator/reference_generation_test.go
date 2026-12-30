@@ -123,7 +123,7 @@ func TestGenerateSkills_InlinesProfilePositioningAndCleansLegacyOverview(t *test
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "references"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte("<!-- generated-by: skills-seed v1.0.1 -->\n# Old generated skill\n"), 0644))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "references", "project-overview.md"), []byte("# test 项目概览\n\nold overview\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "references", "project-overview.md"), []byte("# test 项目概览\n\n**语言**: go\n\n仅列出已保存的导航知识；修改前回到当前源码与适用权威规则确认。\n"), 0644))
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
@@ -565,15 +565,22 @@ func TestGenerateSkillsProjectsEngineeringRulesAndReusableMethodsIntoInlineOrSpl
 	outDir := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
 
-	// 小体量仓库（仅 1 条工程规则 + 2 个入口）自动无损内联至 SKILL.md，不生成微文件且完整通过 AuditReadiness。
+	// 小体量仓库（仅 1 条工程规则 + 2 个入口）确保工程规则无损内联且仅呈现 1 次，全部入口描述/签名零丢失且 0 微文件。
 	skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+	combined := skillMD
+	if entriesBytes, err := os.ReadFile(filepath.Join(outDir, "references", "entries.md")); err == nil {
+		combined += "\n" + string(entriesBytes)
+	}
 	require.Contains(t, skillMD, "Login")
 	require.Contains(t, skillMD, "internal/auth/login.go:2")
 	require.Contains(t, skillMD, "Charge")
 	require.Contains(t, skillMD, "禁止直接改生成代码")
 	require.Contains(t, skillMD, "严禁手改 *_gen.go 文件")
-	require.Contains(t, skillMD, "func Login() error")
-	require.Contains(t, skillMD, "func Charge() error")
+	require.Equal(t, 1, strings.Count(skillMD, "禁止直接改生成代码"), "inlined architecture rule must not duplicate into constraints")
+	require.Contains(t, combined, "func Login() error")
+	require.Contains(t, combined, "func Charge() error")
+	require.Contains(t, combined, "authenticates user credentials")
+	require.Contains(t, combined, "charges customer invoice")
 	require.NoFileExists(t, filepath.Join(outDir, "references", "reference.md"))
 	require.NoFileExists(t, filepath.Join(outDir, "references", "project-spec.md"))
 	require.NoFileExists(t, filepath.Join(outDir, "references", "business-methods.md"))

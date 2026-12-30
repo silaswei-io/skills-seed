@@ -9,13 +9,13 @@ Deterministically extracted with Go's standard `go/parser` without LLM calls. Th
 ## Exported Functions & Methods ({{.TotalExportedFuncs}} total)
 {{range .FuncGroups}}
 ### `{{.Prefix}}` ({{.TotalCount}})
-{{range .Items}}- `{{.}}`
+{{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported functions/methods omitted; inspect the canonical representative file directly*
 {{end}}{{end}}{{end}}{{if .TypeGroups}}
 ## Exported Types ({{.TotalExportedTypes}} total)
 {{range .TypeGroups}}
 ### `{{.Prefix}}` ({{.TotalCount}})
-{{range .Items}}- `{{.}}`
+{{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *{{.OmittedCount}} more exported types omitted; inspect the canonical representative file directly*
 {{end}}{{end}}{{end}}{{if .ConstGroups}}
 ## Exported Constants by Prefix ({{.TotalExportedConsts}} total)

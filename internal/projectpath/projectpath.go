@@ -1,6 +1,7 @@
 package projectpath
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +13,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// FindSeedPath 从当前目录向上查找项目级 .skills-seed 目录（自动跳过用户全局配置目录 ~/.skills-seed）。
+// ErrUnsafeSeedPath 表示只读探测项目 .skills-seed 目录或配置文件时发现符号链接逃逸或非常规路径。
+var ErrUnsafeSeedPath = errors.New("unsafe .skills-seed path")
+
+// FindSeedPath 从当前目录向上查找项目级 .skills-seed 目录：
+// 自动跳过用户全局配置目录 ~/.skills-seed，并在遇到 Git 仓库/worktree 顶层（.git 文件或目录）时截断，
+// 防止嵌套 worktree（如 .worktrees/、.claude/worktrees/）或嵌套子仓库穿透命中父仓 .skills-seed。
 func FindSeedPath() (string, error) {
 	// 从当前目录开始向上查找
 	currentDir, err := os.Getwd()
@@ -20,7 +26,7 @@ func FindSeedPath() (string, error) {
 		return "", fmt.Errorf("%s: %w", i18n.Get("InitGetCurrentDirFailed"), err)
 	}
 
-	if seedPath, ok := findSeedPathFrom(currentDir, projectSeedExists, filepath.Dir); ok {
+	if seedPath, ok := findSeedPathWithinBoundary(currentDir, projectSeedExists, isGitBoundaryDir, filepath.Dir); ok {
 		return seedPath, nil
 	}
 
@@ -28,11 +34,25 @@ func FindSeedPath() (string, error) {
 }
 
 func findSeedPathFrom(currentDir string, exists func(string) bool, parentOf func(string) string) (string, bool) {
+	return findSeedPathWithinBoundary(currentDir, exists, nil, parentOf)
+}
+
+func findSeedPathWithinBoundary(
+	currentDir string,
+	exists func(string) bool,
+	isBoundary func(string) bool,
+	parentOf func(string) string,
+) (string, bool) {
 	dir := currentDir
 	for {
 		seedPath := filepath.Join(dir, ".skills-seed")
 		if exists(seedPath) {
 			return seedPath, true
+		}
+
+		// 若当前目录为 Git 仓库或 linked worktree 顶层（存在 .git 文件或目录），停止向上越界查找。
+		if isBoundary != nil && isBoundary(dir) {
+			break
 		}
 
 		parentDir := parentOf(dir)
@@ -44,6 +64,15 @@ func findSeedPathFrom(currentDir string, exists func(string) bool, parentOf func
 	}
 
 	return "", false
+}
+
+// isGitBoundaryDir 判断目录是否为 Git 仓库或 linked worktree 顶层（包含 .git 目录或文件）。
+func isGitBoundaryDir(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil
 }
 
 func projectSeedExists(path string) bool {
@@ -180,6 +209,81 @@ func LoadConfig(seedPath string) (*config.Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// LoadReadOnlySeedConfig 以绝对只读与符号链接沙箱校验方式读取 projectRoot/.skills-seed/config.yaml。
+// 若目录或配置文件不存在返回 (nil, false, nil)；若发现符号链接或越界返回包裹 ErrUnsafeSeedPath 的错误。
+func LoadReadOnlySeedConfig(projectRoot string) (*config.Config, bool, error) {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	if trimmedRoot == "" {
+		return nil, false, nil
+	}
+	seedDir := filepath.Join(trimmedRoot, ".skills-seed")
+	seedInfo, err := os.Lstat(seedDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if seedInfo.Mode()&os.ModeSymlink != 0 || !seedInfo.IsDir() {
+		return nil, false, fmt.Errorf("%w: seed directory %q must be a regular directory", ErrUnsafeSeedPath, seedDir)
+	}
+	cfgPath := filepath.Join(seedDir, "config.yaml")
+	cfgInfo, err := os.Lstat(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if cfgInfo.Mode()&os.ModeSymlink != 0 || !cfgInfo.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("%w: config file %q must be a regular file", ErrUnsafeSeedPath, cfgPath)
+	}
+	if _, err := CanonicalWithinRoot(trimmedRoot, cfgPath); err != nil {
+		return nil, false, fmt.Errorf("%w: %v", ErrUnsafeSeedPath, err)
+	}
+	cfg, err := LoadConfig(seedDir)
+	if err != nil {
+		return nil, false, nil
+	}
+	return cfg, true, nil
+}
+
+// FindReadOnlySeedConfigUpTo 从 startDir 逐级向上到 stopDir（含边界）只读查找最近的项目 .skills-seed/config.yaml。
+// 查找严格限定在 stopDir 根边界内；遇到符号链接逃逸等安全错误时立即返回。
+func FindReadOnlySeedConfigUpTo(startDir, stopDir string) (string, *config.Config, bool, error) {
+	if strings.TrimSpace(startDir) == "" || strings.TrimSpace(stopDir) == "" {
+		return "", nil, false, nil
+	}
+	canonStop, err := resolvePathFromExistingAncestor(stopDir)
+	if err != nil {
+		return "", nil, false, err
+	}
+	canonStart, err := CanonicalWithinRoot(canonStop, startDir)
+	if err != nil {
+		return "", nil, false, fmt.Errorf("%w: %v", ErrUnsafeSeedPath, err)
+	}
+	cur := filepath.Clean(canonStart)
+	stopClean := filepath.Clean(canonStop)
+	for {
+		cfg, found, loadErr := LoadReadOnlySeedConfig(cur)
+		if loadErr != nil {
+			return cur, nil, false, loadErr
+		}
+		if found {
+			return cur, cfg, true, nil
+		}
+		if sameConfigDirPath(cur, cur, stopClean) {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", nil, false, nil
 }
 
 // Resolve 按项目根目录解析输出/配置路径，并展开 "~"。

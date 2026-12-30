@@ -291,6 +291,7 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			OutputPath:            manifestOutputPath,
 			TemplatesHash:         templatesHash,
 			ManagedSymlinks:       symResult.Managed,
+			DegradedSymlinks:      symResult.Degraded,
 		}, stagedFiles)
 	}); err != nil {
 		logger.DiagnosticError(i18n.Get("LoggerDiagnosticOperationFailed"),

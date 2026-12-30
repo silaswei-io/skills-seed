@@ -1,6 +1,7 @@
 // 通过官方 SDK 扫描与查询；支持低版本旧库前向升级/损坏重建，拒绝高于当前运行时的未来 schema，并在同步后压缩无解引用。
 // 当 request.readOnly === true（隔离 Git worktree 只读回退）时，严禁执行任何写操作、schema 升级、compact、.gitignore 写入或删库。
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
@@ -240,53 +241,189 @@ function validateReadOnlyDatabaseFiles(root) {
   return { exists: true, dbPath };
 }
 
-function resolveReadOnlyOpenTarget(dbPath, strictReadOnly) {
-  if (!strictReadOnly) return dbPath;
-  // 若存在 -wal / -shm / -journal 伴随文件，说明主仓可能存在活跃连接、未 checkpoint 帧或独占锁，
-  // 必须使用标准只读路径打开以尊重 SQLite 锁与实时 WAL 视图；
-  // 若主仓已干净关闭（无任何伴随文件），则使用 immutable=1 只读打开：零文件创建且兼容 0555 只读目录。
-  const hasActiveSidecar = hasRegularSidecarFile(dbPath + '-wal') ||
-    hasRegularSidecarFile(dbPath + '-shm') ||
-    hasRegularSidecarFile(dbPath + '-journal');
-  if (hasActiveSidecar) return dbPath;
-  return `${pathToFileURL(dbPath).href}?mode=ro&immutable=1`;
-}
-
-function openReadOnlyGraph(root) {
-  const checked = validateReadOnlyDatabaseFiles(root);
-  if (!checked.exists) {
-    throw new Error('CodeGraph index not found in main repository (read-only fallback)');
-  }
-  const openTarget = resolveReadOnlyOpenTarget(checked.dbPath, true);
-  const { db, backend } = createDatabase(openTarget, { readOnly: true });
+function statRegularFileMeta(filePath) {
   try {
-    db.exec('PRAGMA query_only = ON');
-    const conn = DatabaseConnection.openOn(db, backend, checked.dbPath, { readOnly: true, deferIndexRecovery: true });
-    return new CodeGraph(conn, new QueryBuilder(conn.getDb()), path.resolve(root));
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`CodeGraph read-only fallback refused: ${path.basename(filePath)} must be a regular file`);
+    }
+    return { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
   } catch (error) {
-    try { db.close(); } catch {}
+    if (error && error.code === 'ENOENT') return { exists: false, size: 0, mtimeMs: 0 };
     throw error;
   }
 }
 
-function inspectSchema(root, options = {}) {
-  const strictReadOnly = options && options.readOnly === true;
-  let database = path.join(root, '.codegraph', 'codegraph.db');
-  if (strictReadOnly) {
-    const checked = validateReadOnlyDatabaseFiles(root);
-    if (!checked.exists) return { status: 'missing', version: 0 };
-    database = checked.dbPath;
-  } else if (!fs.existsSync(database)) {
+function sameSnapshotMeta(a, b) {
+  return a.exists === b.exists && a.size === b.size && a.mtimeMs === b.mtimeMs;
+}
+
+function copyRegularFileNoFollow(srcPath, dstPath) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let inFd;
+  try {
+    inFd = fs.openSync(srcPath, flags);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    if (error && error.code === 'ELOOP') {
+      throw new Error(`CodeGraph read-only fallback refused: ${path.basename(srcPath)} must be a regular file`);
+    }
+    throw error;
+  }
+  try {
+    const stat = fs.fstatSync(inFd);
+    if (!stat.isFile()) {
+      throw new Error(`CodeGraph read-only fallback refused: ${path.basename(srcPath)} must be a regular file`);
+    }
+    const outFd = fs.openSync(dstPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC, 0o600);
+    try {
+      const buf = Buffer.allocUnsafe(64 * 1024);
+      for (;;) {
+        const bytesRead = fs.readSync(inFd, buf, 0, buf.length, null);
+        if (bytesRead <= 0) break;
+        let offset = 0;
+        while (offset < bytesRead) {
+          offset += fs.writeSync(outFd, buf, offset, bytesRead - offset);
+        }
+      }
+    } finally {
+      fs.closeSync(outFd);
+    }
+    return true;
+  } finally {
+    fs.closeSync(inFd);
+  }
+}
+
+async function snapshotDatabaseToTempDir(dbPath, tmpDir) {
+  const maxAttempts = 3;
+  const targets = [
+    { src: dbPath, dst: path.join(tmpDir, 'codegraph.db'), required: true },
+    { src: dbPath + '-wal', dst: path.join(tmpDir, 'codegraph.db-wal'), required: false },
+    { src: dbPath + '-journal', dst: path.join(tmpDir, 'codegraph.db-journal'), required: false },
+  ];
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const before = targets.map(t => statRegularFileMeta(t.src));
+    if (!before[0].exists) {
+      throw new Error('CodeGraph index not found in main repository (read-only fallback)');
+    }
+    for (const item of targets) {
+      try { fs.rmSync(item.dst, { force: true }); } catch {}
+    }
+    try { fs.rmSync(path.join(tmpDir, 'codegraph.db-shm'), { force: true }); } catch {}
+
+    for (let i = 0; i < targets.length; i++) {
+      if (!before[i].exists) continue;
+      const copied = copyRegularFileNoFollow(targets[i].src, targets[i].dst);
+      if (targets[i].required && !copied) {
+        throw new Error('CodeGraph index not found in main repository (read-only fallback)');
+      }
+    }
+
+    const after = targets.map(t => statRegularFileMeta(t.src));
+    const consistent = before.every((meta, idx) => sameSnapshotMeta(meta, after[idx]));
+    if (consistent) {
+      return path.join(tmpDir, 'codegraph.db');
+    }
+    if (attempt < maxAttempts) {
+      await new Promise(resolve => setTimeout(resolve, 30 * attempt));
+    }
+  }
+  const busyErr = new Error('SQLITE_BUSY: main repository CodeGraph database changed concurrently during read-only snapshot');
+  busyErr.errcode = 5;
+  throw busyErr;
+}
+
+function assertStrictReadOnlySchema(db) {
+  let version = 0;
+  try {
+    const row = db.prepare('SELECT MAX(version) AS version FROM schema_versions').get();
+    version = Number(row?.version ?? 0);
+  } catch (error) {
+    if (isSchemaCorruptError(error)) {
+      throw new Error('CodeGraph index is corrupted (read-only fallback will not modify or delete the main repository index); rebuild it in the main repository or run skills-seed sync locally');
+    }
+    throw error;
+  }
+  if (version > CURRENT_SCHEMA_VERSION) {
+    throw new Error(`CodeGraph index schema ${version} differs from selected runtime schema ${CURRENT_SCHEMA_VERSION}; rebuild the shared index with the selected CodeGraph version before running skills-seed`);
+  }
+  if (version <= 0) {
+    throw new Error('CodeGraph index is corrupted (read-only fallback will not modify or delete the main repository index); rebuild it in the main repository or run skills-seed sync locally');
+  }
+  if (version < CURRENT_SCHEMA_VERSION) {
+    throw new Error(`CodeGraph index schema ${version} is older than selected runtime schema ${CURRENT_SCHEMA_VERSION} (read-only fallback will not upgrade the main repository index); upgrade it in the main repository or run skills-seed sync locally`);
+  }
+}
+
+// openStrictReadOnlySession 统一隔离 worktree 绝对只读查询通道：
+// 1. 无 -wal/-shm/-journal 时直接以 immutable=1 单次打开（零创建文件、零 TOCTOU、兼容 0555）；
+// 2. 存在 -wal/-shm/-journal 时通过 O_RDONLY|O_NOFOLLOW 将主库与常规伴随文件快照至 os.tmpdir() 0700 临时目录，
+//    在同一连接上完成 schema 校验与只读查询，并在 cleanup 阶段彻底删除临时目录，确保对主仓物理 0 写、0 建 -shm。
+async function openStrictReadOnlySession(root) {
+  const checked = validateReadOnlyDatabaseFiles(root);
+  if (!checked.exists) {
+    throw new Error('CodeGraph index not found in main repository (read-only fallback)');
+  }
+  const hasActiveSidecar = hasRegularSidecarFile(checked.dbPath + '-wal') ||
+    hasRegularSidecarFile(checked.dbPath + '-shm') ||
+    hasRegularSidecarFile(checked.dbPath + '-journal');
+
+  let tmpDir = '';
+  let effectiveDbPath = checked.dbPath;
+  let openTarget = `${pathToFileURL(checked.dbPath).href}?mode=ro&immutable=1`;
+  let db = null;
+  let graph = null;
+
+  const cleanup = () => {
+    try {
+      if (graph) {
+        graph.close();
+      } else if (db) {
+        db.close();
+      }
+    } catch {}
+    graph = null;
+    db = null;
+    if (tmpDir) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      tmpDir = '';
+    }
+  };
+
+  try {
+    if (hasActiveSidecar) {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-seed-cg-ro-'));
+      try { fs.chmodSync(tmpDir, 0o700); } catch {}
+      effectiveDbPath = await snapshotDatabaseToTempDir(checked.dbPath, tmpDir);
+      openTarget = effectiveDbPath;
+    }
+    const opened = createDatabase(openTarget, { readOnly: true });
+    db = opened.db;
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA query_only = ON');
+    assertStrictReadOnlySchema(db);
+    const conn = DatabaseConnection.openOn(db, opened.backend, effectiveDbPath, { readOnly: true, deferIndexRecovery: true });
+    graph = new CodeGraph(conn, new QueryBuilder(conn.getDb()), path.resolve(root));
+    return { graph, cleanup };
+  } catch (error) {
+    cleanup();
+    if (isSchemaCorruptError(error)) {
+      throw new Error('CodeGraph index is corrupted (read-only fallback will not modify or delete the main repository index); rebuild it in the main repository or run skills-seed sync locally');
+    }
+    throw error;
+  }
+}
+
+function inspectSchema(root) {
+  const database = path.join(root, '.codegraph', 'codegraph.db');
+  if (!fs.existsSync(database)) {
     return { status: 'missing', version: 0 };
   }
   let db;
   try {
-    const openTarget = resolveReadOnlyOpenTarget(database, strictReadOnly);
-    db = new DatabaseSync(openTarget, { readOnly: true });
+    db = new DatabaseSync(database, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 5000');
-    if (strictReadOnly) {
-      db.exec('PRAGMA query_only = ON');
-    }
     const row = db.prepare('SELECT MAX(version) AS version FROM schema_versions').get();
     const version = Number(row?.version ?? 0);
     if (version > CURRENT_SCHEMA_VERSION) {
@@ -420,22 +557,11 @@ async function main() {
     if (request.action === 'scan') {
       throw new Error('CodeGraph read-only mode forbids scan and write operations');
     }
-    const schema = inspectSchema(root, { readOnly: true });
-    if (schema.status === 'missing') {
-      throw new Error('CodeGraph index not found in main repository (read-only fallback)');
-    }
-    if (schema.status === 'corrupt') {
-      throw new Error('CodeGraph index is corrupted (read-only fallback will not modify or delete the main repository index); rebuild it in the main repository or run skills-seed sync locally');
-    }
-    if (schema.status === 'needs_upgrade') {
-      throw new Error(`CodeGraph index schema ${schema.version} is older than selected runtime schema ${CURRENT_SCHEMA_VERSION} (read-only fallback will not upgrade the main repository index); upgrade it in the main repository or run skills-seed sync locally`);
-    }
-    let graph;
+    const session = await openStrictReadOnlySession(root);
     try {
-      graph = openReadOnlyGraph(root);
-      return executeReadOnlyQuery(graph, request);
+      return executeReadOnlyQuery(session.graph, request);
     } finally {
-      graph?.close();
+      session.cleanup();
     }
   }
   const schema = inspectSchema(root);

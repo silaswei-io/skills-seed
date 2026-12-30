@@ -34,7 +34,9 @@ Read matching workspace workflow documents before executing workspace-level proc
 {{if .HasCrossProjectRules}}2. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, read [Workspace Overview](./references/workspace-overview.md) and [Cross-Project Rules](./references/cross-project-rules.md) before deciding change order and parallel boundaries.
 {{else}}2. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, read [Workspace Overview](./references/workspace-overview.md) to identify all affected child projects and open their `SKILL.md` files before choosing the execution order.
 {{end}}3. If the overview, child skills, workflows, or config cannot confirm product boundaries or cross-project dependencies, verify against repository evidence or ask the user instead of inventing details.
-
+{{if .InlineCrossProjectRules}}
+{{.InlineCrossProjectRules}}
+{{end}}
 ## References
 
 - [Workspace Overview](./references/workspace-overview.md): full child routing table, responsibilities/stacks, repository-backed dependencies, special paths, and sibling root skills.

@@ -140,9 +140,9 @@ func TestSelectConstraintsAndPatterns_PrioritizesHardAndOperationalRiskAndSplits
 	hard.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "AGENTS.md", Line: 1}}
 	patterns = append(patterns, hard)
 
-	inlined, expanded, groups, remaining := selectConstraintsAndPatterns(patterns, nil, nil, "en-US")
+	inlined, expanded, groups, remaining := selectConstraintsAndPatterns(patterns, nil, nil, "en-US", true)
 	require.Len(t, inlined, maxInlineConstraints)
-	require.Len(t, expanded, maxInlineConstraints)
+	require.Len(t, expanded, len(patterns), "inlinedExpanded must preserve all scored patterns without 8-item truncation")
 	require.Equal(t, 4, remaining)
 	require.NotEmpty(t, groups)
 	totalGrouped := 0
@@ -155,5 +155,5 @@ func TestSelectConstraintsAndPatterns_PrioritizesHardAndOperationalRiskAndSplits
 	require.Equal(t, "Authoritative", inlined[0].Badge)
 	require.Equal(t, "Path Sandbox Containment", inlined[1].Title)
 	require.Equal(t, "High-Risk", inlined[1].Badge)
-	require.Contains(t, inlined[1].Anchors, "internal/projectpath/projectpath.go:210")
+	require.Contains(t, inlined[1].Anchors, patternAnchor{Location: "internal/projectpath/projectpath.go:210"})
 }

@@ -199,3 +199,68 @@ func TestSyncWithinRootPrunesTransitionalReferenceMDAndPreservesUserAuthoredFile
 		require.False(t, isLegacyManagedSkillFile(skillDir, "references/reference.md"))
 	})
 }
+
+func TestCleanupEmptyLegacyDirsBlocksSymlinkEscapeAndCaseMismatch(t *testing.T) {
+	t.Run("refuses to delete empty dirs outside targetRoot via symlinked references", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		outsidePatterns := filepath.Join(outside, "patterns")
+		require.NoError(t, os.MkdirAll(outsidePatterns, 0o755))
+		outsideNav := filepath.Join(outside, "code-navigation.md")
+		require.NoError(t, os.WriteFile(outsideNav, []byte("# 本地代码导航\n"), 0o644))
+
+		skillDir := filepath.Join(root, ".agents", "skills", "demo-dev")
+		require.NoError(t, os.MkdirAll(skillDir, 0o755))
+		if err := os.Symlink(outside, filepath.Join(skillDir, "references")); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+
+		// P0-2: 绝不允许穿透 references 符号链接删除外部空目录，也不得识别外部文件为遗留受管文件。
+		cleanupEmptyLegacyDirs(skillDir)
+		require.DirExists(t, outsidePatterns, "cleanupEmptyLegacyDirs must never remove dirs outside targetRoot")
+		require.False(t, isLegacyManagedSkillFile(skillDir, "references/code-navigation.md"))
+	})
+
+	t.Run("preserves user empty directory with different casing on case-insensitive FS", func(t *testing.T) {
+		skillDir := t.TempDir()
+		userUpperPatterns := filepath.Join(skillDir, "references", "Patterns")
+		require.NoError(t, os.MkdirAll(userUpperPatterns, 0o755))
+
+		cleanupEmptyLegacyDirs(skillDir)
+		require.DirExists(t, userUpperPatterns, "user directory with differing case must never be pruned")
+	})
+}
+
+func TestLegacyConjunctiveFingerprintsProtectUserAuthoredDocs(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, ".agents", "skills", "demo-dev")
+
+	// P1-6: 用户手写同名文档仅含宽泛词组时必须完整保留。
+	userDocs := map[string]string{
+		"references/modules.md":          "## Key Modules\n\nTeam curated architecture notes.\n",
+		"references/project-overview.md": "## Project Overview\n\nHand-written onboarding summary.\n",
+		"references/project-spec.md":     "# Custom Project Spec\n\nProduct requirements.\n",
+		"references/business-methods.md": "## Business Methods\n\nManual API checklist.\n",
+	}
+	for rel, content := range userDocs {
+		full := filepath.Join(skillDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+		require.False(t, isLegacyManagedSkillFile(skillDir, rel), "user doc %s must not match legacy fingerprint", rel)
+	}
+
+	// 真实 v1.0.1 中英文模板头（多特征合取）应精确命中回收。
+	legacyDocs := map[string]string{
+		"references/modules.md":          "# demo Key Modules\n\nThis file provides module navigation.\n",
+		"references/project-overview.md": "# demo Project Overview\n\n**Language**: go\n\nOnly saved navigation knowledge is listed.\n",
+		"references/project-spec.md":     "# demo Project Spec\n\n**Language**: go\n**Generated At**: 2026-01-01\n",
+		"references/business-methods.md": "# demo Capability Entry Index\n\nFind a reusable capability by module and current location.\n",
+	}
+	legacyRoot := t.TempDir()
+	for rel, content := range legacyDocs {
+		full := filepath.Join(legacyRoot, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+		require.True(t, isLegacyManagedSkillFile(legacyRoot, rel), "authentic v1.0.1 doc %s should match legacy fingerprint", rel)
+	}
+}

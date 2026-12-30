@@ -225,9 +225,14 @@ func runBridge(ctx context.Context, root string, request any, selection string) 
 	cmd := exec.CommandContext(ctx, filepath.Join(home, node), "--liftoff-only", "--disable-warning=ExperimentalWarning", "-e", string(bridge), "skills-seed", home)
 	cmd.Dir = root
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "CODEGRAPH_DIR=") {
-			cmd.Env = append(cmd.Env, value)
+		key := value
+		if eq := strings.IndexByte(value, '='); eq >= 0 {
+			key = value[:eq]
 		}
+		if strings.EqualFold(key, "CODEGRAPH_DIR") || strings.EqualFold(key, "NODE_OPTIONS") || strings.EqualFold(key, "NODE_PATH") {
+			continue
+		}
+		cmd.Env = append(cmd.Env, value)
 	}
 	cmd.Env = append(cmd.Env, "CODEGRAPH_DIR="+IndexDir)
 	cmd.Stdin = bytes.NewReader(input)

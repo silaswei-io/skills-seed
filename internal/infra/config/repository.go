@@ -401,14 +401,25 @@ func joinSkillsOutputPath(dir, name string) string {
 
 // Repository 配置仓储
 type Repository struct {
-	configPath string
-	config     *Config
+	configPath   string
+	config       *Config
+	existsOnDisk bool // 标记 config.yaml 是否真实落盘存在（只读模式加载空 .skills-seed 目录时为 false）
 }
 
 var errConfigFileNotExist = errors.New("config file does not exist")
 
-// NewRepository 创建配置仓储
+// NewRepository 创建配置仓储（缺失 config.yaml 时自动生成并落盘默认配置）。
 func NewRepository(seedPath string, locale string) (*Repository, error) {
+	return newRepository(seedPath, locale, false)
+}
+
+// OpenReadOnlyRepository 以只读模式打开配置仓储：绝不自动创建或改写 config.yaml。
+// 若 config.yaml 不存在，则在内存中构造默认配置并将 HasConfigFile 标记为 false。
+func OpenReadOnlyRepository(seedPath string, locale string) (*Repository, error) {
+	return newRepository(seedPath, locale, true)
+}
+
+func newRepository(seedPath string, locale string, readOnly bool) (*Repository, error) {
 	configPath := filepath.Join(seedPath, "config.yaml")
 
 	repo := &Repository{
@@ -418,19 +429,29 @@ func NewRepository(seedPath string, locale string) (*Repository, error) {
 	// 加载配置
 	cfg, err := repo.load()
 	if err != nil {
-		// 仅在 config.yaml 文件自身确实不存在（非悬空软链、非 logs_path ENOENT、非权限/IO 错误）时创建默认配置。
+		// 仅在 config.yaml 文件自身确实不存在（非悬空软链、非 logs_path ENOENT、非权限/IO 错误）时回退默认配置。
 		if errors.Is(err, errConfigFileNotExist) {
 			cfg = repo.defaultConfig(locale)
-			if err := repo.save(cfg); err != nil {
-				return nil, err
+			if !readOnly {
+				if err := repo.save(cfg); err != nil {
+					return nil, err
+				}
+				repo.existsOnDisk = true
 			}
 		} else {
 			return nil, err
 		}
+	} else {
+		repo.existsOnDisk = true
 	}
 
 	repo.config = cfg
 	return repo, nil
+}
+
+// HasConfigFile 返回当前配置仓储对应的 config.yaml 是否真实存在于磁盘。
+func (r *Repository) HasConfigFile() bool {
+	return r != nil && r.existsOnDisk
 }
 
 // Get 获取配置
@@ -446,6 +467,7 @@ func (r *Repository) Update(cfg *Config) error {
 	if err := r.save(cfg); err != nil {
 		return err
 	}
+	r.existsOnDisk = true
 	r.config = cfg
 	return nil
 }

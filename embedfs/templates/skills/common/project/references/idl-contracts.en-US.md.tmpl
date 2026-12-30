@@ -7,9 +7,9 @@ Deterministically generated from the local CodeGraph IDL index without LLM calls
 ### `{{.Path}}`{{if .Package}} (`package {{.Package}}`){{end}}
 {{range .Services}}
 - **service `{{.Name}}`** (`L{{.Line}}`){{range .RPCs}}
-  - `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+  - {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
   - *{{.OmittedOperations}} more RPCs omitted; inspect the contract file directly*{{end}}{{end}}{{if .Operations}}{{range .Operations}}
-- `{{.Signature}}` (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
+- {{mdCode .Signature}} (`L{{.Line}}`){{end}}{{if .OmittedOperations}}
 - *{{.OmittedOperations}} more operations omitted; inspect the contract file directly*{{end}}{{end}}{{if .TopTypes}}
 - Top-level messages/types ({{.TotalTopTypeCount}}): {{range $i, $t := .TopTypes}}{{if $i}}, `{{$t}}`{{else}}`{{$t}}`{{end}}{{end}}{{if .OmittedTopTypes}} ({{.TotalTopTypeCount}} total){{end}}{{end}}
 {{end}}{{end}}{{if .ExternalReferenceDocs}}

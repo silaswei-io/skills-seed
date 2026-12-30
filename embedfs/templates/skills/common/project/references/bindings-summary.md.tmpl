@@ -9,13 +9,13 @@
 ## 导出函数与方法签名（共 {{.TotalExportedFuncs}} 个）
 {{range .FuncGroups}}
 ### `{{.Prefix}}` ({{.TotalCount}})
-{{range .Items}}- `{{.}}`
+{{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *其余 {{.OmittedCount}} 个导出函数/方法请直接查阅规范代表文件*
 {{end}}{{end}}{{end}}{{if .TypeGroups}}
 ## 导出类型（共 {{.TotalExportedTypes}} 个）
 {{range .TypeGroups}}
 ### `{{.Prefix}}` ({{.TotalCount}})
-{{range .Items}}- `{{.}}`
+{{range .Items}}- {{mdCode .}}
 {{end}}{{if .OmittedCount}}- *其余 {{.OmittedCount}} 个导出类型请直接查阅规范代表文件*
 {{end}}{{end}}{{end}}{{if .ConstGroups}}
 ## 导出常量分组（共 {{.TotalExportedConsts}} 个）

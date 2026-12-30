@@ -314,3 +314,72 @@ func TestResolveLogsDirRejectsTraversalAbsoluteAndSymlinkEscape(t *testing.T) {
 	_, err = ResolveLogsDir(symlinkSeed, "runtime/logs")
 	require.Error(t, err, "symlinked seedPath must be rejected")
 }
+
+func TestFindSeedPathStopsAtGitWorktreeBoundary(t *testing.T) {
+	mainRepo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755))
+	mainSeed := filepath.Join(mainRepo, ".skills-seed")
+	require.NoError(t, os.MkdirAll(mainSeed, 0o755))
+
+	// 普通仓内子目录（无 .git 边界）仍可正常向上找到主仓 .skills-seed。
+	normalSub := filepath.Join(mainRepo, "internal", "service")
+	require.NoError(t, os.MkdirAll(normalSub, 0o755))
+	t.Chdir(normalSub)
+	found, err := FindSeedPath()
+	require.NoError(t, err)
+	expectedResolved, _ := filepath.EvalSymlinks(mainSeed)
+	foundResolved, _ := filepath.EvalSymlinks(found)
+	require.Equal(t, expectedResolved, foundResolved)
+
+	// 嵌套 linked worktree（.worktrees/ 与 .claude/worktrees/）顶层含 .git 文件，必须硬截断，严禁穿透命中主仓 .skills-seed。
+	for _, relWT := range []string{
+		".worktrees/feat-1",
+		".worktrees/feat-1/pkg/sub",
+		".claude/worktrees/agent-1",
+		".claude/worktrees/agent-1/cmd/app",
+	} {
+		t.Run(relWT, func(t *testing.T) {
+			wtRoot := filepath.Join(mainRepo, filepath.FromSlash(strings.Join(strings.Split(relWT, "/")[:2], "/")))
+			if strings.HasPrefix(relWT, ".claude/") {
+				wtRoot = filepath.Join(mainRepo, ".claude", "worktrees", "agent-1")
+			}
+			require.NoError(t, os.MkdirAll(wtRoot, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: ../../.git/worktrees/demo\n"), 0o644))
+			targetDir := filepath.Join(mainRepo, filepath.FromSlash(relWT))
+			require.NoError(t, os.MkdirAll(targetDir, 0o755))
+
+			t.Chdir(targetDir)
+			_, err := FindSeedPath()
+			require.Error(t, err, "nested worktree %q must never penetrate main repo .skills-seed", relWT)
+		})
+	}
+}
+
+func TestFindReadOnlySeedConfigUpTo(t *testing.T) {
+	wsRoot := t.TempDir()
+	apiRoot := filepath.Join(wsRoot, "services", "api")
+	deepDir := filepath.Join(apiRoot, "internal", "handler")
+	require.NoError(t, os.MkdirAll(deepDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(wsRoot, ".skills-seed"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wsRoot, ".skills-seed", "config.yaml"), []byte("profile:\n  name: ws\n  mode: workspace\n  locale: zh-CN\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(apiRoot, ".skills-seed"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(apiRoot, ".skills-seed", "config.yaml"), []byte("profile:\n  name: api\n  mode: project\n  locale: en-US\n"), 0o644))
+
+	foundRoot, cfg, found, err := FindReadOnlySeedConfigUpTo(deepDir, wsRoot)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "api", cfg.Project.Name)
+	require.Equal(t, "en-US", cfg.Project.Locale)
+	canonAPI, _ := filepath.EvalSymlinks(apiRoot)
+	require.Equal(t, canonAPI, foundRoot)
+
+	// 若中间目录的 .skills-seed 为指向外部的符号链接，必须显式返回 ErrUnsafeSeedPath。
+	if runtime.GOOS != "windows" {
+		outside := t.TempDir()
+		badChild := filepath.Join(wsRoot, "services", "bad")
+		require.NoError(t, os.MkdirAll(badChild, 0o755))
+		require.NoError(t, os.Symlink(outside, filepath.Join(badChild, ".skills-seed")))
+		_, _, _, unsafeErr := FindReadOnlySeedConfigUpTo(badChild, wsRoot)
+		require.ErrorIs(t, unsafeErr, ErrUnsafeSeedPath)
+	}
+}

@@ -399,49 +399,128 @@ process.stdout.write(String(row?.version ?? 0));
 		require.FileExists(t, dbPath)
 	})
 
-	t.Run("locked active-WAL DB fails read-only without deleting main DB", func(t *testing.T) {
+	t.Run("locked active-WAL DB reads committed snapshot without mutating main DB or creating -shm", func(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Run() {}\n"), 0o600))
 		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
 		require.NoError(t, err)
 		dbPath := filepath.Join(root, IndexDir, DatabaseFileName)
 
+		// 即使主仓存在活跃 EXCLUSIVE 写事务与未提交 WAL 帧，只读快照通道仍可通过 O_NOFOLLOW 隔离副本
+		// 读取已提交视图且绝不修改、删除或向主仓写任何文件。
 		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
 const assert = require('node:assert/strict');
 const holder = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
 holder.exec('PRAGMA locking_mode = EXCLUSIVE');
 holder.exec('BEGIN EXCLUSIVE');
-holder.exec("UPDATE schema_versions SET description = description");
-try {
-  const origExec = DatabaseSync.prototype.exec;
-  DatabaseSync.prototype.exec = function(sql) {
-    if (String(sql).toLowerCase().includes('busy_timeout')) {
-      return origExec.call(this, 'PRAGMA busy_timeout = 50');
-    }
-    return origExec.call(this, sql);
-  };
-  const origReadFileSync = fs.readFileSync;
-  fs.readFileSync = (fd, enc) => {
-    if (fd === 0) return JSON.stringify({ action: 'query', args: ['Run'], readOnly: true });
-    return origReadFileSync(fd, enc);
-  };
-  main().then(
-    () => { process.stderr.write('unexpected success'); process.exit(1); },
-    (err) => {
-      fs.readFileSync = origReadFileSync;
-      assert.match(String(err?.message || err).toLowerCase(), /locked|busy/);
-      process.stdout.write('ok');
-    }
-  );
-} finally {
-  setTimeout(() => {
+holder.exec("UPDATE schema_versions SET description = 'uncommitted-change'");
+const origReadFileSync = fs.readFileSync;
+fs.readFileSync = (fd, enc) => {
+  if (fd === 0) return JSON.stringify({ action: 'query', args: ['Run'], readOnly: true });
+  return origReadFileSync(fd, enc);
+};
+main().then(
+  (res) => {
+    fs.readFileSync = origReadFileSync;
     try { holder.exec('ROLLBACK'); holder.exec('PRAGMA locking_mode = NORMAL'); holder.close(); } catch {}
-  }, 150);
-}
+    assert.ok(JSON.stringify(res).includes('Run'), 'expected committed Run symbol from snapshot, got: ' + JSON.stringify(res));
+    process.stdout.write('ok');
+  },
+  (err) => {
+    fs.readFileSync = origReadFileSync;
+    try { holder.exec('ROLLBACK'); holder.exec('PRAGMA locking_mode = NORMAL'); holder.close(); } catch {}
+    process.stderr.write(String(err?.message || err));
+    process.exit(1);
+  }
+);
 `)
 		require.NoError(t, runErr, stderr)
 		require.Equal(t, "ok", stdout)
 		require.FileExists(t, dbPath, "locked main DB must never be deleted in strict read-only mode")
+	})
+
+	t.Run("0555 main dir with active -wal and no -shm succeeds with zero main-dir writes or -shm creation", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX chmod 0555 test")
+		}
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc SnapshotTarget() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+
+		// 在 WAL 模式下把节点重命名为仅落在 -wal 中（未 checkpoint）的新符号名，并制造存在 -wal 且无 -shm 的遗留状态。
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const db = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA wal_autocheckpoint = 0');
+db.exec("UPDATE nodes SET name = 'WalOnlySymbol', qualified_name = 'WalOnlySymbol' WHERE name = 'SnapshotTarget'");
+// 复制出包含已提交帧的 -wal 文件与主库，关闭后再回填并删除 -shm，构造异常退出遗留 -wal 无 -shm 现场。
+const walPath = path.join(process.cwd(), '.codegraph', 'codegraph.db-wal');
+const walBytes = fs.readFileSync(walPath);
+const dbBytes = fs.readFileSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+db.close();
+fs.writeFileSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'), dbBytes);
+fs.writeFileSync(walPath, walBytes);
+fs.rmSync(path.join(process.cwd(), '.codegraph', 'codegraph.db-shm'), { force: true });
+process.stdout.write('ok');
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+
+		indexDir := filepath.Join(root, IndexDir)
+		dbPath := filepath.Join(indexDir, DatabaseFileName)
+		walPath := dbPath + "-wal"
+		shmPath := dbPath + "-shm"
+		require.FileExists(t, walPath)
+		require.NoFileExists(t, shmPath)
+
+		origDB, err := os.ReadFile(dbPath)
+		require.NoError(t, err)
+		origWAL, err := os.ReadFile(walPath)
+		require.NoError(t, err)
+
+		// 锁定主仓 .codegraph 目录与文件为 0555 / 0444 只读权限。
+		require.NoError(t, os.Chmod(dbPath, 0o444))
+		require.NoError(t, os.Chmod(walPath, 0o444))
+		require.NoError(t, os.Chmod(indexDir, 0o555))
+		t.Cleanup(func() {
+			_ = os.Chmod(indexDir, 0o700)
+			_ = os.Chmod(dbPath, 0o600)
+			_ = os.Chmod(walPath, 0o600)
+		})
+
+		raw, err := QueryReadOnly(context.Background(), root, "query", []string{"WalOnlySymbol"}, "embedded")
+		require.NoError(t, err)
+		require.Contains(t, string(raw), "WalOnlySymbol", "snapshot query must observe committed WAL frames")
+
+		// 验证主仓物理 0 写、0 新建 -shm。
+		require.NoFileExists(t, shmPath, "strict read-only snapshot must never create -shm in main repository")
+		afterDB, err := os.ReadFile(dbPath)
+		require.NoError(t, err)
+		afterWAL, err := os.ReadFile(walPath)
+		require.NoError(t, err)
+		require.Equal(t, origDB, afterDB)
+		require.Equal(t, origWAL, afterWAL)
+	})
+
+	t.Run("symlinked -wal sidecar is refused by strict read-only snapshot", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink test requires POSIX")
+		}
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc SymCheck() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+
+		outside := filepath.Join(t.TempDir(), "evil-wal")
+		require.NoError(t, os.WriteFile(outside, []byte("not-a-wal"), 0o600))
+		walLink := filepath.Join(root, IndexDir, DatabaseFileName+"-wal")
+		_ = os.Remove(walLink)
+		require.NoError(t, os.Symlink(outside, walLink))
+
+		_, err = QueryReadOnly(context.Background(), root, "query", []string{"SymCheck"}, "embedded")
+		require.Error(t, err)
+		require.ErrorIs(t, err, ErrWorktreeUnsafePath)
 	})
 
 	t.Run("bridge rejects scan action when readOnly flag is true", func(t *testing.T) {

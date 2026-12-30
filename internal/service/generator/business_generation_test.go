@@ -3,6 +3,7 @@ package generator
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -277,10 +278,15 @@ func TestGenerateSkills_InlinesSameNameEntriesWithDistinctSourceLocations(t *tes
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
 	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	combined := skill
+	if entriesBytes, err := os.ReadFile(filepath.Join(tmpDir, "references", "entries.md")); err == nil {
+		combined += "\n" + string(entriesBytes)
+	}
 	assert.Contains(t, skill, "cmd/server.go:20")
 	assert.Contains(t, skill, "internal/plugin/vpn/run.go:12")
-	assert.Contains(t, skill, "internal/plugin/vpn")
-	assert.Contains(t, skill, "func (p *Plugin) Run(ctx context.Context) error")
+	assert.Contains(t, combined, "internal/plugin/vpn")
+	assert.Contains(t, combined, "func (p *Plugin) Run(ctx context.Context) error")
+	assert.Contains(t, combined, "runs VPN plugin command")
 	require.NoDirExists(t, filepath.Join(tmpDir, "references", "business-methods"))
 	assertNoBrokenMarkdownLinks(t, tmpDir)
 	require.Zero(t, skilloutput.AuditGeneratedQuality(tmpDir, nil, nil).MicroFiles)

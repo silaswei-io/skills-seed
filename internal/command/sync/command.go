@@ -30,6 +30,7 @@ import (
 	ruleoutput "github.com/silaswei-io/skills-seed/internal/service/rule"
 	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/service/syncflow"
+	ws "github.com/silaswei-io/skills-seed/internal/service/workspace"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/terminal/progress"
 	"github.com/silaswei-io/skills-seed/internal/terminal/ui"
@@ -1132,15 +1133,34 @@ func syncWorkspaceRootOutOfSync(cont *container.Container, workspaceRoot, output
 	if cont == nil || cont.ConfigRepo == nil {
 		return false
 	}
-	if syncSkillOutputMissing(workspaceRoot, outputPath) {
+	effectiveOutputPath := strings.TrimSpace(outputPath)
+	if cont.WorkspaceGeneratorSvc != nil {
+		if resolved, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{}); err == nil && strings.TrimSpace(resolved) != "" {
+			effectiveOutputPath = resolved
+		}
+	}
+	if syncSkillOutputMissing(workspaceRoot, effectiveOutputPath) {
 		return true
+	}
+	resolvedOutput := effectiveOutputPath
+	if !filepath.IsAbs(resolvedOutput) {
+		resolvedOutput = filepath.Join(workspaceRoot, filepath.FromSlash(resolvedOutput))
 	}
 	manifest, _ := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
 	currentTemplatesHash := metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS))
 	if manifest != nil && manifest.TemplatesHash != "" && manifest.TemplatesHash != currentTemplatesHash {
 		return true
 	}
-	if skilloutput.ManagedSymlinksOutOfSync(workspaceRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest) {
+	if manifest != nil && strings.TrimSpace(manifest.OutputPath) != "" {
+		if rel, err := filepath.Rel(workspaceRoot, resolvedOutput); err == nil {
+			expectedRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+			actualRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(manifest.OutputPath)))), "./")
+			if expectedRel != "" && actualRel != expectedRel {
+				return true
+			}
+		}
+	}
+	if skilloutput.ManagedSymlinksOutOfSync(workspaceRoot, resolvedOutput, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest) {
 		return true
 	}
 	wsConfig := cont.ConfigRepo.GetWorkspaceConfig()
@@ -1148,14 +1168,18 @@ func syncWorkspaceRootOutOfSync(cont *container.Container, workspaceRoot, output
 	for _, project := range wsConfig.Projects {
 		target, err := workspacediscovery.ResolveChildSkillTarget(workspaceRoot, project, cont.ConfigRepo)
 		if err != nil {
-			continue
+			// 解析子仓技能目标失败时触发根生成，确保配置错误显式暴露而非静默跳过。
+			return true
 		}
 		childSpecs = append(childSpecs, skilloutput.ChildSymlinkSpec{
 			SkillName:  target.SkillName,
 			TargetPath: target.OutputPath,
 		})
 	}
-	return skilloutput.ManagedChildSymlinksOutOfSync(workspaceRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), wsConfig.ExposeChildSkills, childSpecs, manifest)
+	if skilloutput.ManagedChildSymlinksOutOfSync(workspaceRoot, resolvedOutput, cont.ConfigRepo.GetEffectiveSkillsLinks(), wsConfig.ExposeChildSkills, childSpecs, manifest) {
+		return true
+	}
+	return ws.WorkspaceOverviewChildReferencesDrifted(workspaceRoot, resolvedOutput, wsConfig.Projects, cont.ConfigRepo)
 }
 
 func syncSkillOutputMissing(projectRoot, outputPath string) bool {

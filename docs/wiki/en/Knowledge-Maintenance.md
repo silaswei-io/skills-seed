@@ -64,7 +64,7 @@ Maintain durable business background, terminology, and external-system facts tha
 
 ## Content You Must Not Edit Directly
 
-- `.skills-seed/runtime/`: diagnostics, checkpoints, Agent output, and generated manifests; changing it breaks recovery and audit evidence.
+- `.skills-seed/cache/` and `.skills-seed/runtime/`: the former holds resumable checkpoints and generated-Skills manifests (`.skills-seed/cache/generated-skills/<target>/manifest.json`), while the latter holds diagnostics, Agent output, and optional file logs; manual edits break recovery and audit evidence.
 - The database and profile files under `.skills-seed/store/`: use the CLI to preserve consistency and provenance.
 - Generated output directories such as `.agents/skills/` and `.claude/skills/`: `skills-seed sync` incrementally syncs managed files.
 

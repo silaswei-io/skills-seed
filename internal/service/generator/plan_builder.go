@@ -9,7 +9,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
-	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/terminal/logger"
@@ -129,29 +128,21 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		hasEntriesDoc          bool
 		hasConstraintsDoc      bool
 		hasArchitectureDoc     bool
+		hasIDLDoc              bool
+		hasBindingsDoc         bool
 		remainingReusableCount int
-		inlineEntryContracts   []inlineReusableEntry
-		inlineArch             *projectArchitectureTemplateData
+		inlineEntriesBody      string
+		inlineArchBody         string
+		inlineIDLBody          string
+		inlineBindingsBody     string
 	)
 
 	if hasKnowledge {
 		dirOverview, hasDirFileCounts = buildDirectoryOverview(opts.Navigation, profile, patterns, profile.BusinessMethods, locale)
 		inlinedEntries, overflowEntries, allContracts, inlinedMethodKeys = selectReusableEntries(profile.BusinessMethods, patterns, opts.Navigation)
-		inlinedConstraints, expandedConst, patternGroups, remainingPatterns = selectConstraintsAndPatterns(patterns, engineeringRules, inlinedMethodKeys, locale)
 
-		entriesData = projectEntriesTemplateData{
-			ProjectName:             templateProjectName,
-			Language:                templateLanguage,
-			LastUpdated:             lastUpdated,
-			OverflowReusableEntries: overflowEntries,
-			AllEntryContracts:       allContracts,
-		}
-		constraintsData = projectConstraintsTemplateData{
-			ProjectName:   templateProjectName,
-			Language:      templateLanguage,
-			LastUpdated:   lastUpdated,
-			PatternGroups: patternGroups,
-		}
+		// 1. 先评估架构/工程规范参考页，确定其独立落盘或同源无损内联，
+		//    以便约束节准确决定是否需要补充非命令类工程规则，避免在 SKILL.md 中重复渲染。
 		archData = projectArchitectureTemplateData{
 			ProjectName:       templateProjectName,
 			Language:          templateLanguage,
@@ -163,13 +154,47 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 			ProfileOverview:   buildProfileOverviewSection(profile),
 			RepoDocs:          repoDocs,
 		}
-
-		var err error
-		if entriesData.HasContent() {
-			hasEntriesDoc, err = b.shouldEmitReferenceFile("project-reference-entries", entriesData)
+		if archData.HasContent() {
+			archDecision, err := b.evaluateReferenceDoc(referenceDocSpec{
+				OutputPath:     "references/architecture.md",
+				TemplateSource: skillgen.CatalogTemplate,
+				TemplateName:   "project-reference-architecture",
+				Data:           archData,
+			})
 			if err != nil {
 				return nil, err
 			}
+			hasArchitectureDoc = archDecision.Standalone
+			if !hasArchitectureDoc {
+				inlineArchData := archData
+				inlineArchData.Inlined = true
+				renderedInline, err := b.skillsLoader.Render("project-reference-architecture", inlineArchData)
+				if err != nil {
+					return nil, err
+				}
+				inlineArchBody = strings.TrimSpace(renderedInline)
+			}
+		}
+
+		// 2. 评估能力入口清单参考页（独立落盘或同源无损内联契约详情）。
+		entriesData = projectEntriesTemplateData{
+			ProjectName:             templateProjectName,
+			Language:                templateLanguage,
+			LastUpdated:             lastUpdated,
+			OverflowReusableEntries: overflowEntries,
+			AllEntryContracts:       allContracts,
+		}
+		if entriesData.HasContent() {
+			entriesDecision, err := b.evaluateReferenceDoc(referenceDocSpec{
+				OutputPath:     "references/entries.md",
+				TemplateSource: skillgen.CatalogTemplate,
+				TemplateName:   "project-reference-entries",
+				Data:           entriesData,
+			})
+			if err != nil {
+				return nil, err
+			}
+			hasEntriesDoc = entriesDecision.Standalone
 			if hasEntriesDoc {
 				remainingReusableCount = len(overflowEntries)
 			} else {
@@ -177,37 +202,88 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 				if len(overflowEntries) > 0 {
 					inlinedEntries = append(inlinedEntries, overflowEntries...)
 				}
-				inlineEntryContracts = allContracts
+				if len(allContracts) > 0 {
+					inlineEntriesData := entriesData
+					inlineEntriesData.Inlined = true
+					renderedInline, err := b.skillsLoader.Render("project-reference-entries", inlineEntriesData)
+					if err != nil {
+						return nil, err
+					}
+					inlineEntriesBody = strings.TrimSpace(renderedInline)
+				}
 			}
 		}
 
+		// 3. 评估业务约束与模式详情参考页（当 architecture.md 已同页内联时跳过工程规则重复追加）。
+		inlinedConstraints, expandedConst, patternGroups, remainingPatterns = selectConstraintsAndPatterns(
+			patterns,
+			engineeringRules,
+			inlinedMethodKeys,
+			locale,
+			hasArchitectureDoc,
+		)
+		constraintsData = projectConstraintsTemplateData{
+			ProjectName:   templateProjectName,
+			Language:      templateLanguage,
+			LastUpdated:   lastUpdated,
+			PatternGroups: patternGroups,
+		}
 		if constraintsData.HasContent() {
-			hasConstraintsDoc, err = b.shouldEmitReferenceFile("project-reference-constraints", constraintsData)
+			constraintsDecision, err := b.evaluateReferenceDoc(referenceDocSpec{
+				OutputPath:     "references/constraints.md",
+				TemplateSource: skillgen.CatalogTemplate,
+				TemplateName:   "project-reference-constraints",
+				Data:           constraintsData,
+			})
 			if err != nil {
 				return nil, err
 			}
+			hasConstraintsDoc = constraintsDecision.Standalone
 			if !hasConstraintsDoc {
-				// 模式数量少不足独立成页时保留完整陈述、锚点、范围与硬约束规则/反例。
+				// 模式数量少不足独立成页时无损保留全量模式（含完整锚点、描述、范围、硬约束规则与反例）。
 				inlinedConstraints = expandedConst
 				remainingPatterns = 0
 			}
 		}
 
-		if archData.HasContent() {
-			hasArchitectureDoc, err = b.shouldEmitReferenceFile("project-reference-architecture", archData)
+		// 4. 评估 IDL 接口契约摘要（纳入统一微文件护栏，不足独立成页时同源无损内联）。
+		if !idlSummary.Empty() {
+			idlDecision, err := b.evaluateReferenceDoc(referenceDocSpec{
+				OutputPath:     "references/idl-contracts.md",
+				TemplateSource: skillgen.RelativeTemplate,
+				TemplateName:   "project/references/idl-contracts",
+				Data:           idlSummary,
+			})
 			if err != nil {
 				return nil, err
 			}
-			if !hasArchitectureDoc {
-				archCopy := archData
-				inlineArch = &archCopy
+			hasIDLDoc = idlDecision.Standalone
+			if !hasIDLDoc {
+				inlineIDLBody = idlDecision.InlineBody
+			}
+		}
+
+		// 5. 评估生成绑定 API 摘要（纳入统一微文件护栏，不足独立成页时同源无损内联并隐藏外链）。
+		if !bindingsSummary.Empty() {
+			bindingsDecision, err := b.evaluateReferenceDoc(referenceDocSpec{
+				OutputPath:     "references/bindings-summary.md",
+				TemplateSource: skillgen.RelativeTemplate,
+				TemplateName:   "project/references/bindings-summary",
+				Data:           bindingsSummary,
+			})
+			if err != nil {
+				return nil, err
+			}
+			hasBindingsDoc = bindingsDecision.Standalone
+			if !hasBindingsDoc {
+				inlineBindingsBody = bindingsDecision.InlineBody
 			}
 		}
 	}
 
 	var onDemandRefs []skills.ReferenceItem
 	if hasKnowledge {
-		onDemandRefs = buildOnDemandReferences(locale, hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc, idlSummary, bindingsSummary)
+		onDemandRefs = buildOnDemandReferences(locale, hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc, hasIDLDoc, hasBindingsDoc)
 	}
 
 	positioning := buildProjectPositioning(
@@ -244,17 +320,19 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		ReusableEntries:          inlinedEntries,
 		RemainingReusableCount:   remainingReusableCount,
 		HasEntriesDoc:            hasEntriesDoc,
-		InlineEntryContracts:     inlineEntryContracts,
+		InlineEntriesBody:        inlineEntriesBody,
 		Constraints:              inlinedConstraints,
 		RemainingConstraintCount: remainingPatterns,
 		HasConstraintsDoc:        hasConstraintsDoc,
-		InlineArchitecture:       inlineArch,
+		InlineArchitectureBody:   inlineArchBody,
+		InlineIDLContracts:       inlineIDLBody,
+		InlineBindingsSummary:    inlineBindingsBody,
 		HasNavigation:            hasNavigation,
 		IndexedFiles:             indexedFiles,
 		UnindexedFiles:           unindexedFiles,
 		IndexedSymbols:           indexedSymbols,
 		SkippedBindingFiles:      bindingsSummary.SkippedFileCount,
-		HasBindingsSummary:       !bindingsSummary.Empty(),
+		HasBindingsSummary:       hasBindingsDoc,
 		References:               onDemandRefs,
 	}
 
@@ -269,10 +347,10 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 	if hasArchitectureDoc {
 		p.AddFile("references/architecture.md", skillgen.CatalogTemplate, "project-reference-architecture", archData)
 	}
-	if hasKnowledge && !idlSummary.Empty() {
+	if hasKnowledge && hasIDLDoc {
 		p.AddFile("references/idl-contracts.md", skillgen.RelativeTemplate, "project/references/idl-contracts", idlSummary)
 	}
-	if hasKnowledge && !bindingsSummary.Empty() {
+	if hasKnowledge && hasBindingsDoc {
 		p.AddFile("references/bindings-summary.md", skillgen.RelativeTemplate, "project/references/bindings-summary", bindingsSummary)
 	}
 
@@ -283,15 +361,6 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 		"files_count", len(p.Files),
 	)
 	return p, nil
-}
-
-// shouldEmitReferenceFile 预渲染主题参考模板并按与质量体检一致的微文件阈值判断是否独立落盘。
-func (b *planBuilder) shouldEmitReferenceFile(templateID string, data any) (bool, error) {
-	rendered, err := b.skillsLoader.Render(templateID, data)
-	if err != nil {
-		return false, err
-	}
-	return !skilloutput.IsMicroReferenceMarkdown([]byte(rendered)), nil
 }
 
 func commandPolicyRules(rules []domain.EngineeringRule) []domain.EngineeringRule {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	codegraphpkg "github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
@@ -477,7 +478,7 @@ func TestInspectCLIArgsHandlesFlagValuesAndDoubleDashTerminator(t *testing.T) {
 			wantRuntime:   true,
 			wantHelpOrVer: false,
 			wantCmdName:   "codegraph",
-			wantWritesLog: true,
+			wantWritesLog: false,
 		},
 		{
 			name:          "sync context equals --dry-run does not trigger dry-run skip",
@@ -578,4 +579,93 @@ func TestGetLocaleForArgsReadsMainWorktreeLocaleReadOnlyForCodeGraph(t *testing.
 
 	require.Equal(t, "en-US", getLocaleForArgs("", false, []string{"codegraph", "query", "Foo"}))
 	require.Equal(t, config.DefaultToolLocale, getLocaleForArgs("", false, []string{"status"}))
+}
+
+func TestBootstrapReadOnlyModeCodeGraphSkipsLogSnapshotAndDefaultConfig(t *testing.T) {
+	require.NoError(t, i18n.Init("zh-CN"))
+
+	projectRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ".git"), 0o755))
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	snapshotsDir := filepath.Join(seedPath, "cache", "snapshots")
+	require.NoError(t, os.MkdirAll(snapshotsDir, 0o755))
+	snapshotFile := filepath.Join(snapshotsDir, "old.json")
+	require.NoError(t, os.WriteFile(snapshotFile, []byte(`{}`), 0o644))
+
+	// 1. 空 .skills-seed 目录执行 codegraph 只读模式：不得自动落盘 config.yaml、不得删 snapshots、不得写日志。
+	cont, err := initContainerWithArgs(seedPath, []string{"codegraph", "query", "Foo"})
+	require.NoError(t, err)
+	defer cont.Close()
+	require.False(t, cont.ConfigRepo.HasConfigFile())
+	require.NoFileExists(t, filepath.Join(seedPath, "config.yaml"))
+	require.FileExists(t, snapshotFile)
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime", "logs"))
+
+	// 2. 已初始化且开启 logging.enabled=true 时，codegraph 仍为只读运行模式，绝不写 runtime/logs/。
+	cfgRepo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := cfgRepo.Get()
+	cfg.Logging.Enabled = true
+	require.NoError(t, cfgRepo.Update(cfg))
+
+	cont2, err := initContainerWithArgs(seedPath, []string{"codegraph", "query", "Foo"})
+	require.NoError(t, err)
+	defer cont2.Close()
+	require.Empty(t, logger.CurrentLogPath())
+	require.FileExists(t, snapshotFile)
+	require.NoDirExists(t, filepath.Join(seedPath, "runtime", "logs"))
+}
+
+func TestBootstrapNestedWorktreeEntersReadOnlyFallbackWithoutMutatingMain(t *testing.T) {
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "main-repo")
+	require.NoError(t, os.MkdirAll(mainRepo, 0o755))
+	runGit := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+	runGit(mainRepo, "init", "-b", "main")
+	runGit(mainRepo, "config", "user.name", "Test")
+	runGit(mainRepo, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(mainRepo, ".gitignore"), []byte("/.skills-seed/\n/.codegraph/\n/.worktrees/\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(mainRepo, "service.go"), []byte("package svc\nfunc NestedTarget() {}\n"), 0o644))
+	runGit(mainRepo, "add", ".")
+	runGit(mainRepo, "commit", "-m", "init")
+
+	mainSeed := filepath.Join(mainRepo, ".skills-seed")
+	mainCfgRepo, err := config.NewRepository(mainSeed, "zh-CN")
+	require.NoError(t, err)
+	cfg := mainCfgRepo.Get()
+	cfg.Project.Name = "main-repo"
+	cfg.Project.Locale = "en-US"
+	cfg.CodeGraph.Runtime = "embedded"
+	cfg.Logging.Enabled = true
+	require.NoError(t, mainCfgRepo.Update(cfg))
+
+	// 构建主仓 CodeGraph 索引后删除 navigation.json 与 skills-seed.lock，验证嵌套 worktree 绝不向主仓写任何文件。
+	if _, scanErr := codegraphpkg.Scan(context.Background(), mainRepo, []string{"service.go"}, "embedded"); scanErr != nil {
+		t.Skipf("embedded codegraph runtime unavailable: %v", scanErr)
+	}
+	_ = os.Remove(filepath.Join(mainRepo, codegraphpkg.IndexDir, "navigation.json"))
+	_ = os.Remove(filepath.Join(mainRepo, codegraphpkg.IndexDir, "skills-seed.lock"))
+
+	// P0-1: 在主仓目录下创建嵌套 worktree (.worktrees/feat-1)。
+	nestedWT := filepath.Join(mainRepo, ".worktrees", "feat-1")
+	runGit(mainRepo, "worktree", "add", "-b", "feat/nested-p0", nestedWT)
+	t.Chdir(nestedWT)
+
+	origArgs := os.Args
+	os.Args = []string{"skills-seed", "codegraph", "query", "NestedTarget"}
+	defer func() { os.Args = origArgs }()
+
+	require.NoError(t, Run())
+
+	// 验证主仓零写入（navigation.json / skills-seed.lock / runtime/logs 均未被创建），且嵌套 worktree 零建目录。
+	require.NoFileExists(t, filepath.Join(mainRepo, codegraphpkg.IndexDir, "navigation.json"))
+	require.NoFileExists(t, filepath.Join(mainRepo, codegraphpkg.IndexDir, "skills-seed.lock"))
+	require.NoDirExists(t, filepath.Join(mainSeed, "runtime", "logs"))
+	require.NoDirExists(t, filepath.Join(nestedWT, ".skills-seed"))
+	require.NoDirExists(t, filepath.Join(nestedWT, codegraphpkg.IndexDir))
 }

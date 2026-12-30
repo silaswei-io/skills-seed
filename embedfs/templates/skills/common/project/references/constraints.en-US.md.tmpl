@@ -7,8 +7,9 @@ This page consolidates all business constraints, high-risk boundaries, and categ
 {{range .PatternGroups}}## {{.Title}}
 
 {{range .Items}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}} (scope `{{.Scope}}`){{end}}: {{.Statement}}
-{{if .Locations}}  - Source anchors: {{range $i, $loc := .Locations}}{{if $i}}, {{end}}`{{$loc}}`{{end}}
+{{if .Locations}}  - Source anchors: {{range $i, $loc := .Locations}}{{if $i}}, {{end}}{{mdCode $loc.Location}}{{if $loc.Symbol}} ({{mdCode $loc.Symbol}}){{end}}{{end}}
+{{end}}{{if and .HardConstraint .Description}}  - Context: {{.Description}}
 {{end}}{{if and .HardConstraint .Rule}}  - Rule: {{.Rule}}
-{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: `{{.BadExample}}`
+{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: {{mdCode .BadExample}}
 {{end}}{{end}}
 {{end}}

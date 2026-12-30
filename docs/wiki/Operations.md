@@ -22,9 +22,8 @@
 
 - 渲染后的 prompt 与 manifest。
 - Agent 原始输出、最终内容、stderr 与调用 manifest。
-- 候选文件、焦点输入与错误诊断；可恢复 checkpoint 保存在 `.skills-seed/cache/`。
-- 已生成 Skills 的版本、模板、知识与文件哈希清单。
-- 显式开启文件日志后产生的执行日志。
+- 候选文件、焦点输入与错误诊断；可恢复 checkpoint 保存在 `.skills-seed/cache/`，已生成 Skills 的版本、模板、知识与文件哈希清单保存在 `.skills-seed/cache/generated-skills/<target>/manifest.json`。
+- 显式开启文件日志后产生的执行日志（`status`、`codegraph` 与 `--dry-run` 等只读模式不产生文件日志）。
 
 错误信息中的 `raw`、`stderr`、`manifest` 路径是第一手证据。优先阅读其中的具体上游错误，而不是仅根据顶层“Agent 调用失败”猜测原因。
 

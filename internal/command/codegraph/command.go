@@ -16,7 +16,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
-	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
 	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
@@ -239,7 +238,7 @@ func formatWorktreeFallbackNotice(fallback *graph.WorktreeFallback, refreshCmd s
 }
 
 func resolveCodeGraphTarget(ctx context.Context, cont *container.Container, projectFlag string) (codeGraphTarget, error) {
-	if cont == nil || cont.ConfigRepo == nil {
+	if cont == nil || cont.ConfigRepo == nil || !cont.ConfigRepo.HasConfigFile() {
 		return resolveUninitializedWorktreeTarget(ctx, projectFlag)
 	}
 	projectCfg := cont.ConfigRepo.GetProjectConfig()
@@ -274,9 +273,12 @@ func resolveCodeGraphTarget(ctx context.Context, cont *container.Container, proj
 	}
 
 	childCfg := config.Reader(cont.ConfigRepo)
-	childSeedPath := filepath.Join(childRoot, ".skills-seed")
-	if info, statErr := os.Stat(layout.New(childSeedPath).Config()); statErr == nil && !info.IsDir() {
-		if childRepo, repoErr := config.NewRepository(childSeedPath, cont.ConfigRepo.GetToolLocale()); repoErr == nil {
+	// 使用非跟随软链的只读沙箱校验读取子项目配置，拦截软链逃逸且绝不隐式创建默认 config.yaml。
+	if _, hasChildCfg, loadErr := loadReadOnlySeedConfig(childRoot); loadErr != nil {
+		return codeGraphTarget{}, formatWorktreeQueryError(loadErr, defaultLocalRefreshCmd)
+	} else if hasChildCfg {
+		childSeedPath := filepath.Join(childRoot, ".skills-seed")
+		if childRepo, repoErr := config.OpenReadOnlyRepository(childSeedPath, cont.ConfigRepo.GetToolLocale()); repoErr == nil && childRepo.HasConfigFile() {
 			childCfg = childRepo
 		}
 	}
@@ -306,11 +308,30 @@ func resolveUninitializedWorktreeTarget(ctx context.Context, projectFlag string)
 
 	target := strings.TrimSpace(projectFlag)
 	if target == "" && !sameCleanPath(link.MainRoot, link.MainTop) {
-		if childCfg, hasChildCfg, childErr := loadReadOnlySeedConfig(link.MainRoot); childErr != nil {
+		// 从当前子目录对应的主仓位置逐级向上到主工作树顶层查找最近的子项目配置（兼容进入 <wt>/services/api/pkg 等深层子目录）。
+		subMainRoot, childCfg, hasChildCfg, childErr := findReadOnlySeedConfigUpTo(link.MainRoot, link.MainTop)
+		if childErr != nil {
 			return codeGraphTarget{}, formatWorktreeQueryError(childErr, defaultLocalRefreshCmd)
-		} else if hasChildCfg && childCfg.Project.Mode != domain.ModeWorkspace {
+		}
+		if hasChildCfg && childCfg.Project.Mode != domain.ModeWorkspace && !sameCleanPath(subMainRoot, link.MainTop) {
+			rel, relErr := filepath.Rel(link.MainTop, subMainRoot)
+			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+				return codeGraphTarget{}, formatWorktreeQueryError(&graph.WorktreeIndexError{
+					Kind:     graph.ErrWorktreeUnsafePath,
+					MainRoot: subMainRoot,
+					Detail:   fmt.Sprintf("subproject root %q escapes main top %q", subMainRoot, link.MainTop),
+				}, defaultLocalRefreshCmd)
+			}
+			subWorktreeRoot := filepath.Join(link.WorktreeTop, rel)
+			if _, canonErr := projectpath.CanonicalWithinRoot(link.WorktreeTop, subWorktreeRoot); canonErr != nil {
+				return codeGraphTarget{}, formatWorktreeQueryError(&graph.WorktreeIndexError{
+					Kind:     graph.ErrWorktreeUnsafePath,
+					MainRoot: subMainRoot,
+					Detail:   canonErr.Error(),
+				}, defaultLocalRefreshCmd)
+			}
 			return codeGraphTarget{
-				root:            link.TargetRoot,
+				root:            filepath.Clean(subWorktreeRoot),
 				runtime:         childCfg.CodeGraph.EffectiveRuntime(),
 				refreshCmd:      defaultLocalRefreshCmd,
 				allowLocalBuild: false,
@@ -334,7 +355,11 @@ func resolveUninitializedWorktreeTarget(ctx context.Context, projectFlag string)
 		}
 		rt := mainCfg.CodeGraph.EffectiveRuntime()
 		if childMainRoot, childErr := workspacediscovery.ResolveProjectRoot(link.MainTop, matched); childErr == nil {
-			if childCfg, ok, loadErr := loadReadOnlySeedConfig(childMainRoot); loadErr == nil && ok {
+			childCfg, ok, loadErr := loadReadOnlySeedConfig(childMainRoot)
+			if loadErr != nil {
+				return codeGraphTarget{}, formatWorktreeQueryError(loadErr, defaultLocalRefreshCmd)
+			}
+			if ok {
 				rt = childCfg.CodeGraph.EffectiveRuntime()
 			}
 		}
@@ -376,50 +401,35 @@ func resolveUninitializedWorktreeTarget(ctx context.Context, projectFlag string)
 	}, nil
 }
 
-// loadReadOnlySeedConfig 以绝对只读与符号链接沙箱校验方式加载指定根目录下的 .skills-seed/config.yaml。
+// loadReadOnlySeedConfig 复用 projectpath 只读沙箱原语加载配置，并将安全路径异常统一映射为 WorktreeIndexError。
 func loadReadOnlySeedConfig(projectRoot string) (*config.Config, bool, error) {
-	seedDir := filepath.Join(projectRoot, ".skills-seed")
-	seedInfo, err := os.Lstat(seedDir)
+	cfg, ok, err := projectpath.LoadReadOnlySeedConfig(projectRoot)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
+		if errors.Is(err, projectpath.ErrUnsafeSeedPath) {
+			return nil, false, &graph.WorktreeIndexError{
+				Kind:     graph.ErrWorktreeUnsafePath,
+				MainRoot: projectRoot,
+				Detail:   err.Error(),
+			}
 		}
 		return nil, false, err
 	}
-	if seedInfo.Mode()&os.ModeSymlink != 0 || !seedInfo.IsDir() {
-		return nil, false, &graph.WorktreeIndexError{
-			Kind:     graph.ErrWorktreeUnsafePath,
-			MainRoot: projectRoot,
-			Detail:   fmt.Sprintf("seed directory %q must be a regular directory", seedDir),
-		}
-	}
-	cfgPath := layout.New(seedDir).Config()
-	cfgInfo, err := os.Lstat(cfgPath)
+	return cfg, ok, nil
+}
+
+func findReadOnlySeedConfigUpTo(startDir, stopDir string) (string, *config.Config, bool, error) {
+	foundRoot, cfg, ok, err := projectpath.FindReadOnlySeedConfigUpTo(startDir, stopDir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
+		if errors.Is(err, projectpath.ErrUnsafeSeedPath) {
+			return foundRoot, nil, false, &graph.WorktreeIndexError{
+				Kind:     graph.ErrWorktreeUnsafePath,
+				MainRoot: foundRoot,
+				Detail:   err.Error(),
+			}
 		}
-		return nil, false, err
+		return foundRoot, nil, false, err
 	}
-	if cfgInfo.Mode()&os.ModeSymlink != 0 || !cfgInfo.Mode().IsRegular() {
-		return nil, false, &graph.WorktreeIndexError{
-			Kind:     graph.ErrWorktreeUnsafePath,
-			MainRoot: projectRoot,
-			Detail:   fmt.Sprintf("config file %q must be a regular file", cfgPath),
-		}
-	}
-	if _, err := projectpath.CanonicalWithinRoot(projectRoot, cfgPath); err != nil {
-		return nil, false, &graph.WorktreeIndexError{
-			Kind:     graph.ErrWorktreeUnsafePath,
-			MainRoot: projectRoot,
-			Detail:   err.Error(),
-		}
-	}
-	cfg, err := projectpath.LoadConfig(seedDir)
-	if err != nil {
-		return nil, false, nil
-	}
-	return cfg, true, nil
+	return foundRoot, cfg, ok, nil
 }
 
 func resolveWorkspaceChildConfig(projects []config.WorkspaceProjectConfig, target string) (config.WorkspaceProjectConfig, error) {

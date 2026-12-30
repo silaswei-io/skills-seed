@@ -64,7 +64,7 @@ skills-seed sync
 
 ## 不可直接编辑的内容
 
-- `.skills-seed/runtime/`：仅保存诊断、checkpoint、Agent 输出和生成清单；删改会破坏恢复或审计线索。
+- `.skills-seed/cache/` 与 `.skills-seed/runtime/`：前者保存可恢复 checkpoint 与已生成 Skills 受管清单（`.skills-seed/cache/generated-skills/<target>/manifest.json`），后者保存诊断、Agent 输出与可选文件日志；手工删改会破坏恢复或审计线索。
 - `.skills-seed/store/` 的数据库与画像文件：通过 CLI 维护，避免破坏一致性和来源记录。
 - `.agents/skills/`、`.claude/skills/` 等生成输出目录：下次 `skills-seed sync` 会增量同步受管文件。
 

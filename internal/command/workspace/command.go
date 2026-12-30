@@ -191,11 +191,15 @@ func refreshWorkspaceArtifactsAfterRemove(ctx context.Context, cont *container.C
 		}
 	}
 
-	if cont.WorkspaceGeneratorSvc != nil && len(wsCfg.Projects) > 0 {
+	if cont.WorkspaceGeneratorSvc != nil {
+		scopedCtx := runtimecontext.WithSeedPath(ctx, cont.SeedPath)
+		if len(wsCfg.Projects) == 0 {
+			// 移除最后一个子项目时无法重建工作区根技能，但必须主动清理残留的受管子仓软链。
+			return cont.WorkspaceGeneratorSvc.CleanupChildSymlinks(scopedCtx)
+		}
 		outPath, err := cont.WorkspaceGeneratorSvc.ResolveWorkspaceRootOutputPath(ws.WorkspaceGenerateOptions{})
 		if err == nil {
 			if info, statErr := os.Stat(filepath.Join(outPath, "SKILL.md")); statErr == nil && !info.IsDir() {
-				scopedCtx := runtimecontext.WithSeedPath(ctx, cont.SeedPath)
 				return cont.WorkspaceGeneratorSvc.GenerateWorkspaceSkills(scopedCtx)
 			}
 		}

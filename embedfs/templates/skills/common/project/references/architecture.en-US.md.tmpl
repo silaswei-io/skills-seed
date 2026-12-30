@@ -1,10 +1,11 @@
-# {{.ProjectName}} Architecture, Authoritative Rules & Engineering Docs
+{{$h2 := "##"}}{{$h3 := "###"}}{{if .Inlined}}{{$h2 = "###"}}{{$h3 = "####"}}## Architecture, Authoritative Rules & Engineering Docs
+{{else}}# {{.ProjectName}} Architecture, Authoritative Rules & Engineering Docs
 
 **Language**: {{.Language}} | **Updated**: {{.LastUpdated}}
 
 This page consolidates authoritative engineering rules, authority sync coverage, architecture and dependency summaries, and repository engineering/testing docs. Verify applicable originals and current source before editing.
-
-{{if or .EngineeringRules .AuthorityCoverage}}## Authoritative Rules & Coverage
+{{end}}
+{{if or .EngineeringRules .AuthorityCoverage}}{{if not .Inlined}}{{$h2}} Authoritative Rules & Coverage
 
 Explicit authoritative rules outrank current code and learned summaries; current code only corrects stale summaries and cannot relax authoritative constraints.
 
@@ -12,56 +13,67 @@ Explicit authoritative rules outrank current code and learned summaries; current
 
 {{range .RuleReferences}}- [{{.Name}}]({{.Path}}){{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{else}}; applies to the whole project{{end}}
 {{end}}
-{{end}}{{if .EngineeringRules}}### Authoritative Engineering Rules
+{{end}}{{end}}{{if .EngineeringRules}}{{if not .Inlined}}{{$h3}} Authoritative Engineering Rules
 
-{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: `{{.Source}}`{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}})
+{{end}}{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: `{{.Source}}`{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}})
 {{end}}
-{{end}}{{if .AuthorityCoverage}}### Authority Sync Coverage
+{{end}}{{if .AuthorityCoverage}}{{if not .Inlined}}{{$h3}} Authority Sync Coverage
 
 {{range .AuthorityCoverage}}- `{{.Source}}`{{if .Sections}}: {{range $i, $section := .Sections}}{{if $i}}, {{end}}{{$section}}{{end}}{{else}} (file-level coverage){{end}}
 {{end}}
-{{end}}{{if .AuthorityPaths}}### Authoritative Source Documents
+{{else}}- **Authority Sync Coverage**: {{range $i, $cov := .AuthorityCoverage}}{{if $i}}; {{end}}`{{$cov.Source}}`{{if $cov.Sections}} ({{range $j, $section := $cov.Sections}}{{if $j}}, {{end}}{{$section}}{{end}}){{end}}{{end}}
+{{end}}{{end}}{{if and (not .Inlined) .AuthorityPaths}}{{$h3}} Authoritative Source Documents
 
 {{range .AuthorityPaths}}- `{{.}}`
 {{end}}
 {{end}}
-{{end}}{{if .ProfileOverview}}## Architecture & Dependencies
+{{end}}{{if .ProfileOverview}}{{if not .Inlined}}{{$h2}} Architecture & Dependencies
 
-{{if .ProfileOverview.Architecture}}- **Architecture**: {{.ProfileOverview.Architecture}}
+{{end}}{{if .ProfileOverview.Architecture}}- **Architecture**: {{.ProfileOverview.Architecture}}
 {{end}}{{if .ProfileOverview.Frameworks}}- **Frameworks/Runtime**: {{range $i, $fw := .ProfileOverview.Frameworks}}{{if $i}}, {{end}}`{{$fw}}`{{end}}
 {{end}}{{if .ProfileOverview.Dependencies}}- **Core Dependencies**: {{range $i, $dep := .ProfileOverview.Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}
 {{end}}{{if .ProfileOverview.ConfigPatterns}}- **Config Conventions**: {{range $i, $cfg := .ProfileOverview.ConfigPatterns}}{{if $i}}; {{end}}{{$cfg}}{{end}}
 {{end}}{{if .ProfileOverview.FrameworkPatterns}}- **Framework Patterns**: {{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}; {{end}}{{$fp}}{{end}}
-{{end}}{{if .ProfileOverview.DataFlow}}- **Data Flow**: {{.ProfileOverview.DataFlow}}
-{{end}}{{if .ProfileOverview.DependencyGraph}}- **Dependency Graph**: {{.ProfileOverview.DependencyGraph}}
-{{end}}{{if .ProfileOverview.Layers}}
-### Architecture Layers
+{{end}}{{if .ProfileOverview.DataFlow}}{{if hasNewline .ProfileOverview.DataFlow}}- **Data Flow**:
+
+```text
+{{.ProfileOverview.DataFlow}}
+```
+{{else}}- **Data Flow**: {{.ProfileOverview.DataFlow}}
+{{end}}{{end}}{{if .ProfileOverview.DependencyGraph}}{{if hasNewline .ProfileOverview.DependencyGraph}}- **Dependency Graph**:
+
+```text
+{{.ProfileOverview.DependencyGraph}}
+```
+{{else}}- **Dependency Graph**: {{.ProfileOverview.DependencyGraph}}
+{{end}}{{end}}{{if .ProfileOverview.Layers}}
+{{$h3}} Architecture Layers
 
 {{range .ProfileOverview.Layers}}- **{{.Name}}**{{if .Description}}: {{.Description}}{{end}}{{if .Responsibilities}} (responsibilities: {{range $i, $r := .Responsibilities}}{{if $i}}, {{end}}{{$r}}{{end}}){{end}}{{if .Files}} (files: {{range $i, $f := .Files}}{{if $i}}, {{end}}`{{$f}}`{{end}}){{end}}
 {{end}}{{end}}{{if .ProfileOverview.KeyModules}}
-### Key Modules
+{{$h3}} Key Modules
 
-{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}{{if .Dependencies}} (depends on: {{range $i, $dep := .Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}){{end}}
+{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}{{if .Responsibilities}} (responsibilities: {{range $i, $r := .Responsibilities}}{{if $i}}, {{end}}{{$r}}{{end}}){{end}}{{if .KeyMethods}} (key methods: {{range $i, $m := .KeyMethods}}{{if $i}}, {{end}}{{mdCode $m}}{{end}}){{end}}{{if .Dependencies}} (depends on: {{range $i, $dep := .Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}){{end}}{{if .Dependents}} (dependents: {{range $i, $dep := .Dependents}}{{if $i}}, {{end}}`{{$dep}}`{{end}}){{end}}
 {{end}}{{end}}
-{{end}}{{if not .RepoDocs.Empty}}## Repository Engineering & Testing Docs
+{{end}}{{if not .RepoDocs.Empty}}{{if not .Inlined}}{{$h2}} Repository Engineering & Testing Docs
 
 Deterministically scanned from the repository; verify documented commands and paths against current source before acting.
 
-{{if .RepoDocs.TestingDocs}}### Testing & Verification Guides
+{{end}}{{if .RepoDocs.TestingDocs}}{{$h3}} Testing & Verification Guides
 
 {{range .RepoDocs.TestingDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
 {{end}}{{if gt .RepoDocs.OmittedTestingDocs 0}}- *{{.RepoDocs.OmittedTestingNote}}*
 {{end}}
-{{end}}{{if .RepoDocs.EngineeringDocs}}### Engineering & Module Docs
+{{end}}{{if .RepoDocs.EngineeringDocs}}{{$h3}} Engineering & Module Docs
 
 {{range .RepoDocs.EngineeringDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
 {{end}}{{if gt .RepoDocs.OmittedEngineeringDocs 0}}- *{{.RepoDocs.OmittedEngineeringNote}}*
 {{end}}
-{{end}}{{if .RepoDocs.StaleNotes}}### Stale Doc Warnings
+{{end}}{{if .RepoDocs.StaleNotes}}{{$h3}} Stale Doc Warnings
 
-The following documents reference multiple missing source paths and were demoted from authoritative sources; rely on current source instead:
+{{if not .Inlined}}The following documents reference multiple missing source paths and were demoted from authoritative sources; rely on current source instead:
 
-{{range .RepoDocs.StaleNotes}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}} ({{.MissingPaths}} broken path references)
+{{end}}{{range .RepoDocs.StaleNotes}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}} ({{.MissingPaths}} broken path references)
 {{end}}
 {{end}}
 {{end}}

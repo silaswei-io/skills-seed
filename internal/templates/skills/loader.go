@@ -246,10 +246,45 @@ func funcMap() template.FuncMap {
 			s = strings.ReplaceAll(s, "|", `\|`)
 			return s
 		},
+		"mdCode": func(v interface{}) string {
+			return markdownInlineCode(fmt.Sprint(v))
+		},
+		"hasNewline": func(v interface{}) bool {
+			return strings.Contains(fmt.Sprint(v), "\n")
+		},
 		"includeSkillsSeedGeneratedNotice": func() bool {
 			return config.DefaultIncludeSkillsSeedGeneratedNotice
 		},
 	}
+}
+
+// markdownInlineCode 按 CommonMark §6.1 规范用安全多反引号定界包裹行内代码片段，
+// 防止 .Function/.BadExample 内嵌反引号提前闭合代码段并把方括号表达式误解析为 Markdown 链接。
+func markdownInlineCode(raw string) string {
+	s := strings.ReplaceAll(raw, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	maxRun := 0
+	curRun := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			curRun++
+			if curRun > maxRun {
+				maxRun = curRun
+			}
+		} else {
+			curRun = 0
+		}
+	}
+	fence := strings.Repeat("`", maxRun+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
 }
 
 func markdownAnchor(value interface{}) string {

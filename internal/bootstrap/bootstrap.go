@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -115,21 +114,9 @@ func getLocaleForArgs(seedPath string, hasSeedDir bool, args []string) string {
 	if err != nil || link == nil {
 		return config.DefaultToolLocale
 	}
-	mainSeedDir := filepath.Join(link.MainTop, ".skills-seed")
-	seedInfo, err := os.Lstat(mainSeedDir)
-	if err != nil || seedInfo.Mode()&os.ModeSymlink != 0 || !seedInfo.IsDir() {
-		return config.DefaultToolLocale
-	}
-	cfgPath := filepath.Join(mainSeedDir, "config.yaml")
-	cfgInfo, err := os.Lstat(cfgPath)
-	if err != nil || cfgInfo.Mode()&os.ModeSymlink != 0 || !cfgInfo.Mode().IsRegular() {
-		return config.DefaultToolLocale
-	}
-	if _, err := projectpath.CanonicalWithinRoot(link.MainTop, cfgPath); err != nil {
-		return config.DefaultToolLocale
-	}
-	configData, err := projectpath.LoadConfig(mainSeedDir)
-	if err != nil || configData == nil || configData.Project.Locale == "" {
+	// 从主仓对应子目录逐级向上至主工作树顶层查找最近的项目配置，确保子项目与 submodule 回退提示语种一致。
+	_, configData, found, err := projectpath.FindReadOnlySeedConfigUpTo(link.MainRoot, link.MainTop)
+	if err != nil || !found || configData == nil || configData.Project.Locale == "" {
 		return config.DefaultToolLocale
 	}
 	return configData.Project.Locale
@@ -140,13 +127,16 @@ func initContainerAndLogger(seedPath string) (*container.Container, error) {
 }
 
 func initContainerWithArgs(seedPath string, args []string) (*container.Container, error) {
-	cont, err := container.NewContainer(context.Background(), seedPath)
+	mode := resolveCommandRuntimeMode(args)
+	cont, err := container.NewContainerWithOptions(context.Background(), seedPath, container.Options{
+		ReadOnly: mode == runtimeModeReadOnly,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("InitCreateContainerFailed"), err)
 	}
 
-	// 只读命令（如 status 或带 --dry-run 的预览命令）跳过文件日志初始化，避免在 runtime/logs/ 下产生文件副作用。
-	if !commandWritesRuntimeLogs(args) {
+	// 仅读写运行模式初始化文件日志；只读模式（status / codegraph / --dry-run）严禁在 runtime/logs/ 产生任何写副作用。
+	if mode != runtimeModeReadWrite {
 		_ = logger.Close()
 		return cont, nil
 	}
@@ -280,40 +270,61 @@ func registerCommands(rootCmd *cobra.Command, cont *container.Container) {
 	rootCmd.AddCommand(updatecmd.Cmd())
 }
 
-func commandNeedsProjectRuntime(args []string) bool {
+// runtimeMode 描述 CLI 命令对项目容器与磁盘副作用的运行契约。
+type runtimeMode int
+
+const (
+	// runtimeModeNone 表示不加载项目容器（如 help/version/init/auth/reset/update）。
+	runtimeModeNone runtimeMode = iota
+	// runtimeModeReadOnly 表示只读加载项目容器：跳过文件日志、跳过删旧缓存快照、跳过默认配置落盘。
+	runtimeModeReadOnly
+	// runtimeModeReadWrite 表示完整读写模式项目容器。
+	runtimeModeReadWrite
+)
+
+// resolveCommandRuntimeMode 统一判定当前 CLI 命令的运行模式（无容器 / 只读容器 / 读写容器）。
+func resolveCommandRuntimeMode(args []string) runtimeMode {
 	if len(args) == 0 {
-		return false
+		return runtimeModeNone
 	}
 	info := inspectCLIArgs(args)
 	if info.helpOrVersion || len(info.commandPath) == 0 {
-		return false
+		return runtimeModeNone
 	}
 
 	command := info.commandPath[0]
-	if _, ok := projectRuntimeExcludedCommands[command]; ok {
-		return false
+	if _, excluded := projectRuntimeExcludedCommands[command]; excluded {
+		return runtimeModeNone
 	}
-	if _, ok := projectRuntimeCommands[command]; ok {
-		return true
+	if mode, ok := projectRuntimeCommandModes[command]; ok {
+		if info.dryRun && mode == runtimeModeReadWrite {
+			return runtimeModeReadOnly
+		}
+		return mode
 	}
 	if len(info.commandPath) < 2 {
-		return false
+		return runtimeModeNone
 	}
-	subcommands, ok := projectRuntimeSubcommands[command]
+	subcommands, ok := projectRuntimeSubcommandModes[command]
 	if !ok {
-		return false
+		return runtimeModeNone
 	}
-	_, ok = subcommands[info.commandPath[1]]
-	return ok
+	mode, ok := subcommands[info.commandPath[1]]
+	if !ok {
+		return runtimeModeNone
+	}
+	if info.dryRun && mode == runtimeModeReadWrite {
+		return runtimeModeReadOnly
+	}
+	return mode
+}
+
+func commandNeedsProjectRuntime(args []string) bool {
+	return resolveCommandRuntimeMode(args) != runtimeModeNone
 }
 
 func commandWritesRuntimeLogs(args []string) bool {
-	info := inspectCLIArgs(args)
-	if info.dryRun || info.helpOrVersion || len(info.commandPath) == 0 {
-		return false
-	}
-	_, readOnly := readOnlyNoLogCommands[info.commandPath[0]]
-	return !readOnly
+	return resolveCommandRuntimeMode(args) == runtimeModeReadWrite
 }
 
 var projectRuntimeExcludedCommands = map[string]struct{}{
@@ -324,20 +335,21 @@ var projectRuntimeExcludedCommands = map[string]struct{}{
 	"update": {},
 }
 
-var projectRuntimeCommands = map[string]struct{}{
-	"codegraph": {},
-	"rule":      {},
-	"status":    {},
-	"sync":      {},
-	"workflow":  {},
+// projectRuntimeCommandModes 集中声明每个需要项目容器的一级命令的默认运行模式。
+var projectRuntimeCommandModes = map[string]runtimeMode{
+	"codegraph": runtimeModeReadOnly,
+	"rule":      runtimeModeReadWrite,
+	"status":    runtimeModeReadOnly,
+	"sync":      runtimeModeReadWrite,
+	"workflow":  runtimeModeReadWrite,
 }
 
-var readOnlyNoLogCommands = map[string]struct{}{
-	"status": {},
-}
-
-var projectRuntimeSubcommands = map[string]map[string]struct{}{
-	"workspace": {"add": {}, "remove": {}},
+// projectRuntimeSubcommandModes 集中声明需要项目容器的二级子命令运行模式。
+var projectRuntimeSubcommandModes = map[string]map[string]runtimeMode{
+	"workspace": {
+		"add":    runtimeModeReadWrite,
+		"remove": runtimeModeReadWrite,
+	},
 }
 
 type cliArgInspection struct {

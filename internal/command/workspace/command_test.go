@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/silaswei-io/skills-seed/internal/container"
 	"github.com/silaswei-io/skills-seed/internal/domain"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
+	ws "github.com/silaswei-io/skills-seed/internal/service/workspace"
+	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/stretchr/testify/require"
 )
 
@@ -172,4 +175,51 @@ func TestRunRemoveWorkspaceProjectsValidatesAndPreservesChildRepoOnDisk(t *testi
 	}, wsRepo.GetWorkspaceProjects())
 	// 磁盘上的子仓源码目录决不能被误删。
 	require.FileExists(t, filepath.Join(root, "api", "go.mod"))
+}
+
+func TestWorkspaceRemoveLastProjectCleansUpChildSymlinks(t *testing.T) {
+	root := t.TempDir()
+	createDetectedProject(t, root, "api")
+	childSkill := filepath.Join(root, "api", ".agents", "skills", "api-dev")
+	require.NoError(t, os.MkdirAll(childSkill, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(childSkill, "SKILL.md"), []byte("---\nname: \"api-dev\"\ndescription: \"api\"\n---\n\n# API\n"), 0o644))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	wsRepo := newWorkspaceConfigRepository(t, root, domain.ModeWorkspace)
+	cfg := wsRepo.Get()
+	cfg.Project.Name = "suite"
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Links = []string{".claude/skills"}
+	cfg.Workspace.ExposeChildSkills = true
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "api", Path: "api", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, wsRepo.Update(cfg))
+
+	wsGen := ws.NewWorkspaceGenerator(skills.NewLoader("en-US"), wsRepo, nil, nil, nil, nil)
+	require.NoError(t, wsGen.GenerateWorkspaceSkills(context.Background()))
+
+	rootChildLink := filepath.Join(root, ".agents", "skills", "api-dev")
+	claudeChildLink := filepath.Join(root, ".claude", "skills", "api-dev")
+	_, err := os.Lstat(rootChildLink)
+	require.NoError(t, err)
+	_, err = os.Lstat(claudeChildLink)
+	require.NoError(t, err)
+
+	cont := &container.Container{
+		SeedPath:              seedPath,
+		Config:                wsRepo.Get(),
+		ConfigRepo:            wsRepo,
+		WorkspaceGeneratorSvc: wsGen,
+	}
+	cmd := Cmd(cont)
+	cmd.SetArgs([]string{"remove", "api"})
+	require.NoError(t, cmd.Execute())
+
+	// 移除最后一个子项目后，根目录下残留的子仓受管软链必须全部清理，且子仓真实技能目录保持完好。
+	_, err = os.Lstat(rootChildLink)
+	require.True(t, os.IsNotExist(err), "last child symlink in skills.dir must be cleaned up")
+	_, err = os.Lstat(claudeChildLink)
+	require.True(t, os.IsNotExist(err), "last child symlink in skills.links must be cleaned up")
+	require.FileExists(t, filepath.Join(childSkill, "SKILL.md"))
 }

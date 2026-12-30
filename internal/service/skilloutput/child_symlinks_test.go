@@ -144,3 +144,106 @@ func TestCleanupAllManagedSymlinksRemovesChildSymlinksSafely(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 	require.FileExists(t, filepath.Join(childSkill, "SKILL.md"), "real child skill must not be deleted on reset")
 }
+
+func TestDetachManagedSymlinkCoversManagedChildSymlinks(t *testing.T) {
+	wsRoot := t.TempDir()
+	seedPath := filepath.Join(wsRoot, ".skills-seed")
+	oldRootSkill := filepath.Join(wsRoot, ".agents", "skills", "suite-workspace-dev")
+	childSkill := filepath.Join(wsRoot, "backend", ".agents", "skills", "backend-dev")
+	for _, dir := range []string{oldRootSkill, childSkill} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	childOriginal := "---\nname: \"backend-dev\"\ndescription: \"child real skill\"\n---\n\n# Child Real Skill\n"
+	require.NoError(t, os.WriteFile(filepath.Join(childSkill, "SKILL.md"), []byte(childOriginal), 0o644))
+
+	// 先将子仓技能暴露至工作区根技能目录 .agents/skills/backend-dev 并登记进 manifest.ManagedChildSymlinks。
+	childRes, err := SyncManagedChildSymlinks(wsRoot, oldRootSkill, nil, true, []ChildSymlinkSpec{
+		{SkillName: "backend-dev", TargetPath: childSkill},
+	}, nil)
+	require.NoError(t, err)
+	require.Len(t, childRes.Managed, 1)
+
+	manifestPath := ManifestPath(seedPath, "default")
+	require.NoError(t, WriteManifestWithFiles(manifestPath, Manifest{
+		OutputPath:           ".agents/skills/suite-workspace-dev",
+		ManagedChildSymlinks: childRes.Managed,
+	}, nil))
+
+	// P1-1: 当工作区根技能改名为与已暴露子仓软链同名的 backend-dev 时，
+	// SyncWithinRoot 必须先摘除该子仓受管软链再写入真实目录，绝不穿透覆盖子仓真实 SKILL.md。
+	renamedRootSkill := filepath.Join(wsRoot, ".agents", "skills", "backend-dev")
+	rootContent := "---\nname: \"backend-dev\"\ndescription: \"workspace root\"\n---\n\n# Workspace Root\n"
+	require.NoError(t, SyncWithinRoot(wsRoot, renamedRootSkill, manifestPath, func(staging string) error {
+		return os.WriteFile(filepath.Join(staging, "SKILL.md"), []byte(rootContent), 0o644)
+	}))
+
+	info, err := os.Lstat(renamedRootSkill)
+	require.NoError(t, err)
+	require.Zero(t, info.Mode()&os.ModeSymlink, "renamed root output must be a real directory, not a symlink")
+	require.True(t, info.IsDir())
+
+	gotChild, err := os.ReadFile(filepath.Join(childSkill, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, childOriginal, string(gotChild), "child repo real SKILL.md must remain untouched")
+}
+
+func TestSyncManagedChildSymlinksDoesNotAdoptUserManualSymlink(t *testing.T) {
+	wsRoot := t.TempDir()
+	rootSkill := filepath.Join(wsRoot, ".agents", "skills", "suite-workspace-dev")
+	childSkill := filepath.Join(wsRoot, "backend", ".agents", "skills", "backend-dev")
+	for _, dir := range []string{rootSkill, childSkill} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Skill\n"), 0o644))
+	}
+
+	// 用户在无 manifest 记录时手工创建了指向同一子仓目标的软链。
+	manualLink := filepath.Join(wsRoot, ".agents", "skills", "backend-dev")
+	require.NoError(t, os.Symlink("../../backend/.agents/skills/backend-dev", manualLink))
+
+	// 开启 expose_child_skills 时绝不静默收编用户手工软链。
+	res, err := SyncManagedChildSymlinks(wsRoot, rootSkill, nil, true, []ChildSymlinkSpec{
+		{SkillName: "backend-dev", TargetPath: childSkill},
+	}, nil)
+	require.NoError(t, err)
+	require.Empty(t, res.Managed, "user manual symlink must never be adopted into ManagedChildSymlinks")
+	require.Len(t, res.Warnings, 1)
+
+	// 随后检查失步判定应为 false（不陷入循环），且关闭开关不会删除用户手工软链。
+	manifest := &Manifest{ManagedChildSymlinks: res.Managed}
+	require.False(t, ManagedChildSymlinksOutOfSync(wsRoot, rootSkill, nil, true, []ChildSymlinkSpec{
+		{SkillName: "backend-dev", TargetPath: childSkill},
+	}, manifest))
+	_, err = SyncManagedChildSymlinks(wsRoot, rootSkill, nil, false, nil, res.Managed)
+	require.NoError(t, err)
+	_, err = os.Lstat(manualLink)
+	require.NoError(t, err, "user manual symlink must remain intact after disabling expose_child_skills")
+}
+
+func TestSyncManagedSymlinksWindowsDegradedIdempotentAndPrunesEmptyDirs(t *testing.T) {
+	projectRoot := t.TempDir()
+	primary := filepath.Join(projectRoot, ".agents", "skills", "demo-dev")
+	require.NoError(t, os.MkdirAll(primary, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(primary, "SKILL.md"), []byte("# Demo\n"), 0o644))
+
+	origCreate := symlinkCreate
+	symlinkCreate = func(_, _ string) error {
+		return syscall.Errno(1314)
+	}
+	t.Cleanup(func() { symlinkCreate = origCreate })
+
+	res, err := SyncManagedSymlinks(projectRoot, primary, []string{".claude/skills"}, nil)
+	require.NoError(t, err)
+	require.Empty(t, res.Managed)
+	require.Len(t, res.Degraded, 1)
+	require.Len(t, res.Warnings, 1)
+	// 软链创建降级失败时不得遗留新建的空 .claude 目录。
+	require.NoDirExists(t, filepath.Join(projectRoot, ".claude"))
+
+	// 将 DegradedSymlinks 持久化入 manifest 后，再次检查 OutOfSync 必须返回 false（避免无限重生成循环）。
+	manifest := &Manifest{
+		OutputPath:       ".agents/skills/demo-dev",
+		ManagedSymlinks:  res.Managed,
+		DegradedSymlinks: res.Degraded,
+	}
+	require.False(t, ManagedSymlinksOutOfSync(projectRoot, primary, []string{".claude/skills"}, manifest))
+}

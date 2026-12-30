@@ -144,6 +144,7 @@ func setYAMLStringList(root *yaml.Node, path []string, values []string) {
 
 func setYAMLWorkspaceConfig(root *yaml.Node, workspace WorkspaceConfig) {
 	setYAMLInt(root, []string{"workspace", "parallelism"}, workspace.Parallelism)
+	setYAMLBool(root, []string{"workspace", "expose_child_skills"}, workspace.ExposeChildSkills)
 	setYAMLProjects(root, []string{"workspace", "projects"}, workspace.Projects)
 	setOptionalYAMLSequence(root, []string{"workspace"}, "shared", len(workspace.Shared) > 0, workspace.Shared)
 	setOptionalYAMLSequence(root, []string{"workspace"}, "contracts", len(workspace.Contracts) > 0, workspace.Contracts)

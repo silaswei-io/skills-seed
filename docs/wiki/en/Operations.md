@@ -22,9 +22,8 @@ By default, `sync` scan locally with CodeGraph (external first, bundled fallback
 
 - Rendered prompts and manifests.
 - Agent raw output, final content, stderr, and call manifests.
-- Candidate files, focus inputs, and error diagnostics; resumable checkpoints live under `.skills-seed/cache/`.
-- Generated-Skills manifests with version, template, knowledge, and file-hash metadata.
-- Execution logs when file logging is explicitly enabled.
+- Candidate files, focus inputs, and error diagnostics; resumable checkpoints live under `.skills-seed/cache/`, and generated-Skills manifests (version, template, knowledge, and file-hash metadata) live at `.skills-seed/cache/generated-skills/<target>/manifest.json`.
+- Execution logs when file logging is explicitly enabled (read-only commands such as `status`, `codegraph`, and `--dry-run` never write file logs).
 
 The `raw`, `stderr`, and `manifest` paths in an error are first-hand evidence. Read their concrete upstream error before guessing from a top-level "Agent call failed" message.
 

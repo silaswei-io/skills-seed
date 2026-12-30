@@ -21,9 +21,10 @@ type SymlinkWarning struct {
 	Err      error
 }
 
-// SyncSymlinksResult 汇总一次受管相对软链同步后的登记列表、清理项和告警。
+// SyncSymlinksResult 汇总一次受管相对软链同步后的登记列表、降级记录、清理项和告警。
 type SyncSymlinksResult struct {
 	Managed  []ManagedSymlink
+	Degraded []ManagedSymlink
 	Removed  []string
 	Warnings []SymlinkWarning
 }
@@ -141,7 +142,7 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 		}
 		relTargetSlash := filepath.ToSlash(filepath.Clean(relTarget))
 
-		managed, warn, syncErr := ensureRelativeSymlink(canonRoot, item.linkAbs, item.linkRel, relTarget, relTargetSlash, canonPrimary, prevByPath[item.linkRel])
+		managed, degraded, warn, syncErr := ensureRelativeSymlink(canonRoot, item.linkAbs, item.linkRel, relTarget, relTargetSlash, canonPrimary, prevByPath[item.linkRel])
 		if syncErr != nil {
 			return result, syncErr
 		}
@@ -150,6 +151,9 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 		}
 		if managed != nil {
 			result.Managed = append(result.Managed, *managed)
+		}
+		if degraded != nil {
+			result.Degraded = append(result.Degraded, *degraded)
 		}
 	}
 
@@ -174,6 +178,9 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 
 	sort.Slice(result.Managed, func(i, j int) bool {
 		return result.Managed[i].LinkPath < result.Managed[j].LinkPath
+	})
+	sort.Slice(result.Degraded, func(i, j int) bool {
+		return result.Degraded[i].LinkPath < result.Degraded[j].LinkPath
 	})
 	return result, nil
 }
@@ -259,7 +266,7 @@ func SyncManagedChildSymlinks(workspaceRoot, rootSkillOutputPath string, linkDir
 				}
 				relTargetSlash := filepath.ToSlash(filepath.Clean(relTarget))
 
-				managed, warn, syncErr := ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTarget, relTargetSlash, child.canonTarget, prevByPath[linkRel])
+				managed, degraded, warn, syncErr := ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTarget, relTargetSlash, child.canonTarget, prevByPath[linkRel])
 				if syncErr != nil {
 					return result, syncErr
 				}
@@ -268,6 +275,9 @@ func SyncManagedChildSymlinks(workspaceRoot, rootSkillOutputPath string, linkDir
 				}
 				if managed != nil {
 					result.Managed = append(result.Managed, *managed)
+				}
+				if degraded != nil {
+					result.Degraded = append(result.Degraded, *degraded)
 				}
 			}
 		}
@@ -294,6 +304,9 @@ func SyncManagedChildSymlinks(workspaceRoot, rootSkillOutputPath string, linkDir
 	sort.Slice(result.Managed, func(i, j int) bool {
 		return result.Managed[i].LinkPath < result.Managed[j].LinkPath
 	})
+	sort.Slice(result.Degraded, func(i, j int) bool {
+		return result.Degraded[i].LinkPath < result.Degraded[j].LinkPath
+	})
 	return result, nil
 }
 
@@ -313,15 +326,11 @@ func ManagedChildSymlinksOutOfSync(workspaceRoot, rootSkillOutputPath string, li
 	if err != nil {
 		return true
 	}
-	prevByPath := make(map[string]ManagedSymlink)
+	prevByPath := indexManifestSymlinks(nil)
+	degradedByPath := indexManifestSymlinks(nil)
 	if manifest != nil {
-		for _, item := range manifest.ManagedChildSymlinks {
-			p := normalizeManifestSlashPath(item.LinkPath)
-			t := normalizeManifestSlashPath(item.Target)
-			if p != "" && t != "" {
-				prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
-			}
-		}
+		prevByPath = indexManifestSymlinks(manifest.ManagedChildSymlinks)
+		degradedByPath = indexManifestSymlinks(manifest.DegradedChildSymlinks)
 	}
 	if !enabled {
 		return len(prevByPath) > 0
@@ -352,28 +361,7 @@ func ManagedChildSymlinksOutOfSync(workspaceRoot, rootSkillOutputPath string, li
 				return true
 			}
 			wantTarget := filepath.ToSlash(filepath.Clean(relTarget))
-			info, lstatErr := os.Lstat(linkAbs)
-			if lstatErr != nil {
-				if os.IsNotExist(lstatErr) {
-					return true
-				}
-				continue
-			}
-			if info.Mode()&os.ModeSymlink == 0 {
-				continue
-			}
-			existingTarget, readErr := os.Readlink(linkAbs)
-			if readErr != nil {
-				continue
-			}
-			existingSlash := filepath.ToSlash(filepath.Clean(existingTarget))
-			if existingSlash == wantTarget && !filepath.IsAbs(existingTarget) {
-				if _, recorded := prevByPath[linkRel]; !recorded {
-					return true
-				}
-				continue
-			}
-			if isManagedExistingSymlink(existingTarget, linkAbs, child.canonTarget, prevByPath[linkRel]) {
+			if symlinkEntryOutOfSync(linkAbs, linkRel, wantTarget, child.canonTarget, prevByPath, degradedByPath) {
 				return true
 			}
 		}
@@ -437,7 +425,8 @@ func resolveExposeChildTargets(workspaceRoot, rootSkillName string, children []C
 	for _, child := range sorted {
 		name := strings.TrimSpace(child.SkillName)
 		if name != "" {
-			nameCounts[name]++
+			// 按大小写不敏感计数，防止 macOS/Windows 大小写不敏感文件系统上的名称冲突。
+			nameCounts[strings.ToLower(name)]++
 		}
 	}
 
@@ -450,7 +439,7 @@ func resolveExposeChildTargets(workspaceRoot, rootSkillName string, children []C
 		if name == "" || target == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 			continue
 		}
-		if name == rootSkillName {
+		if strings.EqualFold(name, rootSkillName) {
 			warnings = append(warnings, SymlinkWarning{
 				LinkPath: name,
 				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
@@ -460,9 +449,10 @@ func resolveExposeChildTargets(workspaceRoot, rootSkillName string, children []C
 			})
 			continue
 		}
-		if nameCounts[name] > 1 {
-			if !warnedDuplicate[name] {
-				warnedDuplicate[name] = true
+		lowerName := strings.ToLower(name)
+		if nameCounts[lowerName] > 1 {
+			if !warnedDuplicate[lowerName] {
+				warnedDuplicate[lowerName] = true
 				warnings = append(warnings, SymlinkWarning{
 					LinkPath: name,
 					Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
@@ -559,15 +549,11 @@ func ManagedSymlinksOutOfSync(projectRoot, primaryOutputPath string, linkDirs []
 		return false
 	}
 
-	prevByPath := make(map[string]ManagedSymlink)
+	prevByPath := indexManifestSymlinks(nil)
+	degradedByPath := indexManifestSymlinks(nil)
 	if manifest != nil {
-		for _, item := range manifest.ManagedSymlinks {
-			p := normalizeManifestSlashPath(item.LinkPath)
-			t := normalizeManifestSlashPath(item.Target)
-			if p != "" && t != "" {
-				prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
-			}
-		}
+		prevByPath = indexManifestSymlinks(manifest.ManagedSymlinks)
+		degradedByPath = indexManifestSymlinks(manifest.DegradedSymlinks)
 	}
 
 	desiredSet := make(map[string]bool, len(linkDirs))
@@ -591,31 +577,7 @@ func ManagedSymlinksOutOfSync(projectRoot, primaryOutputPath string, linkDirs []
 			return true
 		}
 		wantTarget := filepath.ToSlash(filepath.Clean(relTarget))
-
-		info, lstatErr := os.Lstat(linkAbs)
-		if lstatErr != nil {
-			if os.IsNotExist(lstatErr) {
-				return true
-			}
-			continue
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			// 被用户真实目录或普通文件占位，跳过而非触发重复生成。
-			continue
-		}
-		existingTarget, readErr := os.Readlink(linkAbs)
-		if readErr != nil {
-			continue
-		}
-		existingSlash := filepath.ToSlash(filepath.Clean(existingTarget))
-		if existingSlash == wantTarget && !filepath.IsAbs(existingTarget) {
-			if _, recorded := prevByPath[linkRel]; !recorded {
-				return true
-			}
-			continue
-		}
-		// 仅当该软链原本受管或指向当前主目录时才需要更新。
-		if isManagedExistingSymlink(existingTarget, linkAbs, canonPrimary, prevByPath[linkRel]) {
+		if symlinkEntryOutOfSync(linkAbs, linkRel, wantTarget, canonPrimary, prevByPath, degradedByPath) {
 			return true
 		}
 	}
@@ -629,11 +591,58 @@ func ManagedSymlinksOutOfSync(projectRoot, primaryOutputPath string, linkDirs []
 	return false
 }
 
-func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSlash, canonPrimary string, prev ManagedSymlink) (*ManagedSymlink, *SymlinkWarning, error) {
+func indexManifestSymlinks(items []ManagedSymlink) map[string]ManagedSymlink {
+	out := make(map[string]ManagedSymlink, len(items))
+	for _, item := range items {
+		p := normalizeManifestSlashPath(item.LinkPath)
+		t := normalizeManifestSlashPath(item.Target)
+		if p != "" && t != "" {
+			out[p] = ManagedSymlink{LinkPath: p, Target: t}
+		}
+	}
+	return out
+}
+
+// symlinkEntryOutOfSync 统一判定单条期望受管软链是否失步：
+// 1. 磁盘缺失时，若 manifest 已记录同目标降级（Windows 无软链权限），保持幂等不陷入重生成死循环；
+// 2. 磁盘为非软链或未在 manifest 登记的用户手工软链时，绝不收编也不触发重复生成；
+// 3. 仅当已登记受管软链的目标已漂移时返回 true。
+func symlinkEntryOutOfSync(linkAbs, linkRel, wantTarget, canonTarget string, prevByPath, degradedByPath map[string]ManagedSymlink) bool {
+	info, lstatErr := os.Lstat(linkAbs)
+	if lstatErr != nil {
+		if os.IsNotExist(lstatErr) {
+			if degraded, ok := degradedByPath[linkRel]; ok && degraded.Target == wantTarget {
+				return false
+			}
+			return true
+		}
+		return false
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		// 被用户真实目录或普通文件占位，跳过而非触发重复生成。
+		return false
+	}
+	prev, recorded := prevByPath[linkRel]
+	if !recorded {
+		// 未在 manifest 登记的软链属于用户手工创建，绝不静默收编，也不触发重复生成。
+		return false
+	}
+	existingTarget, readErr := os.Readlink(linkAbs)
+	if readErr != nil {
+		return false
+	}
+	existingSlash := filepath.ToSlash(filepath.Clean(existingTarget))
+	if existingSlash == wantTarget && !filepath.IsAbs(existingTarget) {
+		return false
+	}
+	return isManagedExistingSymlink(existingTarget, linkAbs, canonTarget, prev)
+}
+
+func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSlash, canonPrimary string, prev ManagedSymlink) (*ManagedSymlink, *ManagedSymlink, *SymlinkWarning, error) {
 	info, err := os.Lstat(linkAbs)
 	if err == nil {
 		if info.Mode()&os.ModeSymlink == 0 {
-			return nil, &SymlinkWarning{
+			return nil, nil, &SymlinkWarning{
 				LinkPath: linkRel,
 				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
 					"LinkPath": linkRel,
@@ -643,7 +652,7 @@ func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSl
 		}
 		existingTarget, readErr := os.Readlink(linkAbs)
 		if readErr != nil {
-			return nil, &SymlinkWarning{
+			return nil, nil, &SymlinkWarning{
 				LinkPath: linkRel,
 				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
 					"LinkPath": linkRel,
@@ -652,11 +661,22 @@ func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSl
 				Err: readErr,
 			}, nil
 		}
+		// 严格受管边界：仅当该路径明确登记在 manifest（prev.LinkPath != ""）时才认定归属 skills-seed；
+		// 未登记的既有软链即使用户手工指向同一目标也绝不静默收编或改写，防止关闭开关/reset 时误删用户软链。
+		if strings.TrimSpace(prev.LinkPath) == "" {
+			return nil, nil, &SymlinkWarning{
+				LinkPath: linkRel,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+					"LinkPath": linkRel,
+					"Reason":   fmt.Sprintf("unmanaged symlink -> %s", existingTarget),
+				}),
+			}, nil
+		}
 		if !filepath.IsAbs(existingTarget) && filepath.ToSlash(filepath.Clean(existingTarget)) == relTargetSlash {
-			return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil
+			return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil, nil
 		}
 		if !isManagedExistingSymlink(existingTarget, linkAbs, canonPrimary, prev) {
-			return nil, &SymlinkWarning{
+			return nil, nil, &SymlinkWarning{
 				LinkPath: linkRel,
 				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
 					"LinkPath": linkRel,
@@ -665,26 +685,30 @@ func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSl
 			}, nil
 		}
 		if removeErr := os.Remove(linkAbs); removeErr != nil {
-			return nil, nil, fmt.Errorf("remove outdated managed symlink %q: %w", linkRel, removeErr)
+			return nil, nil, nil, fmt.Errorf("remove outdated managed symlink %q: %w", linkRel, removeErr)
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf("inspect symlink path %q: %w", linkRel, err)
+		return nil, nil, nil, fmt.Errorf("inspect symlink path %q: %w", linkRel, err)
 	}
 
 	parentDir := filepath.Dir(linkAbs)
+	createdDirs := missingAncestorDirsWithinRoot(canonRoot, parentDir)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
-		return nil, nil, fmt.Errorf("create symlink parent directory %q: %w", parentDir, err)
+		return nil, nil, nil, fmt.Errorf("create symlink parent directory %q: %w", parentDir, err)
 	}
 	if _, err := projectpath.CanonicalWithinRoot(canonRoot, parentDir); err != nil {
-		return nil, nil, fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+		pruneEmptyCreatedDirs(createdDirs)
+		return nil, nil, nil, fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
 			"OutputPath":  linkRel,
 			"ProjectRoot": canonRoot,
 		}))
 	}
 
 	if err := symlinkCreate(relTargetOS, linkAbs); err != nil {
+		pruneEmptyCreatedDirs(createdDirs)
 		if isSymlinkDegradableError(err) {
-			return nil, &SymlinkWarning{
+			degraded := &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}
+			return nil, degraded, &SymlinkWarning{
 				LinkPath: linkRel,
 				Message: i18n.GetWithParams("SkillSymlinkSkippedDegraded", map[string]interface{}{
 					"LinkPath": linkRel,
@@ -694,10 +718,47 @@ func ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTargetOS, relTargetSl
 				Err: err,
 			}, nil
 		}
-		return nil, nil, fmt.Errorf("create relative symlink %q -> %q: %w", linkRel, relTargetSlash, err)
+		return nil, nil, nil, fmt.Errorf("create relative symlink %q -> %q: %w", linkRel, relTargetSlash, err)
 	}
 
-	return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil
+	return &ManagedSymlink{LinkPath: linkRel, Target: relTargetSlash}, nil, nil, nil
+}
+
+// missingAncestorDirsWithinRoot 在 MkdirAll 前记录 canonRoot 内尚不存在的父目录链（从深到浅），
+// 供软链降级或失败时精准回滚新建的空目录。
+func missingAncestorDirsWithinRoot(canonRoot, dir string) []string {
+	var missing []string
+	cur := filepath.Clean(dir)
+	cleanRoot := filepath.Clean(canonRoot)
+	for cur != cleanRoot {
+		rel, err := filepath.Rel(cleanRoot, cur)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			break
+		}
+		if _, statErr := os.Lstat(cur); os.IsNotExist(statErr) {
+			missing = append(missing, cur)
+		} else {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return missing
+}
+
+func pruneEmptyCreatedDirs(dirs []string) {
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 {
+			break
+		}
+		if removeErr := os.Remove(dir); removeErr != nil {
+			break
+		}
+	}
 }
 
 func removeManagedSymlink(canonRoot string, prev ManagedSymlink, prevPrimary string) (bool, *SymlinkWarning) {
@@ -945,6 +1006,14 @@ func isHistoricalManagedSymlink(projectRoot, manifestPath, directTarget, directR
 				continue
 			}
 			if isManagedExistingSymlink(currentTarget, directTarget, prevPrimary, item) {
+				return true
+			}
+		}
+		for _, item := range manifest.ManagedChildSymlinks {
+			if normalizeManifestSlashPath(item.LinkPath) != directRel {
+				continue
+			}
+			if isManagedExistingSymlink(currentTarget, directTarget, "", item) {
 				return true
 			}
 		}

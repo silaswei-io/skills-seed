@@ -28,7 +28,9 @@ type Manifest struct {
 	TemplatesHash         string           `json:"templates_hash"`
 	OutputFiles           []ManifestFile   `json:"output_files"`
 	ManagedSymlinks       []ManagedSymlink `json:"managed_symlinks,omitempty"`
-	ManagedChildSymlinks  []ManagedSymlink `json:"managed_child_symlinks,omitempty"` // 工作区开启 workspace.expose_child_skills 时登记的子仓技能受管相对软链
+	DegradedSymlinks      []ManagedSymlink `json:"degraded_symlinks,omitempty"`       // Windows/受限环境软链权限降级记录，避免重复 sync 陷入死循环
+	ManagedChildSymlinks  []ManagedSymlink `json:"managed_child_symlinks,omitempty"`  // 工作区开启 workspace.expose_child_skills 时登记的子仓技能受管相对软链
+	DegradedChildSymlinks []ManagedSymlink `json:"degraded_child_symlinks,omitempty"` // 工作区子仓软链权限降级记录，保持降级幂等
 }
 
 // ManagedSymlink 描述 manifest 登记的一条受管相对软链镜像。

@@ -304,7 +304,7 @@ func buildDirectoryOverview(
 		if summary == "" {
 			summary = formatBucketSummary(bucket.childDirs, methodNames, patternHints, locale)
 		}
-		summary = truncateRunes(summary, maxInlineDirSummaryRunes)
+		summary = conciseSingleSentence(summary, maxInlineDirSummaryRunes)
 		rows = append(rows, scoredRow{
 			row: directoryOverviewRow{
 				Path:      bucket.path,
@@ -561,7 +561,7 @@ func buildDirectoryOverviewFromKnowledge(profile *domain.ProjectProfile, pattern
 		}
 		rows = append(rows, directoryOverviewRow{
 			Path:    d,
-			Summary: truncateRunes(summary, maxInlineDirSummaryRunes),
+			Summary: conciseSingleSentence(summary, maxInlineDirSummaryRunes),
 		})
 	}
 	return rows
@@ -719,7 +719,9 @@ func selectReusableEntries(
 		if deg := inDegreeByFileSym[fileSymKey]; deg > 0 {
 			score += float64(minInt(deg, 20)) * 1.5
 		}
-		guidanceRaw := stringx.FirstNonBlank(m.Usage, m.Description)
+		descFull := collapseWhitespace(m.Description)
+		usageFull := collapseWhitespace(m.Usage)
+		guidanceRaw := stringx.FirstNonBlank(usageFull, descFull)
 		if hasAnySignal(guidanceRaw, reusableGuardrailSignals) {
 			score += 8
 		}
@@ -735,6 +737,8 @@ func selectReusableEntries(
 			Name:          strings.TrimSpace(m.Name),
 			Location:      loc,
 			Guidance:      conciseSingleSentence(guidanceRaw, maxInlineGuidanceRunes),
+			Description:   descFull,
+			Usage:         usageFull,
 			Function:      collapseWhitespace(m.Function),
 			Prerequisites: collapseWhitespace(m.Prerequisites),
 			Returns:       collapseWhitespace(m.Returns),
@@ -805,7 +809,7 @@ func selectReusableEntries(
 	})
 
 	for _, item := range scored {
-		if item.entry.Function != "" || item.entry.Prerequisites != "" || item.entry.Returns != "" {
+		if item.entry.HasContractDetail() {
 			allContracts = append(allContracts, item.entry)
 		}
 	}
@@ -820,13 +824,16 @@ func selectReusableEntries(
 }
 
 // selectConstraintsAndPatterns 选出 Top 5-8 高风险防踩坑边界与关键业务约束内联至 SKILL.md，
-// 同时将全部模式按稳定分类组织至 references/constraints.md（零丢失 Top 8 的完整锚点、范围、硬约束规则与反例），
-// 并预备一份完整内联视图（inlinedExpanded），在 constraints.md 体量不足独立成页时无损内联回 SKILL.md。
+// 同时将全部模式按稳定分类组织至 references/constraints.md（零丢失全部锚点、符号、范围、硬约束描述/规则与反例），
+// 并预备一份全量无损内联视图（inlinedExpanded，覆盖全部 scored 模式，不受 8 条上限或微文件阈值漂移截断）。
+// 当 includeEngineeringRules 为 false（如 architecture.md 已同页内联至 SKILL.md）时，
+// 不重复向约束节追加非命令类工程规则，避免在 SKILL.md 连续两节重复渲染。
 func selectConstraintsAndPatterns(
 	patterns []domain.Pattern,
 	engineeringRules []domain.EngineeringRule,
 	inlinedMethodKeys map[string]bool,
 	locale string,
+	includeEngineeringRules bool,
 ) (inlined []inlineConstraintItem, inlinedExpanded []inlineConstraintItem, allGroups []referencePatternGroup, remainingCount int) {
 	type scoredPattern struct {
 		pattern domain.Pattern
@@ -877,12 +884,17 @@ func selectConstraintsAndPatterns(
 
 		badge := constraintBadge(hard, highRisk, locale)
 		collapsedStatement := collapseWhitespace(statement)
+		allAnchors := patternAnchorLocations(p, 0)
+		previewAnchors := allAnchors
+		if len(previewAnchors) > 2 {
+			previewAnchors = previewAnchors[:2]
+		}
 		refItem := referencePatternItem{
 			Title:               strings.TrimSpace(p.Name),
 			Badge:               badge,
 			Statement:           collapsedStatement,
 			Scope:               strings.TrimSpace(p.ScopePath),
-			Locations:           patternAnchorLocations(p, 4),
+			Locations:           allAnchors,
 			HardConstraint:      hard,
 			HighRiskOperational: highRisk,
 		}
@@ -891,6 +903,11 @@ func selectConstraintsAndPatterns(
 			refItem.BadExample = collapseWhitespace(p.BadExample)
 			if strings.EqualFold(refItem.Rule, refItem.Statement) {
 				refItem.Rule = ""
+			}
+			// 硬约束同时存在 Rule 与 Description 时，完整保留 Description 上下文说明，避免信息丢失。
+			desc := collapseWhitespace(p.Description)
+			if desc != "" && !strings.EqualFold(desc, refItem.Statement) && !strings.EqualFold(desc, refItem.Rule) {
+				refItem.Description = desc
 			}
 		}
 
@@ -902,7 +919,7 @@ func selectConstraintsAndPatterns(
 				Title:               strings.TrimSpace(p.Name),
 				Badge:               badge,
 				Summary:             conciseSingleSentence(statement, maxInlineConstraintRunes),
-				Anchors:             patternAnchorLocations(p, 2),
+				Anchors:             previewAnchors,
 				HardConstraint:      hard,
 				HighRiskOperational: highRisk,
 			},
@@ -949,20 +966,22 @@ func selectConstraintsAndPatterns(
 	for i, sp := range scored {
 		if selected[i] {
 			inlined = append(inlined, sp.item)
-			inlinedExpanded = append(inlinedExpanded, inlineConstraintItem{
-				Title:               sp.refItem.Title,
-				Badge:               sp.refItem.Badge,
-				Summary:             sp.refItem.Statement,
-				Scope:               sp.refItem.Scope,
-				Anchors:             sp.refItem.Locations,
-				Rule:                sp.refItem.Rule,
-				BadExample:          sp.refItem.BadExample,
-				HardConstraint:      sp.refItem.HardConstraint,
-				HighRiskOperational: sp.refItem.HighRiskOperational,
-			})
 		} else {
 			remainingCount++
 		}
+		// 无条件收集全量 scored 模式至 inlinedExpanded，消除与微文件行数阈值的脆弱耦合。
+		inlinedExpanded = append(inlinedExpanded, inlineConstraintItem{
+			Title:               sp.refItem.Title,
+			Badge:               sp.refItem.Badge,
+			Summary:             sp.refItem.Statement,
+			Description:         sp.refItem.Description,
+			Scope:               sp.refItem.Scope,
+			Anchors:             sp.refItem.Locations,
+			Rule:                sp.refItem.Rule,
+			BadExample:          sp.refItem.BadExample,
+			HardConstraint:      sp.refItem.HardConstraint,
+			HighRiskOperational: sp.refItem.HighRiskOperational,
+		})
 		cat := string(sp.pattern.Category)
 		if cat == "" {
 			cat = "other"
@@ -970,35 +989,42 @@ func selectConstraintsAndPatterns(
 		byCategory[cat] = append(byCategory[cat], sp.refItem)
 	}
 
-	// 若源码模式不足 8 条，补充非命令类的权威工程规则进入内联约束，确保高价值边界 1 跳可见。
-	for _, rule := range engineeringRules {
-		if len(inlined) >= maxInlineConstraints {
-			break
-		}
-		if rule.CommandPolicy != "" || strings.TrimSpace(rule.Rule) == "" {
-			continue
-		}
-		anchors := make([]string, 0, 2)
-		if src := strings.TrimSpace(rule.Source); src != "" {
-			anchors = append(anchors, src)
-		}
-		for _, ev := range rule.Evidence {
-			if len(anchors) >= 2 {
+	// 仅当 architecture.md 独立落盘时，补充非命令类权威工程规则进入内联约束，确保 1 跳可见且不与同页内联架构节重复。
+	if includeEngineeringRules {
+		for _, rule := range engineeringRules {
+			if len(inlined) >= maxInlineConstraints {
 				break
 			}
-			if cleaned := strings.TrimSpace(ev); cleaned != "" {
-				anchors = appendUnique(anchors, cleaned)
+			if rule.CommandPolicy != "" || strings.TrimSpace(rule.Rule) == "" {
+				continue
 			}
+			anchors := make([]patternAnchor, 0, 2)
+			seenLoc := make(map[string]bool, 2)
+			addRuleAnchor := func(raw string) {
+				cleaned := strings.TrimSpace(raw)
+				if cleaned == "" || seenLoc[cleaned] {
+					return
+				}
+				seenLoc[cleaned] = true
+				anchors = append(anchors, patternAnchor{Location: cleaned})
+			}
+			addRuleAnchor(rule.Source)
+			for _, ev := range rule.Evidence {
+				if len(anchors) >= 2 {
+					break
+				}
+				addRuleAnchor(ev)
+			}
+			ruleItem := inlineConstraintItem{
+				Title:          stringx.FirstNonBlank(rule.Title, rule.Source),
+				Badge:          constraintBadge(true, false, locale),
+				Summary:        conciseSingleSentence(rule.Rule, maxInlineConstraintRunes),
+				Anchors:        anchors,
+				HardConstraint: true,
+			}
+			inlined = append(inlined, ruleItem)
+			inlinedExpanded = append(inlinedExpanded, ruleItem)
 		}
-		ruleItem := inlineConstraintItem{
-			Title:          stringx.FirstNonBlank(rule.Title, rule.Source),
-			Badge:          constraintBadge(true, false, locale),
-			Summary:        conciseSingleSentence(rule.Rule, maxInlineConstraintRunes),
-			Anchors:        anchors,
-			HardConstraint: true,
-		}
-		inlined = append(inlined, ruleItem)
-		inlinedExpanded = append(inlinedExpanded, ruleItem)
 	}
 
 	categoryOrder := []string{
@@ -1053,8 +1079,8 @@ func buildProfileOverviewSection(profile *domain.ProjectProfile) *profileOvervie
 		Dependencies:      profile.Dependencies,
 		ConfigPatterns:    profile.ConfigPatterns,
 		FrameworkPatterns: profile.FrameworkPatterns,
-		DataFlow:          collapseWhitespace(profile.DataFlow),
-		DependencyGraph:   collapseWhitespace(profile.DependencyGraph),
+		DataFlow:          preserveStructuredText(profile.DataFlow),
+		DependencyGraph:   preserveStructuredText(profile.DependencyGraph),
 		Layers:            profile.Layers,
 		KeyModules:        keyModules,
 	}
@@ -1107,9 +1133,7 @@ func disambiguatedModuleName(name, rawPath string) string {
 
 func buildOnDemandReferences(
 	locale string,
-	hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc bool,
-	idlSummary idlContractSummary,
-	bindingsSummary bindingsSummary,
+	hasEntriesDoc, hasConstraintsDoc, hasArchitectureDoc, hasIDLDoc, hasBindingsDoc bool,
 ) []skills.ReferenceItem {
 	items := make([]skills.ReferenceItem, 0, 5)
 	if hasEntriesDoc {
@@ -1133,14 +1157,14 @@ func buildOnDemandReferences(
 			Path:        "./references/architecture.md",
 		})
 	}
-	if !idlSummary.Empty() {
+	if hasIDLDoc {
 		items = append(items, skills.ReferenceItem{
 			Title:       generatorText(locale, "GeneratorProfileReferenceIDLContractsTitle"),
 			Description: generatorText(locale, "GeneratorProfileReferenceIDLContractsDescription"),
 			Path:        "./references/idl-contracts.md",
 		})
 	}
-	if !bindingsSummary.Empty() {
+	if hasBindingsDoc {
 		items = append(items, skills.ReferenceItem{
 			Title:       generatorText(locale, "GeneratorProfileReferenceBindingsSummaryTitle"),
 			Description: generatorText(locale, "GeneratorProfileReferenceBindingsSummaryDescription"),
@@ -1166,28 +1190,81 @@ func constraintBadge(hard, highRisk bool, locale string) string {
 	return ""
 }
 
-func patternAnchorLocations(p domain.Pattern, limit int) []string {
-	out := make([]string, 0, limit)
-	add := func(raw string) {
-		if len(out) >= limit {
-			return
-		}
+// patternAnchorLocations 提取模式关联的源码锚点（含符号名与类型元数据）。
+// limit <= 0 时不截断，完整保留全部唯一锚点；limit > 0 时按上限截断供紧凑摘要使用。
+func patternAnchorLocations(p domain.Pattern, limit int) []patternAnchor {
+	capHint := len(p.EvidenceLocations) + 1
+	if limit > 0 && limit < capHint {
+		capHint = limit
+	}
+	out := make([]patternAnchor, 0, capHint)
+	indexByLoc := make(map[string]int, capHint)
+	add := func(raw, symbol, kind string) {
 		loc, _, _ := normalizeBusinessMethodLocation(raw)
 		if loc == "" {
 			return
 		}
-		out = appendUnique(out, loc)
+		sym := strings.TrimSpace(symbol)
+		k := strings.TrimSpace(kind)
+		if idx, exists := indexByLoc[loc]; exists {
+			if out[idx].Symbol == "" && sym != "" {
+				out[idx].Symbol = sym
+			}
+			if out[idx].Kind == "" && k != "" {
+				out[idx].Kind = k
+			}
+			return
+		}
+		if limit > 0 && len(out) >= limit {
+			return
+		}
+		indexByLoc[loc] = len(out)
+		out = append(out, patternAnchor{
+			Location: loc,
+			Symbol:   sym,
+			Kind:     k,
+		})
 	}
 	for _, ev := range p.EvidenceLocations {
-		add(ev.DisplayLocation())
+		add(ev.DisplayLocation(), ev.Symbol, ev.Kind)
 	}
 	if p.BusinessMethod != nil {
-		add(p.BusinessMethod.DisplayLocation())
+		add(p.BusinessMethod.DisplayLocation(), p.BusinessMethod.Name, p.BusinessMethod.Type)
 	}
 	if len(out) == 0 && strings.TrimSpace(p.ScopePath) != "" {
-		add(p.ScopePath)
+		add(p.ScopePath, "", "")
 	}
 	return out
+}
+
+// preserveStructuredText 保留多行结构化文本（如 ASCII 数据流/依赖图）的换行结构，
+// 单行文本则做常规空白规范化，避免多行拓扑被压平为单行。
+func preserveStructuredText(raw string) string {
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	trimmed := strings.TrimSpace(normalized)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "\n") {
+		return collapseWhitespace(trimmed)
+	}
+	lines := strings.Split(trimmed, "\n")
+	out := make([]string, 0, len(lines))
+	blank := false
+	for _, line := range lines {
+		rightTrimmed := strings.TrimRight(line, " \t")
+		if strings.TrimSpace(rightTrimmed) == "" {
+			if !blank {
+				out = append(out, "")
+				blank = true
+			}
+			continue
+		}
+		blank = false
+		out = append(out, rightTrimmed)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 func patternPrimaryDir(p domain.Pattern) string {

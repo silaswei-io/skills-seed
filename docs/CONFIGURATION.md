@@ -271,6 +271,7 @@ skills-seed init --workspace --provider anthropic --skills-dir .agents/skills --
 | `.skills-seed/store/project.db` | patterns、质量指标、文件指纹等持久化索引 |
 | `.skills-seed/store/documents/` | 画像、规范、语义基线（`semantic-baseline.json`）与变更记录 |
 | `.skills-seed/cache/commands/<command>/state.json` | 未完成命令的可恢复 checkpoint |
+| `.skills-seed/cache/generated-skills/<target>/manifest.json` | 已生成 Skills 的版本、模板、知识哈希与受管软链清单（不受 `reset --runtime` 清理） |
 | `.skills-seed/runtime/logs/` | 显式设置 `logging.enabled: true` 后写入的文件日志 |
 | `.skills-seed/runtime/rendered-prompts/` | 渲染后的 prompt 与 manifest |
 | `.skills-seed/runtime/agent-outputs/` | LLM 原始输出归档 |
@@ -279,7 +280,7 @@ skills-seed init --workspace --provider anthropic --skills-dir .agents/skills --
 
 | 字段 | 默认值 | 说明 |
 |---|---:|---|
-| `enabled` | `false` | 是否写入 runtime 文件日志；只读命令（如 `status`、`sync --dry-run`）不产生文件日志 |
+| `enabled` | `false` | 是否写入 runtime 文件日志；只读命令（如 `status`、`codegraph`、`sync --dry-run`）不产生文件日志 |
 | `level` | `DEBUG` | 日志级别：`DEBUG`、`INFO`、`WARN`、`ERROR` |
 | `logs_path` | `runtime/logs` | 日志目录，必须为 `.skills-seed` 内的安全相对子目录 |
 | `max_log_files` | `30` | 最多保留的日志文件数量，超过后自动清理旧日志 |

@@ -154,3 +154,21 @@ func TestNewContainerRejectsSymlinkedSnapshotsRemoval(t *testing.T) {
 	require.Nil(t, cont)
 	require.FileExists(t, sentinel, "opening container must never remove external directory through cache symlink")
 }
+
+func TestNewContainerWithOptionsReadOnlyHasZeroDiskSideEffects(t *testing.T) {
+	projectRoot := t.TempDir()
+	seedPath := filepath.Join(projectRoot, ".skills-seed")
+	snapshotsDir := filepath.Join(seedPath, "cache", "snapshots")
+	require.NoError(t, os.MkdirAll(snapshotsDir, 0o755))
+	snapshotFile := filepath.Join(snapshotsDir, "legacy.json")
+	require.NoError(t, os.WriteFile(snapshotFile, []byte(`{}`), 0o644))
+
+	// P1-7: 只读容器模式绝不自动创建默认 config.yaml，也绝不删除 cache/snapshots。
+	cont, err := NewContainerWithOptions(context.Background(), seedPath, Options{ReadOnly: true})
+	require.NoError(t, err)
+	defer cont.Close()
+
+	require.False(t, cont.ConfigRepo.HasConfigFile())
+	require.NoFileExists(t, filepath.Join(seedPath, "config.yaml"))
+	require.FileExists(t, snapshotFile)
+}

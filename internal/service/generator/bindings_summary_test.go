@@ -246,10 +246,14 @@ func TestBindingsSummaryHandlesX8664ArchDedupAndStructTagBackticksSafely(t *test
 		NavigationHash:  "tag-wrap-hash",
 	}))
 
-	summaryDoc := readGeneratedFile(t, outDir, "references", "bindings-summary.md")
-	require.Contains(t, summaryDoc, "api_linux_x86_64.go")
-	require.Contains(t, summaryDoc, "deduplicated 2 arch/OS variants")
-	require.Contains(t, summaryDoc, "CallWithInlineStruct")
-	require.Contains(t, summaryDoc, "InlineAlias")
+	// 小体量单文件生成绑定落入微文件阈值，经统一 ReferenceDoc 管线自动无损内联至 SKILL.md（0 微文件、0 断链）。
+	require.NoFileExists(t, filepath.Join(outDir, "references", "bindings-summary.md"))
+	skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
+	require.NotContains(t, skillDoc, "./references/bindings-summary.md")
+	require.Contains(t, skillDoc, "api_linux_x86_64.go")
+	require.Contains(t, skillDoc, "deduplicated 2 arch/OS variants")
+	require.Contains(t, skillDoc, "CallWithInlineStruct")
+	require.Contains(t, skillDoc, "InlineAlias")
+	require.Zero(t, skilloutput.AuditGeneratedQuality(outDir, nil, nil).MicroFiles)
 	assertNoBrokenMarkdownLinks(t, outDir)
 }

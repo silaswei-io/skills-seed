@@ -15,7 +15,9 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/boltdb"
 	workflowstore "github.com/silaswei-io/skills-seed/internal/infra/storage/workflow"
+	workspacestore "github.com/silaswei-io/skills-seed/internal/infra/storage/workspace"
 	"github.com/silaswei-io/skills-seed/internal/runtimecontext"
+	"github.com/silaswei-io/skills-seed/internal/service/skilloutput"
 	workflowsvc "github.com/silaswei-io/skills-seed/internal/service/workflow"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 	"github.com/silaswei-io/skills-seed/internal/test/mocks"
@@ -1194,4 +1196,86 @@ func TestGenerateWorkspaceSkillsExposeChildSkillsOptInAndCleanup(t *testing.T) {
 	_, err = os.Lstat(filepath.Join(root, ".claude", "skills", "backend-dev"))
 	require.True(t, os.IsNotExist(err))
 	require.FileExists(t, filepath.Join(backendSkill, "SKILL.md"))
+}
+
+func TestGenerateWorkspaceSkillsCrossProjectRulesMicroGuardrailAndImpactRoutesExcluded(t *testing.T) {
+	t.Run("impact routes alone do not generate empty cross-project-rules.md", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "backend", "api"), 0o755))
+		seedPath := filepath.Join(root, ".skills-seed")
+		repo, err := config.NewRepository(seedPath, "zh-CN")
+		require.NoError(t, err)
+		cfg := repo.Get()
+		cfg.Project.Name = "suite"
+		cfg.Project.Mode = domain.ModeWorkspace
+		cfg.Project.RootPath = root
+		cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+			{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+		}
+		require.NoError(t, repo.Update(cfg))
+
+		profileRepo := workspacestore.NewProfileRepository(seedPath)
+		require.NoError(t, profileRepo.Save(context.Background(), &domain.WorkspaceProfile{
+			Name:     "suite",
+			RootPath: root,
+			Projects: []domain.WorkspaceProject{{ID: "backend", Path: "backend", Type: "backend", Language: "go"}},
+			ImpactRoutes: []domain.WorkspaceRoute{
+				{PathPattern: "backend/api/**", ProjectIDs: []string{"backend"}, Reason: "API surface"},
+			},
+		}))
+
+		svc := NewWorkspaceGenerator(skills.NewLoader("zh-CN"), repo, profileRepo, nil, nil, nil)
+		require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+		rootSkillDir := filepath.Join(root, ".agents", "skills", "suite-workspace-dev")
+		require.NoFileExists(t, filepath.Join(rootSkillDir, "references", "cross-project-rules.md"))
+		skillMD := readGeneratedFile(t, rootSkillDir, "SKILL.md")
+		require.NotContains(t, skillMD, "./references/cross-project-rules.md")
+		overviewMD := readGeneratedFile(t, rootSkillDir, "references", "workspace-overview.md")
+		require.Contains(t, overviewMD, "backend/api/**")
+		require.Zero(t, skilloutput.AuditGeneratedQuality(rootSkillDir, nil, nil).MicroFiles)
+	})
+
+	t.Run("micro cross-project rules are inlined losslessly without micro-file or dead link", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "backend"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# Rules\n"), 0o644))
+		seedPath := filepath.Join(root, ".skills-seed")
+		repo, err := config.NewRepository(seedPath, "en-US")
+		require.NoError(t, err)
+		cfg := repo.Get()
+		cfg.Project.Name = "suite"
+		cfg.Project.Mode = domain.ModeWorkspace
+		cfg.Project.RootPath = root
+		cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+			{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+		}
+		require.NoError(t, repo.Update(cfg))
+
+		specRepo := workspacestore.NewSpecRepository(seedPath)
+		require.NoError(t, specRepo.Save(context.Background(), &domain.WorkspaceSpec{
+			Rules: []domain.WorkspaceRule{
+				{
+					Title:       "Contract First",
+					Description: "Update shared schema before consumer adapters.",
+					Source:      "AGENTS.md",
+					Evidence:    []string{"AGENTS.md"},
+					Authority:   domain.WorkspaceRuleAuthorityRepository,
+				},
+			},
+		}))
+
+		svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, specRepo, nil, nil)
+		require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+		rootSkillDir := filepath.Join(root, ".agents", "skills", "suite-workspace-dev")
+		require.NoFileExists(t, filepath.Join(rootSkillDir, "references", "cross-project-rules.md"))
+		skillMD := readGeneratedFile(t, rootSkillDir, "SKILL.md")
+		require.NotContains(t, skillMD, "./references/cross-project-rules.md")
+		require.Contains(t, skillMD, "Contract First")
+		require.Contains(t, skillMD, "Update shared schema before consumer adapters.")
+		audit := skilloutput.AuditGeneratedQuality(rootSkillDir, nil, nil)
+		require.Zero(t, audit.MicroFiles)
+		require.Zero(t, audit.BrokenLinks)
+	})
 }

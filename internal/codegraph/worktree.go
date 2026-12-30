@@ -220,6 +220,16 @@ func resolveWorktreeLink(ctx context.Context, targetRoot string, depth int) (*Wo
 		if err != nil || mainTop == "" {
 			return nil, err
 		}
+		// 若从 superproject linked worktree 内的 submodule 再建直接 worktree，继续链式解析到主 superproject 对应的主 submodule。
+		if isSubmodule {
+			chained, chainErr := resolveWorktreeLink(ctx, mainTop, depth+1)
+			if chainErr != nil {
+				return nil, chainErr
+			}
+			if chained != nil {
+				mainTop = chained.MainTop
+			}
+		}
 		mainRoot, err := mapSubpathToMain(mainTop, relToTop, canonTarget)
 		if err != nil {
 			return nil, err
@@ -268,6 +278,7 @@ func resolveWorktreeLink(ctx context.Context, targetRoot string, depth int) (*Wo
 		return nil, err
 	}
 	// 若主仓对应的 submodule 目录存在，进一步校验其确实为该主 superproject 下的合法 submodule 工作树。
+	// 若主仓 submodule 仅为空占位目录（未初始化，缺少 .git），返回主仓缺索引错误而非安全错误。
 	if info, statErr := os.Lstat(mainSubTop); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return nil, &WorktreeIndexError{
@@ -276,10 +287,25 @@ func resolveWorktreeLink(ctx context.Context, targetRoot string, depth int) (*Wo
 				Detail:   fmt.Sprintf("main submodule root %q is not a regular directory", mainSubTop),
 			}
 		}
-		if err := ensureNotSymlink(filepath.Join(mainSubTop, ".git"), "main submodule .git entry"); err != nil {
-			return nil, err
+		mainSubGitPath := filepath.Join(mainSubTop, ".git")
+		gitInfo, gitStatErr := os.Lstat(mainSubGitPath)
+		if gitStatErr != nil {
+			if os.IsNotExist(gitStatErr) {
+				return nil, &WorktreeIndexError{
+					Kind:     ErrWorktreeMainIndexNotFound,
+					MainRoot: mainSubTop,
+				}
+			}
+			return nil, gitStatErr
 		}
-		checkTop, topErr := runGit(ctx, mainSubTop, "rev-parse", "--show-toplevel")
+		if gitInfo.Mode()&os.ModeSymlink != 0 {
+			return nil, &WorktreeIndexError{
+				Kind:     ErrWorktreeUnsafePath,
+				MainRoot: mainSubTop,
+				Detail:   fmt.Sprintf("main submodule .git entry %q must not be a symlink", mainSubGitPath),
+			}
+		}
+		checkTop, topErr := defaultGitRunner.revParse(ctx, mainSubTop, "--show-toplevel")
 		if topErr != nil || !samePathString(checkTop, mainSubTop) {
 			return nil, &WorktreeIndexError{
 				Kind:     ErrWorktreeUnsafePath,
@@ -287,7 +313,7 @@ func resolveWorktreeLink(ctx context.Context, targetRoot string, depth int) (*Wo
 				Detail:   fmt.Sprintf("main submodule %q failed git toplevel verification", mainSubTop),
 			}
 		}
-		checkSuper, superErr := runGit(ctx, mainSubTop, "rev-parse", "--show-superproject-working-tree")
+		checkSuper, superErr := defaultGitRunner.revParse(ctx, mainSubTop, "--show-superproject-working-tree")
 		if superErr != nil || !samePathString(checkSuper, superLink.MainRoot) {
 			return nil, &WorktreeIndexError{
 				Kind:     ErrWorktreeUnsafePath,
@@ -334,10 +360,11 @@ func resolveMainTopFromPorcelain(ctx context.Context, currentTop, canonCommonDir
 
 	rawMainTop := first.path
 	isSubmodule := false
-	// submodule 的共享目录（<super>/.git/modules/<name>）配置了 core.worktree 时，
-	// git worktree list --porcelain 的首条 worktree 路径会输出 gitdir 本身，需要结合 core.worktree 解析主工作树。
+	// submodule 的共享目录（<super>/.git/modules/<name> 或 <main>/.git/worktrees/<wt>/modules/<name>）
+	// 配置了 core.worktree 时，git worktree list --porcelain 的首条 worktree 路径会输出 gitdir 本身，
+	// 仅允许通过 --local 读取本地仓库配置解析主工作树，防止全局配置或环境变量劫持。
 	if samePathString(rawMainTop, canonCommonDir) {
-		coreWorktree, cfgErr := runGit(ctx, "", "--git-dir", canonCommonDir, "config", "--get", "core.worktree")
+		coreWorktree, cfgErr := defaultGitRunner.localConfigGet(ctx, canonCommonDir, "core.worktree")
 		if cfgErr == nil && coreWorktree != "" {
 			resolved := coreWorktree
 			if !filepath.IsAbs(resolved) {
@@ -436,7 +463,8 @@ func parseWorktreeListPorcelain(output string) []porcelainWorktree {
 	return entries
 }
 
-// superprojectRootFromModulesDir 在 commonDir 位于 <super>/.git/modules/<...> 结构内时推导所属 superproject 根目录。
+// superprojectRootFromModulesDir 在 commonDir 位于 <super>/.git/modules/<...> 或
+// <main>/.git/worktrees/<wt>/modules/<...> 结构内时推导所属 superproject 工作树根目录。
 func superprojectRootFromModulesDir(commonDir string) (string, bool) {
 	cleaned := filepath.Clean(commonDir)
 	for cur := cleaned; ; {
@@ -444,14 +472,52 @@ func superprojectRootFromModulesDir(commonDir string) (string, bool) {
 		if parent == cur {
 			return "", false
 		}
-		if filepath.Base(cur) == "modules" && filepath.Base(parent) == ".git" {
-			superRoot := filepath.Dir(parent)
-			if superRoot != "" && superRoot != parent {
-				return superRoot, true
+		if filepath.Base(cur) == "modules" {
+			if filepath.Base(parent) == ".git" {
+				superRoot := filepath.Dir(parent)
+				if superRoot != "" && superRoot != parent {
+					return superRoot, true
+				}
+			}
+			grandParent := filepath.Dir(parent)
+			greatGrandParent := filepath.Dir(grandParent)
+			if filepath.Base(grandParent) == "worktrees" && filepath.Base(greatGrandParent) == ".git" {
+				if wtRoot, ok := worktreeRootFromGitDirMetadata(parent); ok {
+					return wtRoot, true
+				}
 			}
 		}
 		cur = parent
 	}
+}
+
+// worktreeRootFromGitDirMetadata 读取 <main>/.git/worktrees/<wt>/gitdir 还原对应 superproject worktree 根目录。
+func worktreeRootFromGitDirMetadata(wtGitDir string) (string, bool) {
+	metaPath := filepath.Join(wtGitDir, "gitdir")
+	info, err := os.Lstat(metaPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", false
+	}
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		return "", false
+	}
+	raw := strings.TrimSpace(string(data))
+	if raw == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(wtGitDir, raw)
+	}
+	raw = filepath.Clean(raw)
+	if filepath.Base(raw) != ".git" {
+		return "", false
+	}
+	root := filepath.Dir(raw)
+	if root == "" || root == raw {
+		return "", false
+	}
+	return root, true
 }
 
 func mapSubpathToMain(mainBase, relPath, currentTarget string) (string, error) {
@@ -584,12 +650,45 @@ func validateReadOnlyIndexDir(mainRoot string) (string, error) {
 }
 
 func inspectWorktreeStaleness(ctx context.Context, targetRoot, mainRoot string) (headDiverged bool, dirtyCount int) {
-	wtHead, errWt := runGit(ctx, targetRoot, "rev-parse", "HEAD")
-	mainHead, errMain := runGit(ctx, mainRoot, "rev-parse", "HEAD")
-	if errWt == nil && errMain == nil && wtHead != "" && mainHead != "" && wtHead != mainHead {
-		headDiverged = true
+	targetCommonRaw, errTargetCommon := defaultGitRunner.revParse(ctx, targetRoot, "--git-common-dir")
+	mainCommonRaw, errMainCommon := defaultGitRunner.revParse(ctx, mainRoot, "--git-common-dir")
+	sameRepo := false
+	if errTargetCommon == nil && errMainCommon == nil && targetCommonRaw != "" && mainCommonRaw != "" {
+		targetCommon, errA := canonicalGitPath(targetRoot, targetCommonRaw)
+		mainCommon, errB := canonicalGitPath(mainRoot, mainCommonRaw)
+		if errA == nil && errB == nil && sameDirectory(targetCommon, mainCommon) {
+			sameRepo = true
+		}
 	}
-	statusOut, errStatus := runGit(ctx, targetRoot, "status", "--porcelain", "--untracked-files=normal", "--", ".")
+
+	mainHead, errMain := defaultGitRunner.headCommit(ctx, mainRoot)
+	if sameRepo {
+		wtHead, errWt := defaultGitRunner.headCommit(ctx, targetRoot)
+		switch {
+		case (errWt == nil) != (errMain == nil):
+			// 一方处于无提交的 orphan 分支而另一方已有 HEAD，视为分叉。
+			headDiverged = true
+		case errWt == nil && errMain == nil && wtHead != mainHead:
+			headDiverged = true
+		}
+	} else {
+		// worktree 内 submodule 尚未初始化（targetRoot 属于 superproject，mainRoot 为已初始化 submodule）时，
+		// 改用 superproject HEAD 的 gitlink 提交与主仓 submodule HEAD 比较，避免不同仓库 SHA 误报分叉。
+		if targetTop, errTop := defaultGitRunner.revParse(ctx, targetRoot, "--show-toplevel"); errTop == nil && targetTop != "" {
+			if mainTop, errMTop := defaultGitRunner.revParse(ctx, mainRoot, "--show-toplevel"); errMTop == nil && samePathString(mainTop, mainRoot) && !samePathString(targetTop, targetRoot) {
+				if subRel, relErr := relativeWithinNoSymlink(targetTop, targetRoot); relErr == nil && subRel != "" && subRel != "." {
+					linkCommit, errLink := defaultGitRunner.gitlinkCommit(ctx, targetTop, subRel)
+					if errMain == nil && mainHead != "" {
+						if errLink != nil || linkCommit == "" || linkCommit != mainHead {
+							headDiverged = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	statusOut, errStatus := defaultGitRunner.statusPorcelain(ctx, targetRoot)
 	if errStatus == nil && statusOut != "" {
 		for _, line := range strings.Split(statusOut, "\n") {
 			if strings.TrimSpace(line) != "" {
@@ -600,15 +699,21 @@ func inspectWorktreeStaleness(ctx context.Context, targetRoot, mainRoot string) 
 	return headDiverged, dirtyCount
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	gitArgs := make([]string, 0, len(args)+1)
-	gitArgs = append(gitArgs, "--no-optional-locks")
+// gitRunner 收拢所有只读 Git 查询调用：统一净化 GIT_* 环境变量、禁用可选锁与 fsmonitor，
+// 确保隔离 worktree 回退对主仓与当前 worktree 均保持绝对只读且免受外部环境/配置注入影响。
+type gitRunner struct{}
+
+var defaultGitRunner = gitRunner{}
+
+func (g gitRunner) run(ctx context.Context, dir string, args ...string) (string, error) {
+	gitArgs := make([]string, 0, len(args)+3)
+	gitArgs = append(gitArgs, "--no-optional-locks", "-c", "core.fsmonitor=false")
 	gitArgs = append(gitArgs, args...)
 	cmd := exec.CommandContext(ctx, "git", gitArgs...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = sanitizedGitEnv()
+	cmd.Env = g.sanitizedEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -618,7 +723,40 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimRight(stdout.String(), "\r\n"), nil
 }
 
-func sanitizedGitEnv() []string {
+func (g gitRunner) revParse(ctx context.Context, dir string, flags ...string) (string, error) {
+	args := make([]string, 0, len(flags)+1)
+	args = append(args, "rev-parse")
+	args = append(args, flags...)
+	return g.run(ctx, dir, args...)
+}
+
+func (g gitRunner) localConfigGet(ctx context.Context, gitDir, key string) (string, error) {
+	return g.run(ctx, "", "--git-dir", gitDir, "config", "--local", "--get", key)
+}
+
+func (g gitRunner) headCommit(ctx context.Context, dir string) (string, error) {
+	return g.run(ctx, dir, "rev-parse", "--verify", "HEAD")
+}
+
+func (g gitRunner) gitlinkCommit(ctx context.Context, superDir, relPath string) (string, error) {
+	out, err := g.run(ctx, superDir, "ls-tree", "HEAD", "--", filepath.ToSlash(relPath))
+	if err != nil || strings.TrimSpace(out) == "" {
+		return "", err
+	}
+	// git ls-tree 输出格式：160000 commit <sha>\t<path>
+	line := strings.SplitN(out, "\n", 2)[0]
+	fields := strings.Fields(line)
+	if len(fields) >= 3 && fields[0] == "160000" && fields[1] == "commit" {
+		return fields[2], nil
+	}
+	return "", nil
+}
+
+func (g gitRunner) statusPorcelain(ctx context.Context, dir string) (string, error) {
+	return g.run(ctx, dir, "status", "--porcelain", "--untracked-files=normal", "--", ".")
+}
+
+func (g gitRunner) sanitizedEnv() []string {
 	blocked := map[string]bool{
 		"GIT_DIR":                          true,
 		"GIT_WORK_TREE":                    true,
@@ -626,6 +764,15 @@ func sanitizedGitEnv() []string {
 		"GIT_INDEX_FILE":                   true,
 		"GIT_OBJECT_DIRECTORY":             true,
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+		"GIT_CONFIG":                       true,
+		"GIT_CONFIG_GLOBAL":                true,
+		"GIT_CONFIG_SYSTEM":                true,
+		"GIT_CONFIG_NOSYSTEM":              true,
+		"GIT_CONFIG_PARAMETERS":            true,
+		"GIT_CONFIG_COUNT":                 true,
+		"GIT_CEILING_DIRECTORIES":          true,
+		"GIT_DISCOVERY_ACROSS_FILESYSTEM":  true,
+		"GIT_PREFIX":                       true,
 	}
 	env := os.Environ()
 	filtered := make([]string, 0, len(env))
@@ -634,15 +781,24 @@ func sanitizedGitEnv() []string {
 		if eq := strings.IndexByte(kv, '='); eq >= 0 {
 			key = kv[:eq]
 		}
+		normKey := key
 		if runtime.GOOS == "windows" {
-			key = strings.ToUpper(key)
+			normKey = strings.ToUpper(key)
 		}
-		if blocked[key] {
+		if blocked[normKey] || strings.HasPrefix(normKey, "GIT_CONFIG_KEY_") || strings.HasPrefix(normKey, "GIT_CONFIG_VALUE_") {
 			continue
 		}
 		filtered = append(filtered, kv)
 	}
 	return filtered
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return defaultGitRunner.run(ctx, dir, args...)
+}
+
+func sanitizedGitEnv() []string {
+	return defaultGitRunner.sanitizedEnv()
 }
 
 func canonicalExistingDir(dir string) (string, error) {
@@ -700,45 +856,52 @@ func ensureNotSymlink(path, label string) error {
 
 // ensureNoSymlinkSegments 校验 target 严格位于 base 根目录内，且路径上所有已存在的相对段均不是符号链接。
 func ensureNoSymlinkSegments(base, target string) error {
+	_, err := resolveRelativeNoSymlink(base, target)
+	return err
+}
+
+func relativeWithinNoSymlink(base, target string) (string, error) {
+	rel, err := resolveRelativeNoSymlink(base, target)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(filepath.Clean(rel)), nil
+}
+
+// resolveRelativeNoSymlink 规范对齐 base 与 target（兼容 macOS /var 与 /private/var 系统别名差异），
+// 校验 target 严格位于 base 内且 base 之下每个已存在路径段均非符号链接，并返回相对路径。
+func resolveRelativeNoSymlink(base, target string) (string, error) {
 	canonBase, err := canonicalExistingDir(base)
 	if err != nil {
-		return &WorktreeIndexError{
+		return "", &WorktreeIndexError{
 			Kind:   ErrWorktreeUnsafePath,
 			Detail: err.Error(),
 		}
 	}
 	absTarget, err := filepath.Abs(target)
 	if err != nil {
-		return &WorktreeIndexError{
+		return "", &WorktreeIndexError{
 			Kind:   ErrWorktreeUnsafePath,
 			Detail: err.Error(),
 		}
 	}
 	absTarget = filepath.Clean(absTarget)
 	if _, err := projectpath.CanonicalWithinRoot(canonBase, absTarget); err != nil {
-		return &WorktreeIndexError{
+		return "", &WorktreeIndexError{
 			Kind:   ErrWorktreeUnsafePath,
 			Detail: err.Error(),
 		}
 	}
-	// 将 absTarget 的已存在祖先前缀对齐到 canonBase（避免 macOS /var 与 /private/var 的前缀差异干扰相对路径计算）。
-	rel, err := filepath.Rel(canonBase, absTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		// 若 absTarget 使用了系统别名（如 /var -> /private/var），先解析 base 原始路径后再算相对路径。
-		absBase, absErr := filepath.Abs(base)
-		if absErr != nil {
-			return &WorktreeIndexError{Kind: ErrWorktreeUnsafePath, Detail: absErr.Error()}
-		}
-		rel, err = filepath.Rel(filepath.Clean(absBase), absTarget)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return &WorktreeIndexError{
-				Kind:   ErrWorktreeUnsafePath,
-				Detail: fmt.Sprintf("path %q escapes base %q", target, base),
-			}
+
+	rel, ok := relativeFromCanonicalOrRawBase(base, canonBase, absTarget)
+	if !ok {
+		return "", &WorktreeIndexError{
+			Kind:   ErrWorktreeUnsafePath,
+			Detail: fmt.Sprintf("path %q escapes base %q", target, base),
 		}
 	}
 	if rel == "." {
-		return nil
+		return ".", nil
 	}
 	cur := canonBase
 	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
@@ -751,30 +914,60 @@ func ensureNoSymlinkSegments(base, target string) error {
 			if os.IsNotExist(lerr) {
 				break
 			}
-			return lerr
+			return "", lerr
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return &WorktreeIndexError{
+			return "", &WorktreeIndexError{
 				Kind:   ErrWorktreeUnsafePath,
 				Detail: fmt.Sprintf("symlink segment %q is forbidden", cur),
 			}
 		}
 	}
-	return nil
+	return rel, nil
 }
 
-func relativeWithinNoSymlink(base, target string) (string, error) {
-	if err := ensureNoSymlinkSegments(base, target); err != nil {
-		return "", err
+// relativeFromCanonicalOrRawBase 计算 absTarget 相对于 base 的相对路径；
+// 当 base 已规范化为 /private/var/... 而 absTarget 仍以 /var/... 表达时，按从浅到深匹配首个
+// 非符号链接且 EvalSymlinks 等于 canonBase 的祖先目录，既兼容系统前缀别名又不放过根内自指软链。
+func relativeFromCanonicalOrRawBase(rawBase, canonBase, absTarget string) (string, bool) {
+	isInside := func(rel string, err error) bool {
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 	}
-	rel, err := filepath.Rel(base, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", &WorktreeIndexError{
-			Kind:   ErrWorktreeUnsafePath,
-			Detail: fmt.Sprintf("path %q escapes root %q", target, base),
+	if rel, err := filepath.Rel(canonBase, absTarget); isInside(rel, err) {
+		return rel, true
+	}
+	if absBase, err := filepath.Abs(rawBase); err == nil {
+		if rel, err := filepath.Rel(filepath.Clean(absBase), absTarget); isInside(rel, err) {
+			return rel, true
 		}
 	}
-	return filepath.ToSlash(filepath.Clean(rel)), nil
+
+	ancestors := make([]string, 0, 8)
+	for cur := absTarget; ; {
+		ancestors = append(ancestors, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		anc := ancestors[i]
+		info, err := os.Lstat(anc)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(anc)
+		if err != nil {
+			continue
+		}
+		if sameDirectory(resolved, canonBase) {
+			if rel, err := filepath.Rel(anc, absTarget); isInside(rel, err) {
+				return rel, true
+			}
+		}
+	}
+	return "", false
 }
 
 func sameDirectory(a, b string) bool {

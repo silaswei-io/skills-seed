@@ -103,10 +103,28 @@ func RegisterAgentFactoryForTest(engine string, factory AgentFactory) func() {
 	}
 }
 
-// NewContainer 创建应用容器
+// Options 控制应用容器初始化的运行契约。
+type Options struct {
+	ReadOnly bool // 只读运行模式：禁止自动创建默认 config.yaml、跳过删除旧缓存快照等任何磁盘写副作用
+}
+
+// NewContainer 创建默认读写模式的应用容器。
 func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
-	// 1. 加载配置
-	configRepo, err := config.NewRepository(seedPath, "")
+	return NewContainerWithOptions(ctx, seedPath, Options{})
+}
+
+// NewContainerWithOptions 按显式运行选项（读写/只读）创建应用容器。
+func NewContainerWithOptions(ctx context.Context, seedPath string, opts Options) (*Container, error) {
+	// 1. 加载配置（只读模式下严禁自动创建默认 config.yaml）
+	var (
+		configRepo *config.Repository
+		err        error
+	)
+	if opts.ReadOnly {
+		configRepo, err = config.OpenReadOnlyRepository(seedPath, "")
+	} else {
+		configRepo, err = config.NewRepository(seedPath, "")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
 	}
@@ -114,9 +132,11 @@ func NewContainer(ctx context.Context, seedPath string) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.Get("ContainerLoadConfigFailed"), err)
 	}
-	// 旧版本保存的完整源码快照不再使用，打开项目时在安全校验后移除该缓存副本。
-	if err := removeObsoleteSourceSnapshots(projectRoot, seedPath); err != nil {
-		return nil, fmt.Errorf("remove obsolete source snapshots: %w", err)
+	// 旧版本保存的完整源码快照不再使用；仅读写模式在安全校验后移除该缓存副本，只读模式绝不删除磁盘文件。
+	if !opts.ReadOnly {
+		if err := removeObsoleteSourceSnapshots(projectRoot, seedPath); err != nil {
+			return nil, fmt.Errorf("remove obsolete source snapshots: %w", err)
+		}
 	}
 	cfg := configRepo.Get()
 	// 运行时权威 projectRoot 一律从 filepath.Dir(seedPath) 规范推导，不再信任配置内 profile.root_path。

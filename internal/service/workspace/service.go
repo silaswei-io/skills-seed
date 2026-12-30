@@ -77,6 +77,54 @@ func (g *WorkspaceGenerator) ResolveWorkspaceRootOutputPath(opts WorkspaceGenera
 	return g.resolveWorkspaceRootOutputPath(projectConfig.RootPath, projectConfig.Name, opts)
 }
 
+// CleanupChildSymlinks 清理工作区根技能目录中全部已登记的受管子仓软链并回写 manifest。
+// 专用于移除最后一个子项目（workspace.projects 为空）等无法重建根技能的场景，避免最后一个子项目软链残留。
+func (g *WorkspaceGenerator) CleanupChildSymlinks(ctx context.Context) error {
+	if g == nil || g.configRepo == nil {
+		return nil
+	}
+	projectConfig := g.configRepo.GetProjectConfig()
+	projectRoot := g.projectRoot(ctx)
+	if projectRoot == "" {
+		projectRoot = projectConfig.RootPath
+	}
+	if strings.TrimSpace(projectRoot) == "" {
+		return nil
+	}
+	outputPath, err := g.resolveWorkspaceRootOutputPath(projectRoot, projectConfig.Name, WorkspaceGenerateOptions{})
+	if err != nil {
+		return err
+	}
+	linkDirs := g.configRepo.GetEffectiveSkillsLinks()
+	targetAgent := g.effectiveWorkspaceTargetAgent()
+	manifestOutputPath := workspaceManifestOutputPath(projectRoot, outputPath)
+	manifestPath := workspaceRootManifestPath(projectRoot, targetAgent, manifestOutputPath, WorkspaceGenerateOptions{})
+	prevManifest, _ := skilloutput.ReadManifest(manifestPath)
+	prevChildSymlinks := skilloutput.ReadManagedChildSymlinks(manifestPath)
+	if len(prevChildSymlinks) == 0 && (prevManifest == nil || len(prevManifest.DegradedChildSymlinks) == 0) {
+		return nil
+	}
+	res, err := skilloutput.SyncManagedChildSymlinks(projectRoot, outputPath, linkDirs, false, nil, prevChildSymlinks)
+	if err != nil {
+		return err
+	}
+	for _, warn := range res.Warnings {
+		msg := warn.Message
+		if name := strings.TrimSpace(projectConfig.Name); name != "" {
+			msg = fmt.Sprintf("[%s] %s", name, msg)
+		}
+		logger.Warn(msg)
+	}
+	if manifestPath != "" && prevManifest != nil {
+		prevManifest.ManagedChildSymlinks = nil
+		prevManifest.DegradedChildSymlinks = nil
+		if err := skilloutput.WriteManifestWithFiles(manifestPath, *prevManifest, prevManifest.OutputFiles); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type workspaceConfigWriter interface {
 	SetWorkspaceConfig(config.WorkspaceConfig) error
 }
@@ -314,17 +362,6 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		return err
 	}
 
-	symResult, err := skilloutput.SyncManagedSymlinks(projectConfig.RootPath, outputPath, linkDirs, prevManagedSymlinks)
-	if err != nil {
-		return err
-	}
-	for _, warn := range symResult.Warnings {
-		msg := warn.Message
-		if name := strings.TrimSpace(projectConfig.Name); name != "" {
-			msg = fmt.Sprintf("[%s] %s", name, msg)
-		}
-		logger.Warn(msg)
-	}
 	childSpecs := make([]skilloutput.ChildSymlinkSpec, 0, len(workspaceConfig.Projects))
 	for _, project := range workspaceConfig.Projects {
 		target, resolveErr := workspacediscovery.ResolveChildSkillTarget(projectConfig.RootPath, project, g.configRepo)
@@ -336,6 +373,7 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 			TargetPath: target.OutputPath,
 		})
 	}
+	// 先同步并清理旧子仓软链，再同步根技能镜像软链，避免根技能复用旧子仓名时在 skills.links 发生 1 轮冲突漏链。
 	childSymResult, err := skilloutput.SyncManagedChildSymlinks(
 		projectConfig.RootPath,
 		outputPath,
@@ -354,6 +392,17 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		}
 		logger.Warn(msg)
 	}
+	symResult, err := skilloutput.SyncManagedSymlinks(projectConfig.RootPath, outputPath, linkDirs, prevManagedSymlinks)
+	if err != nil {
+		return err
+	}
+	for _, warn := range symResult.Warnings {
+		msg := warn.Message
+		if name := strings.TrimSpace(projectConfig.Name); name != "" {
+			msg = fmt.Sprintf("[%s] %s", name, msg)
+		}
+		logger.Warn(msg)
+	}
 	if manifestPath == "" {
 		return nil
 	}
@@ -364,7 +413,9 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		OutputPath:            manifestOutputPath,
 		TemplatesHash:         data.SkillsTemplatesHash,
 		ManagedSymlinks:       symResult.Managed,
+		DegradedSymlinks:      symResult.Degraded,
 		ManagedChildSymlinks:  childSymResult.Managed,
+		DegradedChildSymlinks: childSymResult.Degraded,
 	}, stagedFiles)
 }
 
@@ -505,10 +556,11 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 	if profile != nil {
 		summary = profile.Summary
 	}
-	hasCrossProjectRules := len(specRules) > 0 ||
+	// cross-project-rules.md 仅渲染以下字段（ImpactRoutes 由 workspace-overview.md 渲染，不计入此条件），
+	// 随后通过统一 ReferenceDoc 管线预渲染并执行 IsMicroReferenceMarkdown 护栏，不足独立成页时同源无损内联。
+	hasCrossProjectRulesCandidate := len(specRules) > 0 ||
 		len(guidance) > 0 ||
 		len(routing) > 0 ||
-		len(impactRoutes) > 0 ||
 		len(dependencies) > 0 ||
 		len(shared) > 0 ||
 		len(contracts) > 0 ||
@@ -516,7 +568,7 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		len(changeOrder) > 0 ||
 		len(parallelGuidance) > 0 ||
 		len(loadMultipleWhen) > 0
-	return workspaceSkillTemplateData{
+	data := workspaceSkillTemplateData{
 		ProgramVersion:       metadata.ProgramVersion,
 		SkillsTemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
 		SkillName:            skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
@@ -542,7 +594,7 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		SiblingSkills:        siblingSkills,
 		HasWorkspaceFacts:    summary != "",
 		HasProjectNotes:      len(projectsWithNotes) > 0,
-		HasCrossProjectRules: hasCrossProjectRules,
+		HasCrossProjectRules: hasCrossProjectRulesCandidate,
 		HasShared:            len(shared) > 0,
 		HasContracts:         len(contracts) > 0,
 		HasInfra:             len(infra) > 0,
@@ -557,7 +609,19 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		HasWorkflowRefs:      len(workflowReferences) > 0,
 		HasRuleRefs:          len(ruleReferences) > 0,
 		HasSiblingSkills:     len(siblingSkills) > 0,
-	}, nil
+	}
+	if hasCrossProjectRulesCandidate && g.skillsLoader != nil {
+		renderedCrossRules, renderErr := g.skillsLoader.Render("workspace-reference-cross-project-rules", data)
+		if renderErr != nil {
+			return workspaceSkillTemplateData{}, renderErr
+		}
+		decision := skilloutput.EvaluateReferenceDoc(renderedCrossRules)
+		data.HasCrossProjectRules = decision.Standalone
+		if !decision.Standalone {
+			data.InlineCrossProjectRules = decision.InlineBody
+		}
+	}
+	return data, nil
 }
 
 func (g *WorkspaceGenerator) loadRules() ([]domain.Rule, error) {
@@ -602,8 +666,58 @@ func childReferenceFileExists(childOutputPath, fileName string) bool {
 	if strings.TrimSpace(childOutputPath) == "" || strings.TrimSpace(fileName) == "" {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(childOutputPath, "references", fileName))
-	return err == nil && !info.IsDir()
+	refsDir := filepath.Join(childOutputPath, "references")
+	refsInfo, err := os.Lstat(refsDir)
+	if err != nil || refsInfo.Mode()&os.ModeSymlink != 0 || !refsInfo.IsDir() {
+		return false
+	}
+	fullPath := filepath.Join(refsDir, fileName)
+	info, err := os.Lstat(fullPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return false
+	}
+	_, err = projectpath.CanonicalWithinRoot(childOutputPath, fullPath)
+	return err == nil
+}
+
+// WorkspaceOverviewChildReferencesDrifted 检查工作区根 references/workspace-overview.md 中记录的子仓按需参考页集合
+// 是否与各子仓当前磁盘产物不一致（例如独立执行子仓 sync 新增或收起某个 references/*.md 后）。
+func WorkspaceOverviewChildReferencesDrifted(workspaceRoot, rootOutputPath string, projects []config.WorkspaceProjectConfig, cfgReader config.Reader) bool {
+	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(rootOutputPath) == "" || len(projects) == 0 {
+		return false
+	}
+	overviewPath := filepath.Join(rootOutputPath, "references", "workspace-overview.md")
+	data, err := os.ReadFile(overviewPath)
+	overviewMissing := false
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return true
+		}
+		overviewMissing = true
+	}
+	overview := string(data)
+	for _, project := range projects {
+		target, resolveErr := workspacediscovery.ResolveChildSkillTarget(workspaceRoot, project, cfgReader)
+		if resolveErr != nil {
+			return true
+		}
+		childSkillDir := relativeWorkspacePath(workspaceRoot, target.OutputPath)
+		for _, fileName := range childReferenceProbeOrder {
+			refRel := filepath.ToSlash(filepath.Join(childSkillDir, "references", fileName))
+			exists := childReferenceFileExists(target.OutputPath, fileName)
+			if overviewMissing {
+				if exists {
+					return true
+				}
+				continue
+			}
+			mentioned := strings.Contains(overview, "`"+refRel+"`")
+			if exists != mentioned {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func childSkillSummary(skillPath string) string {

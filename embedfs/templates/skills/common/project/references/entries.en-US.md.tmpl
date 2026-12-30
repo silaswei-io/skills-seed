@@ -1,8 +1,8 @@
-# {{.ProjectName}} Reusable Entries & Contracts
+{{if not .Inlined}}# {{.ProjectName}} Reusable Entries & Contracts
 
 **Language**: {{.Language}} | **Updated**: {{.LastUpdated}}
 
-This page lists additional reusable entries not inlined in `SKILL.md` along with full entry contracts (signatures, prerequisites, and return semantics). Verify against current source before calling or extending.
+This page lists additional reusable entries not inlined in `SKILL.md` along with full entry contracts (descriptions, usage scenarios, signatures, prerequisites, and return semantics). Verify against current source before calling or extending.
 
 {{if .OverflowReusableEntries}}## Additional Reusable Entries
 
@@ -12,8 +12,10 @@ This page lists additional reusable entries not inlined in `SKILL.md` along with
 {{end}}
 {{end}}{{if .AllEntryContracts}}## Entry Contracts
 
-{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}, module `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
-{{if .Prerequisites}}  - Prerequisites: {{.Prerequisites}}
+{{end}}{{end}}{{if .AllEntryContracts}}{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}, module `{{.Module}}`{{end}}){{if .Function}} — {{mdCode .Function}}{{end}}
+{{if .Description}}  - Description: {{.Description}}
+{{end}}{{if .HasExtraUsage}}  - Usage: {{.Usage}}
+{{end}}{{if .Prerequisites}}  - Prerequisites: {{.Prerequisites}}
 {{end}}{{if .Returns}}  - Returns: {{.Returns}}
 {{end}}{{end}}
 {{end}}

@@ -92,8 +92,10 @@ func TestLoader_RenderResourceOnlyProjectSkill(t *testing.T) {
 			data["References"] = nil
 			data["HasEntriesDoc"] = false
 			data["HasConstraintsDoc"] = false
-			data["InlineEntryContracts"] = nil
-			data["InlineArchitecture"] = nil
+			data["InlineEntriesBody"] = ""
+			data["InlineArchitectureBody"] = ""
+			data["InlineIDLContracts"] = ""
+			data["InlineBindingsSummary"] = ""
 
 			content, err := loader.Render("project-skill", data)
 			require.NoError(t, err)
@@ -315,11 +317,13 @@ func fullFlattenedSkillData() map[string]interface{} {
 		"ReusableEntries":          []map[string]interface{}{{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Guidance": "Reuse SyncWithinRoot for A | B\noutputs"}},
 		"RemainingReusableCount":   3,
 		"HasEntriesDoc":            true,
-		"InlineEntryContracts":     nil,
-		"Constraints":              []map[string]interface{}{{"Title": "Path Sandbox", "Badge": "High-Risk", "Summary": "Output paths must stay within project root.", "Scope": "", "Anchors": []string{"internal/projectpath/projectpath.go:210"}, "Rule": "", "BadExample": "", "HardConstraint": false}},
+		"InlineEntriesBody":        "",
+		"Constraints":              []map[string]interface{}{{"Title": "Path Sandbox", "Badge": "High-Risk", "Summary": "Output paths must stay within project root.", "Description": "", "Scope": "", "Anchors": []map[string]interface{}{{"Location": "internal/projectpath/projectpath.go:210", "Symbol": "ResolveOutput"}}, "Rule": "", "BadExample": "", "HardConstraint": false}},
 		"RemainingConstraintCount": 4,
 		"HasConstraintsDoc":        true,
-		"InlineArchitecture":       nil,
+		"InlineArchitectureBody":   "",
+		"InlineIDLContracts":       "",
+		"InlineBindingsSummary":    "",
 		"HasNavigation":            true,
 		"IndexedFiles":             42,
 		"UnindexedFiles":           2,
@@ -354,11 +358,12 @@ func fullEntriesData() map[string]interface{} {
 		"ProjectName": "demo",
 		"Language":    "go",
 		"LastUpdated": "2026-12-30 12:00:00",
+		"Inlined":     false,
 		"OverflowReusableEntries": []map[string]interface{}{
 			{"Name": "OverflowEntry", "Location": "internal/extra/helper.go:18", "Guidance": "Use for extra processing"},
 		},
 		"AllEntryContracts": []map[string]interface{}{
-			{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Module": "internal/service/skilloutput", "Function": "func SyncWithinRoot(root, out, manifest string, build func(string) error) error", "Prerequisites": "root is valid", "Returns": "error on escape"},
+			{"Name": "SyncWithinRoot", "Location": "internal/service/skilloutput/output.go:26", "Module": "internal/service/skilloutput", "Function": "func SyncWithinRoot(root, out, manifest string, build func(string) error) error", "Description": "Safely syncs staged skill output within project root", "HasExtraUsage": false, "Usage": "Reuse SyncWithinRoot", "Prerequisites": "root is valid", "Returns": "error on escape"},
 		},
 	}
 }
@@ -372,7 +377,7 @@ func fullConstraintsData() map[string]interface{} {
 			{
 				"Title": "Business",
 				"Items": []map[string]interface{}{
-					{"Title": "RemainingPattern", "Badge": "", "Statement": "Keep state updates transactional.", "Rule": "Never skip validation", "BadExample": "db.WriteRaw()", "Scope": "internal/service", "Locations": []string{"internal/service/tx.go:12"}, "HardConstraint": true},
+					{"Title": "RemainingPattern", "Badge": "", "Statement": "Keep state updates transactional.", "Description": "Ensures atomicity across writes.", "Rule": "Never skip validation", "BadExample": "db.WriteRaw()", "Scope": "internal/service", "Locations": []map[string]interface{}{{"Location": "internal/service/tx.go:12", "Symbol": "UpdateState"}}, "HardConstraint": true},
 				},
 			},
 		},
@@ -384,6 +389,7 @@ func fullArchitectureData() map[string]interface{} {
 		"ProjectName":       "demo",
 		"Language":          "go",
 		"LastUpdated":       "2026-12-30 12:00:00",
+		"Inlined":           false,
 		"EngineeringRules":  []map[string]interface{}{{"Title": "Validation", "Rule": "Never skip validation", "Source": "AGENTS.md", "Evidence": []string{"internal/validate.go"}}},
 		"AuthorityCoverage": []map[string]interface{}{{"Source": "AGENTS.md", "Sections": []string{"Rules"}}},
 		"AuthorityPaths":    []string{"AGENTS.md"},
@@ -397,45 +403,46 @@ func fullArchitectureData() map[string]interface{} {
 
 func workspaceTemplateData() map[string]interface{} {
 	return map[string]interface{}{
-		"ProgramVersion":       "v1.0.1",
-		"SkillsTemplatesHash":  "ws-hash",
-		"SkillName":            "demo-workspace-dev",
-		"ProjectName":          "demo",
-		"WorkspaceName":        "demo",
-		"WorkspaceFacts":       "Multi-repo demo workspace.",
-		"ProjectCount":         1,
-		"HasWorkspaceFacts":    true,
-		"HasProjectNotes":      false,
-		"HasCrossProjectRules": true,
-		"HasShared":            false,
-		"HasContracts":         false,
-		"HasInfra":             false,
-		"HasDependencies":      false,
-		"HasImpactRoutes":      false,
-		"HasRouting":           false,
-		"HasRules":             false,
-		"HasGuidance":          false,
-		"HasChangeOrder":       false,
-		"HasParallelGuidance":  false,
-		"HasLoadMultipleWhen":  false,
-		"HasWorkflowRefs":      false,
-		"HasRuleRefs":          false,
-		"HasSiblingSkills":     false,
-		"WorkflowReferences":   nil,
-		"RuleReferences":       nil,
-		"SiblingSkills":        nil,
-		"ProjectsWithNotes":    nil,
-		"Shared":               nil,
-		"Contracts":            nil,
-		"Infra":                nil,
-		"Dependencies":         nil,
-		"ImpactRoutes":         nil,
-		"Routing":              nil,
-		"Rules":                nil,
-		"Guidance":             nil,
-		"ChangeOrder":          nil,
-		"ParallelGuidance":     nil,
-		"LoadMultipleWhen":     nil,
+		"ProgramVersion":          "v1.0.1",
+		"SkillsTemplatesHash":     "ws-hash",
+		"SkillName":               "demo-workspace-dev",
+		"ProjectName":             "demo",
+		"WorkspaceName":           "demo",
+		"WorkspaceFacts":          "Multi-repo demo workspace.",
+		"ProjectCount":            1,
+		"HasWorkspaceFacts":       true,
+		"HasProjectNotes":         false,
+		"HasCrossProjectRules":    true,
+		"InlineCrossProjectRules": "",
+		"HasShared":               false,
+		"HasContracts":            false,
+		"HasInfra":                false,
+		"HasDependencies":         false,
+		"HasImpactRoutes":         false,
+		"HasRouting":              false,
+		"HasRules":                false,
+		"HasGuidance":             false,
+		"HasChangeOrder":          false,
+		"HasParallelGuidance":     false,
+		"HasLoadMultipleWhen":     false,
+		"HasWorkflowRefs":         false,
+		"HasRuleRefs":             false,
+		"HasSiblingSkills":        false,
+		"WorkflowReferences":      nil,
+		"RuleReferences":          nil,
+		"SiblingSkills":           nil,
+		"ProjectsWithNotes":       nil,
+		"Shared":                  nil,
+		"Contracts":               nil,
+		"Infra":                   nil,
+		"Dependencies":            nil,
+		"ImpactRoutes":            nil,
+		"Routing":                 nil,
+		"Rules":                   nil,
+		"Guidance":                nil,
+		"ChangeOrder":             nil,
+		"ParallelGuidance":        nil,
+		"LoadMultipleWhen":        nil,
 		"Projects": []map[string]interface{}{
 			{
 				"ID":        "backend",

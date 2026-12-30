@@ -111,7 +111,9 @@ type directoryOverviewRow struct {
 type inlineReusableEntry struct {
 	Name          string
 	Location      string
-	Guidance      string
+	Guidance      string // 表格列精简复用指引（<=140 字符）
+	Description   string // 完整功能说明（BusinessMethod.Description），零丢失呈现于契约详情
+	Usage         string // 完整使用场景（BusinessMethod.Usage），超长截断时完整呈现于契约详情
 	Function      string
 	Prerequisites string
 	Returns       string
@@ -119,14 +121,36 @@ type inlineReusableEntry struct {
 	Type          string
 }
 
+// HasExtraUsage 判断完整使用场景是否因长度截断而未在精简 Guidance 列中完整展示。
+func (e inlineReusableEntry) HasExtraUsage() bool {
+	return e.Usage != "" && e.Usage != e.Guidance
+}
+
+// HasContractDetail 判断该能力入口是否包含需要在契约详情中无损呈现的信息。
+func (e inlineReusableEntry) HasContractDetail() bool {
+	return e.Function != "" ||
+		e.Description != "" ||
+		e.HasExtraUsage() ||
+		e.Prerequisites != "" ||
+		e.Returns != ""
+}
+
+// patternAnchor 描述模式与约束关联的源码锚点（保留完整位置、符号名与类型元数据）。
+type patternAnchor struct {
+	Location string
+	Symbol   string
+	Kind     string
+}
+
 // inlineConstraintItem 描述 SKILL.md 中内联的高风险边界或关键业务约束。
-// 当 references/constraints.md 因体量过小合并回 SKILL.md 时，复用 Scope/Rule/BadExample 保留完整信息。
+// 当 references/constraints.md 因体量过小合并回 SKILL.md 时，保留全部模式与完整描述、锚点、范围、规则与反例。
 type inlineConstraintItem struct {
 	Title               string
 	Badge               string
 	Summary             string
+	Description         string // 硬约束同时具备 Rule 与 Description 时保留的完整上下文说明
 	Scope               string
-	Anchors             []string
+	Anchors             []patternAnchor
 	Rule                string
 	BadExample          string
 	HardConstraint      bool
@@ -139,15 +163,16 @@ type referencePatternGroup struct {
 	Items []referencePatternItem
 }
 
-// referencePatternItem 描述 references/constraints.md 中的单条紧凑约束/模式记录。
+// referencePatternItem 描述 references/constraints.md 中的单条完整约束/模式记录。
 type referencePatternItem struct {
 	Title               string
 	Badge               string
 	Statement           string
+	Description         string // 硬约束同时具备 Rule 与 Description 时保留的完整上下文说明
 	Rule                string
 	BadExample          string
 	Scope               string
-	Locations           []string
+	Locations           []patternAnchor
 	HardConstraint      bool
 	HighRiskOperational bool
 }
@@ -186,17 +211,19 @@ type skillTemplateData struct {
 	ReusableEntries          []inlineReusableEntry
 	RemainingReusableCount   int
 	HasEntriesDoc            bool
-	InlineEntryContracts     []inlineReusableEntry
+	InlineEntriesBody        string // entries.md 落入微文件阈值时由同源 entries 模板无损渲染的契约正文
 	Constraints              []inlineConstraintItem
 	RemainingConstraintCount int
 	HasConstraintsDoc        bool
-	InlineArchitecture       *projectArchitectureTemplateData
+	InlineArchitectureBody   string // architecture.md 落入微文件阈值时由同源 architecture 模板无损渲染的正文
+	InlineIDLContracts       string // idl-contracts.md 落入微文件阈值时同源无损内联正文
+	InlineBindingsSummary    string // bindings-summary.md 落入微文件阈值时同源无损内联正文
 	HasNavigation            bool
 	IndexedFiles             int
 	UnindexedFiles           int
 	IndexedSymbols           int
 	SkippedBindingFiles      int
-	HasBindingsSummary       bool
+	HasBindingsSummary       bool // 仅当 references/bindings-summary.md 实际独立落盘时为 true
 	References               []skills.ReferenceItem
 }
 
@@ -205,6 +232,7 @@ type projectEntriesTemplateData struct {
 	ProjectName             string
 	Language                string
 	LastUpdated             string
+	Inlined                 bool // true 时作为同源内联正文嵌入 SKILL.md（仅输出契约详情，复用同一模板）
 	OverflowReusableEntries []inlineReusableEntry
 	AllEntryContracts       []inlineReusableEntry
 }
@@ -232,6 +260,7 @@ type projectArchitectureTemplateData struct {
 	ProjectName       string
 	Language          string
 	LastUpdated       string
+	Inlined           bool // true 时作为同源内联章节嵌入 SKILL.md，完整保留全部 Layer/Module/RepoDocs 字段
 	EngineeringRules  []domain.EngineeringRule
 	AuthorityCoverage []domain.AuthorityCoverage
 	AuthorityPaths    []string
