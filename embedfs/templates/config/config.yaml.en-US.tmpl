@@ -25,6 +25,8 @@ profile:
 workspace:
   # Workspace project learning/scanning concurrency (decoupled from llm.parallelism; 0 uses default 4, 1 runs child projects serially; overridable via SKILLS_SEED_WORKSPACE_PARALLELISM or --project-parallelism)
   parallelism: 0
+  # Maintain managed relative symlinks for child project skills under the workspace root skills.dir (and skills.links); default false (root SKILL.md already inlines the child routing table; enable if your agent only discovers root-level skills; degrades gracefully on Windows without Developer Mode, and avoid committing symlinks to a root Git repo with Windows collaborators where core.symlinks=false)
+  expose_child_skills: false
   # Child projects, for example: [{id: "project-a", path: "project-a", type: "application", language: "primary-language"}]
   projects: []
 

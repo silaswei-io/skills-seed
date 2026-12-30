@@ -1,0 +1,92 @@
+# {{.ProjectName}} 按需参考
+
+**语言**: {{.Language}} | **更新**: {{.LastUpdated}}
+
+本页汇总 `SKILL.md` 未内联的剩余能力入口、入口完整契约、模块与业务约束、权威覆盖及仓内工程文档，按任务局部检索阅读并在改动前回源码核对。
+
+{{if or .OverflowReusableEntries .AllEntryContracts}}## 能力入口完整清单
+
+{{if .OverflowReusableEntries}}### 其余复用入口
+
+| 入口 | 源码位置 | 何时复用 / 禁另写 |
+| --- | --- | --- |
+{{range .OverflowReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
+{{end}}
+{{end}}{{if .AllEntryContracts}}### 入口契约详情
+
+{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}，模块 `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
+{{if .Prerequisites}}  - 前置：{{.Prerequisites}}
+{{end}}{{if .Returns}}  - 返回：{{.Returns}}
+{{end}}{{end}}
+{{end}}
+{{end}}{{if .PatternGroups}}## 业务约束与模式详情
+
+{{range .PatternGroups}}### {{.Title}}
+
+{{range .Items}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}}（范围 `{{.Scope}}`）{{end}}：{{.Statement}}
+{{if .Locations}}  - 源码锚点：{{range $i, $loc := .Locations}}{{if $i}}、{{end}}`{{$loc}}`{{end}}
+{{end}}{{if and .HardConstraint .Rule}}  - 规则：{{.Rule}}
+{{end}}{{if and .HardConstraint .BadExample}}  - 反例：`{{.BadExample}}`
+{{end}}{{end}}
+{{end}}
+{{end}}{{if or .EngineeringRules .AuthorityCoverage}}## 权威规范与同步覆盖
+
+显式权威规则高于当前代码与源码学习摘要；当前代码仅用于校正陈旧摘要，不得放宽权威约束。
+
+{{if .RuleReferences}}用户维护的完整规则原文：
+
+{{range .RuleReferences}}- [{{.Name}}]({{.Path}}){{if .Paths}}；路径：{{range $i, $path := .Paths}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{else}}；适用于整个项目{{end}}
+{{end}}
+{{end}}{{if .EngineeringRules}}### 权威工程规则
+
+{{range .EngineeringRules}}- **{{.Title}}**：{{.Rule}}（来源：`{{.Source}}`{{if .Evidence}}；证据：{{range $i, $path := .Evidence}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{end}}）
+{{end}}
+{{end}}{{if .AuthorityCoverage}}### 权威同步覆盖
+
+{{range .AuthorityCoverage}}- `{{.Source}}`{{if .Sections}}：{{range $i, $section := .Sections}}{{if $i}}、{{end}}{{$section}}{{end}}{{else}}（文件级覆盖）{{end}}
+{{end}}
+{{end}}{{if .AuthorityPaths}}### 权威原文入口
+
+{{range .AuthorityPaths}}- `{{.}}`
+{{end}}
+{{end}}
+{{end}}{{if .ProfileOverview}}## 架构与依赖摘要
+
+{{if .ProfileOverview.Architecture}}- **架构**：{{.ProfileOverview.Architecture}}
+{{end}}{{if .ProfileOverview.Frameworks}}- **框架/运行时**：{{range $i, $fw := .ProfileOverview.Frameworks}}{{if $i}}、{{end}}`{{$fw}}`{{end}}
+{{end}}{{if .ProfileOverview.Dependencies}}- **核心依赖**：{{range $i, $dep := .ProfileOverview.Dependencies}}{{if $i}}、{{end}}`{{$dep}}`{{end}}
+{{end}}{{if .ProfileOverview.ConfigPatterns}}- **配置约定**：{{range $i, $cfg := .ProfileOverview.ConfigPatterns}}{{if $i}}；{{end}}{{$cfg}}{{end}}
+{{end}}{{if .ProfileOverview.FrameworkPatterns}}- **框架模式**：{{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}；{{end}}{{$fp}}{{end}}
+{{end}}{{if .ProfileOverview.DataFlow}}- **数据流**：{{.ProfileOverview.DataFlow}}
+{{end}}{{if .ProfileOverview.DependencyGraph}}- **依赖关系**：{{.ProfileOverview.DependencyGraph}}
+{{end}}{{if .ProfileOverview.Layers}}
+### 架构分层
+
+{{range .ProfileOverview.Layers}}- **{{.Name}}**{{if .Directory}} (`{{.Directory}}`){{end}}：{{.Description}}
+{{end}}{{end}}{{if .ProfileOverview.KeyModules}}
+### 关键模块
+
+{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}：{{.Description}}{{end}}{{if .Dependencies}}（依赖：{{range $i, $dep := .Dependencies}}{{if $i}}、{{end}}`{{$dep}}`{{end}}）{{end}}
+{{end}}{{end}}
+{{end}}{{if not .RepoDocs.Empty}}## 仓内工程与测试文档
+
+由当前仓库目录确定性扫描生成，执行其中命令或引用路径前须结合当前源码核对。
+
+{{if .RepoDocs.TestingDocs}}### 测试与验证指南
+
+{{range .RepoDocs.TestingDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedTestingDocs 0}}- *{{.RepoDocs.OmittedTestingNote}}*
+{{end}}
+{{end}}{{if .RepoDocs.EngineeringDocs}}### 工程与模块文档
+
+{{range .RepoDocs.EngineeringDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedEngineeringDocs 0}}- *{{.RepoDocs.OmittedEngineeringNote}}*
+{{end}}
+{{end}}{{if .RepoDocs.StaleNotes}}### 已过期文档提示
+
+以下文档引用的多处源码路径在当前仓库已不存在，已从权威原文入口降级，请以当前源码为准：
+
+{{range .RepoDocs.StaleNotes}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}（{{.MissingPaths}} 处路径引用已失效）
+{{end}}
+{{end}}
+{{end}}

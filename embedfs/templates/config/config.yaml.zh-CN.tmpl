@@ -25,6 +25,8 @@ profile:
 workspace:
   # 工作区并发学习/扫描子项目数（与 llm.parallelism 解耦；0 表示使用默认值 4，1 表示子项目串行；可被 SKILLS_SEED_WORKSPACE_PARALLELISM 或 --project-parallelism 覆盖）
   parallelism: 0
+  # 是否在工作区根技能目录（skills.dir 及 skills.links）为子项目 Skill 维护受管相对软链，默认 false（根 SKILL.md 已内联子项目路由表；启用后仅扫描工作区根技能目录的 Agent 可直接发现子仓技能；注意 Windows 未开开发者模式会自动降级告警，且若根仓使用 Git 且含 Windows 协作者建议不提交软链或保持 false）
+  expose_child_skills: false
   # 子项目列表，例如 [{id: "project-a", path: "project-a", type: "application", language: "primary-language"}]
   projects: []
 

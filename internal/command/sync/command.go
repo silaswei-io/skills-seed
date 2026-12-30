@@ -649,8 +649,7 @@ func syncWorkspaceLearn(ctx context.Context, cont *container.Container, stateSco
 	childTotals.NoFileChanges = !relationshipsChanged && !languageHealed && len(changedProjects) == 0
 	result := domain.LearnCurrentResult{Summary: childTotals}
 
-	rootMissing := syncSkillOutputMissing(projectRoot, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
-		syncManagedSymlinksOutOfSync(cont, projectRoot, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
+	rootMissing := syncWorkspaceRootOutOfSync(cont, projectRoot, cont.ConfigRepo.GetEffectiveSkillsPath()) ||
 		rootRulesChanged || languageHealed
 	shouldGenerateRoot := syncflow.ShouldGenerateAfterLearn(result) || childGenerated || rootMissing
 	if shouldGenerateRoot {
@@ -878,14 +877,6 @@ func syncGeneratedSkillMissing(cont *container.Container) bool {
 		return true
 	}
 	return skilloutput.ManagedSymlinksOutOfSync(projectConfig.RootPath, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest)
-}
-
-func syncManagedSymlinksOutOfSync(cont *container.Container, projectRoot, outputPath string) bool {
-	if cont == nil || cont.ConfigRepo == nil {
-		return false
-	}
-	manifest, _ := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
-	return skilloutput.ManagedSymlinksOutOfSync(projectRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest)
 }
 
 func resolveWorkspaceRootSkillOutputPath(cont *container.Container, workspaceRoot string) string {
@@ -1122,10 +1113,7 @@ func canonicalizeSyncFilePath(filePath string) string {
 
 func syncWorkspaceGeneratedSkillMissing(cont *container.Container) bool {
 	projectConfig := cont.ConfigRepo.GetProjectConfig()
-	if syncSkillOutputMissing(projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) {
-		return true
-	}
-	if syncManagedSymlinksOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) {
+	if syncWorkspaceRootOutOfSync(cont, projectConfig.RootPath, cont.ConfigRepo.GetEffectiveSkillsPath()) {
 		return true
 	}
 	for _, project := range cont.ConfigRepo.GetWorkspaceConfig().Projects {
@@ -1138,6 +1126,36 @@ func syncWorkspaceGeneratedSkillMissing(cont *container.Container) bool {
 		}
 	}
 	return false
+}
+
+func syncWorkspaceRootOutOfSync(cont *container.Container, workspaceRoot, outputPath string) bool {
+	if cont == nil || cont.ConfigRepo == nil {
+		return false
+	}
+	if syncSkillOutputMissing(workspaceRoot, outputPath) {
+		return true
+	}
+	manifest, _ := skilloutput.ReadManifest(skilloutput.ManifestPath(cont.SeedPath, cont.ConfigRepo.GetEffectiveSkillsTarget()))
+	currentTemplatesHash := metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS))
+	if manifest != nil && manifest.TemplatesHash != "" && manifest.TemplatesHash != currentTemplatesHash {
+		return true
+	}
+	if skilloutput.ManagedSymlinksOutOfSync(workspaceRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), manifest) {
+		return true
+	}
+	wsConfig := cont.ConfigRepo.GetWorkspaceConfig()
+	childSpecs := make([]skilloutput.ChildSymlinkSpec, 0, len(wsConfig.Projects))
+	for _, project := range wsConfig.Projects {
+		target, err := workspacediscovery.ResolveChildSkillTarget(workspaceRoot, project, cont.ConfigRepo)
+		if err != nil {
+			continue
+		}
+		childSpecs = append(childSpecs, skilloutput.ChildSymlinkSpec{
+			SkillName:  target.SkillName,
+			TargetPath: target.OutputPath,
+		})
+	}
+	return skilloutput.ManagedChildSymlinksOutOfSync(workspaceRoot, outputPath, cont.ConfigRepo.GetEffectiveSkillsLinks(), wsConfig.ExposeChildSkills, childSpecs, manifest)
 }
 
 func syncSkillOutputMissing(projectRoot, outputPath string) bool {

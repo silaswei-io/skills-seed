@@ -1097,6 +1097,12 @@ other = "Route {{.Project}} workspace child skills and cross-project rules"
 [GeneratorSkillShortDescriptionUnindexed]
 other = "{{.Project}} repository navigation, rules, and engineering docs"
 
+[GeneratorProfileReferenceDetailTitle]
+other = "On-Demand Reference (Full Contracts, Remaining Constraints & Docs)"
+
+[GeneratorProfileReferenceDetailDescription]
+other = "Remaining reusable entries, full signatures/prerequisites/returns, additional module constraints, and repository engineering/testing docs"
+
 [GeneratorProfileReferenceIDLContractsTitle]
 other = "IDL Contract Summary"
 

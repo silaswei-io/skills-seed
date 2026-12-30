@@ -1,6 +1,6 @@
 # Workspace Overview
 
-This file is the workspace map and AI handoff guide. It describes entry points, paths, and coordination scope. For child project architecture, capability entries, utilities, and executable rules, read that child skill's `SKILL.md` first, then follow its index to read existing reference files (such as `references/project-spec.md`) as needed.
+This file is the workspace map and AI handoff guide. It defines entry points, paths, and collaboration boundaries. Child architecture, core reusable entries, and high-risk constraints live directly inside each child's `SKILL.md`, with deeper details on demand in `references/reference.md` or `references/idl-contracts.md`.
 
 {{if .HasWorkspaceFacts}}
 ## Workspace Facts
@@ -10,17 +10,17 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 
 ## Routing Table
 
-{{if .Projects}}| Path Pattern | Child Project | Type / Language | What To Read | Default Write Boundary |
+{{if .Projects}}| Path Pattern | Child Project | Type / Language | Read First | Default Write Boundary |
 | --- | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | {{if and .HasProjectSpec .HasProjectOverview}}`{{.SkillPath}}`, `{{.ProjectSpecPath}}`, and `{{.ProjectOverviewPath}}`{{else if .HasProjectSpec}}`{{.SkillPath}}` and `{{.ProjectSpecPath}}`{{else if .HasProjectOverview}}`{{.SkillPath}}` and `{{.ProjectOverviewPath}}`{{else}}`{{.SkillPath}}`{{end}} | `{{.Path}}/**` |
+{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReference}} (on demand: `{{.ReferencePath}}`{{if .HasIDLContracts}}, `{{.IDLContractsPath}}`{{end}}){{else if .HasIDLContracts}} (on demand: `{{.IDLContractsPath}}`){{end}} | `{{.Path}}/**` |
 {{end -}}
-{{else}}No child projects are configured. Check `.skills-seed/config.yaml` `workspace.projects` first.
+{{else}}No child projects configured yet. Check `workspace.projects` in `.skills-seed/config.yaml`.
 {{end}}
 
 {{if .HasProjectNotes}}
-### Child Project Responsibilities
+### Child Responsibilities And Stacks
 
-{{range .ProjectsWithNotes}}- **`{{.ID}}`**{{if .Responsibility}}: {{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}; {{else}}: {{end}}framework/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
+{{range .ProjectsWithNotes}}- **`{{.ID}}`**{{if .Responsibility}}: {{.Responsibility}}{{end}}{{if .HasFrameworks}}{{if .Responsibility}}; {{else}}: {{end}}frameworks/runtime: {{range $i, $framework := .Frameworks}}{{if $i}}, {{end}}`{{$framework}}`{{end}}{{end}}
 {{end}}
 {{end}}
 
@@ -51,10 +51,10 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 - `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
   {{if .Producers}}- Producers: {{range $i, $id := .Producers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
   {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
-  - When changing it, check producers, consumers, derived artifacts, and adapters together.
+  - Check producers, consumers, derived artifacts, and adapters together when changing this path.
 {{end}}
 {{else}}
-- No explicit contract paths were analyzed; treat interface definitions, shared schemas, type/event definitions, or generation inputs as contract changes across producers and consumers.
+- No explicit contract paths analyzed yet; when changing interface definitions, shared schemas, types/events, or generation inputs, check producers and consumers together.
 {{end}}
 
 ### Shared Paths
@@ -63,10 +63,10 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 {{range .Shared}}
 - `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
   {{if .Consumers}}- Consumers: {{range $i, $id := .Consumers}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
-  - After changes, check every child project that imports, packages, or generates this shared content.
+  - Check all child projects that import, bundle, or generate from this shared path.
 {{end}}
 {{else}}
-- No explicit shared paths were analyzed; when touching `pkg`, `common`, `shared`, `lib`, or `components`, identify importers first and stabilize public APIs.
+- No explicit shared paths analyzed yet; when touching `pkg`, `common`, `shared`, `lib`, or `components`, locate importers and keep public APIs stable.
 {{end}}
 
 ### Infrastructure Paths
@@ -75,22 +75,22 @@ This file is the workspace map and AI handoff guide. It describes entry points, 
 {{range .Infra}}
 - `{{.Path}}`{{if .Description}} - {{.Description}}{{end}}
   {{if .AffectedProjects}}- Affected projects: {{range $i, $id := .AffectedProjects}}{{if $i}}, {{end}}`{{$id}}`{{end}}{{end}}
-  - When changing it, check child projects affected by environment variables, routing rules, or middleware config.
+  - Check affected child projects when changing environment variables, routing, or middleware configuration.
 {{end}}
 {{else}}
-- No explicit infrastructure paths were analyzed; when touching environment, routing, middleware, or deployment config, confirm affected child projects first.
+- No explicit infrastructure paths analyzed yet; confirm affected child projects before changing environment variables, routing, middleware, or deployment config.
 {{end}}
 
 {{if .HasSiblingSkills}}
 ## Sibling Root Skills
 
-The following hand-authored workspace-level skills live alongside this root skill. Read the matching `SKILL.md` when a task falls into its domain:
+The following hand-authored specialized skills live alongside the workspace root skill; read the matching `SKILL.md` first when a task fits its domain:
 
 {{range .SiblingSkills}}- **{{.Name}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}
 {{end}}
 {{end}}
 ## Decision Rules
 
-- Path matches one child project only: read only that child `SKILL.md` and keep writes inside that child project path.
-- Path matches special paths, shared dependencies, or root scripts: confirm covered child projects first, then read every affected child `SKILL.md`.
-- If this file and child skills do not confirm product boundaries, project responsibility, or cross-project dependencies, verify against repository evidence or ask the user instead of guessing from names.
+- Path matches one child project only: read only that child's `SKILL.md` and keep writes within that child path.
+- Path matches special paths, shared dependencies, or root scripts: confirm every affected child first, then read all affected child `SKILL.md` files.
+- If this file and child skills cannot confirm product boundaries, responsibilities, or cross-project dependencies, verify against repository evidence or ask the user instead of guessing from names.

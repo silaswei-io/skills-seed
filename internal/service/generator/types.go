@@ -6,12 +6,12 @@ import (
 
 	"github.com/silaswei-io/skills-seed/internal/codegraph"
 	"github.com/silaswei-io/skills-seed/internal/domain"
-	"github.com/silaswei-io/skills-seed/internal/knowledge"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/templates/skills"
 )
 
-const GenerateProjectStepTotal = 5
+// GenerateProjectStepTotal 定义单项目 Skill 生成流程的进度步骤总数。
+const GenerateProjectStepTotal = 4
 
 type GenerateProgressHooks struct {
 	OnStepStart    func(label string)
@@ -100,119 +100,137 @@ type GenerateOptions struct {
 	FileChanges              *fileanalysis.FileChanges
 }
 
-type generationSummary struct {
-	CategorySummaries map[string]categorySummary
+// directoryOverviewRow 描述 SKILL.md 核心目录速览表中的单行记录。
+type directoryOverviewRow struct {
+	Path      string
+	FileCount int
+	Summary   string
 }
 
-type categorySummary struct {
-	Category string
-	Summary  string
-	Patterns []string
+// inlineReusableEntry 描述核心可复用能力入口（用于 SKILL.md 内联表及 reference.md 完整契约）。
+type inlineReusableEntry struct {
+	Name          string
+	Location      string
+	Guidance      string
+	Function      string
+	Prerequisites string
+	Returns       string
+	Module        string
+	Type          string
 }
 
-type skillTemplateData struct {
-	ProgramVersion        string
-	SkillsTemplatesHash   string
-	ProjectName           string
-	SkillName             string
-	SkillDescription      string
-	SkillShortDescription string
-	Language              string
-	HasNavigation         bool
-	HasKnowledge          bool
-	HasPatterns           bool
-	PatternCount          int
-	LastUpdated           string
-	References            ReferenceAvailability
-	OverviewReferences    []skills.ReferenceItem
-	ReferenceGroups       []skills.ReferenceGroup
-	WorkflowReferences    []WorkflowReference
-	RuleReferences        []RuleReference
-	CommandRules          []domain.EngineeringRule
-}
-
-type categoryPatternTemplateData struct {
-	Category          string
-	Summary           string
-	PatternObjects    []patternRenderModel
-	ClaimGroups       []knowledge.ClaimGroup
-	PatternCount      int
-	LastUpdated       string
-	CodeFenceLanguage string
-	RelatedReferences []PatternReferenceLink
-}
-
-type businessIndexTemplateData struct {
-	PatternCount      int
-	LastUpdated       string
-	Modules           []businessModuleGroup
-	RelatedReferences []PatternReferenceLink
-}
-
-type businessDetailTemplateData struct {
-	Category          string
-	GroupTitle        string
-	PatternObjects    []patternRenderModel
-	LastUpdated       string
-	RelatedReferences []PatternReferenceLink
-}
-
-type projectOverviewTemplateData struct {
-	domain.ProjectProfile
-	OverviewReferences  []skills.ReferenceItem
-	OverviewSummary     string
-	ArchitectureSummary string
-}
-
-type profileReferenceTemplateData struct {
-	domain.ProjectProfile
-	HasBusinessPatterns bool
-	CodeFenceLanguage   string
-	BusinessMethodIndex businessMethodIndex
-}
-
-type moduleReferenceTemplateData struct {
-	domain.ProjectProfile
-	KeyModules []domain.ModuleInfo
-}
-
-type projectSpecTemplateData struct {
-	domain.ProjectSpec
-	References     ReferenceAvailability
-	RuleReferences []RuleReference
-	AuthorityPaths []string // 必须按实际适用范围读取的权威原文，不代表已提取或复核其内容。
-}
-
-type categoryReferenceMeta struct {
-	Group       string
-	Title       string
-	Description string
-}
-
-type PatternReferenceLink struct {
-	Title  string
-	Path   string
-	Reason string
-}
-
-type patternRenderModel struct {
-	domain.Pattern
+// inlineConstraintItem 描述 SKILL.md 中内联的高风险边界或关键业务约束。
+type inlineConstraintItem struct {
+	Title               string
+	Badge               string
+	Summary             string
+	Anchors             []string
 	HardConstraint      bool
 	HighRiskOperational bool
-	ReferencePath       string
 }
 
-func (p patternRenderModel) AllowsHardConstraint() bool {
-	return p.HardConstraint
+// referencePatternGroup 描述 references/reference.md 中按分类组织的剩余模式与约束分组。
+type referencePatternGroup struct {
+	Title string
+	Items []referencePatternItem
 }
 
-type ReferenceAvailability struct {
-	Enabled          bool
-	ProjectSpec      bool
-	ProjectOverview  bool
-	BusinessMethods  bool
-	KeyModules       bool
-	BusinessPatterns bool
+// referencePatternItem 描述 references/reference.md 中的单条紧凑约束/模式记录。
+type referencePatternItem struct {
+	Title               string
+	Badge               string
+	Statement           string
+	Rule                string
+	GoodExample         string
+	BadExample          string
+	Scope               string
+	Locations           []string
+	HardConstraint      bool
+	HighRiskOperational bool
+}
+
+// profileOverviewSection 保留已持久化 ProjectProfile 中的架构与依赖摘要（仅当非空时渲染）。
+type profileOverviewSection struct {
+	Architecture      string
+	Frameworks        []string
+	Dependencies      []string
+	ConfigPatterns    []string
+	FrameworkPatterns []string
+	DataFlow          string
+	DependencyGraph   string
+	Layers            []domain.ArchitectureLayer
+	KeyModules        []domain.ModuleInfo
+}
+
+// skillTemplateData 是单仓扁平化 SKILL.md 的模板视图模型。
+type skillTemplateData struct {
+	ProgramVersion                 string
+	SkillsTemplatesHash            string
+	ProjectName                    string
+	SkillName                      string
+	SkillDescription               string
+	Language                       string
+	LastUpdated                    string
+	PatternCount                   int
+	HasKnowledge                   bool
+	ProjectPositioning             string
+	CommandRules                   []domain.EngineeringRule
+	RuleReferences                 []RuleReference
+	WorkflowReferences             []WorkflowReference
+	AuthorityPaths                 []string
+	DirectoryOverview              []directoryOverviewRow
+	HasDirectoryFileCounts         bool
+	ReusableEntries                []inlineReusableEntry
+	RemainingReusableCount         int
+	HasReferenceReusableSection    bool
+	Constraints                    []inlineConstraintItem
+	RemainingConstraintCount       int
+	HasReferenceConstraintsSection bool
+	HasNavigation                  bool
+	IndexedFiles                   int
+	UnindexedFiles                 int
+	IndexedSymbols                 int
+	SkippedBindingFiles            int
+	HasBindingsSummary             bool
+	References                     []skills.ReferenceItem
+}
+
+// projectReferenceTemplateData 是单仓唯一精简参考页 references/reference.md 的模板视图模型。
+type projectReferenceTemplateData struct {
+	ProjectName             string
+	Language                string
+	LastUpdated             string
+	CodeFenceLanguage       string
+	OverflowReusableEntries []inlineReusableEntry
+	AllEntryContracts       []inlineReusableEntry
+	PatternGroups           []referencePatternGroup
+	EngineeringRules        []domain.EngineeringRule
+	AuthorityCoverage       []domain.AuthorityCoverage
+	AuthorityPaths          []string
+	RuleReferences          []RuleReference
+	ProfileOverview         *profileOverviewSection
+	RepoDocs                repoDocsIndex
+}
+
+// HasContent 判断 references/reference.md 是否存在值得落盘的实质内容，避免生成空壳文件。
+func (d projectReferenceTemplateData) HasContent() bool {
+	return len(d.OverflowReusableEntries) > 0 ||
+		len(d.AllEntryContracts) > 0 ||
+		len(d.PatternGroups) > 0 ||
+		len(d.EngineeringRules) > 0 ||
+		len(d.AuthorityCoverage) > 0 ||
+		d.ProfileOverview != nil ||
+		!d.RepoDocs.Empty()
+}
+
+// HasReusableSection 判断 references/reference.md 是否渲染“能力入口完整清单”章节。
+func (d projectReferenceTemplateData) HasReusableSection() bool {
+	return len(d.OverflowReusableEntries) > 0 || len(d.AllEntryContracts) > 0
+}
+
+// HasConstraintsSection 判断 references/reference.md 是否渲染“业务约束与模式详情”章节。
+func (d projectReferenceTemplateData) HasConstraintsSection() bool {
+	return len(d.PatternGroups) > 0
 }
 
 type WorkflowReference struct {

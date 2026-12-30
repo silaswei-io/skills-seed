@@ -13,57 +13,56 @@ type WorkspaceGenerateOptions struct {
 }
 
 type workspaceSkillTemplateData struct {
-	ProgramVersion        string
-	SkillsTemplatesHash   string
-	SkillName             string
-	ProjectName           string
-	SkillShortDescription string
-	WorkspaceName         string
-	WorkspaceFacts        string
-	ProjectCount          int
-	Projects              []workspaceProjectTemplateData
-	ProjectsWithNotes     []workspaceProjectTemplateData
-	Shared                []domain.WorkspacePath
-	Contracts             []domain.WorkspacePath
-	Infra                 []domain.WorkspacePath
-	Dependencies          []domain.WorkspaceDependency
-	ImpactRoutes          []domain.WorkspaceRoute
-	Routing               []domain.WorkspaceRoute
-	Rules                 []domain.WorkspaceRule
-	Guidance              []domain.WorkspaceRule
-	ChangeOrder           []string
-	ParallelGuidance      []domain.WorkspaceParallelGuidance
-	LoadMultipleWhen      []domain.WorkspaceLoadMultipleSkill
-	WorkflowReferences    []generator.WorkflowReference
-	RuleReferences        []generator.RuleReference
-	SiblingSkills         []workspacediscovery.SiblingSkill
-	HasWorkspaceFacts     bool
-	HasProjectNotes       bool
-	HasCrossProjectRules  bool
-	HasShared             bool
-	HasContracts          bool
-	HasInfra              bool
-	HasDependencies       bool
-	HasImpactRoutes       bool
-	HasRouting            bool
-	HasRules              bool
-	HasGuidance           bool
-	HasChangeOrder        bool
-	HasParallelGuidance   bool
-	HasLoadMultipleWhen   bool
-	HasWorkflowRefs       bool
-	HasRuleRefs           bool
-	HasSiblingSkills      bool
+	ProgramVersion       string
+	SkillsTemplatesHash  string
+	SkillName            string
+	ProjectName          string
+	WorkspaceName        string
+	WorkspaceFacts       string
+	ProjectCount         int
+	Projects             []workspaceProjectTemplateData
+	ProjectsWithNotes    []workspaceProjectTemplateData
+	Shared               []domain.WorkspacePath
+	Contracts            []domain.WorkspacePath
+	Infra                []domain.WorkspacePath
+	Dependencies         []domain.WorkspaceDependency
+	ImpactRoutes         []domain.WorkspaceRoute
+	Routing              []domain.WorkspaceRoute
+	Rules                []domain.WorkspaceRule
+	Guidance             []domain.WorkspaceRule
+	ChangeOrder          []string
+	ParallelGuidance     []domain.WorkspaceParallelGuidance
+	LoadMultipleWhen     []domain.WorkspaceLoadMultipleSkill
+	WorkflowReferences   []generator.WorkflowReference
+	RuleReferences       []generator.RuleReference
+	SiblingSkills        []workspacediscovery.SiblingSkill
+	HasWorkspaceFacts    bool
+	HasProjectNotes      bool
+	HasCrossProjectRules bool
+	HasShared            bool
+	HasContracts         bool
+	HasInfra             bool
+	HasDependencies      bool
+	HasImpactRoutes      bool
+	HasRouting           bool
+	HasRules             bool
+	HasGuidance          bool
+	HasChangeOrder       bool
+	HasParallelGuidance  bool
+	HasLoadMultipleWhen  bool
+	HasWorkflowRefs      bool
+	HasRuleRefs          bool
+	HasSiblingSkills     bool
 }
 
 type workspaceProjectTemplateData struct {
 	config.WorkspaceProjectConfig
 	SkillName             string
 	SkillPath             string
-	ProjectSpecPath       string
-	ProjectOverviewPath   string
-	HasProjectSpec        bool
-	HasProjectOverview    bool
+	ReferencePath         string
+	IDLContractsPath      string
+	HasReference          bool
+	HasIDLContracts       bool
 	SkillSummary          string
 	Responsibility        string
 	Frameworks            []string

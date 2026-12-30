@@ -3,11 +3,8 @@ package skillgen
 type TemplateKind string
 
 const (
-	CatalogTemplate         TemplateKind = "catalog"
-	ReferenceTemplate       TemplateKind = "reference_file"
-	PatternTemplate         TemplateKind = "pattern"
-	ProjectOverviewTemplate TemplateKind = "project_overview"
-	RelativeTemplate        TemplateKind = "relative"
+	CatalogTemplate  TemplateKind = "catalog"
+	RelativeTemplate TemplateKind = "relative"
 )
 
 type File struct {

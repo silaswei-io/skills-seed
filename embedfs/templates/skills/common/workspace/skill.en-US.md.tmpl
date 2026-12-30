@@ -8,41 +8,35 @@ description: {{yamlQuote (printf "Use for requirements, debugging, changes, test
 
 # {{.WorkspaceName}} Workspace Development Skill
 
-This is the workspace entry skill. It only decides task ownership, selects child project skills, and identifies when cross-project rules apply. Child project architecture, coding conventions, capability entries, and executable rules must be read from the affected child project skill before implementation decisions.
+Workspace entry skill: directly routes task ownership to child project `SKILL.md` files and identifies when cross-project rules apply. Child architecture, core reusable entries, and key constraints are available in 1 hop inside each child `SKILL.md`.
 
-## Usage
+{{if .RuleReferences}}## Workspace Rules
 
-1. Read [Workspace Overview](./references/workspace-overview.md) first; use its routing table to confirm path ownership, child skill locations, and the default write boundary.
-2. For a single child project task, enter only that child project's `SKILL.md` and follow its index to read generated references (such as `references/project-spec.md` when present); do not read or edit other child projects as a side effect.
-{{if .HasCrossProjectRules}}3. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, read [Cross-Project Rules](./references/cross-project-rules.md) before choosing the execution order.
-{{else}}3. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, identify all affected child projects in the workspace overview and read their `SKILL.md` files before choosing the execution order.
-{{end}}{{if .WorkflowReferences}}4. When a stored workspace workflow matches the task, read that workflow first, then execute with the overview{{if .HasCrossProjectRules}} and cross-project rules{{end}}.
-5. If the overview, child skill, workflow, or config cannot confirm product boundaries, project responsibility, or cross-project dependencies, ask the user instead of inventing details.
-{{else}}4. If the overview, child skill, or config cannot confirm product boundaries, project responsibility, or cross-project dependencies, ask the user instead of inventing details.
+Read the full rule whenever the task matches its explicitly listed projects or paths; unlisted child projects do not inherit it automatically.
+
+{{range .RuleReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}}; {{.Summary}}{{end}}{{if .AffectedProjects}}; projects: {{range $i, $project := .AffectedProjects}}{{if $i}}, {{end}}`{{$project}}`{{end}}{{end}}{{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
+{{end}}{{if .WorkflowReferences}}## Workspace Workflows
 
-{{if .RuleReferences}}Before following those routes, check "Workspace Rules" below. Read a full rule only when the task matches its explicitly listed projects or paths. Unlisted child projects do not inherit it automatically.
+Read matching workspace workflow documents before executing workspace-level procedures.
+
+{{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}}: {{.Summary}}{{else}}{{if .Description}}: {{.Description}}{{end}}{{end}}{{if .RouteTerms}}; signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
+{{end}}{{if .Projects}}## Child Project Routing
 
-{{if .WorkflowReferences}}
-## Workspace Workflows
-
-{{range .WorkflowReferences}}
-- [{{.Name}}]({{.Path}}){{if .Summary}}: {{.Summary}}{{else}}{{if .Description}}: {{.Description}}{{end}}{{end}}{{if .RouteTerms}}; task signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
+| Path Pattern | Child Project | Type / Language | Child Skill |
+| --- | --- | --- | --- |
+{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}` |
 {{end}}
+{{end}}## Usage
 
-{{end}}
-
-{{if .RuleReferences}}
-## Workspace Rules
-
-{{range .RuleReferences}}- [{{.Name}}]({{.Path}}){{if .Summary}}; {{.Summary}}{{end}}{{if .AffectedProjects}}; projects: {{range $i, $project := .AffectedProjects}}{{if $i}}, {{end}}`{{$project}}`{{end}}{{end}}{{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}}{{if .RouteTerms}}; match signals: {{range $i, $term := .RouteTerms}}{{if $i}}, {{end}}`{{$term}}`{{end}}{{end}}
-{{end}}
-
-{{end}}
+1. For a single child project task, open that child project's `SKILL.md` directly (and read its `references/reference.md` / `references/idl-contracts.md` on demand), keeping writes within that child directory.
+{{if .HasCrossProjectRules}}2. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, read [Workspace Overview](./references/workspace-overview.md) and [Cross-Project Rules](./references/cross-project-rules.md) before deciding change order and parallel boundaries.
+{{else}}2. For contracts, shared code, infrastructure, root scripts, or multi-child tasks, read [Workspace Overview](./references/workspace-overview.md) to identify all affected child projects and open their `SKILL.md` files before choosing the execution order.
+{{end}}3. If the overview, child skills, workflows, or config cannot confirm product boundaries or cross-project dependencies, verify against repository evidence or ask the user instead of inventing details.
 
 ## References
 
-- [Workspace Overview](./references/workspace-overview.md): child project routing table, repository-backed dependencies, and impact radius.
+- [Workspace Overview](./references/workspace-overview.md): full child routing table, responsibilities/stacks, repository-backed dependencies, special paths, and sibling root skills.
 {{if .HasCrossProjectRules}}- [Cross-Project Rules](./references/cross-project-rules.md): multi-project changes, contract/shared/runtime-config changes, dependency order, and parallel boundaries.
 {{end}}

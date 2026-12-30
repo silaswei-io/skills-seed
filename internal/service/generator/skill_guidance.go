@@ -21,8 +21,6 @@ const (
 	maxGuidanceFrameworks = 3
 	// maxGuidanceDomainTopics 限制从模块、模式与能力入口动态提取的高频主题词上限。
 	maxGuidanceDomainTopics = 6
-	// maxGuidanceShortTopics 限制 Agent 元数据简短描述中保留的核心主题词上限。
-	maxGuidanceShortTopics = 3
 	// maxGuidanceTemplateScopes 限制模板型子项目提取的代表性模板目录数上限。
 	maxGuidanceTemplateScopes = 4
 	// maxGuidanceResourceTerms 限制纯资源型子项目提取的规则/工作流信号词上限。
@@ -241,49 +239,6 @@ func buildSkillTriggerDescription(locale string, ctx skillGuidanceContext) strin
 	}))
 }
 
-func buildSkillShortDescription(locale string, ctx skillGuidanceContext) string {
-	project := resolveGuidanceProjectName(ctx.ProjectName, locale, ctx.Profile)
-	lang := resolveGuidanceLanguage(ctx.Language, ctx.Profile, ctx.Navigation)
-
-	if isTemplateResourceProject(lang, ctx) {
-		return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionTemplate", map[string]interface{}{
-			"Project": project,
-		}))
-	}
-	if ctx.ResourceOnly && !hasLearnedCodeSignals(ctx.Profile, ctx.Patterns) {
-		return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionResourceOnly", map[string]interface{}{
-			"Project": project,
-		}))
-	}
-	if isZeroIndexedSymbolNavigation(ctx.Navigation) && !hasLearnedCodeSignals(ctx.Profile, ctx.Patterns) {
-		return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionUnindexed", map[string]interface{}{
-			"Project": project,
-		}))
-	}
-
-	shortTraits := buildShortCodeGuidanceTraits(locale, project, lang, ctx.Profile, ctx.Patterns)
-	if shortTraits == "" {
-		return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionDefault", map[string]interface{}{
-			"Project": project,
-		}))
-	}
-	return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionEnriched", map[string]interface{}{
-		"Project": project,
-		"Traits":  shortTraits,
-	}))
-}
-
-// WorkspaceSkillShortDescription 生成工作区根技能的 Agent 简短描述。
-func WorkspaceSkillShortDescription(workspaceName, locale string) string {
-	name := strings.TrimSpace(workspaceName)
-	if name == "" {
-		name = "workspace"
-	}
-	return sanitizeFrontmatterInlineText(locale, generatorTextWithParams(locale, "GeneratorSkillShortDescriptionWorkspace", map[string]interface{}{
-		"Project": name,
-	}))
-}
-
 func renderOptionalTraitTemplate(locale, key, project, traits string) string {
 	return generatorTextWithParams(locale, key, map[string]interface{}{
 		"Project": project,
@@ -314,13 +269,6 @@ func resolveGuidanceLanguage(language string, profile *domain.ProjectProfile, na
 		return ""
 	}
 	return lang
-}
-
-func isZeroIndexedSymbolNavigation(nav *codegraph.Index) bool {
-	if nav == nil {
-		return false
-	}
-	return indexedSymbolCount(nav) == 0 && len(nav.Files)+len(nav.Unindexed)+len(nav.AuthorityPaths) > 0
 }
 
 func isTemplateResourceProject(lang string, ctx skillGuidanceContext) bool {
@@ -513,34 +461,6 @@ func buildCodeProjectGuidanceTraits(locale, project, lang string, profile *domai
 		return strings.Join(clauses, "；")
 	}
 	return strings.Join(clauses, "; ")
-}
-
-func buildShortCodeGuidanceTraits(locale, project, lang string, profile *domain.ProjectProfile, patterns []domain.Pattern) string {
-	stack, hasFramework := extractTechStackLabel(project, lang, profile)
-	topics := extractLearnedDomainTopics(project, lang, profile, patterns, maxGuidanceShortTopics)
-	summary := extractConciseResponsibility(project, profile)
-
-	if summary == "" && !hasFramework && len(topics) == 0 {
-		return ""
-	}
-
-	parts := make([]string, 0, 2)
-	if stack != "" {
-		parts = append(parts, stack)
-	}
-	if len(topics) > 0 {
-		if isChineseLocale(locale) {
-			parts = append(parts, strings.Join(topics, "、"))
-		} else {
-			parts = append(parts, strings.Join(topics, ", "))
-		}
-	} else if summary != "" {
-		parts = append(parts, truncateRunes(summary, 20))
-	}
-	if isChineseLocale(locale) {
-		return strings.Join(parts, "，")
-	}
-	return strings.Join(parts, "; ")
 }
 
 func extractConciseResponsibility(project string, profile *domain.ProjectProfile) string {

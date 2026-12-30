@@ -9,7 +9,6 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/service/analyzer"
 	"github.com/silaswei-io/skills-seed/internal/service/fileanalysis"
 	"github.com/silaswei-io/skills-seed/internal/service/repositoryscopeconfig"
-	"github.com/silaswei-io/skills-seed/internal/skillgen"
 	"github.com/silaswei-io/skills-seed/internal/sourcecode"
 )
 
@@ -29,30 +28,6 @@ func indexedSymbolCount(index *codegraph.Index) int {
 		count++
 	}
 	return count
-}
-
-// appendNavigation 只生成查询入口，不把结构图复制成大量目录和符号页面。
-// 当项目 0 索引符号时，切换为无符号导航模板以隐藏无效的 codegraph query/callers/callees 命令。
-func appendNavigation(p *skillgen.Plan, index *codegraph.Index, methods []domain.BusinessMethod, authorityPaths []string, skippedBindingFiles int, hasBindingsSummary bool) {
-	templateName := "project/references/code-navigation"
-	if indexedSymbolCount(index) == 0 {
-		templateName = "project/references/code-navigation-unindexed"
-	} else if skippedBindingFiles > 0 {
-		templateName = "project/references/code-navigation-bindings"
-	}
-	filesCount := 0
-	unindexedCount := 0
-	if index != nil {
-		filesCount = len(index.Files)
-		unindexedCount = len(index.Unindexed)
-	}
-	p.AddFile("references/code-navigation.md", skillgen.RelativeTemplate, templateName, struct {
-		Files, Unindexed    int
-		AuthorityPaths      []string
-		HasBusinessMethods  bool
-		SkippedBindingFiles int
-		HasBindingsSummary  bool
-	}{filesCount, unindexedCount, authorityPaths, len(methods) > 0, skippedBindingFiles, hasBindingsSummary})
 }
 
 // localKnowledge 只投影证据指纹仍有效的语义知识；不修改原知识或语义学习基线。

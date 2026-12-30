@@ -262,11 +262,11 @@ func TestSkillFrontmatterAndPatternTOCAnchorsSurviveSpecialCharsAndMergedCollisi
 			require.Contains(t, desc, "go/gRPC/PostgreSQL")
 			require.Contains(t, desc, "invoice")
 			require.NotContains(t, desc, " # ")
-
-			bmIndex := readGeneratedFile(t, outDir, "references", "business-methods.md")
-			require.Contains(t, bmIndex, "#validate-create)")
-			require.Contains(t, bmIndex, "#validate-refund)")
-			require.Contains(t, bmIndex, "#validate-void)")
+			// 同名 Validate 入口直接内联到 SKILL.md 并携带精确 path:line 区分，不再拆分 business-methods.md。
+			require.Contains(t, skillText, "internal/logic/invoice/create/create.go:4")
+			require.Contains(t, skillText, "internal/logic/invoice/refund/refund.go:4")
+			require.Contains(t, skillText, "internal/logic/invoice/void/void.go:4")
+			require.NoFileExists(t, filepath.Join(outDir, "references", "business-methods.md"))
 		})
 	}
 }

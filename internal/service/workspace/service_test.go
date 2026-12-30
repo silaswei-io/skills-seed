@@ -490,7 +490,9 @@ skills:
 	require.NotContains(t, rootSkill, "## 影响范围判断")
 	require.NotContains(t, rootSkill, "## 跨项目执行顺序")
 	require.NotContains(t, rootSkill, "## 并发边界")
-	require.NotContains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
+	// 扁平化工作区根 SKILL.md 直接内联紧凑的子项目快速路由表（1 跳定位子仓 SKILL.md）。
+	require.Contains(t, rootSkill, "## 子项目快速路由")
+	require.Contains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
 	require.Contains(t, rootSkill, "[工作区概览](./references/workspace-overview.md)")
 	require.NotContains(t, rootSkill, "./references/cross-project-rules.md")
 
@@ -630,7 +632,7 @@ skills:
 	rootSkill := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "SKILL.md")
 	assert.NotContains(t, rootSkill, "子项目自带 skills-seed")
 	assert.NotContains(t, rootSkill, "backend/.skills-seed/config.yaml")
-	assert.NotContains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
+	assert.Contains(t, rootSkill, "backend/.agents/skills/custom-child-skill/SKILL.md")
 
 	overview := readGeneratedFile(t, projectRoot, ".agents", "skills", "demo-workspace-dev", "references", "workspace-overview.md")
 	assert.NotContains(t, overview, "backend/.skills-seed/config.yaml")
@@ -686,23 +688,23 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
 			root := t.TempDir()
-			// 1. api: 常规子项目，存在 SKILL.md 与 references/project-spec.md，但不存在 references/project-overview.md。
+			// 1. api: 常规子项目，存在 SKILL.md 与 references/reference.md，不存在 idl-contracts.md。
 			apiSkillDir := filepath.Join(root, "api", ".agents", "skills", "api-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(apiSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "SKILL.md"), []byte("# API Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(apiSkillDir, "references", "reference.md"), []byte("# Reference\n"), 0o644))
 
-			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在 references/project-spec.md 与 project-overview.md。
+			// 2. templates: ResourceOnly 子项目，仅存在 SKILL.md，不存在 references/reference.md 与 idl-contracts.md。
 			tplSkillDir := filepath.Join(root, "templates", ".agents", "skills", "templates-dev")
 			require.NoError(t, os.MkdirAll(tplSkillDir, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(tplSkillDir, "SKILL.md"), []byte("# Templates Skill\n"), 0o644))
 
-			// 3. full: 同时存在 project-spec.md 与 project-overview.md。
+			// 3. full: 同时存在 reference.md 与 idl-contracts.md。
 			fullSkillDir := filepath.Join(root, "full", ".agents", "skills", "full-dev")
 			require.NoError(t, os.MkdirAll(filepath.Join(fullSkillDir, "references"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "SKILL.md"), []byte("# Full Skill\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-spec.md"), []byte("# Spec\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "project-overview.md"), []byte("# Overview\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "reference.md"), []byte("# Reference\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(fullSkillDir, "references", "idl-contracts.md"), []byte("# IDL\n"), 0o644))
 
 			cfg := &mocks.MockConfigReader{
 				ProjectCfg: config.ProjectConfig{Name: "ca-ws", Mode: domain.ModeWorkspace, RootPath: root, Language: "go"},
@@ -721,18 +723,19 @@ func TestGenerateWorkspaceSkillsRendersOnlyExistingChildReferenceLinks(t *testin
 			rootSkill := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "SKILL.md")
 			overview := readGeneratedFile(t, root, ".agents", "skills", "ca-ws-workspace-dev", "references", "workspace-overview.md")
 
-			// 导语不得硬编码要求读取不存在的 references/project-overview.md。
+			// 不再引用已退役的 project-spec.md / project-overview.md。
 			require.NotContains(t, rootSkill, "references/project-overview.md")
-			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/project-overview.md")
-			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/project-spec.md")
-			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/project-overview.md")
+			require.NotContains(t, rootSkill, "references/project-spec.md")
+			require.NotContains(t, overview, "api/.agents/skills/api-dev/references/idl-contracts.md")
+			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/reference.md")
+			require.NotContains(t, overview, "templates/.agents/skills/templates-dev/references/idl-contracts.md")
 
 			// 真实存在的链接必须准确渲染。
 			require.Contains(t, overview, "api/.agents/skills/api-dev/SKILL.md")
-			require.Contains(t, overview, "api/.agents/skills/api-dev/references/project-spec.md")
+			require.Contains(t, overview, "api/.agents/skills/api-dev/references/reference.md")
 			require.Contains(t, overview, "templates/.agents/skills/templates-dev/SKILL.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-spec.md")
-			require.Contains(t, overview, "full/.agents/skills/full-dev/references/project-overview.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/reference.md")
+			require.Contains(t, overview, "full/.agents/skills/full-dev/references/idl-contracts.md")
 
 			heading := "## 路由表"
 			if locale == "en-US" {
@@ -1121,4 +1124,63 @@ func TestResolveWorkspaceRootOutputPathRejectsSymlinkWhenProfileNameEmpty(t *tes
 	svc := NewWorkspaceGenerator(skills.NewLoader("en-US"), repo, nil, nil, nil, nil)
 	_, err = svc.ResolveWorkspaceRootOutputPath(WorkspaceGenerateOptions{})
 	require.Error(t, err)
+}
+
+func TestGenerateWorkspaceSkillsExposeChildSkillsOptInAndCleanup(t *testing.T) {
+	root := t.TempDir()
+	backendSkill := filepath.Join(root, "backend", ".agents", "skills", "backend-dev")
+	require.NoError(t, os.MkdirAll(backendSkill, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(backendSkill, "SKILL.md"), []byte("---\nname: \"backend-dev\"\ndescription: \"backend\"\n---\n\n<!-- generated-by: skills-seed v1.0.1 -->\n# Backend\n"), 0o644))
+
+	seedPath := filepath.Join(root, ".skills-seed")
+	repo, err := config.NewRepository(seedPath, "zh-CN")
+	require.NoError(t, err)
+	cfg := repo.Get()
+	cfg.Project.Name = "suite"
+	cfg.Project.Mode = domain.ModeWorkspace
+	cfg.Project.RootPath = root
+	cfg.Skills.Dir = ".agents/skills"
+	cfg.Skills.Links = []string{".claude/skills"}
+	cfg.Workspace.ExposeChildSkills = false
+	cfg.Workspace.Projects = []config.WorkspaceProjectConfig{
+		{ID: "backend", Path: "backend", Type: "backend", Language: "go"},
+	}
+	require.NoError(t, repo.Update(cfg))
+
+	svc := NewWorkspaceGenerator(skills.NewLoader("zh-CN"), repo, nil, nil, nil, nil)
+	// 1. 默认 expose_child_skills=false：不在工作区根 .agents/skills/ 创建子仓软链，根 SKILL.md 直接提供 1 跳路由表。
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	childLinkInAgents := filepath.Join(root, ".agents", "skills", "backend-dev")
+	_, err = os.Lstat(childLinkInAgents)
+	require.True(t, os.IsNotExist(err))
+	rootSkill := readGeneratedFile(t, root, ".agents", "skills", "suite-workspace-dev", "SKILL.md")
+	require.Contains(t, rootSkill, "backend/.agents/skills/backend-dev/SKILL.md")
+
+	// 2. 显式开启 expose_child_skills=true：创建受管相对软链并镜像至 .claude/skills，且不被误识别为手写同级根技能。
+	cfg = repo.Get()
+	cfg.Workspace.ExposeChildSkills = true
+	require.NoError(t, repo.Update(cfg))
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+
+	target, err := os.Readlink(childLinkInAgents)
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(target))
+	require.Equal(t, "../../backend/.agents/skills/backend-dev", filepath.ToSlash(target))
+	require.FileExists(t, filepath.Join(root, ".claude", "skills", "backend-dev", "SKILL.md"))
+
+	// 二次生成时，暴露出的子仓软链包含 generated-by 标记，绝不会污染“同级根技能”清单。
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	overview := readGeneratedFile(t, root, ".agents", "skills", "suite-workspace-dev", "references", "workspace-overview.md")
+	require.NotContains(t, overview, "## 同级根技能")
+
+	// 3. 关闭 expose_child_skills=false 后，安全回收受管子仓软链且保留子仓真实目录。
+	cfg = repo.Get()
+	cfg.Workspace.ExposeChildSkills = false
+	require.NoError(t, repo.Update(cfg))
+	require.NoError(t, svc.GenerateWorkspaceSkills(context.Background()))
+	_, err = os.Lstat(childLinkInAgents)
+	require.True(t, os.IsNotExist(err))
+	_, err = os.Lstat(filepath.Join(root, ".claude", "skills", "backend-dev"))
+	require.True(t, os.IsNotExist(err))
+	require.FileExists(t, filepath.Join(backendSkill, "SKILL.md"))
 }

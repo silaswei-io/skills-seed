@@ -1,6 +1,6 @@
 # 工作区概览
 
-本文件是工作区地图和 AI 接手说明。它描述入口、路径和协作范围。子项目内部架构、能力入口、工具方法和项目规范必须先读取对应子项目 skill 的 `SKILL.md`，再按其索引按需读取实际存在的参考文档（如 `references/project-spec.md`）。
+本文件是工作区地图和 AI 接手说明。它描述入口、路径和协作范围。子项目内部架构、核心复用入口与高风险约束均已浓缩在对应子项目 `SKILL.md` 中，按需再读其 `references/reference.md` 或 `references/idl-contracts.md`。
 
 {{if .HasWorkspaceFacts}}
 ## 工作区事实
@@ -12,7 +12,7 @@
 
 {{if .Projects}}| 路径模式 | 子项目 | 类型 / 语言 | 读取内容 | 默认写入边界 |
 | --- | --- | --- | --- | --- |
-{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | {{if and .HasProjectSpec .HasProjectOverview}}`{{.SkillPath}}`、`{{.ProjectSpecPath}}` 和 `{{.ProjectOverviewPath}}`{{else if .HasProjectSpec}}`{{.SkillPath}}` 和 `{{.ProjectSpecPath}}`{{else if .HasProjectOverview}}`{{.SkillPath}}` 和 `{{.ProjectOverviewPath}}`{{else}}`{{.SkillPath}}`{{end}} | `{{.Path}}/**` |
+{{range .Projects -}}| `{{.Path}}/**` | `{{.ID}}` | `{{.Type}}` / `{{.Language}}` | `{{.SkillPath}}`{{if .HasReference}}（按需：`{{.ReferencePath}}`{{if .HasIDLContracts}}、`{{.IDLContractsPath}}`{{end}}）{{else if .HasIDLContracts}}（按需：`{{.IDLContractsPath}}`）{{end}} | `{{.Path}}/**` |
 {{end -}}
 {{else}}暂未配置子项目。请先检查 `.skills-seed/config.yaml` 的 `workspace.projects`。
 {{end}}

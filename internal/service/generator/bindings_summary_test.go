@@ -112,13 +112,11 @@ func internalHelper() {}
 				require.Contains(t, summary1, "4 generated-header Go binding files")
 			}
 
-			// SKILL.md 导流 bindings-summary.md，code-navigation.md 如实披露跳过的 4 个生成绑定文件并互链。
+			// SKILL.md 导流 bindings-summary.md，并内联如实披露跳过的 4 个生成绑定文件（不再生成独立 code-navigation.md）。
 			skillDoc := readGeneratedFile(t, out1, "SKILL.md")
 			require.Contains(t, skillDoc, "./references/bindings-summary.md")
-
-			navDoc := readGeneratedFile(t, out1, "references", "code-navigation.md")
-			require.Contains(t, navDoc, "4")
-			require.Contains(t, navDoc, "./bindings-summary.md")
+			require.Contains(t, skillDoc, "4")
+			require.NoFileExists(t, filepath.Join(out1, "references", "code-navigation.md"))
 
 			// manifest 明确托管 references/bindings-summary.md。
 			manifestPath := filepath.Join(root, ".skills-seed", "cache", "generated-skills", config.DefaultSkillsTarget, "manifest.json")
@@ -164,11 +162,8 @@ func TestGenerateSkillsPureBindingsRepoWithZeroIndexedFilesStillEmitsSummaryAndD
 	skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
 	require.Contains(t, skillDoc, "**语言**: go")
 	require.Contains(t, skillDoc, "./references/bindings-summary.md")
-	require.Contains(t, skillDoc, "./references/code-navigation.md")
-
-	navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
-	require.Contains(t, navDoc, "因生成代码头被跳过索引的绑定文件：2 个")
-	require.Contains(t, navDoc, "./bindings-summary.md")
+	require.Contains(t, skillDoc, "跳过 2 个生成绑定文件")
+	require.NoFileExists(t, filepath.Join(outDir, "references", "code-navigation.md"))
 
 	summaryDoc := readGeneratedFile(t, outDir, "references", "bindings-summary.md")
 	require.Contains(t, summaryDoc, "func C_Init() int")

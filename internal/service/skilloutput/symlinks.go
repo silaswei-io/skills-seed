@@ -178,8 +178,320 @@ func SyncManagedSymlinks(projectRoot, primaryOutputPath string, linkDirs []strin
 	return result, nil
 }
 
+// ChildSymlinkSpec 描述工作区需要暴露到根技能目录的单个子项目 Skill 目标。
+type ChildSymlinkSpec struct {
+	SkillName  string // 子项目 Skill 目录名（必须为单段安全名称）
+	TargetPath string // 子项目 Skill 真实目录路径（必须位于工作区根目录内）
+}
+
+// SyncManagedChildSymlinks 在工作区显式开启 workspace.expose_child_skills 时，
+// 于工作区根技能目录（skills.dir 及 skills.links）中为各子项目维护受管相对软链；
+// 关闭该开关或移除子项目时，仅安全清理 manifest 登记且目标仍匹配的软链，绝不触碰子仓真实目录或用户文件。
+func SyncManagedChildSymlinks(workspaceRoot, rootSkillOutputPath string, linkDirs []string, enabled bool, children []ChildSymlinkSpec, previousManaged []ManagedSymlink) (SyncSymlinksResult, error) {
+	result := SyncSymlinksResult{
+		Managed: make([]ManagedSymlink, 0),
+	}
+	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(rootSkillOutputPath) == "" {
+		return result, nil
+	}
+	if err := ValidateLinkDirs(workspaceRoot, linkDirs); err != nil {
+		return result, err
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(workspaceRoot, workspaceRoot)
+	if err != nil {
+		return result, err
+	}
+	canonRootSkill, err := projectpath.ResolveCanonicalOutput(workspaceRoot, rootSkillOutputPath)
+	if err != nil {
+		return result, err
+	}
+	rootSkillRel, err := relWithinRoot(canonRoot, canonRootSkill)
+	if err != nil {
+		return result, err
+	}
+	rootSkillName := filepath.Base(canonRootSkill)
+
+	prevByPath := make(map[string]ManagedSymlink, len(previousManaged))
+	for _, prev := range previousManaged {
+		p := normalizeManifestSlashPath(prev.LinkPath)
+		t := normalizeManifestSlashPath(prev.Target)
+		if p != "" && t != "" {
+			prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
+		}
+	}
+
+	desiredSet := make(map[string]bool)
+	if enabled && len(children) > 0 {
+		baseDirs, err := resolveWorkspaceExposureBaseDirs(workspaceRoot, canonRoot, canonRootSkill, linkDirs)
+		if err != nil {
+			return result, err
+		}
+		validChildren, childWarnings, err := resolveExposeChildTargets(workspaceRoot, rootSkillName, children)
+		if err != nil {
+			return result, err
+		}
+		result.Warnings = append(result.Warnings, childWarnings...)
+
+		for _, baseDir := range baseDirs {
+			for _, child := range validChildren {
+				linkAbs := filepath.Join(baseDir, child.skillName)
+				if filepath.Clean(linkAbs) == filepath.Clean(canonRootSkill) || filepath.Clean(linkAbs) == filepath.Clean(child.canonTarget) {
+					continue
+				}
+				linkRel, err := relWithinRoot(canonRoot, linkAbs)
+				if err != nil {
+					return result, fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+						"OutputPath":  linkAbs,
+						"ProjectRoot": workspaceRoot,
+					}))
+				}
+				if desiredSet[linkRel] {
+					continue
+				}
+				desiredSet[linkRel] = true
+
+				relTarget, err := filepath.Rel(filepath.Dir(linkAbs), child.canonTarget)
+				if err != nil {
+					return result, err
+				}
+				if filepath.IsAbs(relTarget) {
+					return result, fmt.Errorf("refusing to create absolute symlink target %q for %q", relTarget, linkRel)
+				}
+				relTargetSlash := filepath.ToSlash(filepath.Clean(relTarget))
+
+				managed, warn, syncErr := ensureRelativeSymlink(canonRoot, linkAbs, linkRel, relTarget, relTargetSlash, child.canonTarget, prevByPath[linkRel])
+				if syncErr != nil {
+					return result, syncErr
+				}
+				if warn != nil {
+					result.Warnings = append(result.Warnings, *warn)
+				}
+				if managed != nil {
+					result.Managed = append(result.Managed, *managed)
+				}
+			}
+		}
+	}
+
+	stalePaths := make([]string, 0, len(prevByPath))
+	for linkPath := range prevByPath {
+		if linkPath == rootSkillRel || desiredSet[linkPath] {
+			continue
+		}
+		stalePaths = append(stalePaths, linkPath)
+	}
+	sort.Strings(stalePaths)
+	for _, linkPath := range stalePaths {
+		removed, warn := removeManagedSymlink(canonRoot, prevByPath[linkPath], "")
+		if warn != nil {
+			result.Warnings = append(result.Warnings, *warn)
+		}
+		if removed {
+			result.Removed = append(result.Removed, linkPath)
+		}
+	}
+
+	sort.Slice(result.Managed, func(i, j int) bool {
+		return result.Managed[i].LinkPath < result.Managed[j].LinkPath
+	})
+	return result, nil
+}
+
+// ManagedChildSymlinksOutOfSync 检查工作区子仓技能暴露配置（workspace.expose_child_skills）与磁盘及 manifest 状态是否不一致。
+func ManagedChildSymlinksOutOfSync(workspaceRoot, rootSkillOutputPath string, linkDirs []string, enabled bool, children []ChildSymlinkSpec, manifest *Manifest) bool {
+	if strings.TrimSpace(workspaceRoot) == "" || strings.TrimSpace(rootSkillOutputPath) == "" {
+		return false
+	}
+	if err := ValidateLinkDirs(workspaceRoot, linkDirs); err != nil {
+		return true
+	}
+	canonRoot, err := projectpath.CanonicalWithinRoot(workspaceRoot, workspaceRoot)
+	if err != nil {
+		return false
+	}
+	canonRootSkill, err := projectpath.ResolveCanonicalOutput(workspaceRoot, rootSkillOutputPath)
+	if err != nil {
+		return true
+	}
+	prevByPath := make(map[string]ManagedSymlink)
+	if manifest != nil {
+		for _, item := range manifest.ManagedChildSymlinks {
+			p := normalizeManifestSlashPath(item.LinkPath)
+			t := normalizeManifestSlashPath(item.Target)
+			if p != "" && t != "" {
+				prevByPath[p] = ManagedSymlink{LinkPath: p, Target: t}
+			}
+		}
+	}
+	if !enabled {
+		return len(prevByPath) > 0
+	}
+	baseDirs, err := resolveWorkspaceExposureBaseDirs(workspaceRoot, canonRoot, canonRootSkill, linkDirs)
+	if err != nil {
+		return true
+	}
+	validChildren, _, err := resolveExposeChildTargets(workspaceRoot, filepath.Base(canonRootSkill), children)
+	if err != nil {
+		return true
+	}
+
+	desiredSet := make(map[string]bool)
+	for _, baseDir := range baseDirs {
+		for _, child := range validChildren {
+			linkAbs := filepath.Join(baseDir, child.skillName)
+			if filepath.Clean(linkAbs) == filepath.Clean(canonRootSkill) || filepath.Clean(linkAbs) == filepath.Clean(child.canonTarget) {
+				continue
+			}
+			linkRel, err := relWithinRoot(canonRoot, linkAbs)
+			if err != nil {
+				return true
+			}
+			desiredSet[linkRel] = true
+			relTarget, err := filepath.Rel(filepath.Dir(linkAbs), child.canonTarget)
+			if err != nil {
+				return true
+			}
+			wantTarget := filepath.ToSlash(filepath.Clean(relTarget))
+			info, lstatErr := os.Lstat(linkAbs)
+			if lstatErr != nil {
+				if os.IsNotExist(lstatErr) {
+					return true
+				}
+				continue
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			existingTarget, readErr := os.Readlink(linkAbs)
+			if readErr != nil {
+				continue
+			}
+			existingSlash := filepath.ToSlash(filepath.Clean(existingTarget))
+			if existingSlash == wantTarget && !filepath.IsAbs(existingTarget) {
+				if _, recorded := prevByPath[linkRel]; !recorded {
+					return true
+				}
+				continue
+			}
+			if isManagedExistingSymlink(existingTarget, linkAbs, child.canonTarget, prevByPath[linkRel]) {
+				return true
+			}
+		}
+	}
+	for linkPath := range prevByPath {
+		if !desiredSet[linkPath] {
+			return true
+		}
+	}
+	return false
+}
+
+type resolvedExposeChild struct {
+	skillName   string
+	canonTarget string
+}
+
+func resolveWorkspaceExposureBaseDirs(workspaceRoot, canonRoot, canonRootSkill string, linkDirs []string) ([]string, error) {
+	baseDirs := make([]string, 0, 1+len(linkDirs))
+	seen := make(map[string]bool, 1+len(linkDirs))
+	addBase := func(dir string) error {
+		canonDir, err := projectpath.CanonicalWithinRoot(canonRoot, dir)
+		if err != nil {
+			return fmt.Errorf("%s", i18n.GetWithParams("GenerateOutputPathOutsideProjectRoot", map[string]interface{}{
+				"OutputPath":  dir,
+				"ProjectRoot": workspaceRoot,
+			}))
+		}
+		if seen[canonDir] {
+			return nil
+		}
+		seen[canonDir] = true
+		baseDirs = append(baseDirs, canonDir)
+		return nil
+	}
+	if err := addBase(filepath.Dir(canonRootSkill)); err != nil {
+		return nil, err
+	}
+	for _, rawDir := range linkDirs {
+		resolved, err := projectpath.ResolveCanonicalOutput(workspaceRoot, rawDir)
+		if err != nil {
+			return nil, err
+		}
+		if err := addBase(resolved); err != nil {
+			return nil, err
+		}
+	}
+	return baseDirs, nil
+}
+
+func resolveExposeChildTargets(workspaceRoot, rootSkillName string, children []ChildSymlinkSpec) ([]resolvedExposeChild, []SymlinkWarning, error) {
+	sorted := append([]ChildSymlinkSpec(nil), children...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].SkillName != sorted[j].SkillName {
+			return sorted[i].SkillName < sorted[j].SkillName
+		}
+		return sorted[i].TargetPath < sorted[j].TargetPath
+	})
+
+	nameCounts := make(map[string]int, len(sorted))
+	for _, child := range sorted {
+		name := strings.TrimSpace(child.SkillName)
+		if name != "" {
+			nameCounts[name]++
+		}
+	}
+
+	resolved := make([]resolvedExposeChild, 0, len(sorted))
+	var warnings []SymlinkWarning
+	warnedDuplicate := make(map[string]bool)
+	for _, child := range sorted {
+		name := strings.TrimSpace(child.SkillName)
+		target := strings.TrimSpace(child.TargetPath)
+		if name == "" || target == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+			continue
+		}
+		if name == rootSkillName {
+			warnings = append(warnings, SymlinkWarning{
+				LinkPath: name,
+				Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+					"LinkPath": name,
+					"Reason":   "collides with workspace root skill name",
+				}),
+			})
+			continue
+		}
+		if nameCounts[name] > 1 {
+			if !warnedDuplicate[name] {
+				warnedDuplicate[name] = true
+				warnings = append(warnings, SymlinkWarning{
+					LinkPath: name,
+					Message: i18n.GetWithParams("SkillSymlinkSkippedConflict", map[string]interface{}{
+						"LinkPath": name,
+						"Reason":   "duplicate child skill name across workspace projects",
+					}),
+				})
+			}
+			continue
+		}
+		canonTarget, err := projectpath.ResolveCanonicalOutput(workspaceRoot, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		info, statErr := os.Stat(canonTarget)
+		if statErr != nil || !info.IsDir() {
+			// 子仓尚未生成 Skill 目录时不创建悬空软链。
+			continue
+		}
+		resolved = append(resolved, resolvedExposeChild{
+			skillName:   name,
+			canonTarget: canonTarget,
+		})
+	}
+	return resolved, warnings, nil
+}
+
 // CleanupAllManagedSymlinks 读取 .skills-seed 下所有 manifest 清单并安全清理受管软链（供 reset 使用）。
-// 仅删除 manifest 登记且仍为对应受管软链的条目，绝不误删用户真实目录或其他同级技能。
+// 仅删除 manifest 登记且仍为对应受管软链的条目，绝不误删用户真实目录、子仓真实技能目录或其他同级技能。
 func CleanupAllManagedSymlinks(projectRoot, seedPath string) []SymlinkWarning {
 	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(seedPath) == "" {
 		return nil
@@ -192,7 +504,7 @@ func CleanupAllManagedSymlinks(projectRoot, seedPath string) []SymlinkWarning {
 	seen := make(map[string]bool)
 	for _, manifestPath := range AllManifestPaths(seedPath) {
 		manifest, readErr := ReadManifest(manifestPath)
-		if readErr != nil || manifest == nil || len(manifest.ManagedSymlinks) == 0 {
+		if readErr != nil || manifest == nil {
 			continue
 		}
 		prevPrimary := ""
@@ -201,21 +513,25 @@ func CleanupAllManagedSymlinks(projectRoot, seedPath string) []SymlinkWarning {
 				prevPrimary = p
 			}
 		}
-		for _, item := range manifest.ManagedSymlinks {
-			linkPath := normalizeManifestSlashPath(item.LinkPath)
-			target := normalizeManifestSlashPath(item.Target)
-			if linkPath == "" || target == "" {
-				continue
-			}
-			key := linkPath + "->" + target
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			if _, warn := removeManagedSymlink(canonRoot, ManagedSymlink{LinkPath: linkPath, Target: target}, prevPrimary); warn != nil {
-				warnings = append(warnings, *warn)
+		cleanupItems := func(items []ManagedSymlink, primaryGuard string) {
+			for _, item := range items {
+				linkPath := normalizeManifestSlashPath(item.LinkPath)
+				target := normalizeManifestSlashPath(item.Target)
+				if linkPath == "" || target == "" {
+					continue
+				}
+				key := linkPath + "->" + target
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				if _, warn := removeManagedSymlink(canonRoot, ManagedSymlink{LinkPath: linkPath, Target: target}, primaryGuard); warn != nil {
+					warnings = append(warnings, *warn)
+				}
 			}
 		}
+		cleanupItems(manifest.ManagedSymlinks, prevPrimary)
+		cleanupItems(manifest.ManagedChildSymlinks, "")
 	}
 	return warnings
 }

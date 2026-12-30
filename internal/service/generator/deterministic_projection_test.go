@@ -106,11 +106,12 @@ func TestGenerateSkillsZeroIndexedSymbolsHidesCodeGraphCommandsAndOmitsBusinessM
 				NavigationHash:  "zero-sym-hash",
 			}))
 
-			navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
-			require.NotContains(t, navDoc, "skills-seed codegraph query")
-			require.NotContains(t, navDoc, "skills-seed codegraph callers")
-			require.NotContains(t, navDoc, "skills-seed codegraph trace")
-			require.Contains(t, navDoc, "AGENTS.md")
+			skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
+			require.NotContains(t, skillDoc, "skills-seed codegraph query")
+			require.NotContains(t, skillDoc, "skills-seed codegraph callers")
+			require.NotContains(t, skillDoc, "skills-seed codegraph trace")
+			require.Contains(t, skillDoc, "AGENTS.md")
+			require.NoFileExists(t, filepath.Join(outDir, "references", "code-navigation.md"))
 			require.NoFileExists(t, filepath.Join(outDir, "references", "business-methods.md"))
 			require.NoFileExists(t, filepath.Join(outDir, "agents", "openai.yaml"))
 			assertNoBrokenMarkdownLinks(t, outDir)
@@ -157,25 +158,25 @@ func TestGenerateSkillsIndexesRepoEngineeringAndTestingDocsAndDemotesStaleRootCl
 			}))
 
 			skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
-			require.Contains(t, skillDoc, "./references/project-docs.md")
+			require.Contains(t, skillDoc, "./references/reference.md")
+			require.Contains(t, skillDoc, "AGENTS.md")
+			require.NotContains(t, skillDoc, "CLAUDE.md")
 			require.NotContains(t, skillDoc, "当前没有用户维护的验证工作流")
 			require.NotContains(t, skillDoc, "No user-maintained validation workflow is available")
 
-			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
-			require.Contains(t, docsIndex, "docs/architecture.md")
-			require.Contains(t, docsIndex, "Service Architecture Guide")
-			require.Contains(t, docsIndex, "docs/testing-guide.md")
-			require.Contains(t, docsIndex, "Integration Testing Guide")
-			require.Contains(t, docsIndex, "tests/README.md")
-			require.Contains(t, docsIndex, "End-to-End Test Suite")
-			require.Contains(t, docsIndex, "internal/billing/README.md")
-			require.Contains(t, docsIndex, "Billing Module Notes")
-			require.Contains(t, docsIndex, "CLAUDE.md")
+			refDoc := readGeneratedFile(t, outDir, "references", "reference.md")
+			require.Contains(t, refDoc, "docs/architecture.md")
+			require.Contains(t, refDoc, "Service Architecture Guide")
+			require.Contains(t, refDoc, "docs/testing-guide.md")
+			require.Contains(t, refDoc, "Integration Testing Guide")
+			require.Contains(t, refDoc, "tests/README.md")
+			require.Contains(t, refDoc, "End-to-End Test Suite")
+			require.Contains(t, refDoc, "internal/billing/README.md")
+			require.Contains(t, refDoc, "Billing Module Notes")
+			require.Contains(t, refDoc, "CLAUDE.md")
 
-			// 过时根 CLAUDE.md 已从权威原文入口降级，不出现在 code-navigation.md 的指令来源列表里；AGENTS.md 保持保留。
-			navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
-			require.Contains(t, navDoc, "AGENTS.md")
-			require.NotContains(t, navDoc, "CLAUDE.md")
+			require.NoFileExists(t, filepath.Join(outDir, "references", "code-navigation.md"))
+			require.NoFileExists(t, filepath.Join(outDir, "references", "project-docs.md"))
 			assertNoBrokenMarkdownLinks(t, outDir)
 		})
 	}
@@ -216,14 +217,14 @@ func TestGenerateSkillsSanitizesMarkdownHeadingLinksAndPassesAuditReadiness(t *t
 				NavigationHash:  "heading-hash",
 			}))
 
-			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
-			require.Contains(t, docsIndex, "Logo Portal Console")
-			require.Contains(t, docsIndex, "Build Deployment Guide")
-			require.Contains(t, docsIndex, "Test End-to-End Verification")
-			require.NotContains(t, docsIndex, "./assets/logo.png")
-			require.NotContains(t, docsIndex, "./docs/missing.md")
-			require.NotContains(t, docsIndex, "./badge.svg")
-			require.NotContains(t, docsIndex, "<img")
+			refDoc := readGeneratedFile(t, outDir, "references", "reference.md")
+			require.Contains(t, refDoc, "Logo Portal Console")
+			require.Contains(t, refDoc, "Build Deployment Guide")
+			require.Contains(t, refDoc, "Test End-to-End Verification")
+			require.NotContains(t, refDoc, "./assets/logo.png")
+			require.NotContains(t, refDoc, "./docs/missing.md")
+			require.NotContains(t, refDoc, "./badge.svg")
+			require.NotContains(t, refDoc, "<img")
 			assertNoBrokenMarkdownLinks(t, outDir)
 		})
 	}
@@ -266,8 +267,9 @@ func TestGenerateSkillsDoesNotFalseDemoteUpToDateRootClaudeMD(t *testing.T) {
 		NavigationHash:  "fresh-claude-hash",
 	}))
 
-	navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
-	require.Contains(t, navDoc, "CLAUDE.md", "up-to-date CLAUDE.md with stdlib/enum/domain/fenced tokens must not be demoted")
+	skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
+	require.Contains(t, skillDoc, "CLAUDE.md", "up-to-date CLAUDE.md with stdlib/enum/domain/fenced tokens must not be demoted")
+	require.NoFileExists(t, filepath.Join(outDir, "references", "reference.md"))
 	require.NoFileExists(t, filepath.Join(outDir, "references", "project-docs.md"))
 }
 
@@ -307,7 +309,7 @@ func TestGenerateSkillsReportsOmittedCountWhenRepoDocsExceedCap(t *testing.T) {
 				NavigationHash:  "doc-cap-hash",
 			}))
 
-			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
+			docsIndex := readGeneratedFile(t, outDir, "references", "reference.md")
 			if locale == "zh-CN" {
 				require.Contains(t, docsIndex, "其余 3 篇测试与验证文档已省略")
 				require.Contains(t, docsIndex, "其余 4 篇工程与模块文档已省略")
@@ -377,16 +379,16 @@ func TestGenerateSkillsSynchronouslyDemotesStaleRootClaudeMDFromCodeNavigationAn
 				},
 			}))
 
-			navDoc := readGeneratedFile(t, outDir, "references", "code-navigation.md")
-			require.Contains(t, navDoc, "AGENTS.md")
-			require.NotContains(t, navDoc, "CLAUDE.md")
+			skillDoc := readGeneratedFile(t, outDir, "SKILL.md")
+			require.Contains(t, skillDoc, "AGENTS.md")
+			require.NotContains(t, skillDoc, "CLAUDE.md")
 
-			specDoc := readGeneratedFile(t, outDir, "references", "project-spec.md")
-			require.Contains(t, specDoc, "AGENTS.md")
-			require.NotContains(t, specDoc, "CLAUDE.md")
-
-			docsIndex := readGeneratedFile(t, outDir, "references", "project-docs.md")
-			require.Contains(t, docsIndex, "CLAUDE.md")
+			refDoc := readGeneratedFile(t, outDir, "references", "reference.md")
+			require.Contains(t, refDoc, "AGENTS.md")
+			require.Contains(t, refDoc, "CLAUDE.md")
+			require.NoFileExists(t, filepath.Join(outDir, "references", "code-navigation.md"))
+			require.NoFileExists(t, filepath.Join(outDir, "references", "project-spec.md"))
+			require.NoFileExists(t, filepath.Join(outDir, "references", "project-docs.md"))
 			assertNoBrokenMarkdownLinks(t, outDir)
 		})
 	}

@@ -41,10 +41,10 @@ func TestGenerateSkillsProjectsRuleFromSeedIntoSkillRoot(t *testing.T) {
 	require.FileExists(t, filepath.Join(seedPath, "rules", "foundation", "RULE.md"))
 }
 
-func TestProjectSpecRuleReferencesResolveFromReferencesDirectory(t *testing.T) {
+func TestReferenceRelativeRuleLinksResolveFromReferencesDirectory(t *testing.T) {
 	refs := []RuleReference{{Path: "./rules/foundation.md"}}
 
-	got := projectSpecRuleReferences(refs)
+	got := referenceRelativeRuleLinks(refs)
 
 	require.Equal(t, "../rules/foundation.md", got[0].Path)
 	require.Equal(t, "./rules/foundation.md", refs[0].Path)
@@ -115,8 +115,9 @@ func TestGenerateSkillsLinksApplicableWorkspaceRulesBackToWorkspaceRootSkill(t *
 	require.Contains(t, skillDoc, "`internal/storage/**`")
 	require.NotContains(t, skillDoc, "services/catalog")
 
-	specDoc := readGeneratedFile(t, childSkillOut, "references", "project-spec.md")
-	require.Contains(t, specDoc, "../"+wantRelFromSkill)
+	refDoc := readGeneratedFile(t, childSkillOut, "references", "reference.md")
+	require.Contains(t, refDoc, "../"+wantRelFromSkill)
+	require.NoFileExists(t, filepath.Join(childSkillOut, "references", "project-spec.md"))
 
 	// 子项目自身技能目录下不冗余复制工作区规则文件，且回链物理文件真实可读。
 	require.NoFileExists(t, filepath.Join(childSkillOut, "rules", "storage-layer-boundary.md"))

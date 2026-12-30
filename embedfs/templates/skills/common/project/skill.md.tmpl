@@ -8,96 +8,72 @@ description: {{yamlQuote .SkillDescription}}
 
 # {{.ProjectName}} 开发技能
 
-**语言**: {{.Language}}
-**最后更新**: {{.LastUpdated}}
-**已学习模式**: {{.PatternCount}}
+**语言**: {{.Language}} | **更新**: {{.LastUpdated}}{{if .HasKnowledge}} | **已验证模式**: {{.PatternCount}}{{end}}
 
-{{if .HasKnowledge}}这是项目入口 skill，只负责按任务路由到最小必要参考。用户规则、产品/领域规则、架构细节和代码证据进入对应 reference 后再决策。{{else}}这是项目资源入口 skill，只负责把匹配任务路由到用户维护的规则或工作流文档。{{end}}
+{{.ProjectPositioning}}
 
 {{if .CommandRules}}## 命令执行边界
 
-以下规则来自项目权威文件；涉及命令时必须遵守：
+以下约束来自项目权威文件，执行相关命令前必须遵守（`forbidden` 禁止；`describe_only` 仅说明；`requires_authorization` 需本轮明确授权；`allowed` 仍服从当前指令）：
 
 {{range .CommandRules}}- **{{.Title}}** (`{{.CommandPolicy}}`)：{{.Rule}}{{if .AppliesTo}}；适用：{{range $i, $scope := .AppliesTo}}{{if $i}}、{{end}}`{{$scope}}`{{end}}{{end}}（来源：`{{.Source}}`{{if .Section}} / {{.Section}}{{end}}）
 {{end}}
+{{end}}{{if .RuleReferences}}## 用户规则
 
-`forbidden` 表示不得执行；`describe_only` 表示只能说明；`requires_authorization` 仅在用户本轮明确授权后才可执行；`allowed` 仍须服从用户当次指令和运行环境。权威规则不能被代码或学习到的 reference 放宽。
+命中项目或路径范围时须先读完整规则；显式规则高于代码与学习摘要。
+
+{{range .RuleReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}；路径：{{range $i, $path := .Paths}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{else}}；适用于整个项目{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
+{{end}}{{if .WorkflowReferences}}## 用户工作流
 
-{{if .HasNavigation}}## 先查已有能力，再实现
+涉及测试、部署、发布或验收时先读完整工作流文档；与当前用户指令冲突时以当前指令为准并说明偏离。
 
-实现前先读[本地代码导航](./references/code-navigation.md)，检索已有能力并检查调用方、源码与测试。优先复用或扩展已有实现及依赖；需要新增组件时说明现有候选不能满足需求的原因。先读取项目和目标路径适用的权威文件，静态图不能代替业务规则或命令授权。
+{{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
 {{end}}
+{{end}}{{if .AuthorityPaths}}**仓内权威原文**: {{range $i, $path := .AuthorityPaths}}{{if $i}}、{{end}}`{{$path}}`{{end}}（改动前按适用范围核对，显式边界高于代码与学习摘要）。
 
-## 任务路由
+{{end}}{{if .HasKnowledge}}{{if .DirectoryOverview}}## 核心目录速览
 
-{{if .RuleReferences}}路由前先检查下方“用户规则”：任务命中其项目或路径范围时，读取完整规则并遵守；不要根据标题猜测未声明的范围。显式规则定义可修改边界和命令权限，代码与学习到的 reference 不能放宽它。
+{{if .HasDirectoryFileCounts}}| 目录 | 文件数 | 核心职责 / 关键能力 |
+| --- | ---: | --- |
+{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{.FileCount}} | {{mdCell .Summary}} |
+{{end}}{{else}}| 目录 | 核心职责 / 关键能力 |
+| --- | --- |
+{{range .DirectoryOverview}}| `{{mdCell .Path}}` | {{mdCell .Summary}} |
+{{end}}{{end}}
+{{end}}{{if .ReusableEntries}}## 核心复用入口
+
+新增实现前先核对下方入口并优先复用；确认现有能力无法满足后再扩展或新增。
+
+| 入口 | 源码位置 | 何时复用 / 禁另写 |
+| --- | --- | --- |
+{{range .ReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
 {{end}}
-
-{{if .HasKnowledge}}
-1. 先读取适用的用户规则，确认可修改边界和命令权限。
-1. 按需求及改动路径选择下方参考入口，再进入相关知识条目；不要一次加载全部模式。
-{{if .References.BusinessPatterns}}   产品/领域需求可先读 [业务模式地图](./references/patterns/business.md)。
-{{end}}1. 进入模式页后，先检查其中的“相关参考”，再回到证据源码验证适用范围、输入输出和失败语义。
-{{if .References.ProjectSpec}}1. 接口、消息、派生产物、配置或生成边界先读 [项目规范](./references/project-spec.md)；不得从现有代码推断可直接编辑或执行命令。
-{{else}}1. 接口、消息、派生产物、配置或生成边界先按适用用户规则与项目权威文件确认；不得从现有代码推断可直接编辑或执行命令。
-{{end}}{{if .WorkflowReferences}}1. 测试、部署、发布和验收按适用的用户工作流执行。{{else}}1. 未配置自定义用户工作流时，优先查阅仓内工程/测试文档（见“项目详情”或 `docs/`、`tests/` 及各模块 `README.md`）并结合用户当次指令确认验证方式。{{end}}
-{{else}}{{if .WorkflowReferences}}1. 先从“用户工作流”中选择与任务目标最匹配的流程。
-2. 读取对应 workflow 文档后再执行，不要根据列表摘要直接操作。
-3. 用户本次指令与已保存工作流冲突时，以用户本次指令为准，并说明偏离点。
-{{else}}1. 未配置自定义用户工作流；先读取用户指令、仓内工程/测试文档与当前项目上下文。
+{{if .HasReferenceReusableSection}}{{if gt .RemainingReusableCount 0}}其余 {{.RemainingReusableCount}} 个能力入口及完整签名、前置条件与返回语义见 [按需参考 · 能力入口完整清单](./references/reference.md#{{anchor "能力入口完整清单"}})。{{else}}完整签名、前置条件与返回语义见 [按需参考 · 能力入口完整清单](./references/reference.md#{{anchor "能力入口完整清单"}})。{{end}}
 {{end}}
+{{end}}{{if .Constraints}}## 高风险边界与关键约束
 
-规则是用户维护的明确约束，工作流是用户维护的任务流程；缺少代码模式和项目画像时，不要补造项目事实。
+改动触及下列边界时须回源码核对当前实现与保护条件；显式权威规则优先于代码观察。
+
+{{range .Constraints}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Anchors}}（{{range $i, $loc := .Anchors}}{{if $i}}、{{end}}`{{$loc}}`{{end}}）{{end}}：{{.Summary}}
 {{end}}
-
-{{if .RuleReferences}}
-## 用户规则
-
-{{range .RuleReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{end}}{{if .Paths}}；路径：{{range $i, $path := .Paths}}{{if $i}}、{{end}}`{{$path}}`{{end}}{{else}}；适用于整个项目{{end}}{{if .RouteTerms}}；命中信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
+{{if and .HasReferenceConstraintsSection (gt .RemainingConstraintCount 0)}}其余 {{.RemainingConstraintCount}} 条模块约束与模式详情见 [按需参考 · 业务约束与模式详情](./references/reference.md#{{anchor "业务约束与模式详情"}})。
 {{end}}
+{{end}}{{if .HasNavigation}}{{if gt .IndexedSymbols 0}}## 实时代码图查询
+
+- 查符号与入口：`skills-seed codegraph query "<关键词>"`（自动增量同步，已索引 {{.IndexedFiles}} 文件{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引请直读源码{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}）。
+- 查调用链与影响面：`skills-seed codegraph callers <id>` / `callees <id>` / `impact <id>` / `trace <from> <to>`（静态图不含动态分派与跨服务，改动前核对源码）。
+{{else}}## 代码定位提示
+
+- 当前仓库扫描 {{.IndexedFiles}} 文件（0 个可查询符号{{if .UnindexedFiles}}，{{.UnindexedFiles}} 文件未索引{{end}}{{if .SkippedBindingFiles}}，跳过 {{.SkippedBindingFiles}} 个生成绑定文件{{if .HasBindingsSummary}}，详见 [生成绑定 API 摘要](./references/bindings-summary.md){{end}}{{end}}），请直接结合目录速览、源码检索与仓内文档定位实现。
+- 复用已有能力前先读当前源码与测试，勿依赖静态调用图。
 {{end}}
+{{end}}{{if .References}}## 按需参考
 
-{{if .WorkflowReferences}}
-## 用户工作流
-
-{{range .WorkflowReferences}}- **[{{.Name}}]({{.Path}})**{{if .Summary}} - {{.Summary}}{{else}}{{if .Description}} - {{.Description}}{{end}}{{end}}{{if .RouteTerms}}；适用任务信号：{{range $i, $term := .RouteTerms}}{{if $i}}、{{end}}`{{$term}}`{{end}}{{end}}
+{{range .References}}- **[{{.Title}}]({{.Path}})** - {{.Description}}
 {{end}}
-{{end}}
-{{if .HasKnowledge}}
-## 参考入口
+{{end}}{{else}}仅路由用户维护的规则与工作流；缺少代码模式和项目画像时不要补造项目事实。
+{{end}}{{if includeSkillsSeedGeneratedNotice}}---
 
-{{if .References.Enabled}}{{if .References.ProjectSpec}}- **[项目规范](./references/project-spec.md)** - 明确权威规则及其同步覆盖
-{{end}}{{if .References.ProjectOverview}}- **[项目概览](./references/project-overview.md)** - 架构、技术栈和关键模块
-{{end}}{{if and (not .References.ProjectSpec) (not .References.ProjectOverview) (not .OverviewReferences) (not .ReferenceGroups)}}*当前仅生成本地代码导航，请先结合代码导航与源码定位实现。*
-{{end}}{{else}}*本次生成未写入 references。*
-{{end}}{{if .OverviewReferences}}
-
-### 项目详情
-
-{{range .OverviewReferences}}- **[{{.Title}}]({{.Path}})** - {{.Description}}
-{{end}}{{end}}{{if .ReferenceGroups}}
-{{range .ReferenceGroups}}
-### {{.Title}}
-
-{{range .Items}}- **[{{.Title}}]({{.Path}})** - {{.Description}}
-{{end}}{{end}}{{else if and .References.Enabled .HasPatterns}}
-*暂未生成分类模式参考。*
-{{end}}
-
-## 执行原则
-
-- 引入新模式或抽象前，先检查附近已有代码。
-- 如果参考中已有项目特定入口或工具方法，优先复用。
-{{if .References.ProjectSpec}}- 派生产物、接口/消息模型、适配层和配置约定先受用户规则与 [项目规范](./references/project-spec.md) 的边界约束；确认允许后，再以相关模式的证据源码及当前项目配置定位实现。
-- [项目规范](./references/project-spec.md) 记录显式权威约束；模式页只提供有源码证据的复用导航。
-{{else}}- 派生产物、接口/消息模型、适配层和配置约定先受适用用户规则与项目权威文件的边界约束；确认允许后，再以相关模式的证据源码及当前项目配置定位实现。
-{{end}}- 显式权威规则优先于当前代码和学习到的 reference；当前代码只用于校正陈旧的源码学习摘要，不能推翻或放宽权威约束。
-- 涉及认证、授权、输入输出编码、加解密、权限、状态破坏或外部副作用时，必须回源码复核，不要把观察到的处理直接理解为安全保证。
-
-{{end}}
-
-{{if includeSkillsSeedGeneratedNotice}}---
-
-*此技能随每次提交变得更智能。由 [skills-seed](https://github.com/silaswei-io/skills-seed) 生成。*
+*由 [skills-seed](https://github.com/silaswei-io/skills-seed) 生成。*
 {{end}}

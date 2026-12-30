@@ -224,14 +224,6 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 			return fmt.Errorf("build verified knowledge snapshot: %w", snapshotErr)
 		}
 	}
-	var summaryResult generationSummary
-	if err := runStep(i18n.Get("ProgressGenerateSummary"), func() error {
-		summaryResult = s.buildDeterministicSummary(snapshot.Patterns)
-		return nil
-	}); err != nil {
-		return err
-	}
-
 	if err := runStep(i18n.Get("ProgressGenerateWriteSkills"), func() error {
 		prevManagedSymlinks := skilloutput.ReadManagedSymlinks(manifestPath)
 		var stagedFiles []skilloutput.ManifestFile
@@ -243,7 +235,7 @@ func (s *GeneratorService) GenerateSkillsWithOptions(ctx context.Context, output
 				return err
 			}
 			excludeDirs := repositoryscopeconfig.WorkspaceProjectDirs(s.configRepo, projectRoot)
-			plan, err := s.planBuilder.Build(staging, snapshot, summaryResult, PlanOptions{
+			plan, err := s.planBuilder.Build(staging, snapshot, PlanOptions{
 				ProjectRoot:         projectRoot,
 				ExcludeDirs:         excludeDirs,
 				SkillName:           skillgen.ConfiguredSkillName(projectConfig, s.configRepo.GetSkillsConfig()),
@@ -355,7 +347,7 @@ func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeS
 		return requirements
 	}
 	for _, rule := range nonResourceEngineeringRules(snapshot.RenderProfile.EngineeringRules) {
-		requirements.RequiredContent["references/project-spec.md"] = append(requirements.RequiredContent["references/project-spec.md"], rule.Rule)
+		requirements.RequiredContent["references/reference.md"] = append(requirements.RequiredContent["references/reference.md"], rule.Rule)
 	}
 	for _, rule := range snapshot.RenderProfile.EngineeringRules {
 		if rule.CommandPolicy == "" {
@@ -364,7 +356,7 @@ func skillReadinessRequirements(plan *skillgen.Plan, snapshot verifiedKnowledgeS
 		requirements.RequiredContent["SKILL.md"] = append(requirements.RequiredContent["SKILL.md"], rule.Title, rule.CommandPolicy)
 	}
 	for _, coverage := range snapshot.RenderProfile.AuthorityCoverage {
-		requirements.RequiredContent["references/project-spec.md"] = append(requirements.RequiredContent["references/project-spec.md"], coverage.Source)
+		requirements.RequiredContent["references/reference.md"] = append(requirements.RequiredContent["references/reference.md"], coverage.Source)
 	}
 	return requirements
 }

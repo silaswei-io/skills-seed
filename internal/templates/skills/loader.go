@@ -28,17 +28,11 @@ type RenderedFile struct {
 	Content string
 }
 
-// ReferenceItem 描述 SKILL.md 中链接的一个参考文件
+// ReferenceItem 描述 SKILL.md 中链接的一个按需参考文件。
 type ReferenceItem struct {
 	Title       string
 	Description string
 	Path        string
-}
-
-// ReferenceGroup 描述主技能文档中的一组参考文件
-type ReferenceGroup struct {
-	Title string
-	Items []ReferenceItem
 }
 
 // NewLoader 创建 Skills 模板加载器
@@ -70,86 +64,9 @@ func (l *Loader) Load(name string) (*template.Template, error) {
 	return l.loadCatalogTemplate(entry)
 }
 
-// LoadReference 加载 references 目录下的模板
-// dir 表示目录名（如 "patterns" 或 "examples"）
-// category 表示分类名（如 "api", "business"）
-func (l *Loader) LoadReference(dir, category string) (*template.Template, error) {
-	key := dir + "/" + category
-	tmpl, err := l.loadTemplate(key, "project/references/"+dir+"/"+category, metadata.SkillsTemplateExt)
-	if err == nil {
-		return tmpl, nil
-	}
-	if dir == "patterns" && category != "default" && errors.Is(err, fs.ErrNotExist) {
-		return l.loadTemplate(dir+"/default", "project/references/"+dir+"/default", metadata.SkillsTemplateExt)
-	}
-	return nil, err
-}
-
-// LoadProjectOverview 加载项目概览模板（特殊处理）
-func (l *Loader) LoadProjectOverview() (*template.Template, error) {
-	return l.Load("project-reference-overview")
-}
-
-// LoadReferenceFile 加载 references/ 下的独立模板。
-func (l *Loader) LoadReferenceFile(name string) (*template.Template, error) {
-	return l.Load("project-reference-" + name)
-}
-
 // Render 渲染指定名称的模板
 func (l *Loader) Render(name string, data interface{}) (string, error) {
 	tmpl, err := l.Load(name)
-	if err != nil {
-		return "", err
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", err
-	}
-
-	return normalizeMarkdown(buf.String()), nil
-}
-
-// RenderReference 渲染 references 模板
-// dir 表示目录名（如 "patterns" 或 "examples"）
-// category 表示分类名（如 "api", "business"）
-func (l *Loader) RenderReference(dir, category string, data interface{}) (string, error) {
-	tmpl, err := l.LoadReference(dir, category)
-	if err != nil {
-		return "", err
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", err
-	}
-
-	return normalizeMarkdown(buf.String()), nil
-}
-
-// RenderPattern 渲染模式模板（便捷方法）
-func (l *Loader) RenderPattern(category string, data interface{}) (string, error) {
-	return l.RenderReference("patterns", category, data)
-}
-
-// RenderProjectOverview 渲染项目概览模板（便捷方法）
-func (l *Loader) RenderProjectOverview(data interface{}) (string, error) {
-	tmpl, err := l.LoadProjectOverview()
-	if err != nil {
-		return "", err
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", err
-	}
-
-	return normalizeMarkdown(buf.String()), nil
-}
-
-// RenderReferenceFile 渲染独立的 references/{name}.md 模板。
-func (l *Loader) RenderReferenceFile(name string, data interface{}) (string, error) {
-	tmpl, err := l.LoadReferenceFile(name)
 	if err != nil {
 		return "", err
 	}
@@ -321,6 +238,13 @@ func funcMap() template.FuncMap {
 		},
 		"yamlQuote": func(v interface{}) string {
 			return strconv.Quote(strings.TrimSpace(fmt.Sprint(v)))
+		},
+		"mdCell": func(v interface{}) string {
+			s := strings.TrimSpace(fmt.Sprint(v))
+			s = strings.ReplaceAll(s, "\r\n", " ")
+			s = strings.ReplaceAll(s, "\n", " ")
+			s = strings.ReplaceAll(s, "|", `\|`)
+			return s
 		},
 		"includeSkillsSeedGeneratedNotice": func() bool {
 			return config.DefaultIncludeSkillsSeedGeneratedNotice

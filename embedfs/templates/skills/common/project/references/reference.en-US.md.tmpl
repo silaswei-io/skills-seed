@@ -1,0 +1,92 @@
+# {{.ProjectName}} On-Demand Reference
+
+**Language**: {{.Language}} | **Updated**: {{.LastUpdated}}
+
+This page consolidates remaining reusable entries not inlined in `SKILL.md`, full entry contracts, module/business constraints, authoritative coverage, and repository engineering docs. Read only relevant sections and verify against current source before editing.
+
+{{if or .OverflowReusableEntries .AllEntryContracts}}## Reusable Entries
+
+{{if .OverflowReusableEntries}}### Additional Reusable Entries
+
+| Entry | Source Location | When to Reuse / Avoid Rewriting |
+| --- | --- | --- |
+{{range .OverflowReusableEntries}}| `{{mdCell .Name}}` | `{{mdCell .Location}}` | {{mdCell .Guidance}} |
+{{end}}
+{{end}}{{if .AllEntryContracts}}### Entry Contracts
+
+{{range .AllEntryContracts}}- **{{.Name}}** (`{{.Location}}`{{if .Module}}, module `{{.Module}}`{{end}}){{if .Function}} — `{{.Function}}`{{end}}
+{{if .Prerequisites}}  - Prerequisites: {{.Prerequisites}}
+{{end}}{{if .Returns}}  - Returns: {{.Returns}}
+{{end}}{{end}}
+{{end}}
+{{end}}{{if .PatternGroups}}## Constraints and Patterns
+
+{{range .PatternGroups}}### {{.Title}}
+
+{{range .Items}}- {{if .Badge}}**[{{.Badge}}]** {{end}}**{{.Title}}**{{if .Scope}} (scope `{{.Scope}}`){{end}}: {{.Statement}}
+{{if .Locations}}  - Source anchors: {{range $i, $loc := .Locations}}{{if $i}}, {{end}}`{{$loc}}`{{end}}
+{{end}}{{if and .HardConstraint .Rule}}  - Rule: {{.Rule}}
+{{end}}{{if and .HardConstraint .BadExample}}  - Anti-pattern: `{{.BadExample}}`
+{{end}}{{end}}
+{{end}}
+{{end}}{{if or .EngineeringRules .AuthorityCoverage}}## Authoritative Rules & Coverage
+
+Explicit authoritative rules outrank current code and learned summaries; current code only corrects stale summaries and cannot relax authoritative constraints.
+
+{{if .RuleReferences}}User-maintained full rule documents:
+
+{{range .RuleReferences}}- [{{.Name}}]({{.Path}}){{if .Paths}}; paths: {{range $i, $path := .Paths}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{else}}; applies to the whole project{{end}}
+{{end}}
+{{end}}{{if .EngineeringRules}}### Authoritative Engineering Rules
+
+{{range .EngineeringRules}}- **{{.Title}}**: {{.Rule}} (source: `{{.Source}}`{{if .Evidence}}; evidence: {{range $i, $path := .Evidence}}{{if $i}}, {{end}}`{{$path}}`{{end}}{{end}})
+{{end}}
+{{end}}{{if .AuthorityCoverage}}### Authority Sync Coverage
+
+{{range .AuthorityCoverage}}- `{{.Source}}`{{if .Sections}}: {{range $i, $section := .Sections}}{{if $i}}, {{end}}{{$section}}{{end}}{{else}} (file-level coverage){{end}}
+{{end}}
+{{end}}{{if .AuthorityPaths}}### Authoritative Source Documents
+
+{{range .AuthorityPaths}}- `{{.}}`
+{{end}}
+{{end}}
+{{end}}{{if .ProfileOverview}}## Architecture & Dependencies
+
+{{if .ProfileOverview.Architecture}}- **Architecture**: {{.ProfileOverview.Architecture}}
+{{end}}{{if .ProfileOverview.Frameworks}}- **Frameworks/Runtime**: {{range $i, $fw := .ProfileOverview.Frameworks}}{{if $i}}, {{end}}`{{$fw}}`{{end}}
+{{end}}{{if .ProfileOverview.Dependencies}}- **Core Dependencies**: {{range $i, $dep := .ProfileOverview.Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}
+{{end}}{{if .ProfileOverview.ConfigPatterns}}- **Config Conventions**: {{range $i, $cfg := .ProfileOverview.ConfigPatterns}}{{if $i}}; {{end}}{{$cfg}}{{end}}
+{{end}}{{if .ProfileOverview.FrameworkPatterns}}- **Framework Patterns**: {{range $i, $fp := .ProfileOverview.FrameworkPatterns}}{{if $i}}; {{end}}{{$fp}}{{end}}
+{{end}}{{if .ProfileOverview.DataFlow}}- **Data Flow**: {{.ProfileOverview.DataFlow}}
+{{end}}{{if .ProfileOverview.DependencyGraph}}- **Dependency Graph**: {{.ProfileOverview.DependencyGraph}}
+{{end}}{{if .ProfileOverview.Layers}}
+### Architecture Layers
+
+{{range .ProfileOverview.Layers}}- **{{.Name}}**{{if .Directory}} (`{{.Directory}}`){{end}}: {{.Description}}
+{{end}}{{end}}{{if .ProfileOverview.KeyModules}}
+### Key Modules
+
+{{range .ProfileOverview.KeyModules}}- **{{.DisplayName}}** (`{{.Path}}`){{if .Description}}: {{.Description}}{{end}}{{if .Dependencies}} (depends on: {{range $i, $dep := .Dependencies}}{{if $i}}, {{end}}`{{$dep}}`{{end}}){{end}}
+{{end}}{{end}}
+{{end}}{{if not .RepoDocs.Empty}}## Repository Engineering & Testing Docs
+
+Deterministically scanned from the repository; verify documented commands and paths against current source before acting.
+
+{{if .RepoDocs.TestingDocs}}### Testing & Verification Guides
+
+{{range .RepoDocs.TestingDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedTestingDocs 0}}- *{{.RepoDocs.OmittedTestingNote}}*
+{{end}}
+{{end}}{{if .RepoDocs.EngineeringDocs}}### Engineering & Module Docs
+
+{{range .RepoDocs.EngineeringDocs}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}}
+{{end}}{{if gt .RepoDocs.OmittedEngineeringDocs 0}}- *{{.RepoDocs.OmittedEngineeringNote}}*
+{{end}}
+{{end}}{{if .RepoDocs.StaleNotes}}### Stale Doc Warnings
+
+The following documents reference multiple missing source paths and were demoted from authoritative sources; rely on current source instead:
+
+{{range .RepoDocs.StaleNotes}}- `{{.Path}}`{{if .Title}} — {{.Title}}{{end}} ({{.MissingPaths}} broken path references)
+{{end}}
+{{end}}
+{{end}}

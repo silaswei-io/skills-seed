@@ -276,6 +276,7 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 	manifestOutputPath := workspaceManifestOutputPath(projectConfig.RootPath, outputPath)
 	manifestPath := workspaceRootManifestPath(projectConfig.RootPath, targetAgent, manifestOutputPath, opts)
 	prevManagedSymlinks := skilloutput.ReadManagedSymlinks(manifestPath)
+	prevManagedChildSymlinks := skilloutput.ReadManagedChildSymlinks(manifestPath)
 	var stagedFiles []skilloutput.ManifestFile
 	if err := skilloutput.SyncWithinRoot(projectConfig.RootPath, outputPath, manifestPath, func(staging string) error {
 		rules, err := g.loadRules()
@@ -324,6 +325,35 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		}
 		logger.Warn(msg)
 	}
+	childSpecs := make([]skilloutput.ChildSymlinkSpec, 0, len(workspaceConfig.Projects))
+	for _, project := range workspaceConfig.Projects {
+		target, resolveErr := workspacediscovery.ResolveChildSkillTarget(projectConfig.RootPath, project, g.configRepo)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		childSpecs = append(childSpecs, skilloutput.ChildSymlinkSpec{
+			SkillName:  target.SkillName,
+			TargetPath: target.OutputPath,
+		})
+	}
+	childSymResult, err := skilloutput.SyncManagedChildSymlinks(
+		projectConfig.RootPath,
+		outputPath,
+		linkDirs,
+		workspaceConfig.ExposeChildSkills,
+		childSpecs,
+		prevManagedChildSymlinks,
+	)
+	if err != nil {
+		return err
+	}
+	for _, warn := range childSymResult.Warnings {
+		msg := warn.Message
+		if name := strings.TrimSpace(projectConfig.Name); name != "" {
+			msg = fmt.Sprintf("[%s] %s", name, msg)
+		}
+		logger.Warn(msg)
+	}
 	if manifestPath == "" {
 		return nil
 	}
@@ -334,6 +364,7 @@ func (g *WorkspaceGenerator) writeWorkspaceRootSkill(ctx context.Context, output
 		OutputPath:            manifestOutputPath,
 		TemplatesHash:         data.SkillsTemplatesHash,
 		ManagedSymlinks:       symResult.Managed,
+		ManagedChildSymlinks:  childSymResult.Managed,
 	}, stagedFiles)
 }
 
@@ -399,25 +430,25 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		profileProject := workspaceProjectByID(profile, project.ID)
 		childSkillDir := relativeWorkspacePath(projectConfig.RootPath, target.OutputPath)
 		skillPath := filepath.ToSlash(filepath.Join(childSkillDir, "SKILL.md"))
-		hasProjectSpec := childReferenceFileExists(target.OutputPath, "project-spec.md")
-		hasProjectOverview := childReferenceFileExists(target.OutputPath, "project-overview.md")
-		projectSpecPath := ""
-		if hasProjectSpec {
-			projectSpecPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "project-spec.md"))
+		hasReference := childReferenceFileExists(target.OutputPath, "reference.md")
+		hasIDLContracts := childReferenceFileExists(target.OutputPath, "idl-contracts.md")
+		referencePath := ""
+		if hasReference {
+			referencePath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "reference.md"))
 		}
-		projectOverviewPath := ""
-		if hasProjectOverview {
-			projectOverviewPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "project-overview.md"))
+		idlContractsPath := ""
+		if hasIDLContracts {
+			idlContractsPath = filepath.ToSlash(filepath.Join(childSkillDir, "references", "idl-contracts.md"))
 		}
 		selfManagedConfigPath := filepath.ToSlash(filepath.Join(project.Path, ".skills-seed", "config.yaml"))
 		projects = append(projects, workspaceProjectTemplateData{
 			WorkspaceProjectConfig: project,
 			SkillName:              target.SkillName,
 			SkillPath:              skillPath,
-			ProjectSpecPath:        projectSpecPath,
-			ProjectOverviewPath:    projectOverviewPath,
-			HasProjectSpec:         hasProjectSpec,
-			HasProjectOverview:     hasProjectOverview,
+			ReferencePath:          referencePath,
+			IDLContractsPath:       idlContractsPath,
+			HasReference:           hasReference,
+			HasIDLContracts:        hasIDLContracts,
 			SkillSummary:           childSkillSummary(filepath.Join(target.OutputPath, "SKILL.md")),
 			Responsibility:         profileProject.Responsibility,
 			Frameworks:             profileProject.Frameworks,
@@ -497,47 +528,46 @@ func (g *WorkspaceGenerator) workspaceTemplateDataWithOutput(ctx context.Context
 		len(parallelGuidance) > 0 ||
 		len(loadMultipleWhen) > 0
 	return workspaceSkillTemplateData{
-		ProgramVersion:        metadata.ProgramVersion,
-		SkillsTemplatesHash:   metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
-		SkillName:             skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
-		ProjectName:           name,
-		SkillShortDescription: generator.WorkspaceSkillShortDescription(name, g.skillsLoader.GetLocale()),
-		WorkspaceName:         name,
-		WorkspaceFacts:        summary,
-		ProjectCount:          len(projects),
-		Projects:              projects,
-		ProjectsWithNotes:     projectsWithNotes,
-		Shared:                shared,
-		Contracts:             contracts,
-		Infra:                 infra,
-		Dependencies:          dependencies,
-		ImpactRoutes:          impactRoutes,
-		Routing:               routing,
-		Rules:                 specRules,
-		Guidance:              guidance,
-		ChangeOrder:           changeOrder,
-		ParallelGuidance:      parallelGuidance,
-		LoadMultipleWhen:      loadMultipleWhen,
-		WorkflowReferences:    workflowReferences,
-		RuleReferences:        ruleReferences,
-		SiblingSkills:         siblingSkills,
-		HasWorkspaceFacts:     summary != "",
-		HasProjectNotes:       len(projectsWithNotes) > 0,
-		HasCrossProjectRules:  hasCrossProjectRules,
-		HasShared:             len(shared) > 0,
-		HasContracts:          len(contracts) > 0,
-		HasInfra:              len(infra) > 0,
-		HasDependencies:       len(dependencies) > 0,
-		HasImpactRoutes:       len(impactRoutes) > 0,
-		HasRouting:            len(routing) > 0,
-		HasRules:              len(specRules) > 0,
-		HasGuidance:           len(guidance) > 0,
-		HasChangeOrder:        len(changeOrder) > 0,
-		HasParallelGuidance:   len(parallelGuidance) > 0,
-		HasLoadMultipleWhen:   len(loadMultipleWhen) > 0,
-		HasWorkflowRefs:       len(workflowReferences) > 0,
-		HasRuleRefs:           len(ruleReferences) > 0,
-		HasSiblingSkills:      len(siblingSkills) > 0,
+		ProgramVersion:       metadata.ProgramVersion,
+		SkillsTemplatesHash:  metadata.HashOrUnavailable(metadata.SkillsTemplatesHash(embedfs.FS)),
+		SkillName:            skillgen.ConfiguredSkillName(config.ProjectConfig{Name: name, Mode: domain.ModeWorkspace}, g.configRepo.GetSkillsConfig()),
+		ProjectName:          name,
+		WorkspaceName:        name,
+		WorkspaceFacts:       summary,
+		ProjectCount:         len(projects),
+		Projects:             projects,
+		ProjectsWithNotes:    projectsWithNotes,
+		Shared:               shared,
+		Contracts:            contracts,
+		Infra:                infra,
+		Dependencies:         dependencies,
+		ImpactRoutes:         impactRoutes,
+		Routing:              routing,
+		Rules:                specRules,
+		Guidance:             guidance,
+		ChangeOrder:          changeOrder,
+		ParallelGuidance:     parallelGuidance,
+		LoadMultipleWhen:     loadMultipleWhen,
+		WorkflowReferences:   workflowReferences,
+		RuleReferences:       ruleReferences,
+		SiblingSkills:        siblingSkills,
+		HasWorkspaceFacts:    summary != "",
+		HasProjectNotes:      len(projectsWithNotes) > 0,
+		HasCrossProjectRules: hasCrossProjectRules,
+		HasShared:            len(shared) > 0,
+		HasContracts:         len(contracts) > 0,
+		HasInfra:             len(infra) > 0,
+		HasDependencies:      len(dependencies) > 0,
+		HasImpactRoutes:      len(impactRoutes) > 0,
+		HasRouting:           len(routing) > 0,
+		HasRules:             len(specRules) > 0,
+		HasGuidance:          len(guidance) > 0,
+		HasChangeOrder:       len(changeOrder) > 0,
+		HasParallelGuidance:  len(parallelGuidance) > 0,
+		HasLoadMultipleWhen:  len(loadMultipleWhen) > 0,
+		HasWorkflowRefs:      len(workflowReferences) > 0,
+		HasRuleRefs:          len(ruleReferences) > 0,
+		HasSiblingSkills:     len(siblingSkills) > 0,
 	}, nil
 }
 

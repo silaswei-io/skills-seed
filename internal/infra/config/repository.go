@@ -134,12 +134,13 @@ type ProjectConfig struct {
 
 // WorkspaceConfig 保存工作区模式下的子项目列表、并发度及可选手工声明的跨项目边界。
 type WorkspaceConfig struct {
-	Parallelism  int                          `yaml:"parallelism,omitempty"` // 工作区并发调度/扫描的子项目数（与 llm.parallelism 解耦），0 表示默认值 4
-	Projects     []WorkspaceProjectConfig     `yaml:"projects"`
-	Shared       []domain.WorkspacePath       `yaml:"shared,omitempty"`
-	Contracts    []domain.WorkspacePath       `yaml:"contracts,omitempty"`
-	Infra        []domain.WorkspacePath       `yaml:"infra,omitempty"`
-	Dependencies []domain.WorkspaceDependency `yaml:"dependencies,omitempty"`
+	Parallelism       int                          `yaml:"parallelism,omitempty"`         // 工作区并发调度/扫描的子项目数（与 llm.parallelism 解耦），0 表示默认值 4
+	ExposeChildSkills bool                         `yaml:"expose_child_skills,omitempty"` // 是否在工作区根技能目录（skills.dir 及 skills.links）为子项目 Skill 维护受管相对软链，默认 false（根 SKILL.md 已内联子项目路由表，零软链且默认兼容 Windows/Git）
+	Projects          []WorkspaceProjectConfig     `yaml:"projects"`
+	Shared            []domain.WorkspacePath       `yaml:"shared,omitempty"`
+	Contracts         []domain.WorkspacePath       `yaml:"contracts,omitempty"`
+	Infra             []domain.WorkspacePath       `yaml:"infra,omitempty"`
+	Dependencies      []domain.WorkspaceDependency `yaml:"dependencies,omitempty"`
 }
 
 // WorkspaceProjectConfig 描述一个工作区子项目的路径、类型和语言。

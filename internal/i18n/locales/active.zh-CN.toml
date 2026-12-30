@@ -1097,6 +1097,12 @@ other = "{{.Project}} 工作区子项目路由与跨项目规则编排"
 [GeneratorSkillShortDescriptionUnindexed]
 other = "{{.Project}} 仓库导航、规则与工程文档路由"
 
+[GeneratorProfileReferenceDetailTitle]
+other = "按需参考（完整入口契约、剩余约束与工程文档）"
+
+[GeneratorProfileReferenceDetailDescription]
+other = "未内联的剩余复用入口、完整签名/前置条件/返回语义、其余模块约束与仓内工程测试文档"
+
 [GeneratorProfileReferenceIDLContractsTitle]
 other = "接口契约摘要"
 

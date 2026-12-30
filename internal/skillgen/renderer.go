@@ -83,12 +83,6 @@ func (r *Renderer) renderContent(file File) (string, error) {
 	switch file.Kind {
 	case CatalogTemplate:
 		return r.loader.Render(file.Template, file.Data)
-	case ReferenceTemplate:
-		return r.loader.RenderReferenceFile(file.Template, file.Data)
-	case PatternTemplate:
-		return r.loader.RenderPattern(file.Template, file.Data)
-	case ProjectOverviewTemplate:
-		return r.loader.RenderProjectOverview(file.Data)
 	case RelativeTemplate:
 		return r.loader.RenderRelative(file.Template, file.Data)
 	default:

@@ -109,9 +109,9 @@ func TestGenerateSkillsProjectsAuthoritativeCommandPolicyAndCoverage(t *testing.
 	outputPath := filepath.Join(root, ".agents", "skills", "demo-dev")
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
-	nav := readGeneratedFile(t, outputPath, "references", "code-navigation.md")
-	require.Contains(t, nav, "AGENTS.md")
-	require.Contains(t, nav, "直接阅读")
+	skill := readGeneratedFile(t, outputPath, "SKILL.md")
+	require.Contains(t, skill, "AGENTS.md")
+	require.NoFileExists(t, filepath.Join(outputPath, "references", "code-navigation.md"))
 	require.NoFileExists(t, filepath.Join(outputPath, "references", "validation.md"))
 
 }
@@ -151,10 +151,10 @@ func TestGenerateSkillsBuildsProjectSpecFromCurrentPatterns(t *testing.T) {
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
 	require.NoFileExists(t, filepath.Join(outputPath, "references", "project-spec.md"))
+	require.NoDirExists(t, filepath.Join(outputPath, "references", "patterns"))
 	skill := readGeneratedFile(t, outputPath, "SKILL.md")
 	require.NotContains(t, skill, "references/project-spec.md")
-	structure := readGeneratedFile(t, outputPath, "references", "patterns", "structure.md")
-	require.Contains(t, structure, "Keep application boundary")
+	require.Contains(t, skill, "Keep application boundary")
 }
 
 func TestGenerateSkillsWritesReproducibleOutputManifest(t *testing.T) {
@@ -217,10 +217,10 @@ func TestGenerateSkillsResourceOnlySkipsEmptyKnowledgeTemplates(t *testing.T) {
 	skill := readGeneratedFile(t, outputPath, "SKILL.md")
 	require.Contains(t, skill, "## 用户工作流")
 	require.Contains(t, skill, "./workflows/test_flow.md")
-	require.Contains(t, skill, "这是项目资源入口 skill")
-	require.NotContains(t, skill, "## 参考入口")
-	require.NotContains(t, skill, "## 执行原则")
-	require.NotContains(t, skill, "## 模式统计")
+	require.Contains(t, skill, "项目资源入口技能")
+	require.NotContains(t, skill, "## 按需参考")
+	require.NotContains(t, skill, "## 核心复用入口")
+	require.NotContains(t, skill, "## 实时代码图查询")
 	require.NoDirExists(t, filepath.Join(outputPath, "references"))
 	workflow := readGeneratedFile(t, outputPath, "workflows", "test_flow.md")
 	require.Contains(t, workflow, "部署 cipher_machine 到 195 测试环境")
@@ -258,14 +258,14 @@ func TestGenerateSkillsRendersSourceBackedDescriptionWithoutLearnedRule(t *testi
 	svc := newTestService(mockPattern)
 	tmpDir := t.TempDir()
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
-	content := readGeneratedFile(t, tmpDir, "references", "patterns", "error.md")
+	content := readGeneratedFile(t, tmpDir, "SKILL.md")
 	require.Contains(t, content, "Error Wrap")
-	require.Contains(t, content, "可复用解决方案")
 	require.Contains(t, content, "Wrap config load errors")
 	require.NotContains(t, content, "Wrap config errors with path context")
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
 }
 
-func TestGenerateSkills_FillsMissingCategorySummaries(t *testing.T) {
+func TestGenerateSkills_InlinesCompactErrorBoundary(t *testing.T) {
 	pattern := domain.NewPattern("p1", "Error Wrapping", domain.CategoryError)
 	pattern.Confidence = 0.9
 	pattern.SetDescription("Wrap errors with context")
@@ -282,8 +282,9 @@ func TestGenerateSkills_FillsMissingCategorySummaries(t *testing.T) {
 	err := svc.GenerateSkills(context.Background(), tmpDir)
 	assert.NoError(t, err)
 
-	_, err = os.Stat(filepath.Join(tmpDir, "references", "patterns", "error.md"))
-	assert.NoError(t, err)
+	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	assert.Contains(t, skill, "Error Wrapping")
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
 }
 
 func TestGenerateSkillsExcludesCacheKnowledgeFromRenderedReferences(t *testing.T) {
@@ -335,14 +336,12 @@ func TestGenerateSkillsExcludesCacheKnowledgeFromRenderedReferences(t *testing.T
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), outputPath))
 
-	for _, path := range []string{
-		"SKILL.md",
-		"references/patterns/business.md",
-	} {
-		assert.NotContains(t, readGeneratedFile(t, outputPath, strings.Split(path, "/")...), ".test/quality/cache")
-	}
+	skill := readGeneratedFile(t, outputPath, "SKILL.md")
+	assert.NotContains(t, skill, ".test/quality/cache")
+	assert.Contains(t, skill, "Project Run")
 	require.NoFileExists(t, filepath.Join(outputPath, "references/project-spec.md"))
 	require.NoFileExists(t, filepath.Join(outputPath, "references/project-overview.md"))
+	require.NoDirExists(t, filepath.Join(outputPath, "references/patterns"))
 	assertNoBrokenMarkdownLinks(t, outputPath)
 }
 
@@ -418,7 +417,6 @@ func TestGenerateSkillsWithOptionsReportsProjectSteps(t *testing.T) {
 		i18n.Get("ProgressGenerateResolveOutput"),
 		i18n.Get("ProgressGenerateLoadPatterns"),
 		i18n.Get("ProgressGenerateLoadProfile"),
-		i18n.Get("ProgressGenerateSummary"),
 		i18n.Get("ProgressGenerateWriteSkills"),
 	}, started)
 	require.Equal(t, []string{i18n.Get("ProgressGenerateAuditReadiness")}, updated)
@@ -506,8 +504,10 @@ func TestGenerateSkills_OverwritesExistingUnmarkedSkill(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte("# Existing Skill\n"), 0644))
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
-	require.NotEqual(t, "# Existing Skill\n", readGeneratedFile(t, tmpDir, "SKILL.md"))
-	require.FileExists(t, filepath.Join(tmpDir, "references", "patterns", "business.md"))
+	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	require.NotEqual(t, "# Existing Skill\n", skill)
+	require.Contains(t, skill, "Manual Rule")
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
 }
 
 func TestGenerateSkills_OverwritesGeneratedSkill(t *testing.T) {
@@ -527,12 +527,12 @@ func TestGenerateSkills_OverwritesGeneratedSkill(t *testing.T) {
 
 	require.NoError(t, svc.GenerateSkills(context.Background(), tmpDir))
 
-	businessPattern := readGeneratedFile(t, tmpDir, "references", "patterns", "business.md")
-	assert.Contains(t, businessPattern, "Generated Rule")
-	assert.NotContains(t, businessPattern, "#### ✅ 代码证据")
-	assert.NotContains(t, businessPattern, "```go")
-	require.NoFileExists(t, filepath.Join(tmpDir, "references", "patterns", "business", "generated-rule.md"))
-	assert.NotContains(t, readGeneratedFile(t, tmpDir, "SKILL.md"), "old generated skill")
+	skill := readGeneratedFile(t, tmpDir, "SKILL.md")
+	assert.Contains(t, skill, "Generated Rule")
+	assert.NotContains(t, skill, "#### ✅ 代码证据")
+	assert.NotContains(t, skill, "```go")
+	require.NoDirExists(t, filepath.Join(tmpDir, "references", "patterns"))
+	assert.NotContains(t, skill, "old generated skill")
 }
 
 func readGeneratedFile(t *testing.T, root string, parts ...string) string {
@@ -541,28 +541,6 @@ func readGeneratedFile(t *testing.T, root string, parts ...string) string {
 	content, err := os.ReadFile(filepath.Join(append([]string{root}, parts...)...))
 	require.NoError(t, err)
 	return string(content)
-}
-
-func businessPattern(id, name, description, rule, example string) domain.Pattern {
-	pattern := domain.NewPattern(id, name, domain.CategoryBusiness)
-	pattern.Confidence = 0.9
-	pattern.Frequency = 1
-	pattern.SetDescription(description)
-	pattern.SetRule(rule)
-	pattern.SetExamples(example, "")
-	return *pattern
-}
-
-func businessPatternWithLocation(id, name, description, rule, example, location string) domain.Pattern {
-	pattern := businessPattern(id, name, description, rule, example)
-	pattern.SetBusinessMethod(&domain.BusinessMethod{
-		Name:         name,
-		CodeLocation: domain.CodeLocation{CurrentLocation: location},
-		Description:  description,
-		Type:         "domain",
-		Function:     strings.Split(example, "{")[0],
-	})
-	return pattern
 }
 
 func assertNoBrokenMarkdownLinks(t *testing.T, root string) {

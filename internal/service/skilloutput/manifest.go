@@ -28,6 +28,7 @@ type Manifest struct {
 	TemplatesHash         string           `json:"templates_hash"`
 	OutputFiles           []ManifestFile   `json:"output_files"`
 	ManagedSymlinks       []ManagedSymlink `json:"managed_symlinks,omitempty"`
+	ManagedChildSymlinks  []ManagedSymlink `json:"managed_child_symlinks,omitempty"` // 工作区开启 workspace.expose_child_skills 时登记的子仓技能受管相对软链
 }
 
 // ManagedSymlink 描述 manifest 登记的一条受管相对软链镜像。
@@ -94,8 +95,21 @@ func ReadManagedSymlinks(manifestPath string) []ManagedSymlink {
 	if err != nil || manifest == nil || len(manifest.ManagedSymlinks) == 0 {
 		return nil
 	}
-	out := make([]ManagedSymlink, 0, len(manifest.ManagedSymlinks))
-	for _, item := range manifest.ManagedSymlinks {
+	return sanitizeManifestSymlinks(manifest.ManagedSymlinks)
+}
+
+// ReadManagedChildSymlinks 从工作区根受管清单读取上次登记的子仓技能相对软链列表；清单不存在或损坏时返回 nil。
+func ReadManagedChildSymlinks(manifestPath string) []ManagedSymlink {
+	manifest, err := ReadManifest(manifestPath)
+	if err != nil || manifest == nil || len(manifest.ManagedChildSymlinks) == 0 {
+		return nil
+	}
+	return sanitizeManifestSymlinks(manifest.ManagedChildSymlinks)
+}
+
+func sanitizeManifestSymlinks(items []ManagedSymlink) []ManagedSymlink {
+	out := make([]ManagedSymlink, 0, len(items))
+	for _, item := range items {
 		linkPath := strings.TrimSpace(filepath.ToSlash(item.LinkPath))
 		target := strings.TrimSpace(filepath.ToSlash(item.Target))
 		if linkPath == "" || target == "" {
