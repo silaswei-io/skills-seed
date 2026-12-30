@@ -1,51 +1,54 @@
 # Skills 与资源
 
-默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），再按已有知识证据变化和本地调用关系选择关键语义缺口。候选按重要性顺序和证据容量动态组批，沿用独立审核和检查点恢复。AI 不可用时仍可生成本地导航，并明确记录待补充项。也可用 `sync --semantic --focus <path>` 主动深挖。详见[学习与同步](Learning-and-Sync.md)。
+默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置 1.6.7 版），零 LLM 极速生成「1 跳高密度 `SKILL.md` + 单页 `references/reference.md`」精简产物，并在升级同步时自动回收历史碎片文件。需要签名级语义精炼时使用 `sync --semantic` 或 `sync --semantic --focus <path>`。详见[学习与同步](Learning-and-Sync.md)。
 
 > **适用场景：** 你需要理解生成目录的职责、评审入口 Skill，或区分 references、rules 与 workflows。
 
 ## 生成产物的职责
 
-生成的 Skill 不是单一超长说明文档。入口文件只保留任务判断、优先级和参考路由，详细内容按职责拆分，供 Agent 在需要时读取。
+生成的 Skill 采用「1 跳高密度入口 + 单页按需参考」的精简结构，避免 30–50 个深层碎片页拖慢 Agent 导航：
 
-典型结构：
+### 单仓典型结构
 
 ```text
 <project>-dev/
-├── SKILL.md
-├── agents/
+├── SKILL.md                     # 1 跳高密度入口：触发词、前置规则/工作流、项目定位、核心目录速览、Top 15 复用入口、Top 8 高风险边界与 codegraph 查图提示
 ├── references/
-│   ├── project-overview.md
-│   ├── project-spec.md
-│   ├── modules.md
-│   ├── business-methods.md
-│   ├── business-methods/        # 每个能力入口的详情
-│   ├── code-navigation.md       # CodeGraph 查询入口
-│   └── patterns/
-│       ├── business.md          # 业务规则索引
-│       ├── business/groups/      # 从已审查标题归纳的责任主题索引
-│       └── business/items/      # 每条业务规则的详情
+│   ├── reference.md             # 单页按需参考：完整能力入口清单、业务约束与模式详情、模块目录与未索引清单
+│   ├── idl-contracts.md         # 可选：存在 protobuf / OpenAPI / GraphQL 契约时生成
+│   └── bindings-summary.md      # 可选：存在生成绑定文件时生成
+├── rules/                       # 用户权威规则投影
+└── workflows/                   # 用户任务工作流投影（关联脚本位于 scripts/workflows/<id>/）
+```
+
+### 工作区根典型结构
+
+```text
+<workspace>-workspace-dev/
+├── SKILL.md                     # 根入口：根级规则/工作流 + 内联子项目快速路由表
+├── references/
+│   ├── workspace-overview.md    # 完整子项目路由、职责/技术栈、仓库证据依赖与同级根技能
+│   └── cross-project-rules.md   # 可选：存在跨项目规则时生成
 ├── rules/
 └── workflows/
 ```
 
-实际目录会随项目模式、目标 Agent、已有知识和用户资源变化。
+实际目录会随项目模式、IDL/绑定文件、已有知识和用户资源变化。从旧版升级执行 `skills-seed sync` 时，无论是否存在 `.skills-seed/runtime/` 清单（含新鲜克隆、CI 或 `reset` 后场景），系统都会自动回收历史深层碎片文件（如旧版 `project-overview.md`、`project-spec.md`、`modules/`、`business-methods/`、`code-navigation.md`、`patterns/`）及空目录，同时严格保护用户自定义文件与符号链接边界。
 
-业务地图和能力入口文件仅负责路由。已审查规则按标题中的共同责任主题拆成轻量索引；每条规则仍有独立详情和证据，独立责任直接从地图进入详情。CodeGraph 的结构事实保存在 `.codegraph`，不再复制公开符号目录到 Skill。`code-navigation.md` 提供本地查询路径；经 AI 独立审查并通过本地符号校验的语义能力进入 `business-methods.md`，补上需求匹配、前置条件和结果/失败语义。Agent 只需加载命中的内容。
+CodeGraph 的结构事实保存在 `.codegraph/`，不再把完整符号表复制到 Skill 页面。`SKILL.md` 直接给出 2 行实时查图提示（`skills-seed codegraph query/callers/callees/impact/trace`），在隔离 Git worktree（含 submodule worktree）缺本地 `.codegraph` 时会自动只读回退主仓索引。
 
 ## 入口 Skill 应回答什么
 
-`SKILL.md` 的任务不是复述所有知识，而是在改动前帮助 Agent 判断：
+单仓 `SKILL.md` 让 Agent 仅 1 跳即可判断：
 
-1. 当前任务属于哪个项目、模块或已审查的业务责任。
-2. 是否先受显式 Rule 或 Workflow 约束。
-3. 需要读取哪些项目参考、能力入口和源码位置。
-4. 多条业务模式可能适用时，如何沿证据路径确认主责任，并在有明确关联时扩展读取。
-5. 哪些影响边界或未知项应在实施前确认。
+1. 当前任务属于哪个核心目录、模块或高价值复用入口（附精确 `path:line` 与“何时复用 / 禁另写”）。
+2. 是否先受显式命令策略、Rule、Workflow 或仓内权威原文约束。
+3. 改动触及哪些 Top 高风险边界与保护条件。
+4. 何时需要下钻读取 `references/reference.md`、`references/idl-contracts.md`、`references/bindings-summary.md` 或直接调用 `skills-seed codegraph` 做静态调用链查询。
 
-命中业务模式后只读取对应详情和证据入口；只有目标页明确给出跨边界关联时，才继续读取其他 reference。通用动词或技术词不能单独决定归属，源码仍是最终核验依据。
+工作区根 `SKILL.md` 直接内联子项目快速路由表，单子项目任务可直接跳转对应子仓 `SKILL.md`；如确需让仅扫描工作区根技能目录的 Agent 直接发现子仓技能，可在配置中显式开启 `workspace.expose_child_skills: true`（默认 `false`）。
 
-Rule 与 Workflow 的 `summary`、`route_terms` 也只用于入口导航；规则范围和工作流权限仍以完整资源正文及显式范围为准。
+Rule 与 Workflow 的 `summary`、`route_terms` 仅用于入口导航；规则范围和工作流权限仍以完整资源正文及显式范围为准。
 
 它不应把“当前代码优先”写成可覆盖用户明确约束的笼统规则，也不应把技术服务名或偶然关键词当作稳定业务路由。
 
@@ -53,7 +56,7 @@ Rule 与 Workflow 的 `summary`、`route_terms` 也只用于入口导航；规�
 
 | 目录 | 内容 | 维护方式 |
 |---|---|---|
-| `references/` | 项目画像、模块地图、能力入口、源码模式 | 由学习结果生成 |
+| `references/` | 整合后的 `reference.md`、可选 `idl-contracts.md` / `bindings-summary.md`（工作区为 `workspace-overview.md` / `cross-project-rules.md`） | 由本地扫描与学习结果确定性生成 |
 | `rules/` | 用户长期约束的投影 | 从 `.skills-seed/rules/` 生成 |
 | `workflows/` | 用户维护的任务步骤和关联脚本 | 从 `.skills-seed/workflows/` 生成 |
 
@@ -63,12 +66,11 @@ Agent 使用 references 理解“项目现在如何实现”，使用 rules 理�
 
 评审重点应回到实际开发决策：
 
-- 入口是否能命中需求、排障、契约、配置、边界和验证任务。
+- 入口是否 1 跳就能覆盖需求、排障、契约、配置、边界和验证任务。
 - 强制约束是否来自正确的权威来源，且未被代码观察覆盖。
-- 业务模式是否有自然的责任名称、清楚的适用边界和可定位的证据入口。
-- 能力入口是否包含声明、前置条件、结果语义与可定位的来源。
-- 模块地图是否描述真实责任与依赖，而非自依赖或猜测路径。
-- 生成目录是否只包含有效投影，且链接与计划文件可用。
+- 内联复用入口是否具备精确 `path:line` 与清晰的复用/禁另写指引。
+- 高风险边界是否带精确源码锚点，完整明细能否在 `references/reference.md` 一页检索。
+- 生成目录是否只包含有效受管产物，旧碎片是否已自动回收，且全部本地链接有效。
 
 生成就绪检查会解析真实 Markdown 链接，并在消解符号链接后确认目标仍位于当前 Skill 根目录内。缺失目标或逃逸根目录的链接会阻止交付；泛型、索引和调用等合法源码表达式不会被当成本地链接。
 

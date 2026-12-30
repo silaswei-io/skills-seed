@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -545,4 +546,36 @@ func TestRunStatusDoesNotCreateLogWhenLoggingEnabled(t *testing.T) {
 	require.NoError(t, Run())
 	require.Empty(t, logger.CurrentLogPath())
 	require.NoDirExists(t, filepath.Join(seedPath, "runtime", "logs"))
+}
+
+func TestGetLocaleForArgsReadsMainWorktreeLocaleReadOnlyForCodeGraph(t *testing.T) {
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "main-locale")
+	require.NoError(t, os.MkdirAll(mainRepo, 0o755))
+	runGit := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, string(out))
+	}
+	runGit(mainRepo, "init", "-b", "main")
+	runGit(mainRepo, "config", "user.name", "Test")
+	runGit(mainRepo, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(mainRepo, ".gitignore"), []byte("/.skills-seed/\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(mainRepo, "main.go"), []byte("package main\n"), 0o644))
+	runGit(mainRepo, "add", ".")
+	runGit(mainRepo, "commit", "-m", "init")
+
+	mainCfgRepo, err := config.NewRepository(filepath.Join(mainRepo, ".skills-seed"), "en-US")
+	require.NoError(t, err)
+	cfg := mainCfgRepo.Get()
+	cfg.Project.Locale = "en-US"
+	require.NoError(t, mainCfgRepo.Update(cfg))
+
+	wtDir := filepath.Join(base, "wt-locale")
+	runGit(mainRepo, "worktree", "add", "-b", "feat/locale", wtDir)
+	t.Chdir(wtDir)
+
+	require.Equal(t, "en-US", getLocaleForArgs("", false, []string{"codegraph", "query", "Foo"}))
+	require.Equal(t, config.DefaultToolLocale, getLocaleForArgs("", false, []string{"status"}))
 }

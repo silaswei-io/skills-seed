@@ -187,4 +187,16 @@ func TestEnglishPluralsAndModuleUnitWording(t *testing.T) {
 	require.Contains(t, pendingEnOne, "1 candidate module")
 	pendingEnMany := GetForLocaleWithParams(LocaleEnglish, "LearnLocalPending", map[string]interface{}{"Count": 2, "Path": "p.json", "Reason": "timeout"})
 	require.Contains(t, pendingEnMany, "2 candidate modules")
+
+	// 验证 CodeGraph 隔离 worktree 回退提示中英文及单复数一致性。
+	fbOneEn := GetForLocaleWithParams(LocaleEnglish, "CodeGraphWorktreeFallbackNoticeDirty", map[string]interface{}{"MainRoot": "/main", "Count": 1, "RefreshCmd": "skills-seed sync"})
+	require.Contains(t, fbOneEn, "1 uncommitted change")
+	require.NotContains(t, fbOneEn, "1 uncommitted changes")
+	fbManyEn := GetForLocaleWithParams(LocaleEnglish, "CodeGraphWorktreeFallbackNoticeDirty", map[string]interface{}{"MainRoot": "/main", "Count": 3, "RefreshCmd": "skills-seed sync"})
+	require.Contains(t, fbManyEn, "3 uncommitted changes")
+	fbZh := GetForLocaleWithParams(LocaleChinese, "CodeGraphWorktreeFallbackNoticeDivergedAndDirty", map[string]interface{}{"MainRoot": "/main", "Count": 2, "RefreshCmd": "skills-seed sync"})
+	require.Contains(t, fbZh, "已只读回退至主仓索引")
+	require.Contains(t, fbZh, "HEAD 已分叉")
+	require.Contains(t, fbZh, "2 处未提交变更")
+	require.Contains(t, fbZh, "skills-seed sync")
 }

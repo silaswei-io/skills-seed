@@ -341,3 +341,129 @@ func TestP118EmbeddedRuntimeHomeSelfHealsCorruptCache(t *testing.T) {
 	require.NoError(t, validateRuntime(home2))
 	require.FileExists(t, indexJS)
 }
+
+// Batch 2: 绝对只读回退模式下遇到损坏、旧 schema、锁冲突或 scan 请求时仅只读报错，绝不删改、升级或压缩主仓 DB。
+func TestBridgeStrictReadOnlyNeverMutatesOrDeletesMainDB(t *testing.T) {
+	if _, err := runtimeFiles.ReadFile("assets/runtime.zip"); err != nil && os.Getenv("SKILLS_SEED_CODEGRAPH_HOME") == "" {
+		t.Skip("run make bundle for the official SDK integration test")
+	}
+	home, err := runtimeHome(context.Background(), "embedded")
+	require.NoError(t, err)
+
+	t.Run("corrupt DB fails read-only without deleting codegraph.db", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, IndexDir), 0o700))
+		dbPath := filepath.Join(root, IndexDir, DatabaseFileName)
+		corruptBytes := []byte("corrupted-main-db-payload")
+		require.NoError(t, os.WriteFile(dbPath, corruptBytes, 0o600))
+
+		_, err := QueryReadOnly(context.Background(), root, "query", []string{"Foo"}, "embedded")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "corrupted")
+		got, readErr := os.ReadFile(dbPath)
+		require.NoError(t, readErr)
+		require.Equal(t, corruptBytes, got, "strict read-only fallback must never delete or rewrite a corrupt main DB")
+	})
+
+	t.Run("outdated schema fails read-only without upgrading main DB", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Run() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+		dbPath := filepath.Join(root, IndexDir, DatabaseFileName)
+
+		// 将主仓 schema_versions 降为旧版本 1，模拟旧版主仓索引。
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const db = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+db.exec('DELETE FROM schema_versions');
+db.exec("INSERT INTO schema_versions (version, applied_at, description) VALUES (1, 1, 'old')");
+db.close();
+process.stdout.write('ok');
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+
+		_, err = QueryReadOnly(context.Background(), root, "query", []string{"Run"}, "embedded")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "older than selected runtime schema")
+
+		// 验证主仓 schema_versions 仍为 1，绝对未被隐式升级。
+		stdout, stderr, runErr = runBridgeHarness(t, home, root, `
+const db = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'), { readOnly: true });
+const row = db.prepare('SELECT MAX(version) AS version FROM schema_versions').get();
+db.close();
+process.stdout.write(String(row?.version ?? 0));
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "1", stdout, "strict read-only fallback must never upgrade main DB schema")
+		require.FileExists(t, dbPath)
+	})
+
+	t.Run("locked active-WAL DB fails read-only without deleting main DB", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\nfunc Run() {}\n"), 0o600))
+		_, err := Scan(context.Background(), root, []string{"main.go"}, "embedded")
+		require.NoError(t, err)
+		dbPath := filepath.Join(root, IndexDir, DatabaseFileName)
+
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const assert = require('node:assert/strict');
+const holder = new DatabaseSync(path.join(process.cwd(), '.codegraph', 'codegraph.db'));
+holder.exec('PRAGMA locking_mode = EXCLUSIVE');
+holder.exec('BEGIN EXCLUSIVE');
+holder.exec("UPDATE schema_versions SET description = description");
+try {
+  const origExec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function(sql) {
+    if (String(sql).toLowerCase().includes('busy_timeout')) {
+      return origExec.call(this, 'PRAGMA busy_timeout = 50');
+    }
+    return origExec.call(this, sql);
+  };
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = (fd, enc) => {
+    if (fd === 0) return JSON.stringify({ action: 'query', args: ['Run'], readOnly: true });
+    return origReadFileSync(fd, enc);
+  };
+  main().then(
+    () => { process.stderr.write('unexpected success'); process.exit(1); },
+    (err) => {
+      fs.readFileSync = origReadFileSync;
+      assert.match(String(err?.message || err).toLowerCase(), /locked|busy/);
+      process.stdout.write('ok');
+    }
+  );
+} finally {
+  setTimeout(() => {
+    try { holder.exec('ROLLBACK'); holder.exec('PRAGMA locking_mode = NORMAL'); holder.close(); } catch {}
+  }, 150);
+}
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+		require.FileExists(t, dbPath, "locked main DB must never be deleted in strict read-only mode")
+	})
+
+	t.Run("bridge rejects scan action when readOnly flag is true", func(t *testing.T) {
+		root := t.TempDir()
+		stdout, stderr, runErr := runBridgeHarness(t, home, root, `
+const assert = require('node:assert/strict');
+const origReadFileSync = fs.readFileSync;
+fs.readFileSync = (fd, enc) => {
+  if (fd === 0) return JSON.stringify({ action: 'scan', paths: ['main.go'], readOnly: true });
+  return origReadFileSync(fd, enc);
+};
+main().then(
+  () => { process.stderr.write('unexpected success'); process.exit(1); },
+  (err) => {
+    fs.readFileSync = origReadFileSync;
+    assert.match(String(err?.message || err), /forbids scan/i);
+    process.stdout.write('ok');
+  }
+);
+`)
+		require.NoError(t, runErr, stderr)
+		require.Equal(t, "ok", stdout)
+		require.NoDirExists(t, filepath.Join(root, IndexDir))
+	})
+}

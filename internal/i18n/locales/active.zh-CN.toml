@@ -1524,7 +1524,7 @@ other = "本地扫描完成：{{.Files}} 个索引文件，{{.Symbols}} 个符�
 other = "查询本地代码结构与已有能力（不调用 AI）"
 
 [CodeGraphLongDesc]
-other = "基于本地 .codegraph 索引执行确定性只读结构查询（符号搜索、节点详情、调用方、被调用方、影响半径与调用链追踪），全程不调用外部 AI。工作区模式下请通过 --project <id> 指定目标子项目。"
+other = "基于本地 .codegraph 索引执行确定性只读结构查询（符号搜索、节点详情、调用方、被调用方、影响半径与调用链追踪），全程不调用外部 AI。在隔离 Git worktree（含 submodule worktree）缺少本地索引时，会自动以绝对只读方式回退查询主工作树索引并在 stderr 提示。工作区模式下请通过 --project <id> 指定目标子项目。"
 
 [CodeGraphExample]
 other = "  skills-seed codegraph query \"HTTP\"\n  skills-seed codegraph --project backend query \"Login\"\n  skills-seed codegraph callers \"pkg/auth.Login\""
@@ -1540,6 +1540,24 @@ other = "当前为工作区模式，请通过 --project <id> 指定要查询的�
 
 [CodeGraphWorkspaceProjectNotFound]
 other = "未找到工作区子项目 {{.Project}}（可选子项目: {{.Projects}}）"
+
+[CodeGraphWorktreeFallbackNotice]
+other = "[codegraph] 当前 worktree 缺少本地 .codegraph 索引，已只读回退至主仓索引：{{.MainRoot}}"
+
+[CodeGraphWorktreeFallbackNoticeDiverged]
+other = "[codegraph] 当前 worktree 缺少本地 .codegraph 索引，已只读回退至主仓索引：{{.MainRoot}}（提示：当前 worktree 与主仓 HEAD 已分叉，结果可能过期；如需本地最新索引请运行 {{.RefreshCmd}}）"
+
+[CodeGraphWorktreeFallbackNoticeDirty]
+other = "[codegraph] 当前 worktree 缺少本地 .codegraph 索引，已只读回退至主仓索引：{{.MainRoot}}（提示：当前 worktree 存在 {{.Count}} 处未提交变更，结果可能过期；如需本地最新索引请运行 {{.RefreshCmd}}）"
+
+[CodeGraphWorktreeFallbackNoticeDivergedAndDirty]
+other = "[codegraph] 当前 worktree 缺少本地 .codegraph 索引，已只读回退至主仓索引：{{.MainRoot}}（提示：当前 worktree 与主仓 HEAD 已分叉且存在 {{.Count}} 处未提交变更，结果可能过期；如需本地最新索引请运行 {{.RefreshCmd}}）"
+
+[CodeGraphWorktreeMainIndexMissing]
+other = "当前目录为隔离 Git worktree，本地缺少 .codegraph/codegraph.db，且主工作树 {{.MainRoot}} 也未建立 .codegraph/codegraph.db 索引；请在主仓或当前 worktree 运行 {{.RefreshCmd}} 构建索引"
+
+[CodeGraphWorktreeUnsafeMainIndex]
+other = "隔离 Git worktree 回退主仓索引校验失败（已拦截不安全路径或非常规数据库文件）：{{.Reason}}"
 
 [CodeGraphQueryShort]
 other = "按关键词搜索符号名称、签名与定义位置"

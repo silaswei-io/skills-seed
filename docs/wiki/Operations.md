@@ -13,6 +13,7 @@
 | 独立审查失败 | 当前焦点的候选与证据归档 | 确认返回是否违反结构或证据范围 |
 | 生成失败 | 已保存 profile、rules、patterns 与模板 | 修正数据或模板后重新生成 |
 | 子项目 Skills 输出路径越界 | 子项目 `profile.root_path`、`skills.dir`、`skills.links` 和目标符号链接 | 相对路径按子项目根目录解析；确认目标真实路径仍在子项目内 |
+| 隔离 Worktree `codegraph` 回退报错 | 主工作树 `.codegraph/codegraph.db` 是否存在、是否损坏/旧 schema 或含符号链接 | 回退模式绝对只读绝不删改主仓；在主仓或当前 worktree 运行 `skills-seed sync` 构建/升级本地索引 |
 | 命令状态不兼容 | runtime / command state 版本诊断 | 按报错显式重来，不应静默清除状态 |
 
 ## Runtime 归档

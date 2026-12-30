@@ -28,12 +28,15 @@ This Wiki explains the operating model. The documents below are canonical for fl
 
 | Need | Main setting or command |
 |---|---|
-| Use a particular LLM provider or model | `llm.provider`, `llm.model`, `llm.base_url` |
-| Adjust concurrency or reasoning effort | `llm.parallelism`, `llm.reasoning_effort` |
+| Use a particular LLM provider or model | `llm.provider`, `llm.model`, `llm.base_url`, `skills-seed auth` |
+| Adjust LLM concurrency, workspace concurrency, or reasoning effort | `llm.parallelism`, `workspace.parallelism`, `llm.reasoning_effort` |
+| Select CodeGraph runtime source | `codegraph.runtime`, `SKILLS_SEED_CODEGRAPH_HOME` |
+| Control semantic refinement policy | `semantic.mode`, `semantic.min_exported_delta`, `skills-seed sync --semantic` |
+| Expose child skills via root managed symlinks | `workspace.expose_child_skills` (default `false`) |
 | Exclude paths from learning | `exclude.paths`, `exclude.gitignore` |
-| Change Skills primary directory or symlink mirrors | `skills.dir`, `skills.links` |
+| Change Skills primary directory or symlink mirrors | `skills.dir`, `skills.links`, `skills.name` |
 | Preview sync scope (read-only) | `skills-seed sync --dry-run` |
-| Semantic refinement and re-render | `skills-seed sync --semantic`, `skills-seed sync` |
+| Query code graph in isolated Git worktrees | `skills-seed codegraph` (supports `--project <id>` and read-only main-index fallback) |
 
 Field names, accepted values, and full behavior are defined by the [configuration reference](../../CONFIGURATION.EN.md).
 

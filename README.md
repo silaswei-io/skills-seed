@@ -15,7 +15,7 @@
 
 </div>
 
-默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置版），默认零 Agent 极速同步并生成本地导航与模块化 Skills；需要签名级增量语义精炼时使用 `skills-seed sync --semantic` 或 `skills-seed sync --semantic --focus <path>`，本地确定性校验器负责候选准入过滤，无需二次 Agent 复审。也可用 `skills-seed sync --dry-run` 只读预览变更范围，用 `skills-seed status` 查看索引、语义基线与已学模式概况。详见[学习与同步](docs/wiki/Learning-and-Sync.md)。
+默认 `sync` 先用 CodeGraph 本地扫描（优先外置，缺失时用内置 1.6.7 版），零 LLM 极速同步并生成「1 跳高密度 `SKILL.md` + 单页 `references/reference.md`」精简产物（升级同步时自动回收历史碎片文件）；需要签名级增量语义精炼时使用 `skills-seed sync --semantic` 或 `skills-seed sync --semantic --focus <path>`。支持 `skills-seed codegraph` 实时只读结构查询，并在隔离 Git worktree（含 submodule worktree）缺本地索引时自动只读回退主仓索引。也可用 `skills-seed sync --dry-run` 只读预览变更范围，用 `skills-seed status` 查看索引、语义基线与已学模式概况。详见[学习与同步](docs/wiki/Learning-and-Sync.md)。
 
 Skills Seed 面向已有代码库。它将用户维护的项目约束、当前源码和可验证的项目知识组织为本地 Skills，让 Claude Code、Codex 等 Agent 在改动前理解规则、模块归属、可复用能力和影响边界。
 
@@ -39,9 +39,10 @@ skills-seed sync
 
 - **明确规则优先**：团队用 Rule 保存不可从源码推导的强制约束和命令边界。
 - **证据化项目知识**：从当前代码、结构和变更证据中沉淀模块地图、能力入口和可复用模式。
-- **模块化 Skills**：Agent 先读简洁入口，再按任务加载 references、rules 与 workflows。
-- **持续同步**：增量学习、焦点审查和可恢复状态让知识随项目演进更新。
-- **Workspace 路由**：根目录处理跨项目关系，子项目保留独立知识与生成产物。
+- **1 跳高密度 Skills**：单仓 `SKILL.md` 直接内联项目定位、目录速览、Top 复用入口、高风险边界与 `codegraph` 查询提示，完整明细收敛至单页 `references/reference.md`（按需加载 `idl-contracts.md` / `bindings-summary.md`、`rules/` 与 `workflows/`）。
+- **隔离 Worktree 只读图查询**：`skills-seed codegraph` 在普通 Git worktree 与 submodule worktree 缺本地 `.codegraph` 时，自动绝对只读回退查询主仓索引，保持 `stdout` 纯 JSON 并在 `stderr` 输出过期提醒。
+- **持续同步与平滑升级**：增量学习、焦点精炼与旧碎片自动回收让知识随项目演进更新。
+- **Workspace 路由**：根 `SKILL.md` 内联子项目快速路由表，子项目保留独立知识与产物；可选 `workspace.expose_child_skills` 按需以受管相对软链向根技能目录暴露子仓技能。
 
 ## 文档
 

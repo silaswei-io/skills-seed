@@ -15,7 +15,7 @@
 
 </div>
 
-By default, `sync` scans locally with CodeGraph (external first, bundled fallback) for fast zero-Agent synchronization and modular Skills generation. Use `skills-seed sync --semantic` or `skills-seed sync --semantic --focus <path>` for signature-level incremental semantic refinement validated by the local deterministic validator. Use `skills-seed sync --dry-run` for a read-only preview and `skills-seed status` to inspect index, semantic baseline, and learned pattern status. See [Learning and Sync](docs/wiki/en/Learning-and-Sync.md).
+By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) for fast zero-LLM synchronization and renders a compact one-hop `SKILL.md` plus a consolidated `references/reference.md` (automatically cleaning up legacy fragmented files on upgrade). Use `skills-seed sync --semantic` or `skills-seed sync --semantic --focus <path>` for signature-level incremental semantic refinement. `skills-seed codegraph` provides live read-only structural queries and automatically falls back read-only to the main repository index inside isolated Git worktrees (including submodule worktrees). Use `skills-seed sync --dry-run` for a read-only preview and `skills-seed status` to inspect index, semantic baseline, and learned pattern status. See [Learning and Sync](docs/wiki/en/Learning-and-Sync.md).
 
 Skills Seed is for existing repositories. It turns user-maintained project constraints, current source, and verifiable project knowledge into local Skills, so Claude Code, Codex, and similar Agents understand rules, ownership, reusable capabilities, and impact boundaries before editing.
 
@@ -39,9 +39,10 @@ First download the binary for the current system and architecture from the [late
 
 - **Explicit rules first**: Teams keep constraints and command boundaries that source code cannot derive as Rules.
 - **Evidence-backed project knowledge**: Current source, structure, and change evidence produce module maps, capability entries, and reusable patterns.
-- **Modular Skills**: Agents read a concise entry, then load references, rules, and workflows only when needed.
-- **Continuous sync**: Incremental learning, focus review, and recoverable state refresh knowledge as the repository evolves.
-- **Workspace routing**: Roots handle cross-project relations while children keep independent knowledge and generated output.
+- **One-hop high-density Skills**: Each project `SKILL.md` inlines positioning, directory overview, top reusable entries, high-risk boundaries, and `codegraph` query hints, while consolidating details into a single `references/reference.md` (plus optional `idl-contracts.md`, `bindings-summary.md`, `rules/`, and `workflows/`).
+- **Isolated worktree read-only graph queries**: When a local `.codegraph` is absent in a normal or submodule Git worktree, `skills-seed codegraph` falls back read-only to the main worktree index, keeping `stdout` pure JSON and emitting staleness notices on `stderr`.
+- **Continuous sync & clean upgrades**: Incremental learning, focus refinement, and automatic legacy fragment cleanup keep knowledge current as the repository evolves.
+- **Workspace routing**: The root `SKILL.md` inlines a child-project routing table while children keep independent knowledge and output; optional `workspace.expose_child_skills` exposes child skills in the root skills directory via managed relative symlinks.
 
 ## Documentation
 

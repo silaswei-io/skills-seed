@@ -30,7 +30,7 @@ skills-seed sync --dry-run --focus <path>
 
 错误信息中的 `raw`、`stderr`、`manifest` 会指向 `.skills-seed/runtime/agent-outputs/` 下的具体归档。按以下顺序处理：
 
-Agent CLI 报告成功后，Skills Seed 仍会使用动态 JSON Schema 和业务 parser 校验结果。结构错误最多执行一次带原输出和校验原因的修复；瞬时服务错误按 `agent.retry` 退避。每次失败保留独立 attempt 归档，同一阶段的执行、等待和修复共享 `agent.timeout` 总预算。预算或修复次数耗尽后返回错误；若源码分析已保存，`sync --resume` 只补独立审查，不重复分析。
+LLM 调用返回成功后，Skills Seed 仍会使用动态 JSON Schema 和业务 parser 校验结果。结构错误最多执行一次带原输出和校验原因的修复；瞬时服务错误按 `llm.retry` 退避。每次失败保留独立 attempt 归档，同一阶段的执行、等待和修复共享 `llm.timeout` 总预算。预算或修复次数耗尽后返回错误；若源码分析已保存，`sync --resume` 只补独立审查，不重复分析。
 
 1. 阅读原始错误，区分认证、限流、代理、服务过载、CLI 调用失败与结构化输出失败。
 2. 确认当前配置的 Agent CLI、模型与网络代理在本机可用。

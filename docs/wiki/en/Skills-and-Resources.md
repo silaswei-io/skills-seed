@@ -1,51 +1,54 @@
 # Skills and Resources
 
-By default, `sync` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `sync --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders a compact one-hop `SKILL.md` plus a consolidated `references/reference.md` without calling an LLM, automatically cleaning up legacy fragmented files on upgrade. Use `sync --semantic` or `sync --semantic --focus <path>` for signature-level semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
 
 > **Use this page when:** you need to understand the generated layout, review an entry Skill, or distinguish references, rules, and workflows.
 
 ## Responsibility of Generated Output
 
-A generated Skill is not one oversized project document. The entry file keeps task judgment, precedence, and routing; detailed knowledge is split by responsibility and read only when necessary.
+Generated Skills use a compact "one-hop high-density entry + single on-demand reference" layout instead of 30–50 deeply nested fragment pages:
 
-Typical layout:
+### Single-Project Layout
 
 ```text
 <project>-dev/
-├── SKILL.md
-├── agents/
+├── SKILL.md                     # One-hop entry: triggers, rules/workflows/authorities, positioning, directory overview, top 15 reusable entries, top 8 high-risk boundaries, and live codegraph query hints
 ├── references/
-│   ├── project-overview.md
-│   ├── project-spec.md
-│   ├── modules.md
-│   ├── business-methods.md
-│   ├── business-methods/        # One detail per capability entry
-│   ├── code-navigation.md       # CodeGraph query entry
-│   └── patterns/
-│       ├── business.md          # Business rule index
-│       ├── business/groups/      # Responsibility-theme indexes from reviewed titles
-│       └── business/items/      # One detail per business rule
+│   ├── reference.md             # Consolidated on-demand reference: full reusable entries, business constraints & pattern details, module directory, and unindexed files
+│   ├── idl-contracts.md         # Optional: emitted when protobuf / OpenAPI / GraphQL contracts exist
+│   └── bindings-summary.md      # Optional: emitted when generated binding files exist
+├── rules/                       # Projection of authoritative user rules
+└── workflows/                   # Projection of user workflows (scripts under scripts/workflows/<id>/)
+```
+
+### Workspace Root Layout
+
+```text
+<workspace>-workspace-dev/
+├── SKILL.md                     # Root entry: root rules/workflows + inline child quick-routing table
+├── references/
+│   ├── workspace-overview.md    # Complete child routing, stack/responsibilities, evidence-backed dependencies, and sibling root skills
+│   └── cross-project-rules.md   # Optional: emitted when cross-project rules exist
 ├── rules/
 └── workflows/
 ```
 
-The actual layout changes with project mode, target Agent, learned knowledge, and user resources.
+The actual layout adapts to project mode, IDL/binding files, learned knowledge, and user resources. When upgrading via `skills-seed sync`, both manifest-tracked and manifest-less runs (such as fresh clones, CI, or post-reset trees) automatically remove obsolete deep fragment files (legacy `project-overview.md`, `project-spec.md`, `modules/`, `business-methods/`, `code-navigation.md`, `patterns/`) and empty directories while protecting user custom files and symlink boundaries.
 
-The business map and capability index only route requests. Reviewed rules with a shared responsibility theme get a small index derived from their titles; each rule keeps its own detail and evidence, while standalone rules link directly from the map. CodeGraph structure stays in `.codegraph` instead of being copied into Skill pages. `code-navigation.md` explains local queries. Entries independently reviewed by AI and matched to local symbol facts appear in `business-methods.md` with task applicability, prerequisites and result or failure semantics. An Agent loads only the relevant content.
+CodeGraph structural facts remain in `.codegraph/` instead of being copied verbatim into Skill pages. `SKILL.md` provides concise 2-line live query hints (`skills-seed codegraph query/callers/callees/impact/trace`), and in isolated Git worktrees (including submodule worktrees) missing a local `.codegraph`, queries automatically fall back read-only to the main worktree index.
 
 ## What the Entry Skill Should Answer
 
-`SKILL.md` must help an Agent decide before editing:
+A single-project `SKILL.md` answers in one hop:
 
-1. Which project, module, or reviewed business responsibility owns the task?
-2. Does an explicit Rule or Workflow constrain the task first?
-3. Which project references, capability entries, and source locations must be read?
-4. When several business patterns apply, which responsibility does the evidence establish and when should related references be read?
-5. Which impact boundaries or unknowns must be confirmed before implementation?
+1. Which core directory, module, or top reusable entry (`path:line` + when to reuse / do not rewrite) owns the task.
+2. Whether an explicit command policy, Rule, Workflow, or repository authority constrains the work first.
+3. Which top high-risk boundaries and source anchors apply.
+4. When to drill down into `references/reference.md`, `references/idl-contracts.md`, `references/bindings-summary.md`, or live `skills-seed codegraph` queries.
 
-After a business pattern matches, read only its detail and evidence entry; follow another reference when the target page explicitly identifies a cross-boundary relationship. A generic verb or technical term alone cannot establish ownership, and current source remains the final check.
+A workspace root `SKILL.md` inlines the child quick-routing table so single-child tasks jump directly to the target child `SKILL.md`. If your agent only discovers skills under the workspace root skills directory, optionally enable `workspace.expose_child_skills: true` (default `false`).
 
-Rule and Workflow `summary` and `route_terms` are also entry-navigation metadata only; explicit scopes and the complete resource text still define boundaries and permissions.
+Rule and Workflow `summary` and `route_terms` are entry-navigation metadata only; explicit scopes and full resource text still govern boundaries and permissions.
 
 It must not make "current code wins" a blanket rule that overrides explicit user authority, nor treat a technical service name or incidental keyword as a stable business route.
 
@@ -53,7 +56,7 @@ It must not make "current code wins" a blanket rule that overrides explicit user
 
 | Directory | Content | Maintained by |
 |---|---|---|
-| `references/` | Project profile, module map, capability entries, source patterns | Generated from learning |
+| `references/` | Consolidated `reference.md`, optional `idl-contracts.md` / `bindings-summary.md` (or `workspace-overview.md` / `cross-project-rules.md` at workspace root) | Generated deterministically from local scan & learned knowledge |
 | `rules/` | Projection of durable user constraints | Generated from `.skills-seed/rules/` |
 | `workflows/` | User-maintained task procedures and related scripts | Generated from `.skills-seed/workflows/` |
 
@@ -63,12 +66,11 @@ An Agent uses references to understand current implementation, rules to understa
 
 Review against real development decisions:
 
-- Does the entry trigger for implementation, diagnosis, contracts, configuration, boundaries, and verification work?
+- Does the one-hop entry cover implementation, diagnosis, contracts, configuration, boundaries, and verification work?
 - Do mandatory constraints come from the correct authority and remain above source observations?
-- Do reviewed business patterns have natural responsibility names, evidence entries, and clear applicability boundaries?
-- Do capability entries include a declaration, prerequisites, result semantics, and locatable source?
-- Does the module map describe real responsibility and dependencies rather than self-dependencies or guessed paths?
-- Does output contain only valid projections with working plans and links?
+- Do inline reusable entries carry exact `path:line` locations and clear reuse/do-not-rewrite guidance?
+- Do high-risk boundaries cite exact source anchors, with full details reachable in `references/reference.md`?
+- Does output contain only active managed files (with legacy fragments cleaned) and valid local links?
 
 Generation readiness parses real Markdown links and confirms, after symlink resolution, that every local target remains inside the current Skill root. Missing or escaping targets block delivery, while valid generic, index, and call expressions in source text are not treated as local links.
 

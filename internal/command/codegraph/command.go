@@ -1,8 +1,11 @@
-// Package codegraph 提供已有能力检索入口，使用与本地扫描一致的索引和范围。
+// Package codegraph 提供已有能力检索入口，使用与本地扫描一致的索引和范围；
+// 在隔离 Git worktree（含 submodule worktree）缺少本地索引时，自动只读回退主工作树索引。
 package codegraph
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,10 +17,13 @@ import (
 	"github.com/silaswei-io/skills-seed/internal/i18n"
 	"github.com/silaswei-io/skills-seed/internal/infra/config"
 	"github.com/silaswei-io/skills-seed/internal/infra/storage/layout"
+	"github.com/silaswei-io/skills-seed/internal/projectpath"
 	"github.com/silaswei-io/skills-seed/internal/service/navigation"
 	workspacediscovery "github.com/silaswei-io/skills-seed/internal/workspace"
 	"github.com/spf13/cobra"
 )
+
+const defaultLocalRefreshCmd = "skills-seed sync"
 
 type subcommandMeta struct {
 	action   string
@@ -26,6 +32,14 @@ type subcommandMeta struct {
 	shortKey string
 	longKey  string
 	exKey    string
+}
+
+type codeGraphTarget struct {
+	root            string        // 当前待查询的项目或工作区子项目根目录
+	cfg             config.Reader // 本地配置读取器；未初始化的隔离 worktree 回退时为空
+	runtime         string        // 生效的 CodeGraph 运行时选择（auto / external / embedded）
+	refreshCmd      string        // 提示用户构建或刷新本地索引的命令
+	allowLocalBuild bool          // 非隔离 worktree 且存在本地配置时允许首次 Refresh 建库
 }
 
 var codegraphSubcommands = []subcommandMeta{
@@ -99,16 +113,22 @@ func Cmd(cont *container.Container) *cobra.Command {
 			Example: i18n.Get(subMeta.exKey),
 			Args:    cobra.ExactArgs(subMeta.argCount),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				root, cfg, err := resolveCodeGraphTarget(cont, projectFlag)
+				ctx := cmd.Context()
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				target, err := resolveCodeGraphTarget(ctx, cont, projectFlag)
 				if err != nil {
 					return err
 				}
-				if _, _, err := navigation.Refresh(cmd.Context(), cfg, root); err != nil {
-					return err
-				}
-				result, err := graph.Query(cmd.Context(), root, subMeta.action, args, cfg.GetCodeGraphConfig().EffectiveRuntime())
+				result, fallback, err := executeCodeGraphQuery(ctx, target, subMeta.action, args)
 				if err != nil {
 					return err
+				}
+				if fallback != nil {
+					if notice := formatWorktreeFallbackNotice(fallback, target.refreshCmd); notice != "" {
+						_, _ = fmt.Fprintln(cmd.ErrOrStderr(), notice)
+					}
 				}
 				var output any
 				if err := json.Unmarshal(result, &output); err != nil {
@@ -123,9 +143,104 @@ func Cmd(cont *container.Container) *cobra.Command {
 	return cmd
 }
 
-func resolveCodeGraphTarget(cont *container.Container, projectFlag string) (string, config.Reader, error) {
+func executeCodeGraphQuery(ctx context.Context, target codeGraphTarget, action string, args []string) (json.RawMessage, *graph.WorktreeFallback, error) {
+	hasLocalDB, err := graph.HasLocalIndexDB(target.root)
+	if err != nil {
+		return nil, nil, formatWorktreeQueryError(err, target.refreshCmd)
+	}
+	if hasLocalDB {
+		if target.cfg != nil {
+			if _, _, err := navigation.Refresh(ctx, target.cfg, target.root); err != nil {
+				return nil, nil, err
+			}
+			result, err := graph.Query(ctx, target.root, action, args, target.runtime)
+			return result, nil, err
+		}
+		result, err := graph.QueryReadOnly(ctx, target.root, action, args, target.runtime)
+		return result, nil, err
+	}
+
+	// 本地缺少 .codegraph/codegraph.db 时，若处于隔离 Git worktree（含 submodule worktree），
+	// 自动以绝对只读方式回退查询主工作树索引，严禁在主仓或当前 worktree 写入任何文件。
+	fallback, err := graph.ResolveWorktreeFallback(ctx, target.root)
+	if err != nil {
+		return nil, nil, formatWorktreeQueryError(err, target.refreshCmd)
+	}
+	if fallback != nil {
+		result, err := graph.QueryReadOnly(ctx, fallback.MainRoot, action, args, target.runtime)
+		if err != nil {
+			return nil, nil, err
+		}
+		return result, fallback, nil
+	}
+
+	if !target.allowLocalBuild || target.cfg == nil {
+		return nil, nil, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+	}
+	if _, _, err := navigation.Refresh(ctx, target.cfg, target.root); err != nil {
+		return nil, nil, err
+	}
+	result, err := graph.Query(ctx, target.root, action, args, target.runtime)
+	return result, nil, err
+}
+
+func formatWorktreeQueryError(err error, refreshCmd string) error {
+	if err == nil {
+		return nil
+	}
+	if strings.TrimSpace(refreshCmd) == "" {
+		refreshCmd = defaultLocalRefreshCmd
+	}
+	var wtErr *graph.WorktreeIndexError
+	if errors.Is(err, graph.ErrWorktreeMainIndexNotFound) {
+		mainRoot := ""
+		if errors.As(err, &wtErr) {
+			mainRoot = wtErr.MainRoot
+		}
+		return fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorktreeMainIndexMissing", map[string]interface{}{
+			"MainRoot":   mainRoot,
+			"RefreshCmd": refreshCmd,
+		}))
+	}
+	if errors.Is(err, graph.ErrWorktreeUnsafePath) {
+		reason := err.Error()
+		if errors.As(err, &wtErr) && strings.TrimSpace(wtErr.Detail) != "" {
+			reason = wtErr.Detail
+		}
+		return fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorktreeUnsafeMainIndex", map[string]interface{}{
+			"Reason": reason,
+		}))
+	}
+	return err
+}
+
+func formatWorktreeFallbackNotice(fallback *graph.WorktreeFallback, refreshCmd string) string {
+	if fallback == nil {
+		return ""
+	}
+	if strings.TrimSpace(refreshCmd) == "" {
+		refreshCmd = defaultLocalRefreshCmd
+	}
+	params := map[string]interface{}{
+		"MainRoot":   fallback.MainRoot,
+		"RefreshCmd": refreshCmd,
+		"Count":      fallback.DirtyCount,
+	}
+	switch {
+	case fallback.HeadDiverged && fallback.DirtyCount > 0:
+		return i18n.GetWithParams("CodeGraphWorktreeFallbackNoticeDivergedAndDirty", params)
+	case fallback.HeadDiverged:
+		return i18n.GetWithParams("CodeGraphWorktreeFallbackNoticeDiverged", params)
+	case fallback.DirtyCount > 0:
+		return i18n.GetWithParams("CodeGraphWorktreeFallbackNoticeDirty", params)
+	default:
+		return i18n.GetWithParams("CodeGraphWorktreeFallbackNotice", params)
+	}
+}
+
+func resolveCodeGraphTarget(ctx context.Context, cont *container.Container, projectFlag string) (codeGraphTarget, error) {
 	if cont == nil || cont.ConfigRepo == nil {
-		return "", nil, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+		return resolveUninitializedWorktreeTarget(ctx, projectFlag)
 	}
 	projectCfg := cont.ConfigRepo.GetProjectConfig()
 	root := strings.TrimSpace(projectCfg.RootPath)
@@ -136,43 +251,196 @@ func resolveCodeGraphTarget(cont *container.Container, projectFlag string) (stri
 	target := strings.TrimSpace(projectFlag)
 	if projectCfg.Mode != domain.ModeWorkspace {
 		if target != "" {
-			return "", nil, fmt.Errorf("%s", i18n.Get("CodeGraphProjectRequiresWorkspace"))
+			return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("CodeGraphProjectRequiresWorkspace"))
 		}
-		return root, cont.ConfigRepo, nil
+		return codeGraphTarget{
+			root:            root,
+			cfg:             cont.ConfigRepo,
+			runtime:         cont.ConfigRepo.GetCodeGraphConfig().EffectiveRuntime(),
+			refreshCmd:      defaultLocalRefreshCmd,
+			allowLocalBuild: true,
+		}, nil
 	}
 
 	projects := cont.ConfigRepo.GetWorkspaceConfig().Projects
+	matched, err := resolveWorkspaceChildConfig(projects, target)
+	if err != nil {
+		return codeGraphTarget{}, err
+	}
+
+	childRoot, err := workspacediscovery.ResolveProjectRoot(root, matched)
+	if err != nil {
+		return codeGraphTarget{}, err
+	}
+
+	childCfg := config.Reader(cont.ConfigRepo)
+	childSeedPath := filepath.Join(childRoot, ".skills-seed")
+	if info, statErr := os.Stat(layout.New(childSeedPath).Config()); statErr == nil && !info.IsDir() {
+		if childRepo, repoErr := config.NewRepository(childSeedPath, cont.ConfigRepo.GetToolLocale()); repoErr == nil {
+			childCfg = childRepo
+		}
+	}
+	return codeGraphTarget{
+		root:            childRoot,
+		cfg:             childCfg,
+		runtime:         childCfg.GetCodeGraphConfig().EffectiveRuntime(),
+		refreshCmd:      defaultLocalRefreshCmd,
+		allowLocalBuild: true,
+	}, nil
+}
+
+// resolveUninitializedWorktreeTarget 处理隔离 Git worktree 因 .skills-seed 被 gitignore 而尚未初始化本地容器的场景，
+// 仅以绝对只读方式读取主工作树配置（如存在）并定位当前 worktree 或其 --project 子项目。
+func resolveUninitializedWorktreeTarget(ctx context.Context, projectFlag string) (codeGraphTarget, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+	}
+	link, err := graph.ResolveWorktreeLink(ctx, cwd)
+	if err != nil {
+		return codeGraphTarget{}, formatWorktreeQueryError(err, defaultLocalRefreshCmd)
+	}
+	if link == nil {
+		return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+	}
+
+	target := strings.TrimSpace(projectFlag)
+	if target == "" && !sameCleanPath(link.MainRoot, link.MainTop) {
+		if childCfg, hasChildCfg, childErr := loadReadOnlySeedConfig(link.MainRoot); childErr != nil {
+			return codeGraphTarget{}, formatWorktreeQueryError(childErr, defaultLocalRefreshCmd)
+		} else if hasChildCfg && childCfg.Project.Mode != domain.ModeWorkspace {
+			return codeGraphTarget{
+				root:            link.TargetRoot,
+				runtime:         childCfg.CodeGraph.EffectiveRuntime(),
+				refreshCmd:      defaultLocalRefreshCmd,
+				allowLocalBuild: false,
+			}, nil
+		}
+	}
+
+	mainCfg, hasMainCfg, err := loadReadOnlySeedConfig(link.MainTop)
+	if err != nil {
+		return codeGraphTarget{}, formatWorktreeQueryError(err, defaultLocalRefreshCmd)
+	}
+
+	if hasMainCfg && mainCfg.Project.Mode == domain.ModeWorkspace {
+		matched, err := resolveWorkspaceChildConfig(mainCfg.Workspace.Projects, target)
+		if err != nil {
+			return codeGraphTarget{}, err
+		}
+		childWorktreeRoot, err := workspacediscovery.ResolveProjectRoot(link.WorktreeTop, matched)
+		if err != nil {
+			return codeGraphTarget{}, err
+		}
+		rt := mainCfg.CodeGraph.EffectiveRuntime()
+		if childMainRoot, childErr := workspacediscovery.ResolveProjectRoot(link.MainTop, matched); childErr == nil {
+			if childCfg, ok, loadErr := loadReadOnlySeedConfig(childMainRoot); loadErr == nil && ok {
+				rt = childCfg.CodeGraph.EffectiveRuntime()
+			}
+		}
+		return codeGraphTarget{
+			root:            childWorktreeRoot,
+			runtime:         rt,
+			refreshCmd:      defaultLocalRefreshCmd,
+			allowLocalBuild: false,
+		}, nil
+	}
+
+	if hasMainCfg {
+		if target != "" {
+			return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("CodeGraphProjectRequiresWorkspace"))
+		}
+		return codeGraphTarget{
+			root:            link.WorktreeTop,
+			runtime:         mainCfg.CodeGraph.EffectiveRuntime(),
+			refreshCmd:      defaultLocalRefreshCmd,
+			allowLocalBuild: false,
+		}, nil
+	}
+
+	if target != "" {
+		return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+	}
+	// 若主仓既无 .skills-seed 配置，又无 .codegraph/codegraph.db，则维持未初始化语义。
+	if _, fbErr := graph.ResolveWorktreeFallback(ctx, link.WorktreeTop); fbErr != nil {
+		if errors.Is(fbErr, graph.ErrWorktreeMainIndexNotFound) {
+			return codeGraphTarget{}, fmt.Errorf("%s", i18n.Get("ErrNotInitialized"))
+		}
+		return codeGraphTarget{}, formatWorktreeQueryError(fbErr, defaultLocalRefreshCmd)
+	}
+	return codeGraphTarget{
+		root:            link.WorktreeTop,
+		runtime:         graph.DefaultRuntime,
+		refreshCmd:      defaultLocalRefreshCmd,
+		allowLocalBuild: false,
+	}, nil
+}
+
+// loadReadOnlySeedConfig 以绝对只读与符号链接沙箱校验方式加载指定根目录下的 .skills-seed/config.yaml。
+func loadReadOnlySeedConfig(projectRoot string) (*config.Config, bool, error) {
+	seedDir := filepath.Join(projectRoot, ".skills-seed")
+	seedInfo, err := os.Lstat(seedDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if seedInfo.Mode()&os.ModeSymlink != 0 || !seedInfo.IsDir() {
+		return nil, false, &graph.WorktreeIndexError{
+			Kind:     graph.ErrWorktreeUnsafePath,
+			MainRoot: projectRoot,
+			Detail:   fmt.Sprintf("seed directory %q must be a regular directory", seedDir),
+		}
+	}
+	cfgPath := layout.New(seedDir).Config()
+	cfgInfo, err := os.Lstat(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if cfgInfo.Mode()&os.ModeSymlink != 0 || !cfgInfo.Mode().IsRegular() {
+		return nil, false, &graph.WorktreeIndexError{
+			Kind:     graph.ErrWorktreeUnsafePath,
+			MainRoot: projectRoot,
+			Detail:   fmt.Sprintf("config file %q must be a regular file", cfgPath),
+		}
+	}
+	if _, err := projectpath.CanonicalWithinRoot(projectRoot, cfgPath); err != nil {
+		return nil, false, &graph.WorktreeIndexError{
+			Kind:     graph.ErrWorktreeUnsafePath,
+			MainRoot: projectRoot,
+			Detail:   err.Error(),
+		}
+	}
+	cfg, err := projectpath.LoadConfig(seedDir)
+	if err != nil {
+		return nil, false, nil
+	}
+	return cfg, true, nil
+}
+
+func resolveWorkspaceChildConfig(projects []config.WorkspaceProjectConfig, target string) (config.WorkspaceProjectConfig, error) {
 	if len(projects) == 0 {
-		return "", nil, fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
+		return config.WorkspaceProjectConfig{}, fmt.Errorf("%s", i18n.Get("WorkspaceProjectsMissing"))
 	}
 	available := formatAvailableWorkspaceProjects(projects)
 	if target == "" {
-		return "", nil, fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorkspaceProjectRequired", map[string]interface{}{
+		return config.WorkspaceProjectConfig{}, fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorkspaceProjectRequired", map[string]interface{}{
 			"Projects": available,
 		}))
 	}
 
 	matched, ok := findWorkspaceChildProject(projects, target)
 	if !ok {
-		return "", nil, fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorkspaceProjectNotFound", map[string]interface{}{
+		return config.WorkspaceProjectConfig{}, fmt.Errorf("%s", i18n.GetWithParams("CodeGraphWorkspaceProjectNotFound", map[string]interface{}{
 			"Project":  target,
 			"Projects": available,
 		}))
 	}
-
-	childRoot, err := workspacediscovery.ResolveProjectRoot(root, matched)
-	if err != nil {
-		return "", nil, err
-	}
-
-	childSeedPath := filepath.Join(childRoot, ".skills-seed")
-	if info, err := os.Stat(layout.New(childSeedPath).Config()); err == nil && !info.IsDir() {
-		childRepo, repoErr := config.NewRepository(childSeedPath, cont.ConfigRepo.GetToolLocale())
-		if repoErr == nil {
-			return childRoot, childRepo, nil
-		}
-	}
-	return childRoot, cont.ConfigRepo, nil
+	return matched, nil
 }
 
 func findWorkspaceChildProject(projects []config.WorkspaceProjectConfig, target string) (config.WorkspaceProjectConfig, bool) {
@@ -198,4 +466,8 @@ func formatAvailableWorkspaceProjects(projects []config.WorkspaceProjectConfig) 
 		}
 	}
 	return strings.Join(ids, ", ")
+}
+
+func sameCleanPath(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b)
 }

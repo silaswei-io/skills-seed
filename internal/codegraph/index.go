@@ -159,7 +159,52 @@ func Query(ctx context.Context, root, action string, args []string, runtime stri
 	return invoke(ctx, root, map[string]any{"action": action, "args": args}, runtime)
 }
 
+// QueryReadOnly 在绝对只读模式下查询已存在的 CodeGraph 索引（专用于隔离 Git worktree 主仓回退）。
+// 该入口严禁对目标根目录执行 MkdirAll、写锁文件、schema 升级、sync、compact 或删库操作。
+func QueryReadOnly(ctx context.Context, root, action string, args []string, selection string) (json.RawMessage, error) {
+	if !isReadOnlyQueryAction(action) {
+		return nil, fmt.Errorf("CodeGraph read-only mode forbids action %q", action)
+	}
+	if _, err := validateReadOnlyIndexDir(root); err != nil {
+		return nil, err
+	}
+	return invokeReadOnly(ctx, root, map[string]any{
+		"action":   action,
+		"args":     args,
+		"readOnly": true,
+	}, selection)
+}
+
+func isReadOnlyQueryAction(action string) bool {
+	switch action {
+	case "query", "node", "callers", "callees", "impact", "trace":
+		return true
+	default:
+		return false
+	}
+}
+
 func invoke(ctx context.Context, root string, request any, selection string) ([]byte, error) {
+	if err := os.MkdirAll(filepath.Join(root, IndexDir), 0700); err != nil {
+		return nil, err
+	}
+	lock := flock.New(filepath.Join(root, IndexDir, "skills-seed.lock"))
+	locked, err := lock.TryLockContext(ctx, 100*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	if !locked {
+		return nil, ctx.Err()
+	}
+	defer lock.Unlock()
+	return runBridge(ctx, root, request, selection)
+}
+
+func invokeReadOnly(ctx context.Context, root string, request any, selection string) ([]byte, error) {
+	return runBridge(ctx, root, request, selection)
+}
+
+func runBridge(ctx context.Context, root string, request any, selection string) ([]byte, error) {
 	home, err := runtimeHome(ctx, selection)
 	if err != nil {
 		return nil, err
@@ -176,18 +221,6 @@ func invoke(ctx context.Context, root string, request any, selection string) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(root, IndexDir), 0700); err != nil {
-		return nil, err
-	}
-	lock := flock.New(filepath.Join(root, IndexDir, "skills-seed.lock"))
-	locked, err := lock.TryLockContext(ctx, 100*time.Millisecond)
-	if err != nil {
-		return nil, err
-	}
-	if !locked {
-		return nil, ctx.Err()
-	}
-	defer lock.Unlock()
 	// -e 避免落盘桥接脚本；参数位置与脚本文件执行方式保持一致。
 	cmd := exec.CommandContext(ctx, filepath.Join(home, node), "--liftoff-only", "--disable-warning=ExperimentalWarning", "-e", string(bridge), "skills-seed", home)
 	cmd.Dir = root

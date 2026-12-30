@@ -13,6 +13,7 @@ By default, `sync` scan locally with CodeGraph (external first, bundled fallback
 | Independent-review failure | Current focus candidates and evidence archive | Check whether output violates structure or evidence scope |
 | Generation failure | Stored profile, rules, patterns, and templates | Correct data or template, then regenerate |
 | Child-project Skill output reported outside the project | Child `profile.root_path`, `skills.dir`, `skills.links`, and target symlinks | Relative paths resolve from the child root; confirm the real target still lies inside it |
+| Isolated worktree `codegraph` fallback error | Main worktree `.codegraph/codegraph.db` presence, corruption/old schema, or symlinks | Fallback mode is strictly read-only and never modifies main DB; run `skills-seed sync` in main repo or locally |
 | Incompatible command state | Runtime and command-state diagnostic | Restart explicitly; do not silently clear state |
 
 ## Runtime Archives

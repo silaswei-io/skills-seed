@@ -1,40 +1,27 @@
 # Skills Seed Configuration Reference
 
-## Local scanning and focused semantic enrichment
+[简体中文](CONFIGURATION.md) | [English](CONFIGURATION.EN.md)
 
-`sync` update a local structure index. `codegraph.runtime: auto` prefers an installed external CodeGraph platform package and falls back to bundled 1.6.2; `external` and `embedded` force one source. Structural scanning uses no AI, while important semantic gaps still trigger analysis and independent review. Source builds must run `make bundle` first. `SKILLS_SEED_CODEGRAPH_HOME` selects an official platform package and takes precedence over config. The bundled component extracts into the user cache on first use without a runtime download.
+The config file lives at `.skills-seed/config.yaml`. `skills-seed init` generates it from the project context. Most paths resolve relative to the project root or `.skills-seed`; each section below states the exact base.
+
+## Local CodeGraph Scanning, Isolated Worktree Fallback, and On-Demand Semantic Refinement
+
+By default, `skills-seed sync` performs fast zero-LLM local CodeGraph structural scanning. `codegraph.runtime: auto` prefers a version- and schema-compatible external CodeGraph platform package and falls back to bundled 1.6.7; `external` and `embedded` force one source. Source builds must run `make bundle` first. `SKILLS_SEED_CODEGRAPH_HOME` selects an official platform package and takes precedence over config. The bundled component extracts into the user cache on first use without runtime downloads.
 
 ```bash
 skills-seed sync
 skills-seed codegraph query "HTTP"
-# Optionally request deeper analysis of a concrete scope:
+# Query a workspace child (auto read-only fallback to main repo inside isolated worktrees/submodule worktrees):
+skills-seed codegraph --project api callers "ValidateCredentials"
+# Optionally request signature-level semantic refinement for a focused scope:
 skills-seed sync --semantic --focus internal/order --context "Check order cancellation state boundaries"
-skills-seed sync
 ```
 
-Generated `references/code-navigation.md` links directories to source symbols and instructs development agents to search existing capabilities, inspect signatures and usage examples, then reuse, extend or justify a new component. Directories are structural navigation, not inferred business domains. `codegraph callers/callees/impact` take returned symbol IDs; `codegraph trace <from-id> <to-id>` finds static call paths. Dynamic and cross-service relationships may be incomplete; an empty result does not prove that no reusable capability exists.
+Single-project generation produces a one-hop high-density `SKILL.md` (inlining project positioning, directory overview, top 15 reusable entries, top 8 high-risk boundaries, and 2-line `codegraph` query hints) plus a consolidated `references/reference.md` (with optional `references/idl-contracts.md` and `references/bindings-summary.md` when contracts or generated bindings exist). Upgrading via `skills-seed sync` automatically cleans up legacy deep fragment files and empty directories while protecting user custom files and symlink boundaries.
 
-The index lives in the standard `.codegraph/` directory and is shared with other CodeGraph tools. Skills-seed adds its own `navigation.json` and lock file; a narrower scan does not recreate the shared database. Before opening the shared database, the selected runtime checks its schema version and refuses an incompatible index instead of migrating it implicitly. Source selection follows repository exclusions and excludes generated Skills and caches. Files not indexed by the SDK are listed explicitly. Extraction failures return errors rather than claiming success.
+The index lives in standard `.codegraph/` and is shared with other CodeGraph tools. Skills Seed adds only `navigation.json` and `skills-seed.lock`; narrower scans update incrementally without recreating the shared database. Schema versions newer than the selected runtime stop with an explicit error instead of implicit migration.
 
-Structural scans alone never advance semantic fingerprints. Only successfully analyzed, reviewed and stored supplements commit their scoped fingerprints; unfinished checkpoints remain available. Generation omits old Patterns whose source evidence fingerprints changed, retaining the original knowledge in storage. Project navigation is generated deterministically from the local index and saved knowledge; when source evidence changes, generation only stops projecting invalidated business patterns. Rule/Workflow maintenance is unchanged. Consuming agents must read applicable authority files directly.
-
-Workspace routing comes from explicit configuration without AI inference of cross-project semantics. Children use the same automatic supplementation policy. Run `--semantic --focus` inside a child for deeper analysis. `--context` is passed to automatic supplements; `--focus` only limits the local scan scope. `--force` rechecks the index and requests output refresh.
-
-Automatic supplementation first revisits changed evidence of accepted knowledge, then selects semantic entries from the local CodeGraph call graph. Downstream capabilities on the same call chain remain in navigation instead of triggering repeated per-file AI questions; independent entries that the graph cannot explain still need analysis. Only when several complete evidence batches remain does a compact structural pre-screen run concurrently; failures and uncertain cases retain their candidates. Deleted source evidence suppresses old knowledge during generation. Each run dynamically batches candidates by complete evidence capacity while retaining related evidence for existing knowledge. The evidence bundle is capped at 64 KiB and the final prompt at 96 KiB. Oversized evidence is deferred as an abnormal batch, never truncated or marked complete. Normal `sync` continues until all normal candidates are processed; individual Agent calls remain protected by `agent.timeout`, retry limits, and input-size checks. Unavailable AI, errors, timeouts and unresolved evidence keep their batches pending while independent batches continue, with diagnostics in `.skills-seed/runtime/local-supplement.json`. `mode` and `structural` only affect explicit semantic supplementation; the default flow has no AI agenda configuration.
-
-[简体中文](CONFIGURATION.md) | [English](CONFIGURATION.EN.md)
-
-The config file lives at `.skills-seed/config.yaml`. `skills-seed init` creates it from the project context. Most paths are relative to the project root or `.skills-seed`; each field below states the relevant base.
-
-## 0.8.x Config Structure
-
-0.8.x keeps the 0.7.x config shape and continues to avoid compatibility with old fields:
-
-- Top-level `project` was renamed to `profile`. It describes the project or workspace that owns the config file; it is not the `project` run mode.
-- `workspace` now keeps only `projects`; user-written `shared`, `contracts`, and `infra` fields were removed.
-- Workspace shared libraries, contracts, and infrastructure routing come from explicit project configuration and local CodeGraph facts; no extra AI profile call guesses them, and generation only consumes saved artifacts.
-- Workspace root `profile.language` is empty by default because a workspace can contain child projects in multiple languages.
-- `analysis.codegraph` was removed. Structural context and symbol verification are now configured through `learning.current.structural`; the default `provider: auto` prefers CodeGraph and falls back to embedded tree-sitter when CodeGraph is unavailable.
+When running `skills-seed codegraph` inside an isolated Git linked worktree (supporting normal `git worktree`, direct submodule `git worktree add`, and submodules checked out inside a superproject worktree) without a local `.codegraph/codegraph.db`, the CLI validates and falls back **strictly read-only** to the main worktree's `.codegraph/codegraph.db`: neither Go nor `bridge.cjs` writes lock files, `.gitignore`, `-wal`/`-shm`, schema upgrades, compactions, or deletes main DB files. `stdout` stays pure JSON, while `stderr` prints a localized fallback notice plus a staleness warning and `skills-seed sync` refresh hint whenever HEAD diverged or uncommitted changes exist.
 
 ## Config Example
 
@@ -51,41 +38,40 @@ profile:
   initialized_at: ""
 
 workspace:
+  parallelism: 0
+  expose_child_skills: false
   projects: []
 
-agent:
-  engine: "claude"
-  commands:
-    claude: "claude"
-    codex: "codex"
-  timeout: 1800
-  max_turns: 80
-  allow_user_plugins: false
-  parallelism: 0
+codegraph:
+  runtime: "auto"
+
+semantic:
+  mode: "off"
+  min_exported_delta: 1
+
+llm:
+  provider: ""
+  base_url: ""
   model: ""
+  api_key_env: ""
+  timeout: 1800
+  parallelism: 0
+  max_tokens: 0
+  reasoning_effort: ""
   retry:
-    max_retries: 3
-    initial_interval: 15
-    max_interval: 120
+    max_retries: 5
+    initial_interval: 2
+    max_interval: 40
 
 learning:
   current:
     mode: "normal"
-    pattern_admission:
-      min_confidence: 0.75
-      min_single_evidence_confidence: 0.85
-    agenda:
-    structural:
-      enabled: true
-      provider: "auto"
-      max_symbols: 30
-      max_file_size: 512
+
 skills:
-  target: "claude"
+  name: ""
+  dir: ".agents/skills"
+  links: []
   locale: "en-US"
-  paths:
-    claude: ".claude/skills/<project-name>-dev"
-    codex: ".agents/skills/<project-name>-dev"
 
 logging:
   enabled: false
@@ -132,89 +118,85 @@ exclude:
 
 ### `profile`
 
-`profile` describes the project or workspace that owns this config file; it is not the `project` run mode
+`profile` describes the project or workspace that owns this config file; it is not the `project` run mode.
 
 #### Fields
 
 | Field | Default | Description |
 |---|---:|---|
-| `name` | current directory name | Project name, filled during init |
-| `mode` | `project` | Init mode: `project` for a single project, `workspace` for a multi-project workspace |
-| `language` | auto-detected or empty | Primary project language; left empty when init cannot detect it |
-| `locale` | `zh-CN` | Language for tool output, config templates, and seed context templates |
-| `git_remote` | auto-filled or empty | Git remote URL |
-| `root_path` | current project absolute path or empty | Init normally writes the absolute path; when empty, the runtime derives the project root from the current `.skills-seed` directory |
-| `initialized_at` | init time | Initialization time |
+| `name` | current directory name | Project name, auto-filled during init |
+| `mode` | `project` | Init mode: `project` for a single repository, `workspace` for a multi-project workspace |
+| `language` | auto-detected or empty | Primary project language; empty by default at a workspace root |
+| `locale` | `zh-CN` | Language for CLI output, config templates, and seed-context templates (`zh-CN` or `en-US`) |
+| `git_remote` | auto-filled or empty | Git remote URL (plaintext credentials stripped automatically) |
+| `root_path` | current absolute path or empty | Runtime always derives the authoritative root from the `.skills-seed` directory |
+| `initialized_at` | init time | Initialization timestamp |
 
 #### Notes
 
 1. `mode` is locked after learning or skill generation starts.
-2. To choose another mode, run `skills-seed reset --mode project` or `skills-seed reset --mode workspace`.
-3. `locale` supports `zh-CN` and `en-US`.
+2. To switch modes, run `skills-seed reset --mode project` or `skills-seed reset --mode workspace`.
 
 ### `workspace`
+
+Effective only in `workspace` mode; normal single-project repositories usually omit this section.
 
 #### Fields
 
 | Field | Default | Description |
 |---|---:|---|
-| `projects` | `[]` | Child project list; workspace init tries to discover first-level project folders |
+| `parallelism` | `0` | Concurrent child projects scanned/learned in workspace mode (decoupled from `llm.parallelism`); `0` uses default `4`, `1` runs serially; overridable via `SKILLS_SEED_WORKSPACE_PARALLELISM` or `--project-parallelism` |
+| `expose_child_skills` | `false` | Maintain managed relative symlinks for child project skills under the workspace root `skills.dir` (and `skills.links`). Default `false` (root `SKILL.md` already inlines the child quick-routing table with zero symlinks and default Windows/Git compatibility). When enabled, agents that only scan the workspace root skills directory can discover child skills directly; disabling or removing a child safely cleans up managed symlinks without touching real child directories or user files |
+| `projects` | `[]` | Registered child projects; `workspace init` discovers first-level Git child repositories |
 
 #### `projects` Fields
 
 | Field | Default | Description |
 |---|---:|---|
-| `id` | normalized directory name | Unique child project id |
-| `path` | discovered relative path | Child project path relative to the workspace root |
-| `type` | auto-detected | Child project type, such as application, library, shared component, infrastructure, or contract project |
+| `id` | normalized directory name | Unique child project identifier |
+| `path` | discovered relative path | Child project path relative to workspace root |
+| `type` | auto-detected | Child type such as `backend`, `frontend`, `library`, `contracts`, or `infra` |
 | `language` | auto-detected | Primary child project language |
 
-#### Behavior
+#### Behavior & Safety Boundaries
 
-1. `skills-seed init --workspace` initializes the root and the child projects detected at that time.
-2. For child projects added or copied into the workspace later, run `skills-seed workspace add .` to detect all children or `skills-seed workspace add <child>` for specific children.
-3. Existing child `.skills-seed/config.yaml` files are not overwritten. If a child agent differs from the root, it is reported and preserved.
-4. If a child has a `.skills-seed` directory but no `config.yaml`, the command fails instead of overwriting partial state.
-5. Only first-level directories under the workspace root that have their own `.git` are recognized as child projects.
-6. Markers such as `go.mod`, `package.json`, install scripts, Helm charts, and Terraform files classify `type` and `language`; they no longer decide whether a directory is a project.
+1. `skills-seed init --workspace` initializes the root and detected child projects.
+2. Add later child projects with `skills-seed workspace add .` or `skills-seed workspace add <child>`; unregister children with `skills-seed workspace remove <child>`.
+3. Only first-level directories with their own `.git` are auto-discovered as child projects; markers like `go.mod`, `package.json`, and Helm/Terraform only classify `type` and `language`.
+4. With `workspace.expose_child_skills: true`, only `filepath.Rel` relative symlinks within the workspace root are created, never overwriting real directories or unmanaged symlinks. On Windows without Developer Mode, symlink creation degrades gracefully with warnings; avoid committing symlinks to a root Git repository shared with Windows collaborators where `core.symlinks=false`.
 
-### `learning.current`
-
-`learning.current` controls exploration scope during `skills-seed sync --semantic`.
-
-#### Fields
+### `codegraph`
 
 | Field | Default | Description |
 |---|---:|---|
-| `mode` | `normal` | All learning strategies use high-precision admission: `fast` narrows evidence exploration; `normal` is the default; `deep` broadens evidence exploration without lowering the pattern admission standard |
+| `runtime` | `auto` | `auto` prefers a compatible external platform package and falls back to bundled 1.6.7; `external` / `embedded` force one source (`SKILLS_SEED_CODEGRAPH_HOME` overrides config) |
 
-File filtering is controlled centrally by `exclude` and `exclude.gitignore`: source files, build config, and dependency manifests are included by default, while docs, build outputs, excluded paths, and generated Skills directories are skipped. Incremental state is tracked by persistent file fingerprints and the CodeGraph signature baseline without storing source snapshots.
+### `semantic`
 
-### Prompt Runtime Debugging
-
-The project background layer is read from `.skills-seed/context/`, filtering default metadata, empty scaffolding, and unfilled placeholder text. It cannot create or override Rules, command permissions, Workflow procedures, or source evidence.
-
-Rendered prompts and LLM output archives are saved under `.skills-seed/runtime/` (`rendered-prompts/`, `agent-outputs/`) when enabled, alongside `.manifest.json` metadata. All structured LLM calls (via official OpenAI, Anthropic, and Gemini Go SDKs) embed strict JSON Schemas on the first call with resilient code-fence stripping; the parser repairs minor JSON syntax issues via `jsonrepair-go` and still enforces strict DTO decoding.
-
-By default, `skills-seed sync` runs a fast zero-LLM local sync and renders modular Skills; use `skills-seed sync --semantic` for semantic refinement, and `skills-seed status` to inspect index, semantic baseline, and learned patterns.
+| Field | Default | Description |
+|---|---:|---|
+| `mode` | `off` | `off`: fast zero-LLM local sync (default); `signature`: incremental semantic refinement on exported signature/structural diffs; `full`: analyze all changed candidates (overridable via `sync --local-only` / `sync --semantic`) |
+| `min_exported_delta` | `1` | Minimum exported symbol delta required to trigger semantic refinement in `signature` mode |
 
 ### `llm`
 
+Project-level LLM settings. Manage API credentials via `skills-seed auth` (stored in `~/.skills-seed/config.yaml`) or environment variables; never put plaintext `api_key` values in project `config.yaml`.
+
 #### Fields
 
 | Field | Default | Description |
 |---|---:|---|
-| `provider` | empty | LLM provider: `openai`, `anthropic`, or `gemini`; empty inherits global config (`~/.skills-seed/config.yaml`) or environment variables |
-| `base_url` | empty | Optional custom API base URL (for DeepSeek, Qwen, Ollama, OpenRouter, or compatible gateways) |
-| `model` | empty | Model name; empty inherits global config or provider default |
-| `api_key_env` | empty | Custom environment variable name for the API key; manage three-tier credentials via `skills-seed auth` |
-| `timeout` | `1800` | Total budget in seconds for one LLM stage, including queueing, execution, backoff, and repair |
-| `parallelism` | `0` | Concurrency limit; `0` uses automatic two-tier process semaphores |
-| `max_tokens` | `0` | Output token cap per LLM call; `0` uses the adaptive default (`16384`) |
-| `reasoning_effort` | `off` | Reasoning/thinking effort: `off`, `low`, `medium`, `high`, or `auto`; automatically downgrades on 400/422 |
-| `retry.max_retries` | `3` | Maximum retry attempts for retryable errors (e.g., 429 / 529 / overloaded) |
-| `retry.initial_interval` | `15` | Initial retry wait in seconds |
-| `retry.max_interval` | `120` | Maximum exponential-backoff wait in seconds |
+| `provider` | empty | `openai` (also OpenAI-compatible gateways), `anthropic`, or `gemini`; empty inherits env or global config |
+| `base_url` | empty | Optional custom API Base URL (non-loopback plaintext `http://` is rejected by default; cross-origin redirect auth headers are stripped) |
+| `model` | empty | Optional model override; empty inherits env, global config, or provider default |
+| `api_key_env` | empty | Custom environment variable name holding the API key (never a plaintext secret) |
+| `timeout` | `1800` | Total stage budget in seconds (queueing, execution, backoff, and structural repair) |
+| `parallelism` | `0` | Process-wide LLM concurrency semaphore (decoupled from `workspace.parallelism`); `0` inherits global config or defaults to `2` |
+| `max_tokens` | `0` | Per-call output token cap; `0` inherits global config or defaults to `16384` |
+| `reasoning_effort` | empty (defaults to `off`) | `off`, `low`, `medium`, `high`, or `auto`; automatically strips unsupported parameters on 400/422 |
+| `retry.max_retries` | `5` | Max retries for retryable errors such as 429 / 529 / overloaded |
+| `retry.initial_interval` | `2` | Initial retry wait in seconds |
+| `retry.max_interval` | `40` | Maximum exponential-backoff wait in seconds |
 
 #### Example
 
@@ -232,128 +214,79 @@ skills:
     - ".claude/skills"
   locale: "en-US"
 ```
-    claude: ".claude/skills/<project-name>-dev"
-    codex: ".agents/skills/<project-name>-dev"
-```
 
-You can also set the agent during initialization:
+You can also set provider and skills directories during initialization:
 
 ```bash
-skills-seed init --mode project --agent codex
-skills-seed init --mode project --agent codex --agent-model gpt-5-mini
-skills-seed init --workspace --agent codex
+skills-seed init --mode project --provider openai --skills-dir .agents/skills --link .claude/skills
+skills-seed init --workspace --provider anthropic --skills-dir .agents/skills --link .claude/skills
 ```
 
-### Workflow Resources
+### `learning.current`
 
-User workflows are not stored in `config.yaml` and are not part of `profile.mode`. Users provide complete Markdown content directly; it is saved to `.skills-seed/workflows/<id>/WORKFLOW.md`, where `<id>` is derived from `--name`:
+Controls evidence exploration depth during `skills-seed sync --semantic`.
 
-```bash
-skills-seed workflow --name release --content "# Release\n\n- Check environment variables and build artifacts"
-```
-
-Both `--name` and `--content` are required. The body does not require fixed sections, so users can maintain task-specific steps, checks, and constraints. Same-name workflows never merge automatically; use `--overwrite` to replace one completely.
-
-When skills are generated, workflows are written to output `workflows/`, and matching script directories are copied to `scripts/workflows/<id>/`.
-
-### `.skills-seed` Layout
-
-`.skills-seed/store/` is persistent data and should not be deleted. `.skills-seed/cache/` holds resumable command state. `.skills-seed/runtime/` contains optional file logs, rendered prompts, Agent outputs, and temporary inputs; it can be deleted when you do not need troubleshooting artifacts. Initialization does not pre-create `runtime/`. Prompt input directories are created only when input files are written, so inline inputs leave no empty directories. Disabling file logging affects `runtime/logs/`; other runtime artifacts are still written when needed.
-
-| Path | Purpose |
-|---|---|
-| `.skills-seed/store/project.db` | Indexed data such as patterns, quality metrics, and file fingerprints |
-| `.skills-seed/store/documents/` | Readable JSON documents such as profiles, specs, state, and changelog |
-| `.skills-seed/cache/commands/<command>/state.json` | Resumable state for unfinished commands, including evidence-focus results not yet stored; cleared after persistence and safe to delete for a fresh detection and agenda |
-| `.skills-seed/runtime/logs/` | File logs written only with `logging.enabled: true` |
-| `.skills-seed/runtime/rendered-prompts/` | Rendered prompts and manifests |
-| `.skills-seed/runtime/agent-outputs/` | Archived Agent outputs |
-
-### `.skills-seed/context/`
-
-`.skills-seed/context/` is not a `config.yaml` field, but it is created by `skills-seed init` as an editable, non-authoritative project background layer. Use it only for project background, terminology, and workspace background. Mandatory long-lived rules are maintained separately under `.skills-seed/rules/`; task procedures are maintained under `.skills-seed/workflows/`.
-
-Common paths:
-
-| Path | Purpose |
-|---|---|
-| `.skills-seed/context/background.md` | Business background, external systems, and production facts not visible in code |
-| `.skills-seed/context/terminology.md` | Domain terms, aliases, state names, and mappings from business language to code terms |
-| `.skills-seed/context/workspace.md` | Workspace-level context, generated only in workspace mode |
-
-These files are merged with built-in prompts; they do not replace built-in prompts. Skills Seed appends a built-in final output contract after the merged fragments to protect the JSON / Markdown format expected by parsers.
-
-`--context` and `--context-path` are one-time background inputs for a single `skills-seed sync` run and are not written to `.skills-seed/context/`. Maintain long-lived rules with `skills-seed rule` and task procedures with `skills-seed workflow`.
+| Field | Default | Description |
+|---|---:|---|
+| `mode` | `normal` | All modes keep strict admission: `fast` narrows exploration; `normal` is default; `deep` broadens exploration without lowering admission standards |
 
 ### `skills`
+
+Controls the single-source-of-truth Skills directory, optional relative symlink mirrors, and content language (decoupled from the LLM provider).
 
 #### Fields
 
 | Field | Default | Description |
 |---|---:|---|
 | `name` | empty | Explicit Skill name; empty uses `<project-name>-dev` (or `<workspace-name>-workspace-dev` for a workspace root) |
-| `dir` | `.agents/skills` | Single-source primary output base directory; full output path is `<skills.dir>/<skill-name>` |
+| `dir` | `.agents/skills` | Primary output base directory; full output path is `<skills.dir>/<skill-name>` |
 | `links` | `[]` | Optional relative symlink mirror base directories (e.g., `[".claude/skills", ".cursor/skills"]`) |
-| `locale` | `en-US` | Language used for AI learning output, persisted content, and generated Skills (`zh-CN` or `en-US`) |
+| `locale` | `en-US` | Language for AI output, persisted knowledge, and generated Skills (`zh-CN` or `en-US`) |
 
 #### Notes
 
 1. `skills-seed sync` writes artifacts to `<skills.dir>/<skill-name>` and maintains managed relative symlinks for each entry in `skills.links`.
-2. `skills.locale` supports `zh-CN` and `en-US` and defaults to English; it controls runtime AI natural-language output, persisted learned content, and generated Skills language.
-3. Both `skills.dir` and `skills.links` resolve relative to the current project root and must remain inside that project (including after symlink resolution).
+2. Explicit `skills.name` is used as-is without a `-dev` suffix (1–64 lowercase letters, digits, or hyphens; no leading, trailing, or consecutive hyphens).
+3. Both `skills.dir` and `skills.links` resolve relative to the current project root and must stay inside that root after symlink resolution.
+4. Runtime AI prompt templates are maintained as English-only source templates whose output contract follows `skills.locale`; `profile.locale` controls CLI output, config templates, and seed-context templates.
 
-Use `skills-seed init --skills-name team-guide --skills-dir .agents/skills --link .claude/skills` to configure the Skill name, primary directory, and symlink mirrors during initialization. Explicit names are used unchanged without a `-dev` suffix and must contain 1–64 lowercase letters, digits, or hyphens with no leading, trailing, or consecutive hyphens.
+### Rules & Workflows Resources
 
-Runtime AI prompt templates are maintained as English-only source templates. Their final output contract follows `skills.locale`; `profile.locale` only affects tool output, config templates, and seed-context templates.
+User rules and workflows live outside `config.yaml` under `.skills-seed/rules/<id>/RULE.md` and `.skills-seed/workflows/<id>/WORKFLOW.md` (with optional scripts under `.skills-seed/workflows/<id>/scripts/`). `skills-seed sync` projects them deterministically into `rules/`, `workflows/`, and `scripts/workflows/<id>/`.
+
+### `.skills-seed` Layout
+
+`.skills-seed/store/` holds persistent data and should not be edited manually; `.skills-seed/cache/` holds resumable checkpoints; `.skills-seed/runtime/` holds optional logs, rendered prompts, and LLM archives (clear anytime with `skills-seed reset --runtime`).
+
+| Path | Purpose |
+|---|---|
+| `.skills-seed/config.yaml` | Project or workspace configuration |
+| `.skills-seed/context/` | Non-authoritative background layer (`background.md`, `terminology.md`, `workspace.md`) |
+| `.skills-seed/rules/<id>/RULE.md` | Authoritative user rules source of truth |
+| `.skills-seed/workflows/<id>/WORKFLOW.md` | User task workflow source of truth (plus optional `scripts/`) |
+| `.skills-seed/store/project.db` | Persisted patterns, metrics, and file fingerprints |
+| `.skills-seed/store/documents/` | Profiles, specs, semantic baseline (`semantic-baseline.json`), and changelog |
+| `.skills-seed/cache/commands/<command>/state.json` | Resumable checkpoint for interrupted commands |
+| `.skills-seed/runtime/logs/` | File logs written only when `logging.enabled: true` |
+| `.skills-seed/runtime/rendered-prompts/` | Rendered prompts and manifests |
+| `.skills-seed/runtime/agent-outputs/` | Archived LLM outputs |
 
 ### `logging`
 
-#### Fields
-
 | Field | Default | Description |
 |---|---:|---|
-| `enabled` | `false` | Write runtime log files; terminal output, run records, and checkpoints still work when disabled |
+| `enabled` | `false` | Write runtime log files; read-only commands (`status`, `sync --dry-run`) never write file logs |
 | `level` | `DEBUG` | Log level: `DEBUG`, `INFO`, `WARN`, or `ERROR` |
-| `logs_path` | `runtime/logs` | Log directory relative to `.skills-seed` |
-| `max_log_files` | `30` | Maximum retained log files; older files are cleaned up automatically |
+| `logs_path` | `runtime/logs` | Must be a safe relative subdirectory inside `.skills-seed` |
+| `max_log_files` | `30` | Maximum retained log files before automatic cleanup |
 
 ### `exclude`
 
-`exclude` controls global file boundaries shared by learning, preview, project-structure summaries, sample-file collection, and structural pre-scan.
+Controls global file boundaries shared by scanning, learning, preview, and structural analysis.
 
 | Field | Default | Description |
 |---|---:|---|
-| `gitignore` | `true` | Exclude files matched by Git ignore rules, including `.gitignore`, `.git/info/exclude`, and the global Git ignore file |
-| `paths` | See below | Relative paths or globs to exclude |
+| `gitignore` | `true` | Apply Git ignore rules (`.gitignore`, `.git/info/exclude`, and global Git ignore) |
+| `paths` | See example above | Glob-style relative exclusion patterns; patterns without `/` match both basename and full path |
 
-When `gitignore` is disabled, file filtering still applies built-in safety boundaries, generated Skills output directories, and `exclude.paths`, but source files ignored by Git are no longer skipped just because of Git ignore rules.
-
-#### Defaults
-
-| Pattern | Description |
-|---|---|
-| `.*` | Dot-prefixed files and directories, such as `.github`, `.cursor`, `.env` |
-| `vendor/**` | Common dependency directory |
-| `node_modules/**` | Common dependency directory |
-| `dist/**` | Common build output directory |
-| `build/**` | Common build output directory |
-| `out/**` | Common output directory |
-| `target/**` | Common build output directory |
-| `coverage/**` | Coverage report directory |
-| `.cache/**` | Cache directory |
-| `tmp/**` | Temporary directory |
-| `temp/**` | Temporary directory |
-| `*.log` | Log files |
-| `*.tmp` | Temporary files |
-| `*.bak` | Backup files |
-| `*.swp` | Editor swap files |
-| `*.zip` / `*.tar` / `*.tar.gz` / `*.tgz` / `*.rar` / `*.7z` | Archives |
-| `*.png` / `*.jpg` / `*.jpeg` / `*.gif` / `*.webp` / `*.ico` | Image assets |
-| `*.pdf` | Document outputs |
-| `*.mp4` / `*.mov` | Video assets |
-
-#### Notes
-
-1. `exclude.paths` uses glob-style patterns, not regular expressions. Patterns without `/` (e.g., `*.log`) match against both the file basename and the full path.
-2. Exclusion rules affect learning, preview, project-structure summaries, sample-file collection, and structural pre-scan; `exclude.gitignore` is also applied by default.
-3. Generated skill directories are also excluded by default, including configured `skills.dir`, `skills.links`, `.claude/skills/**`, and `.agents/skills/**`.
+Generated skill directories (`skills.dir`, `skills.links`, `.claude/skills/**`, `.agents/skills/**`), `.skills-seed/**`, and `.codegraph/**` are always excluded from reverse learning.

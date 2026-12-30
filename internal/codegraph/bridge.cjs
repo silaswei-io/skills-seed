@@ -1,8 +1,13 @@
 // 通过官方 SDK 扫描与查询；支持低版本旧库前向升级/损坏重建，拒绝高于当前运行时的未来 schema，并在同步后压缩无解引用。
+// 当 request.readOnly === true（隔离 Git worktree 只读回退）时，严禁执行任何写操作、schema 升级、compact、.gitignore 写入或删库。
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
 const { CodeGraph, setLogger, silentLogger } = require(path.join(process.argv[2], 'lib/dist/index.js'));
+const { DatabaseConnection } = require(path.join(process.argv[2], 'lib/dist/db/index.js'));
+const { createDatabase } = require(path.join(process.argv[2], 'lib/dist/db/sqlite-adapter.js'));
+const { QueryBuilder } = require(path.join(process.argv[2], 'lib/dist/db/queries.js'));
 const { CURRENT_SCHEMA_VERSION } = require(path.join(process.argv[2], 'lib/dist/db/migrations.js'));
 const { loadGoModule, findGoModuleForImport, goModulePackageDir } = require(path.join(process.argv[2], 'lib/dist/resolution/go-module.js'));
 let getUnavailableGrammarErrors = () => ({});
@@ -188,13 +193,100 @@ function shouldRebuildDatabaseOnOpenError(schema, openError) {
   return false;
 }
 
-function inspectSchema(root) {
-  const database = path.join(root, '.codegraph', 'codegraph.db');
-  if (!fs.existsSync(database)) return { status: 'missing', version: 0 };
+function hasRegularSidecarFile(filePath) {
+  try {
+    const stat = fs.lstatSync(filePath);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+function validateReadOnlyDatabaseFiles(root) {
+  const dir = path.join(root, '.codegraph');
+  let dirStat;
+  try {
+    dirStat = fs.lstatSync(dir);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { exists: false, dbPath: path.join(dir, 'codegraph.db') };
+    throw error;
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new Error('CodeGraph read-only fallback refused: .codegraph must be a regular directory');
+  }
+  const dbPath = path.join(dir, 'codegraph.db');
+  let dbStat;
+  try {
+    dbStat = fs.lstatSync(dbPath);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { exists: false, dbPath };
+    throw error;
+  }
+  if (dbStat.isSymbolicLink() || !dbStat.isFile()) {
+    throw new Error('CodeGraph read-only fallback refused: codegraph.db must be a regular file');
+  }
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecar = dbPath + suffix;
+    try {
+      const sideStat = fs.lstatSync(sidecar);
+      if (sideStat.isSymbolicLink() || !sideStat.isFile()) {
+        throw new Error(`CodeGraph read-only fallback refused: ${path.basename(sidecar)} must be a regular file`);
+      }
+    } catch (error) {
+      if (error && error.code === 'ENOENT') continue;
+      throw error;
+    }
+  }
+  return { exists: true, dbPath };
+}
+
+function resolveReadOnlyOpenTarget(dbPath, strictReadOnly) {
+  if (!strictReadOnly) return dbPath;
+  // 若存在 -wal / -shm / -journal 伴随文件，说明主仓可能存在活跃连接、未 checkpoint 帧或独占锁，
+  // 必须使用标准只读路径打开以尊重 SQLite 锁与实时 WAL 视图；
+  // 若主仓已干净关闭（无任何伴随文件），则使用 immutable=1 只读打开：零文件创建且兼容 0555 只读目录。
+  const hasActiveSidecar = hasRegularSidecarFile(dbPath + '-wal') ||
+    hasRegularSidecarFile(dbPath + '-shm') ||
+    hasRegularSidecarFile(dbPath + '-journal');
+  if (hasActiveSidecar) return dbPath;
+  return `${pathToFileURL(dbPath).href}?mode=ro&immutable=1`;
+}
+
+function openReadOnlyGraph(root) {
+  const checked = validateReadOnlyDatabaseFiles(root);
+  if (!checked.exists) {
+    throw new Error('CodeGraph index not found in main repository (read-only fallback)');
+  }
+  const openTarget = resolveReadOnlyOpenTarget(checked.dbPath, true);
+  const { db, backend } = createDatabase(openTarget, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = ON');
+    const conn = DatabaseConnection.openOn(db, backend, checked.dbPath, { readOnly: true, deferIndexRecovery: true });
+    return new CodeGraph(conn, new QueryBuilder(conn.getDb()), path.resolve(root));
+  } catch (error) {
+    try { db.close(); } catch {}
+    throw error;
+  }
+}
+
+function inspectSchema(root, options = {}) {
+  const strictReadOnly = options && options.readOnly === true;
+  let database = path.join(root, '.codegraph', 'codegraph.db');
+  if (strictReadOnly) {
+    const checked = validateReadOnlyDatabaseFiles(root);
+    if (!checked.exists) return { status: 'missing', version: 0 };
+    database = checked.dbPath;
+  } else if (!fs.existsSync(database)) {
+    return { status: 'missing', version: 0 };
+  }
   let db;
   try {
-    db = new DatabaseSync(database, { readOnly: true });
+    const openTarget = resolveReadOnlyOpenTarget(database, strictReadOnly);
+    db = new DatabaseSync(openTarget, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 5000');
+    if (strictReadOnly) {
+      db.exec('PRAGMA query_only = ON');
+    }
     const row = db.prepare('SELECT MAX(version) AS version FROM schema_versions').get();
     const version = Number(row?.version ?? 0);
     if (version > CURRENT_SCHEMA_VERSION) {
@@ -307,9 +399,45 @@ function filterScannedFiles(allFiles, allowed, failedFilePaths, syncErrors, nonF
   return kept;
 }
 
+function executeReadOnlyQuery(graph, request) {
+  const [query, target] = request.args || [];
+  switch (request.action) {
+    case 'query': return graph.searchNodes(query, { limit: 30 });
+    case 'node': return graph.getNode(query);
+    case 'callers': return graph.getCallers(query, 2);
+    case 'callees': return graph.getCallees(query, 2);
+    case 'impact': return graph.getImpactRadius(query, 2);
+    case 'trace': return graph.findPath(query, target, ['calls']);
+    default: throw new Error(`Unsupported query: ${request.action}`);
+  }
+}
+
 async function main() {
   const request = JSON.parse(fs.readFileSync(0, 'utf8'));
   const root = process.cwd();
+  const strictReadOnly = request.readOnly === true;
+  if (strictReadOnly) {
+    if (request.action === 'scan') {
+      throw new Error('CodeGraph read-only mode forbids scan and write operations');
+    }
+    const schema = inspectSchema(root, { readOnly: true });
+    if (schema.status === 'missing') {
+      throw new Error('CodeGraph index not found in main repository (read-only fallback)');
+    }
+    if (schema.status === 'corrupt') {
+      throw new Error('CodeGraph index is corrupted (read-only fallback will not modify or delete the main repository index); rebuild it in the main repository or run skills-seed sync locally');
+    }
+    if (schema.status === 'needs_upgrade') {
+      throw new Error(`CodeGraph index schema ${schema.version} is older than selected runtime schema ${CURRENT_SCHEMA_VERSION} (read-only fallback will not upgrade the main repository index); upgrade it in the main repository or run skills-seed sync locally`);
+    }
+    let graph;
+    try {
+      graph = openReadOnlyGraph(root);
+      return executeReadOnlyQuery(graph, request);
+    } finally {
+      graph?.close();
+    }
+  }
   const schema = inspectSchema(root);
   let graph;
   try {
@@ -513,16 +641,7 @@ async function main() {
       upgrader.close();
     }
     graph = await CodeGraph.open(root, { sync: false, readOnly: true });
-    const [query, target] = request.args || [];
-    switch (request.action) {
-      case 'query': return graph.searchNodes(query, { limit: 30 });
-      case 'node': return graph.getNode(query);
-      case 'callers': return graph.getCallers(query, 2);
-      case 'callees': return graph.getCallees(query, 2);
-      case 'impact': return graph.getImpactRadius(query, 2);
-      case 'trace': return graph.findPath(query, target, ['calls']);
-      default: throw new Error(`Unsupported query: ${request.action}`);
-    }
+    return executeReadOnlyQuery(graph, request);
   } finally { graph?.close(); }
 }
 main().then(result => process.stdout.write(JSON.stringify(result) + '\n')).catch(error => { console.error(error.message); process.exitCode = 1; });

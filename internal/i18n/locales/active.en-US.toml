@@ -1524,7 +1524,7 @@ other = "Local scan complete: {{.Files}} indexed files, {{.Symbols}} symbols, {{
 other = "Query local code structure and existing capabilities (no AI calls)"
 
 [CodeGraphLongDesc]
-other = "Run deterministic read-only structural queries against the local .codegraph index (symbol search, node details, callers, callees, impact radius, and call-chain trace) without invoking any external AI. In workspace mode, pass --project <id> to select a child project."
+other = "Run deterministic read-only structural queries against the local .codegraph index (symbol search, node details, callers, callees, impact radius, and call-chain trace) without invoking any external AI. In an isolated Git worktree (including submodule worktrees) without a local index, it automatically falls back read-only to the main worktree index with a notice on stderr. In workspace mode, pass --project <id> to select a child project."
 
 [CodeGraphExample]
 other = "  skills-seed codegraph query \"HTTP\"\n  skills-seed codegraph --project backend query \"Login\"\n  skills-seed codegraph callers \"pkg/auth.Login\""
@@ -1540,6 +1540,26 @@ other = "Workspace mode requires --project <id> to select a child project to que
 
 [CodeGraphWorkspaceProjectNotFound]
 other = "Workspace child project {{.Project}} not found (available: {{.Projects}})"
+
+[CodeGraphWorktreeFallbackNotice]
+other = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}}"
+
+[CodeGraphWorktreeFallbackNoticeDiverged]
+other = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}} (notice: worktree HEAD diverged from main repository, results may be stale; run {{.RefreshCmd}} to build a fresh local index)"
+
+[CodeGraphWorktreeFallbackNoticeDirty]
+one = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}} (notice: worktree has {{.Count}} uncommitted change, results may be stale; run {{.RefreshCmd}} to build a fresh local index)"
+other = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}} (notice: worktree has {{.Count}} uncommitted changes, results may be stale; run {{.RefreshCmd}} to build a fresh local index)"
+
+[CodeGraphWorktreeFallbackNoticeDivergedAndDirty]
+one = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}} (notice: worktree HEAD diverged from main repository and has {{.Count}} uncommitted change, results may be stale; run {{.RefreshCmd}} to build a fresh local index)"
+other = "[codegraph] Local .codegraph index not found in this worktree; fell back read-only to main repository index: {{.MainRoot}} (notice: worktree HEAD diverged from main repository and has {{.Count}} uncommitted changes, results may be stale; run {{.RefreshCmd}} to build a fresh local index)"
+
+[CodeGraphWorktreeMainIndexMissing]
+other = "Current directory is an isolated Git worktree without a local .codegraph/codegraph.db, and the main worktree {{.MainRoot}} does not have a .codegraph/codegraph.db index either; run {{.RefreshCmd}} in the main repository or this worktree to build the index"
+
+[CodeGraphWorktreeUnsafeMainIndex]
+other = "Isolated Git worktree fallback to main repository index was blocked due to an unsafe path or non-regular database file: {{.Reason}}"
 
 [CodeGraphQueryShort]
 other = "Search symbol names, signatures, and definition locations by keyword"

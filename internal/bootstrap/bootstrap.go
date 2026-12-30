@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/silaswei-io/skills-seed/embedfs"
+	codegraphpkg "github.com/silaswei-io/skills-seed/internal/codegraph"
 	authcmd "github.com/silaswei-io/skills-seed/internal/command/auth"
 	graphcmd "github.com/silaswei-io/skills-seed/internal/command/codegraph"
 	initcmd "github.com/silaswei-io/skills-seed/internal/command/init"
@@ -46,12 +49,12 @@ func Run() error {
 	}()
 	seedPath, err := projectpath.FindSeedPath()
 	hasSeedDir := err == nil && seedPath != ""
+	args := os.Args[1:]
 
-	if err := initI18n(seedPath, hasSeedDir); err != nil {
+	if err := initI18nForArgs(seedPath, hasSeedDir, args); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", i18n.Get("BootstrapI18nInitWarn"), err)
 	}
 
-	args := os.Args[1:]
 	ui.SetNoColor(inspectCLIArgs(args).noColor)
 	if !commandNeedsProjectRuntime(args) {
 		rootCmd := createRootCmd()
@@ -76,8 +79,8 @@ func Run() error {
 	return rootCmd.ExecuteContext(ctx)
 }
 
-func initI18n(seedPath string, hasSeedDir bool) error {
-	locale := getLocale(seedPath, hasSeedDir)
+func initI18nForArgs(seedPath string, hasSeedDir bool, args []string) error {
+	locale := getLocaleForArgs(seedPath, hasSeedDir, args)
 	return i18n.Init(locale)
 }
 
@@ -92,6 +95,43 @@ func getLocale(seedPath string, hasSeedDir bool) string {
 		return locale
 	}
 
+	return configData.Project.Locale
+}
+
+func getLocaleForArgs(seedPath string, hasSeedDir bool, args []string) string {
+	if hasSeedDir {
+		return getLocale(seedPath, true)
+	}
+	if getCommandNameFromArgs(args) != "codegraph" {
+		return config.DefaultToolLocale
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return config.DefaultToolLocale
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	link, err := codegraphpkg.ResolveWorktreeLink(ctx, cwd)
+	if err != nil || link == nil {
+		return config.DefaultToolLocale
+	}
+	mainSeedDir := filepath.Join(link.MainTop, ".skills-seed")
+	seedInfo, err := os.Lstat(mainSeedDir)
+	if err != nil || seedInfo.Mode()&os.ModeSymlink != 0 || !seedInfo.IsDir() {
+		return config.DefaultToolLocale
+	}
+	cfgPath := filepath.Join(mainSeedDir, "config.yaml")
+	cfgInfo, err := os.Lstat(cfgPath)
+	if err != nil || cfgInfo.Mode()&os.ModeSymlink != 0 || !cfgInfo.Mode().IsRegular() {
+		return config.DefaultToolLocale
+	}
+	if _, err := projectpath.CanonicalWithinRoot(link.MainTop, cfgPath); err != nil {
+		return config.DefaultToolLocale
+	}
+	configData, err := projectpath.LoadConfig(mainSeedDir)
+	if err != nil || configData == nil || configData.Project.Locale == "" {
+		return config.DefaultToolLocale
+	}
 	return configData.Project.Locale
 }
 

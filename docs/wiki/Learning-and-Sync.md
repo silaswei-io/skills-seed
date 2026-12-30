@@ -1,18 +1,21 @@
 # 学习与同步
 
-## 本地扫描与按需语义补充
+## 本地扫描、隔离 Worktree 回退与按需语义精炼
 
-默认使用本地 CodeGraph 结构扫描。`codegraph.runtime: auto` 优先外置 CodeGraph 平台包，找不到时使用内置 1.6.2；`external` 和 `embedded` 可强制指定。结构扫描不调用 AI，重要语义缺口仍由 AI 分析和独立审核。源码构建请先执行 `make bundle`；`SKILLS_SEED_CODEGRAPH_HOME` 可指定官方平台包目录，优先于配置。共享 `.codegraph` 数据库 schema 不兼容时会停止，避免隐式迁移。
+默认使用本地 CodeGraph 结构扫描（零 LLM 极速同步）。`codegraph.runtime: auto` 优先外置兼容的 CodeGraph 平台包，找不到时使用内置 1.6.7 版；`external` 和 `embedded` 可强制指定。结构扫描不调用 AI，需要签名级语义精炼时通过 `--semantic` 触发。源码构建请先执行 `make bundle`；`SKILLS_SEED_CODEGRAPH_HOME` 可指定官方平台包目录，优先于配置。共享 `.codegraph` 数据库高于当前运行时 schema 时会停止，避免隐式迁移。
 
 ```bash
 skills-seed sync
 skills-seed codegraph query "HTTP"
-# 也可以主动指定需要更深入判断的范围：
+# 工作区模式（含隔离 worktree / submodule worktree 自动只读回退主仓索引）：
+skills-seed codegraph --project api callers "ValidateCredentials"
+# 也可以主动指定需要签名级语义精炼的范围：
 skills-seed sync --semantic --focus internal/order --context "确认取消订单的状态边界"
-skills-seed sync
 ```
 
-生成的 `references/code-navigation.md` 按目录链接到符号入口，并要求开发 Agent 先检索、核对签名与调用示例，再决定复用、扩展或新增。目录是结构导航，不是自动推断的业务域。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
+单仓生成的 `SKILL.md` 为 1 跳高密度入口，直接内联项目定位、目录速览表、Top 15 复用入口、Top 8 高风险边界与 2 行 `codegraph` 实时查询提示；完整能力清单、业务约束与未索引清单收敛到单页 `references/reference.md`（存在 IDL 契约或生成绑定时按需生成 `references/idl-contracts.md` 与 `references/bindings-summary.md`），升级同步时自动回收旧版深层碎片文件与空目录。`codegraph callers/callees/impact` 使用查询返回的符号 ID；`codegraph trace <from-id> <to-id>` 查询静态调用路径。动态调用与跨服务关系可能不完整，空结果不能证明没有现成能力。
+
+在隔离 Git linked worktree（同时兼容普通 `git worktree`、`git -C <submodule> worktree add` 直接 submodule worktree 与 superproject worktree 内检出的 submodule）中缺少本地 `.codegraph/codegraph.db` 时，`skills-seed codegraph` 会自动校验并绝对只读回退查询主工作树索引（绝不对主仓执行写入、加锁、schema 升级、compact 或删库），保持 `stdout` 纯 JSON，并在 `stderr` 输出回退提示（若 HEAD 分叉或存在未提交脏文件，附过期提醒及 `skills-seed sync` 刷新命令）。
 
 索引保存到标准 `.codegraph/`，与其他 CodeGraph 工具复用。skills-seed 只增加自己的导航快照和锁文件；扫描范围收缩不会重建共享数据库。源码选择沿用排除规则，缓存与生成 Skill 不参与反向学习。内置索引会按 Go 语言规则校正 SDK 未标注的导出方法，使它们进入能力导航；已被调用且没有独立跨文件行为的方法优先作为调用方证据。未被 SDK 索引的文件会显式列出。解析失败会报错，不冒充扫描成功。
 
@@ -22,7 +25,7 @@ skills-seed sync
 
 自动补充优先复核已有业务知识的变更证据，再从 CodeGraph 的真实符号调用边寻找跨文件行为入口、路由和公开能力；普通 import 和接口声明不会单独触发 AI。同文件私有调用实现作为入口证据，不单独构成语义问题。程序沿真实调用边从公开入口或路由覆盖同一调用链的下游候选；下游独立能力、没有可信上游的入口、调用环和旧知识证据仍保留各自的问题。若剩余候选需要多个证据批次，才用紧凑结构事实并行调用 AI 预筛选明确无长期价值的项；筛选失败或不确定时保留候选。只留在本地导航的文件记录为 `selection_skipped`，并非语义已确认；动态调用和孤立实现可通过 `--semantic --focus` 深挖。
 
-候选按证据容量动态组批，输入优先包含完整相关符号、调用路径与已有知识锚点，不再反复发送整文件；普通证据包上限 64 KiB，单文件证据从 192 KiB 的完整输入安全预算中预留提示词空间。旧知识复核优先读取证据锚点。超限或证据不足的候选保留待补充；确定性的容量阻塞按源码指纹缓存，同一输入不会在每次 sync 反复评估，源码或证据策略变化后自动重试，也可显式指定范围重试。预筛选与独立证据批次按 `agent.parallelism` 并行执行；正数为显式额度，`0` 按本机资源自动分配，最多 6 个并行 Agent 调用。分析与独立审查共享同一额度，同一运行状态的检查点、进度与 pending 状态由单一汇聚者更新。正常 sync 会持续处理全部可处理候选，不设置项目级总时长；单次 Agent 调用仍受 `agent.timeout`、重试次数和输入大小保护。单批 AI 失败会保留该批次并继续其他独立批次；`.skills-seed/runtime/local-supplement.json` 分别记录结构覆盖、筛除数量、语义候选、pending 和容量阻塞。增量识别只持久化文件指纹，不保存完整源码快照；源码已删除的旧知识由生成阶段停止投影。
+候选按证据容量动态组批，输入优先包含完整相关符号、调用路径与已有知识锚点，不再反复发送整文件；普通证据包上限 64 KiB，单文件证据从 192 KiB 的完整输入安全预算中预留提示词空间。旧知识复核优先读取证据锚点。超限或证据不足的候选保留待补充；确定性的容量阻塞按源码指纹缓存，同一输入不会在每次 sync 反复评估，源码或证据策略变化后自动重试，也可显式指定范围重试。预筛选与独立证据批次按 `llm.parallelism` 并行执行；正数为显式额度，`0` 继承全局配置或默认 `2`。分析与独立审查共享同一额度，同一运行状态的检查点、进度与 pending 状态由单一汇聚者更新。正常 sync 会持续处理全部可处理候选，不设置项目级总时长；单次 LLM 调用仍受 `llm.timeout`、重试次数和输入大小保护。单批 AI 失败会保留该批次并继续其他独立批次；`.skills-seed/runtime/local-supplement.json` 分别记录结构覆盖、筛除数量、语义候选、pending 和容量阻塞。增量识别只持久化文件指纹，不保存完整源码快照；源码已删除的旧知识由生成阶段停止投影。
 
 首次学习重点选择路由和跨文件行为入口；增量学习还会评估发生变化的被调用实现，避免遗漏已知调用链中调整过的业务逻辑。
 
@@ -32,10 +35,10 @@ skills-seed sync
 
 | 目标 | 命令 | 是否生成 Skills |
 |---|---|---|
-| 日常更新项目知识与产物 | `skills-seed sync` | 是，学习成功且需要刷新时生成 |
-| 只学习，不改动生成目录 | `skills-seed sync` | 否 |
-| 已有学习数据，只重新渲染产物 | `skills-seed sync` | 是 |
-| 预览哪些文件会参与学习 | `skills-seed sync --dry-run` | 否 |
+| 日常零 LLM 极速更新索引与产物 | `skills-seed sync` | 是，有变更或缺失产物时刷新并回收旧碎片 |
+| 签名级增量语义精炼并刷新产物 | `skills-seed sync --semantic` / `--focus <path>` | 是 |
+| 预览哪些文件会参与同步与生成 | `skills-seed sync --dry-run` | 否 |
+| 实时只读查询符号、调用链与影响面 | `skills-seed codegraph query/callers/impact/...` | 否（worktree 缺本地库时只读回退主仓） |
 
 完整参数见 [命令参考](../COMMANDS.md)。
 
@@ -66,7 +69,7 @@ skills-seed sync
 - `EntryPaths` 是该证据组独占的学习责任；`RelatedPaths` 是可共享的只读证据，不抵扣其他输入的学习覆盖。两者都只引用本轮输入文件。
 - 默认补充并行处理独立证据批次，直到正常候选全部完成；每个批次的分析结果经过独立审查并保存检查点。公开入口无论是否已有调用方都可成为语义候选，是否保留取决于证据和审查。CodeGraph 负责符号身份、位置、签名和调用事实；AI 补充任务适用性、前置条件与返回语义，审查后还须匹配本轮图中的真实符号。workspace 子项目共享 Agent 并发额度，不设置项目级总时长。
 - Claude 与 Codex 的实际运行时 Schema 会按当前批次收紧焦点 ID 枚举与结果数量；增量候选未通过本地证据准入时，若该焦点没有其他合格决策，则保留唯一的 `no_change` 回执，不会把“无可入库模式”误判为“遗漏焦点”。
-- Agent CLI 即使返回 success，本地仍执行动态 JSON Schema 与业务 parser 双重校验。结构错误最多进行一次带前次输出和具体校验原因的修复，不重复源码探索；瞬时服务错误按 `agent.retry` 退避。结构修复也受总重试次数限制。`agent.timeout` 是单阶段总预算，包含排队、执行、退避和修复，重试不会重新计时。
+- LLM 返回成功后，本地仍执行动态 JSON Schema 与业务 parser 双重校验。结构错误最多进行一次带前次输出和具体校验原因的修复，不重复源码探索；瞬时服务错误按 `llm.retry` 退避。结构修复也受总重试次数限制。`llm.timeout` 是单阶段总预算，包含排队、执行、退避和修复，重试不会重新计时。
 - 独立知识审查按完整焦点进行，避免按候选数量机械切分而丢失上下文。
 - 本地证据批次确定后立即保存候选和焦点列表；每个焦点在源码分析成功后先保存候选和事实材料，审查成功后再保存审查结果。审查使用独立会话，复用分析时的当前源码路径和结构事实，不继承分析推理。审查失败后的 `--resume` 只补审查；未经审查的候选与移除决策不会进入模式库。失败批次保持待补充，之前成功提交的批次保留。
 - `--resume` 复用有效候选与议程，不重新筛选或规划；已记录源码哈希变化、变更超出旧范围或显式重启会使旧状态失效。恢复格式现为 schema 5，不迁移旧检查点；旧格式需使用 `sync --restart`。格式有效时，单独升级 CLI 不会因版本号变化触发重规划。

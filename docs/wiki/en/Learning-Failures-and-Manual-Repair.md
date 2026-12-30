@@ -30,7 +30,7 @@ Check `exclude.paths`, `exclude.gitignore`, focus paths, and the Git working tre
 
 An error's `raw`, `stderr`, and `manifest` paths identify concrete archives beneath `.skills-seed/runtime/agent-outputs/`. Use this order:
 
-Even after CLI success, Skills Seed validates the dynamic JSON Schema and business parser. Invalid structure gets at most one repair using the previous output and validation error; transient service failures use `agent.retry` backoff. Each failure retains its attempt archive. Execution, waiting, and repair share the stage's `agent.timeout` budget. Exhausting either budget returns an error. When source analysis is already checkpointed, `sync --resume` retries only independent review.
+Even after an LLM call succeeds, Skills Seed validates the dynamic JSON Schema and business parser. Invalid structure gets at most one repair using the previous output and validation error; transient service failures use `llm.retry` backoff. Each failure retains its attempt archive. Execution, waiting, and repair share the stage's `llm.timeout` budget. Exhausting either budget returns an error. When source analysis is already checkpointed, `sync --resume` retries only independent review.
 
 1. Read the original error and classify authentication, rate limiting, proxy, service overload, CLI invocation, or structured-output failure.
 2. Confirm that the configured Agent CLI, model, and network/proxy are usable locally.

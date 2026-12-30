@@ -1,6 +1,6 @@
 # Workspace
 
-By default, `sync` scan locally with CodeGraph (external first, bundled fallback), then select important semantic gaps using changed knowledge evidence and local call relationships. Candidates are dynamically batched by priority and evidence capacity, with independent review and checkpoints. When AI is unavailable, navigation remains usable and pending gaps are recorded. Use `sync --semantic --focus <path>` for explicit deeper analysis. See [Learning and Sync](Learning-and-Sync.md).
+By default, `sync` scans locally with CodeGraph (external first, bundled 1.6.7 fallback) and renders each child's one-hop `SKILL.md` + `references/reference.md` alongside the workspace root `SKILL.md` (with an inline child quick-routing table) without calling an LLM. Use `sync --semantic` or run `sync --semantic --focus <path>` inside a child for semantic refinement. See [Learning and Sync](Learning-and-Sync.md).
 
 Workspace mode is for a root directory containing multiple independent Git projects. It preserves ownership rather than merging all code into one project: children learn their own source, while the root routes work, captures shared constraints, and describes cross-project impact.
 
@@ -14,28 +14,52 @@ Use it when:
 - A request can affect multiple projects and needs ownership and change-order judgment first.
 - Each child should retain independent `.skills-seed` data and final Skills.
 
-Do not use it merely because one Git project has many directories. Use project mode and route through module references in that case.
+Do not use it merely because one Git project has many directories. Use project mode with its one-hop `SKILL.md`, directory overview, and `references/reference.md` instead.
 
-## Initialize and Add Projects
+## Initialize and Manage Child Projects
 
-Initialize at the workspace root, then register child projects:
+Initialize at the workspace root and register child projects:
 
 ```bash
-skills-seed init
-skills-seed workspace add <child-path>
+skills-seed init --workspace
+skills-seed workspace add .
 skills-seed sync
 ```
 
-Interactive behavior and flags are defined in the [command reference](../../COMMANDS.EN.md).
+Remove a child registration later with `skills-seed workspace remove <project>` (source directories are untouched). Interactive behavior and flags are defined in the [command reference](../../COMMANDS.EN.md).
 
 Use `skills-seed init --workspace --skills-name team-guide` to name the root Skill. The name applies only to the root; children retain their own default or custom names, and root routing reads their configuration. To customize a child name, run `skills-seed init --skills-name backend-guide` inside that child before initializing the workspace or adding the child. Existing child configurations are preserved.
+
+## Root Routing and `workspace.expose_child_skills`
+
+The workspace root `SKILL.md` inlines a **child quick-routing table** (path patterns, child IDs, type/language, and child `SKILL.md` relative paths) by default, requiring zero symlinks and staying Windows/Git friendly out of the box.
+
+If your agent only scans the workspace root skills directory (e.g. root `.agents/skills/` or `.claude/skills/`) and does not traverse child `SKILL.md` paths automatically, you can explicitly enable:
+
+```yaml
+workspace:
+  expose_child_skills: true
+```
+
+When enabled, `skills-seed sync` maintains managed relative symlinks (`filepath.Rel`) for each child Skill under the workspace root `skills.dir` and `skills.links`, strictly verified to remain inside the workspace root without overwriting real directories or unmanaged symlinks. Disabling the flag or removing a child safely cleans up managed symlinks. On Windows without Developer Mode, symlink creation degrades gracefully with warnings; if the root repo uses Git with Windows collaborators, avoid committing symlinks or keep the default `false`.
+
+## Workspace CodeGraph Queries and Isolated Worktree Fallback
+
+Query any child repository's CodeGraph index from the workspace root with `--project <id>` (never creates a `.codegraph` directory at the workspace root):
+
+```bash
+skills-seed codegraph --project api query "HandleOrder"
+skills-seed codegraph --project api callers "VerifySig"
+```
+
+When the workspace or a child repository runs inside an isolated Git worktree (including normal `git worktree` and `git submodule` worktrees) without a local child `.codegraph/codegraph.db`, `skills-seed codegraph --project <id>` validates and falls back strictly read-only to the main worktree child's index, keeping `stdout` pure JSON and emitting a fallback/staleness notice on `stderr`.
 
 ## Responsibility Split
 
 | Location | Owns |
 |---|---|
-| Workspace root | Child-project routing, cross-project relations, root Rules, and impact descriptions |
-| Child project | Its own source learning, patterns, profile, and generated Skill |
+| Workspace root | Inline child quick-routing table, cross-project relations, root Rules, and impact descriptions |
+| Child project | Its own source learning, patterns, profile, `.codegraph` index, and independent Skill |
 | Root Rule | Must explicitly affect several children or a workspace-root path |
 | Child Rule | Belongs to that child and must not be incorrectly promoted to the root |
 
@@ -43,10 +67,9 @@ A root Rule does not automatically become every child's Rule. Resource ownership
 
 ## Runtime Strategy
 
-- Root `agent.parallelism` caps both child-project concurrency and total Agent calls shared across children.
-- Each child config controls focus scheduling without enlarging the root budget. Source analysis and independent review share slots; reviews in different children may overlap, while checkpoints for one project are committed serially.
-- Cross-project work routes from the root Skill to affected child Skills and source.
-- Resumption should reuse plans and checkpoints instead of rescanning unchanged children.
+- `workspace.parallelism` (default `4`, overridable via `SKILLS_SEED_WORKSPACE_PARALLELISM` or `sync --project-parallelism`) controls concurrent child projects, decoupled from `llm.parallelism` which caps process-wide in-flight LLM calls.
+- Cross-project work routes from the root `SKILL.md` and `references/workspace-overview.md` to affected child `SKILL.md` files and source.
+- Prefer `skills-seed sync --resume` after interruption to reuse plans and checkpoints instead of rescanning unchanged children.
 
 See [Configuration and Reference](Reference.md) and [Operations and Recovery](Operations.md) for configuration and root-state details.
 

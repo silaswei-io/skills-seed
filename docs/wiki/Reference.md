@@ -28,12 +28,15 @@
 
 | 需求 | 主要配置或命令 |
 |---|---|
-| 使用特定 LLM 提供商或模型 | `llm.provider`、`llm.model`、`llm.base_url` |
-| 调整分析并发与推理强度 | `llm.parallelism`、`llm.reasoning_effort` |
+| 使用特定 LLM 提供商或模型 | `llm.provider`、`llm.model`、`llm.base_url`、`skills-seed auth` |
+| 调整 LLM 并发、工作区并发与推理强度 | `llm.parallelism`、`workspace.parallelism`、`llm.reasoning_effort` |
+| 控制 CodeGraph 运行时来源 | `codegraph.runtime`、`SKILLS_SEED_CODEGRAPH_HOME` |
+| 控制语义精炼策略 | `semantic.mode`、`semantic.min_exported_delta`、`skills-seed sync --semantic` |
+| 按需在工作区根技能目录暴露子仓软链 | `workspace.expose_child_skills`（默认 `false`） |
 | 排除不应学习的路径 | `exclude.paths`、`exclude.gitignore` |
-| 切换 Skills 主输出目录或软链镜像 | `skills.dir`、`skills.links` |
+| 切换 Skills 主输出目录或软链镜像 | `skills.dir`、`skills.links`、`skills.name` |
 | 只读预览变更范围 | `skills-seed sync --dry-run` |
-| 语义精炼与重新生成 | `skills-seed sync --semantic`、`skills-seed sync` |
+| 隔离 Worktree 只读查询代码图 | `skills-seed codegraph`（支持 `--project <id>` 与主仓索引只读回退） |
 
 字段名、可选值和完整行为以 [配置参考](../CONFIGURATION.md) 为准。
 
