@@ -398,6 +398,7 @@ func buildModuleStructuralPackWithGraph(
 	verifiedSymbols := make(map[string][]agent.SupplementSymbol)
 	repCap := adaptiveRepresentativeFileLimit(len(rankedFiles))
 	detailCap := adaptiveDetailedFileLimit(len(rankedFiles))
+	rankedFiles = rebalanceMultiSubpackageRanking(mod.Path, rankedFiles, fileScores, detailCap)
 	entryPaths := make([]string, 0, min(len(rankedFiles), repCap))
 
 	type inspectedFile = inspectedModuleFile
@@ -1164,6 +1165,89 @@ func interleaveTiedSubdirFiles(ranked []string, scores map[string]int) []string 
 		i = j
 	}
 	return out
+}
+
+// rebalanceMultiSubpackageRanking 在多直属子包模块超出详细采样上限时，先按直属子包 round-robin
+// 各保底 1 个最高分入口文件，剩余配额再严格按原得分顺序回填，避免少数大子包垄断全部采样位。
+func rebalanceMultiSubpackageRanking(modPath string, ranked []string, scores map[string]int, detailCap int) []string {
+	if len(ranked) <= detailCap || len(ranked) <= 2 {
+		return ranked
+	}
+
+	type subpkgBucket struct {
+		key      string
+		topFile  string
+		topScore int
+	}
+	seenBucket := make(map[string]bool)
+	buckets := make([]subpkgBucket, 0)
+	subpkgCount := 0
+
+	// ranked 已按得分降序与同分轮询排好序，每个直属子包首次遇到的文件即为其最高分入口文件。
+	for _, f := range ranked {
+		subpkg := directModuleSubpackage(modPath, f)
+		if seenBucket[subpkg] {
+			continue
+		}
+		seenBucket[subpkg] = true
+		if subpkg != "" {
+			subpkgCount++
+		}
+		buckets = append(buckets, subpkgBucket{
+			key:      subpkg,
+			topFile:  f,
+			topScore: scores[f],
+		})
+	}
+	if subpkgCount < 2 {
+		return ranked
+	}
+
+	// 各桶保底入口按得分降序（同分按子包名与路径升序）排列，确保高热子包优先占据前排预算。
+	sort.Slice(buckets, func(i, j int) bool {
+		if buckets[i].topScore != buckets[j].topScore {
+			return buckets[i].topScore > buckets[j].topScore
+		}
+		if buckets[i].key != buckets[j].key {
+			return buckets[i].key < buckets[j].key
+		}
+		return buckets[i].topFile < buckets[j].topFile
+	})
+
+	out := make([]string, 0, len(ranked))
+	picked := make(map[string]bool, len(buckets))
+	for _, b := range buckets {
+		picked[b.topFile] = true
+		out = append(out, b.topFile)
+	}
+	for _, f := range ranked {
+		if !picked[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// directModuleSubpackage 返回文件相对于模块根目录的直属子包名；位于模块根或无子目录时返回空串。
+func directModuleSubpackage(modPath, relFile string) string {
+	cleanFile := normalizeModuleRelPath(relFile)
+	if cleanFile == "" {
+		return ""
+	}
+	cleanMod := strings.Trim(normalizeModuleRelPath(modPath), "/")
+	rel := cleanFile
+	if cleanMod != "" && cleanMod != "." && cleanMod != "root" {
+		prefix := cleanMod + "/"
+		if !strings.HasPrefix(cleanFile, prefix) {
+			return ""
+		}
+		rel = strings.TrimPrefix(cleanFile, prefix)
+	}
+	idx := strings.IndexByte(rel, '/')
+	if idx <= 0 {
+		return ""
+	}
+	return rel[:idx]
 }
 
 func shouldExtractTypeMemberOutline(kind string) bool {

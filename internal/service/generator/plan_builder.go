@@ -101,13 +101,7 @@ func (b *planBuilder) Build(outputPath string, snapshot verifiedKnowledgeSnapsho
 
 	var businessModules []businessModuleGroup
 	if hasKnowledge {
-		businessPatterns := make([]domain.Pattern, 0)
-		for _, pat := range patterns {
-			if pat.Category == domain.CategoryBusiness {
-				businessPatterns = append(businessPatterns, patternForTemplate(pat))
-			}
-		}
-		businessModules = groupBusinessPatternsByModule(businessPatterns)
+		businessModules = buildBusinessModuleViews(patterns, opts.Navigation, locale)
 	}
 
 	indexedFiles := 0
@@ -512,6 +506,8 @@ func (b *planBuilder) appendSplitBusinessPatterns(p *skillgen.Plan, categoryPatt
 			Category:          string(domain.CategoryBusiness),
 			GroupTitle:        module.Title,
 			PatternObjects:    module.Items,
+			RelatedPatterns:   module.RelatedPatterns,
+			UncoveredIndex:    module.UncoveredIndex,
 			LastUpdated:       renderedKnowledgeUpdatedAt(module.Items),
 			RelatedReferences: businessPatternReferenceLinks(allCategories, b.skillsLoader.GetLocale(), "../patterns/"),
 		}

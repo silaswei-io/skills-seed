@@ -50,4 +50,27 @@ Use the evidence below to locate and prefer existing implementations; authoritat
 ---
 
 {{end}}
+{{end}}{{if .RelatedPatterns}}
+## Other Learned Patterns In This Directory
+
+Active patterns in the same source directory under other categories; follow each link for full details:
+
+{{range .RelatedPatterns}}- {{mdCode .Category}} [{{mdLinkText .Name}}]({{.ReferencePath}}){{if .HighRiskOperational}} {{mdCode "[operational_risk]"}}{{end}}{{if .PrimaryLocation}} — {{mdCode .PrimaryLocation}}{{with .DisplayPrimarySymbol}} ({{mdCode .}}){{end}}{{else}}{{with .DisplayPrimarySymbol}} — {{mdCode .}}{{end}}{{end}}
+{{end}}
+{{end}}{{if .UncoveredIndex.Entries}}
+{{if .UncoveredIndex.BySubpackage}}## Uncovered Subpackages And Exported Entries (CodeGraph)
+
+Direct subpackages and entries below are not yet covered by the learned patterns above, ranked by cross-file references and export importance (inspect source or run `skills-seed codegraph query` before editing):
+
+{{range .UncoveredIndex.Entries}}- {{mdCode .Label}} — {{range $i, $sym := .Symbols}}{{if $i}}, {{end}}{{mdCode $sym.Name}}{{if $sym.RelPath}} ({{mdCode $sym.RelPath}}){{end}}{{end}}
+{{end}}{{if gt .UncoveredIndex.OmittedCount 0}}
+- {{if eq .UncoveredIndex.OmittedCount 1}}1 more uncovered subpackage omitted{{else}}{{.UncoveredIndex.OmittedCount}} more uncovered subpackages omitted{{end}}; run `skills-seed codegraph query` as needed.
+{{end}}{{else}}## Uncovered Exported Entries (CodeGraph)
+
+Files in this directory below are not yet covered by the learned patterns above, ranked by cross-file references and export importance (inspect source or run `skills-seed codegraph query` before editing):
+
+{{range .UncoveredIndex.Entries}}- {{mdCode .Label}} — {{range $i, $sym := .Symbols}}{{if $i}}, {{end}}{{mdCode $sym.Name}}{{end}}
+{{end}}{{if gt .UncoveredIndex.OmittedCount 0}}
+- {{if eq .UncoveredIndex.OmittedCount 1}}1 more uncovered file omitted{{else}}{{.UncoveredIndex.OmittedCount}} more uncovered files omitted{{end}}; run `skills-seed codegraph query` as needed.
+{{end}}{{end}}
 {{end}}

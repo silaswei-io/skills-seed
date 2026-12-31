@@ -11,12 +11,24 @@ import (
 )
 
 const (
-	maxPositioningWidth      = 150
-	maxSingleModuleTitleLen  = 34
-	maxMultiModuleTitleLen   = 22
-	maxModuleSignalRowWidth  = 48
-	maxModuleSignalItems     = 2
+	// maxPositioningWidth 控制外层 SKILL.md 顶部项目定位说明的最大展示宽度。
+	maxPositioningWidth = 150
+	// maxSingleModuleTitleLen 控制单模式模块标题的宽度上限。
+	maxSingleModuleTitleLen = 34
+	// maxMultiModuleTitleLen 控制多模式模块单条标题的宽度上限。
+	maxMultiModuleTitleLen = 22
+	// maxModuleSignalRowWidth 控制单个模块检索关键词列的基础展示宽度预算。
+	maxModuleSignalRowWidth = 48
+	// maxModuleSignalTotalWidth 控制包含跨分类模式与 CodeGraph 反哺词时的整列硬宽度上限，防止撑大 SKILL.md。
+	maxModuleSignalTotalWidth = 84
+	// maxModuleSignalItems 控制模块检索列最多直接展示的业务模式标题数。
+	maxModuleSignalItems = 2
+	// maxModuleExtraSymbolHint 控制从业务模式追加的高区分度符号上限。
 	maxModuleExtraSymbolHint = 1
+	// maxModuleRelatedSignalHints 控制从同目录非 business 已学模式反哺进检索列的最大信号词数。
+	maxModuleRelatedSignalHints = 2
+	// maxModuleCodeGraphSignalHints 控制从 CodeGraph 未覆盖子包/导出入口反哺进检索列的最大关键词数。
+	maxModuleCodeGraphSignalHints = 2
 )
 
 var genericModuleSignalSymbols = map[string]bool{
@@ -26,7 +38,9 @@ var genericModuleSignalSymbols = map[string]bool{
 	"parse": true, "get": true, "set": true, "list": true,
 	"check": true, "match": true, "start": true, "stop": true,
 	"main": true, "exec": true, "call": true, "sync": true,
-	"query": true,
+	"query": true, "handle": true, "process": true, "execute": true,
+	"serve": true, "apply": true, "invoke": true, "constructor": true,
+	"setup": true, "teardown": true,
 }
 
 // moduleRetrievalRow 描述外层 SKILL.md「模块知识直达检索表」中的单行索引条目。
@@ -130,7 +144,7 @@ func buildModuleRetrievalRows(modules []businessModuleGroup, locale string) []mo
 		docPath := "./references/modules/" + module.Slug + ".md"
 		rows = append(rows, moduleRetrievalRow{
 			Path:      pathLabel,
-			Signals:   summarizeModuleSignals(module.Items, locale),
+			Signals:   summarizeModuleSignals(module, locale),
 			LinkLabel: linkLabel,
 			DocPath:   docPath,
 		})
@@ -138,8 +152,9 @@ func buildModuleRetrievalRows(modules []businessModuleGroup, locale string) []mo
 	return rows
 }
 
-func summarizeModuleSignals(items []patternRenderModel, locale string) string {
-	if len(items) == 0 {
+func summarizeModuleSignals(module businessModuleGroup, locale string) string {
+	items := module.Items
+	if len(items) == 0 && len(module.RelatedPatterns) == 0 && len(module.UncoveredIndex.Entries) == 0 {
 		return ""
 	}
 	zh := isChineseLocale(locale)
@@ -169,6 +184,24 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		}
 	}
 
+	orderedRelated := make([]moduleRelatedPattern, 0, len(module.RelatedPatterns))
+	for _, rel := range module.RelatedPatterns {
+		if rel.HighRiskOperational {
+			hasRisk = true
+		}
+		if rel.HardConstraint {
+			hasHard = true
+		}
+		if rel.HighRiskOperational || rel.HardConstraint {
+			orderedRelated = append(orderedRelated, rel)
+		}
+	}
+	for _, rel := range module.RelatedPatterns {
+		if !rel.HighRiskOperational && !rel.HardConstraint {
+			orderedRelated = append(orderedRelated, rel)
+		}
+	}
+
 	var badges []string
 	if hasRisk {
 		if zh {
@@ -190,12 +223,12 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		titleLimit = maxSingleModuleTitleLen
 	}
 
-	terms := make([]string, 0, maxModuleSignalItems+maxModuleExtraSymbolHint)
+	terms := make([]string, 0, maxModuleSignalItems+maxModuleExtraSymbolHint+maxModuleRelatedSignalHints+maxModuleCodeGraphSignalHints+1)
 	seenLower := make(map[string]bool)
 	usedWidth := 0
 	includedPatterns := 0
 
-	appendTerm := func(raw string, perItemLimit int) bool {
+	appendTermWithin := func(raw string, perItemLimit, widthBudget int) bool {
 		cleaned := sanitizeModuleSignalTerm(raw)
 		if cleaned == "" {
 			return false
@@ -212,7 +245,7 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		if len(terms) > 0 {
 			sepW = displayWidth(sep)
 		}
-		if len(terms) > 0 && usedWidth+sepW+w > maxModuleSignalRowWidth {
+		if len(terms) > 0 && usedWidth+sepW+w > widthBudget {
 			return false
 		}
 		seenLower[lower] = true
@@ -225,14 +258,82 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		if includedPatterns >= maxModuleSignalItems {
 			break
 		}
-		if appendTerm(item.Name, titleLimit) {
+		if appendTermWithin(item.Name, titleLimit, maxModuleSignalRowWidth) {
 			includedPatterns++
 		}
 	}
 
-	// 若仍有行宽余量（或单模式模块尚未补充符号），追加 1 个高区分度符号名增强检索命中率。
+	// 同目录非 business 已学模式反哺（优先高区分度符号，其次紧凑标题），保持整列总宽受控。
 	allJoinedLower := strings.ToLower(strings.Join(terms, " "))
+	addedRelated := 0
+	for _, rel := range orderedRelated {
+		if addedRelated >= maxModuleRelatedSignalHints {
+			break
+		}
+		candidate := cleanSignalSymbol(rel.PrimarySymbol)
+		limit := 28
+		if candidate == "" {
+			candidate = rel.Name
+			limit = maxMultiModuleTitleLen
+		}
+		cleaned := sanitizeModuleSignalTerm(candidate)
+		if cleaned == "" {
+			continue
+		}
+		if strings.Contains(allJoinedLower, strings.ToLower(cleaned)) {
+			continue
+		}
+		if appendTermWithin(cleaned, limit, maxModuleSignalTotalWidth) {
+			allJoinedLower += " " + strings.ToLower(terms[len(terms)-1])
+			addedRelated++
+		}
+	}
+
+	// 业务模式被截断时紧跟在已学模式信号后追加计数提示。
+	if remaining := len(ordered) - includedPatterns; remaining > 0 {
+		var suffix string
+		if zh {
+			suffix = fmt.Sprintf("等 %d 项", len(ordered))
+		} else {
+			suffix = fmt.Sprintf("+%d more", remaining)
+		}
+		sepW := 0
+		if len(terms) > 0 {
+			sepW = displayWidth(sep)
+		}
+		terms = append(terms, suffix)
+		usedWidth += sepW + displayWidth(suffix)
+		allJoinedLower += " " + strings.ToLower(suffix)
+	}
+
+	// CodeGraph 未覆盖子包/导出入口反哺（克制配额、严控整列总宽），实现盲查 1 跳命中模块页。
+	addedCodeGraph := 0
+	for _, entry := range module.UncoveredIndex.Entries {
+		if addedCodeGraph >= maxModuleCodeGraphSignalHints {
+			break
+		}
+		token := sanitizeModuleSignalTerm(entry.SignalToken)
+		if token == "" {
+			continue
+		}
+		if !entry.IsSubpackage && (len(token) < 3 || len(token) > 32 || genericModuleSignalSymbols[strings.ToLower(token)]) {
+			continue
+		}
+		if strings.Contains(allJoinedLower, strings.ToLower(token)) {
+			continue
+		}
+		if appendTermWithin(token, 28, maxModuleSignalTotalWidth) {
+			allJoinedLower += " " + strings.ToLower(terms[len(terms)-1])
+			addedCodeGraph++
+		}
+	}
+
+	// 若仍有行宽余量，追加 1 个高区分度业务符号名增强检索命中率（同时保持既有单模式模块行为兼容）。
 	addedSymbols := 0
+	extraWidthCap := maxModuleSignalRowWidth
+	if addedRelated > 0 || addedCodeGraph > 0 {
+		extraWidthCap = maxModuleSignalTotalWidth
+	}
 	for _, item := range ordered {
 		if addedSymbols >= maxModuleExtraSymbolHint {
 			break
@@ -241,24 +342,16 @@ func summarizeModuleSignals(items []patternRenderModel, locale string) string {
 		if sym == "" || strings.Contains(allJoinedLower, strings.ToLower(sym)) {
 			continue
 		}
-		if len(ordered) == 1 && len(terms) == 1 && usedWidth+displayWidth(sep)+displayWidth(sym) <= maxModuleSignalRowWidth+14 {
+		if addedRelated == 0 && addedCodeGraph == 0 && len(ordered) == 1 && len(terms) == 1 && usedWidth+displayWidth(sep)+displayWidth(sym) <= maxModuleSignalRowWidth+14 {
 			terms = append(terms, sym)
 			usedWidth += displayWidth(sep) + displayWidth(sym)
 			allJoinedLower += " " + strings.ToLower(sym)
 			addedSymbols++
 			continue
 		}
-		if appendTerm(sym, 28) {
+		if appendTermWithin(sym, 28, extraWidthCap) {
 			allJoinedLower += " " + strings.ToLower(sym)
 			addedSymbols++
-		}
-	}
-
-	if remaining := len(ordered) - includedPatterns; remaining > 0 {
-		if zh {
-			terms = append(terms, fmt.Sprintf("等 %d 项", len(ordered)))
-		} else {
-			terms = append(terms, fmt.Sprintf("+%d more", remaining))
 		}
 	}
 

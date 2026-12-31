@@ -159,6 +159,8 @@ type businessDetailTemplateData struct {
 	Category          string
 	GroupTitle        string
 	PatternObjects    []patternRenderModel
+	RelatedPatterns   []moduleRelatedPattern
+	UncoveredIndex    moduleCodeGraphIndex
 	LastUpdated       string
 	RelatedReferences []PatternReferenceLink
 }
