@@ -179,7 +179,7 @@ func resolveNonBusinessPatternReferencePaths(allPatterns []domain.Pattern, local
 				skilloutput.AllocateGFMHeadingAnchor("Reusable Solutions", usedAnchors)
 			}
 			for _, item := range items {
-				anchor := skilloutput.AllocateGFMHeadingAnchor(item.pat.Name, usedAnchors)
+				anchor := skilloutput.AllocateGFMHeadingAnchor(normalizeHeadingTextForAnchor(item.pat.Name), usedAnchors)
 				if anchor != "" {
 					result[item.idx] = basePath + "#" + anchor
 				} else {
@@ -201,6 +201,17 @@ func resolveNonBusinessPatternReferencePaths(allPatterns []domain.Pattern, local
 		}
 	}
 	return result
+}
+
+// normalizeHeadingTextForAnchor 与模板函数 mdLinkText 对齐换行归并语义，
+// 防止含换行的模式名在目标页被渲染为空格分隔标题后产生断锚。
+func normalizeHeadingTextForAnchor(raw string) string {
+	s := strings.NewReplacer(
+		"\r\n", " ",
+		"\n", " ",
+		"\r", " ",
+	).Replace(raw)
+	return strings.TrimSpace(s)
 }
 
 func claimGroupHeadingTitle(pat domain.Pattern, locale string) string {
@@ -333,22 +344,8 @@ func groupBusinessPatternsByModule(patterns []domain.Pattern) []businessModuleGr
 }
 
 func patternModuleIdentity(pattern domain.Pattern) (rawPath string, title string) {
-	if scope := cleanModuleDirPath(pattern.ScopePath); scope != "" {
-		return scope, scope
-	}
-	for _, evidence := range pattern.EvidenceLocations {
-		if path := pathx.CleanEvidenceLocationPath(evidence.Path); path != "" {
-			if dir := moduleKeyFromFilePath(path); dir != "" {
-				return dir, dir
-			}
-		}
-	}
-	if pattern.BusinessMethod != nil {
-		if path := pathx.CleanEvidenceLocationPath(pattern.BusinessMethod.DisplayLocation()); path != "" {
-			if dir := moduleKeyFromFilePath(path); dir != "" {
-				return dir, dir
-			}
-		}
+	if exact := patternExactModulePath(pattern); exact != "" {
+		return exact, exact
 	}
 	return "general", "general"
 }

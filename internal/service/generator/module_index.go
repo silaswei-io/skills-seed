@@ -263,8 +263,25 @@ func summarizeModuleSignals(module businessModuleGroup, locale string) string {
 		}
 	}
 
-	// 同目录非 business 已学模式反哺（优先高区分度符号，其次紧凑标题），保持整列总宽受控。
+	// 业务模式被截断时紧跟在业务模式标题之后追加计数提示，避免插在跨分类信号之后产生语序矛盾。
 	allJoinedLower := strings.ToLower(strings.Join(terms, " "))
+	if remaining := len(ordered) - includedPatterns; remaining > 0 {
+		var suffix string
+		if zh {
+			suffix = fmt.Sprintf("等 %d 项", len(ordered))
+		} else {
+			suffix = fmt.Sprintf("+%d more", remaining)
+		}
+		sepW := 0
+		if len(terms) > 0 {
+			sepW = displayWidth(sep)
+		}
+		terms = append(terms, suffix)
+		usedWidth += sepW + displayWidth(suffix)
+		allJoinedLower += " " + strings.ToLower(suffix)
+	}
+
+	// 同目录非 business 已学模式反哺（优先高区分度符号，其次紧凑标题），保持整列总宽受控。
 	addedRelated := 0
 	for _, rel := range orderedRelated {
 		if addedRelated >= maxModuleRelatedSignalHints {
@@ -287,23 +304,6 @@ func summarizeModuleSignals(module businessModuleGroup, locale string) string {
 			allJoinedLower += " " + strings.ToLower(terms[len(terms)-1])
 			addedRelated++
 		}
-	}
-
-	// 业务模式被截断时紧跟在已学模式信号后追加计数提示。
-	if remaining := len(ordered) - includedPatterns; remaining > 0 {
-		var suffix string
-		if zh {
-			suffix = fmt.Sprintf("等 %d 项", len(ordered))
-		} else {
-			suffix = fmt.Sprintf("+%d more", remaining)
-		}
-		sepW := 0
-		if len(terms) > 0 {
-			sepW = displayWidth(sep)
-		}
-		terms = append(terms, suffix)
-		usedWidth += sepW + displayWidth(suffix)
-		allJoinedLower += " " + strings.ToLower(suffix)
 	}
 
 	// CodeGraph 未覆盖子包/导出入口反哺（克制配额、严控整列总宽），实现盲查 1 跳命中模块页。
@@ -420,9 +420,10 @@ func sanitizeModuleSignalTerm(raw string) string {
 		"\t", " ",
 		"|", "/",
 		"`", "",
-		"](", "] (",
 	).Replace(raw)
 	s = strings.Join(strings.Fields(s), " ")
+	// 在剥离反引号与折叠空白后再执行 `](` 拆散，杜绝 ``Tag `[v1]`(legacy)`` 在单趟替换中合成非法链接。
+	s = strings.ReplaceAll(s, "](", "] (")
 	return strings.TrimSpace(s)
 }
 

@@ -479,3 +479,326 @@ func TestModuleEnrichmentByteDeterministicAcrossRepeatedRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestBlindReviewP1_1_SanitizeModuleSignalTermPreventsBacktickSynthesizedLinks(t *testing.T) {
+	require.Equal(t, "Tag [v1] (legacy)", sanitizeModuleSignalTerm("Tag `[v1]`(legacy)"))
+	require.Equal(t, "Header [X-Auth] (optional)", sanitizeModuleSignalTerm("Header `[X-Auth]`(optional)"))
+	require.Equal(t, "[bad] (missing.md)/", sanitizeModuleSignalTerm("`[bad]`(missing.md)/"))
+	require.NotContains(t, sanitizeModuleSignalTerm("a]`(`b)"), "](")
+
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	biz := domain.NewPattern("b-link", "Base Rule", domain.CategoryBusiness)
+	biz.ScopePath = "pkg/auth"
+	biz.UpdatedAt = fixedTime
+	biz.SetDescription("Base auth boundary.")
+	biz.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "pkg/auth/base.go", Line: 10, Symbol: "CheckBase", Kind: "function"}}
+
+	rel := domain.NewPattern("m-link", "Tag `[v1]`(legacy)", domain.CategoryMiddleware)
+	rel.ScopePath = "pkg/auth"
+	rel.UpdatedAt = fixedTime
+	rel.SetDescription("Cross-category pattern whose title contains backtick-separated link tokens.")
+	rel.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "pkg/auth/tag.go", Line: 10, Kind: "function"}}
+
+	nav := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "pkg/auth/base.go", Language: "go"},
+			{Path: "pkg/auth/tag.go", Language: "go"},
+			{Path: "pkg/auth/`[bad]`(missing.md)/entry.go", Language: "go"},
+			{Path: "pkg/auth/normal/entry.go", Language: "go"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "n1", Kind: "struct", Name: "BadDirEntry", Path: "pkg/auth/`[bad]`(missing.md)/entry.go", Line: 5, Exported: true, CrossFileInDegree: 4},
+			{ID: "n2", Kind: "struct", Name: "NormalEntry", Path: "pkg/auth/normal/entry.go", Line: 5, Exported: true, CrossFileInDegree: 2},
+		},
+	}
+
+	patterns := []domain.Pattern{*biz, *rel}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			outDir := t.TempDir()
+			builder := newPlanBuilder(skills.NewLoader(locale))
+			plan, err := builder.Build(outDir, verifiedKnowledgeSnapshot{
+				RenderProfile: &domain.ProjectProfile{ProjectName: "p1-1", Language: "go", GeneratedAt: "2026-06-01 12:00:00"},
+				Patterns:      patterns,
+			}, generationSummary{}, PlanOptions{
+				ProjectName: "p1-1",
+				Language:    "go",
+				Navigation:  nav,
+			})
+			require.NoError(t, err)
+			require.NoError(t, skillgen.NewRenderer(skills.NewLoader(locale)).Render(context.Background(), plan))
+
+			skillMD := readGeneratedFile(t, outDir, "SKILL.md")
+			require.NotContains(t, skillMD, "[v1](legacy)")
+			require.NotContains(t, skillMD, "[bad](missing.md)")
+			require.NoError(t, skilloutput.AuditReadiness(outDir, skilloutput.ReadinessRequirements{
+				ExpectedFiles: []string{"SKILL.md", "references/modules/pkg-auth.md"},
+			}))
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, patterns)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
+}
+
+func TestBlindReviewP1_2_PickTopExportedSymbolsStrictWeakOrderDeterminism(t *testing.T) {
+	c := rankedExportedCandidate{filePath: "mod/sub/00_b.go", relPath: "00_b.go", line: 10, name: "Mango", score: 10, inDegree: 0}
+	a := rankedExportedCandidate{filePath: "mod/sub/a.go", relPath: "a.go", line: 10, name: "Zebra", score: 10, inDegree: 0}
+	b := rankedExportedCandidate{filePath: "mod/sub/a.go", relPath: "a.go", line: 20, name: "Apple", score: 10, inDegree: 0}
+
+	perms := [][]rankedExportedCandidate{
+		{c, a, b},
+		{c, b, a},
+		{a, c, b},
+		{a, b, c},
+		{b, c, a},
+		{b, a, c},
+	}
+
+	for _, preferDistinct := range []bool{false, true} {
+		var baseline []rankedExportedCandidate
+		for i, perm := range perms {
+			in := append([]rankedExportedCandidate(nil), perm...)
+			got := pickTopExportedSymbols(in, 2, preferDistinct)
+			require.Len(t, got, 2)
+			require.Equal(t, "Mango", got[0].name)
+			require.Equal(t, "Zebra", got[1].name)
+			if i == 0 {
+				baseline = got
+			} else {
+				require.Equal(t, baseline, got, "strict total order must produce identical picks for every input permutation")
+			}
+		}
+	}
+}
+
+func TestBlindReviewP1_3_AccessorEntriesRetainedAndParentHeatFolded(t *testing.T) {
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	// 场景 A：多语言纯 get*/set*/is*/has* 函数式文件不丢失，高入度保持高分，0 入度仅降权。
+	flatBiz := domain.NewPattern("b-acc", "Auth Entry", domain.CategoryBusiness)
+	flatBiz.ScopePath = "pkg/access"
+	flatBiz.UpdatedAt = fixedTime
+	flatBiz.SetDescription("Base auth module.")
+	flatBiz.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "pkg/access/base.go", Line: 5, Symbol: "InitAuth", Kind: "function"}}
+
+	// 场景 B：多子包中容器类型的 Get* 方法热度必须折叠进父类型，保证 GetCertLogic 排在低热度子包之前。
+	subBiz := domain.NewPattern("b-sub", "Base Sub", domain.CategoryBusiness)
+	subBiz.ScopePath = "pkg/logic"
+	subBiz.UpdatedAt = fixedTime
+	subBiz.SetDescription("Covered subpackage.")
+	subBiz.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "pkg/logic/covered/entry.go", Line: 5, Symbol: "CoveredEntry", Kind: "struct"}}
+
+	nav := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "pkg/access/base.go", Language: "go"},
+			{Path: "pkg/access/permissions.ts", Language: "typescript"},
+			{Path: "pkg/access/queries.py", Language: "python"},
+			{Path: "pkg/access/mixed.go", Language: "go"},
+			{Path: "pkg/access/boilerplate.go", Language: "go"},
+			{Path: "pkg/logic/covered/entry.go", Language: "go"},
+			{Path: "pkg/logic/certquery/get_cert.go", Language: "go"},
+			{Path: "pkg/logic/lowheat/helper.go", Language: "go"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "ts-1", Kind: "function", Name: "isAuthorized", Path: "pkg/access/permissions.ts", Line: 5, Exported: true, CrossFileInDegree: 20},
+			{ID: "ts-2", Kind: "function", Name: "hasPermission", Path: "pkg/access/permissions.ts", Line: 15, Exported: true, CrossFileInDegree: 12},
+			{ID: "py-1", Kind: "function", Name: "get_order_by_id", Path: "pkg/access/queries.py", Line: 5, Exported: true, CrossFileInDegree: 0},
+			// 同文件均为 inDeg=0：非 accessor 函数应排在 accessor 函数之前。
+			{ID: "mx-1", Kind: "function", Name: "GetCacheKey", Path: "pkg/access/mixed.go", Line: 5, Exported: true, CrossFileInDegree: 0},
+			{ID: "mx-2", Kind: "function", Name: "VerifyToken", Path: "pkg/access/mixed.go", Line: 15, Exported: true, CrossFileInDegree: 0},
+			// 未折叠裸方法：纯样板方法被过滤，有业务语义的高入度 Get* 方法保留。
+			{ID: "bp-1", Kind: "method", Name: "String", Parent: "ExternalType", Path: "pkg/access/boilerplate.go", Line: 5, Exported: true, CrossFileInDegree: 9},
+			{ID: "bp-2", Kind: "method", Name: "Error", Parent: "ExternalType", Path: "pkg/access/boilerplate.go", Line: 10, Exported: true, CrossFileInDegree: 9},
+			{ID: "bp-3", Kind: "method", Name: "GetCertDetail", Parent: "ExternalType", Path: "pkg/access/boilerplate.go", Line: 15, Exported: true, CrossFileInDegree: 6},
+			// 多子包：GetCertLogic 自身 inDeg=0，靠 GetCert(inDeg=15) 折叠热度反超 lowheat(inDeg=2)。
+			{ID: "cq-s", Kind: "struct", Name: "GetCertLogic", Path: "pkg/logic/certquery/get_cert.go", Line: 5, Exported: true, CrossFileInDegree: 0},
+			{ID: "cq-m", Kind: "method", Name: "GetCert", Parent: "GetCertLogic", ParentKind: "struct", Path: "pkg/logic/certquery/get_cert.go", Line: 12, Exported: true, CrossFileInDegree: 15},
+			{ID: "lh-s", Kind: "struct", Name: "LowHeatSvc", Path: "pkg/logic/lowheat/helper.go", Line: 5, Exported: true, CrossFileInDegree: 2},
+		},
+	}
+
+	modules := buildBusinessModuleViews([]domain.Pattern{*flatBiz, *subBiz}, nav, "zh-CN")
+	require.Len(t, modules, 2)
+
+	var accessMod, logicMod businessModuleGroup
+	for _, m := range modules {
+		if m.SourcePath == "pkg/access" {
+			accessMod = m
+		} else if m.SourcePath == "pkg/logic" {
+			logicMod = m
+		}
+	}
+
+	byLabel := make(map[string]moduleCodeGraphEntry)
+	for _, e := range accessMod.UncoveredIndex.Entries {
+		byLabel[e.Label] = e
+	}
+	require.Contains(t, byLabel, "permissions.ts")
+	require.Equal(t, "isAuthorized", byLabel["permissions.ts"].Symbols[0].Name)
+	require.Contains(t, byLabel, "queries.py")
+	require.Equal(t, "get_order_by_id", byLabel["queries.py"].Symbols[0].Name)
+	require.Contains(t, byLabel, "mixed.go")
+	require.Equal(t, "VerifyToken", byLabel["mixed.go"].Symbols[0].Name)
+	require.Contains(t, byLabel, "boilerplate.go")
+	require.Len(t, byLabel["boilerplate.go"].Symbols, 1)
+	require.Equal(t, "GetCertDetail", byLabel["boilerplate.go"].Symbols[0].Name)
+
+	require.True(t, logicMod.UncoveredIndex.BySubpackage)
+	require.Len(t, logicMod.UncoveredIndex.Entries, 2)
+	require.Equal(t, "certquery/", logicMod.UncoveredIndex.Entries[0].Label)
+	require.Equal(t, "GetCertLogic", logicMod.UncoveredIndex.Entries[0].Symbols[0].Name)
+	require.Greater(t, logicMod.UncoveredIndex.Entries[0].Score, logicMod.UncoveredIndex.Entries[1].Score)
+}
+
+func TestBlindReviewP1_4_SnakeCaseFactoryFoldsIntoPascalCaseContainer(t *testing.T) {
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	biz := domain.NewPattern("b-fac", "Base Rule", domain.CategoryBusiness)
+	biz.ScopePath = "pkg/security"
+	biz.UpdatedAt = fixedTime
+	biz.SetDescription("Base security module.")
+	biz.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "pkg/security/base.go", Line: 5, Symbol: "BaseCheck", Kind: "function"}}
+
+	nav := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: "pkg/security/base.go", Language: "go"},
+			{Path: "pkg/security/rate_guard.py", Language: "python"},
+			{Path: "pkg/security/key_store.rs", Language: "rust"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "py-c", Kind: "class", Name: "RateGuard", Path: "pkg/security/rate_guard.py", Line: 5, Exported: true, CrossFileInDegree: 0},
+			{ID: "py-f", Kind: "function", Name: "create_rate_guard", Path: "pkg/security/rate_guard.py", Line: 20, Exported: true, CrossFileInDegree: 5},
+			{ID: "rs-s", Kind: "struct", Name: "KeyStore", Path: "pkg/security/key_store.rs", Line: 5, Exported: true, CrossFileInDegree: 0},
+			{ID: "rs-f", Kind: "function", Name: "new_key_store", Path: "pkg/security/key_store.rs", Line: 20, Exported: true, CrossFileInDegree: 6},
+		},
+	}
+
+	modules := buildBusinessModuleViews([]domain.Pattern{*biz}, nav, "en-US")
+	require.Len(t, modules, 1)
+	require.Len(t, modules[0].UncoveredIndex.Entries, 2)
+
+	// key_store.rs 折叠了 new_key_store(inDeg=6) 排第一，rate_guard.py 折叠了 create_rate_guard(inDeg=5) 排第二，且均不重复输出工厂函数。
+	first := modules[0].UncoveredIndex.Entries[0]
+	require.Equal(t, "key_store.rs", first.Label)
+	require.Len(t, first.Symbols, 1)
+	require.Equal(t, "KeyStore", first.Symbols[0].Name)
+	require.Equal(t, "KeyStore", first.SignalToken)
+
+	second := modules[0].UncoveredIndex.Entries[1]
+	require.Equal(t, "rate_guard.py", second.Label)
+	require.Len(t, second.Symbols, 1)
+	require.Equal(t, "RateGuard", second.Symbols[0].Name)
+	require.Equal(t, "RateGuard", second.SignalToken)
+	require.True(t, isFactoryOfType("create_rate_guard", "RateGuard"))
+	require.True(t, isFactoryOfType("new_key_store", "KeyStore"))
+}
+
+func TestBlindReviewP1_5_MultilineUtilsPatternNameAnchorMatchesAuditReadiness(t *testing.T) {
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	biz := domain.NewPattern("b-ml", "Core Filter", domain.CategoryBusiness)
+	biz.ScopePath = "server/middleware"
+	biz.UpdatedAt = fixedTime
+	biz.SetDescription("Core middleware filter.")
+	biz.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "server/middleware/core.go", Line: 10, Symbol: "CoreFilter", Kind: "function"}}
+
+	u1 := domain.NewPattern("u-ml-1", "Format\nHelper", domain.CategoryUtils)
+	u1.ScopePath = "server/middleware"
+	u1.UpdatedAt = fixedTime
+	u1.SetDescription("Formats middleware log payload.")
+	u1.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "server/middleware/format.go", Line: 10, Symbol: "FormatPayload", Kind: "function"}}
+
+	u2 := domain.NewPattern("u-ml-2", "Line1\r\nLine2", domain.CategoryUtils)
+	u2.ScopePath = "server/middleware"
+	u2.UpdatedAt = fixedTime
+	u2.SetDescription("Normalizes multiline header.")
+	u2.EvidenceLocations = []domain.PatternEvidenceLocation{{Path: "server/middleware/header.go", Line: 12, Symbol: "NormalizeHeader", Kind: "function"}}
+
+	patterns := []domain.Pattern{*biz, *u1, *u2}
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		t.Run(locale, func(t *testing.T) {
+			svc := newGeneratorService(&mocks.MockPatternRepository{
+				GetAllFn: func(context.Context) ([]domain.Pattern, error) { return patterns, nil },
+			}, &mocks.MockProjectProfileRepository{}, skills.NewLoader(locale), &mocks.MockConfigReader{
+				ProjectCfg: config.ProjectConfig{Name: "ml-demo", Language: "go"},
+			})
+			outDir := t.TempDir()
+			require.NoError(t, svc.GenerateSkills(context.Background(), outDir))
+
+			moduleMD := readGeneratedFile(t, outDir, "references", "modules", "server-middleware.md")
+			require.Contains(t, moduleMD, "../patterns/utils.md#format-helper")
+			require.Contains(t, moduleMD, "../patterns/utils.md#line1-line2")
+			require.NotContains(t, moduleMD, "#formathelper")
+
+			require.NoError(t, skilloutput.AuditReadiness(outDir, skilloutput.ReadinessRequirements{
+				ExpectedFiles: []string{"SKILL.md", "references/modules/server-middleware.md", "references/patterns/utils.md"},
+			}))
+			audit := skilloutput.AuditGeneratedQuality(outDir, nil, patterns)
+			require.Zero(t, audit.BrokenLinks)
+			require.Zero(t, audit.BrokenAnchors)
+		})
+	}
+}
+
+func TestBlindReviewP2_CleanupInvariants(t *testing.T) {
+	// P2-2: “等 N 项” / “+N more” 必须紧跟在业务模式之后、跨分类信号之前。
+	modForOrder := businessModuleGroup{
+		Slug:       "pkg-order",
+		Title:      "pkg/order",
+		SourcePath: "pkg/order",
+		Items: []patternRenderModel{
+			{Pattern: *domain.NewPattern("b1", "订单创建校验", domain.CategoryBusiness)},
+			{Pattern: *domain.NewPattern("b2", "订单取消回滚", domain.CategoryBusiness)},
+			{Pattern: *domain.NewPattern("b3", "订单超时关单", domain.CategoryBusiness)},
+		},
+		RelatedPatterns: []moduleRelatedPattern{
+			{Name: "Order Auth Guard", Category: "middleware", PrimarySymbol: "OrderAuthGuard"},
+		},
+	}
+	zhSig := summarizeModuleSignals(modForOrder, "zh-CN")
+	enSig := summarizeModuleSignals(modForOrder, "en-US")
+	require.Greater(t, strings.Index(zhSig, "OrderAuthGuard"), strings.Index(zhSig, "等 3 项"), "zh count suffix must precede related signals: %q", zhSig)
+	require.Greater(t, strings.Index(enSig, "OrderAuthGuard"), strings.Index(enSig, "+1 more"), "en count suffix must precede related signals: %q", enSig)
+
+	// P2-3 & P2-4: 过滤多语言生成文件 + 统一反斜杠路径归一化 + 全部子包已覆盖仅剩根文件时 BySubpackage 退回 false。
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	biz := domain.NewPattern("b-root", "Covered Both Subpkgs", domain.CategoryBusiness)
+	biz.ScopePath = "pkg/multi"
+	biz.UpdatedAt = fixedTime
+	biz.SetDescription("Covers suba and subb.")
+	biz.EvidenceLocations = []domain.PatternEvidenceLocation{
+		{Path: "pkg/multi/suba/a.go", Line: 5, Symbol: "SubA", Kind: "struct"},
+		{Path: "pkg/multi/subb/b.go", Line: 5, Symbol: "SubB", Kind: "struct"},
+		{Path: "pkg/multi/covered_root.go", Line: 5, Symbol: "CoveredRoot", Kind: "struct"},
+	}
+
+	nav := &codegraph.Index{
+		Files: []codegraph.File{
+			{Path: `pkg\multi\suba\a.go`, Language: "go"},
+			{Path: `pkg\multi\subb\b.go`, Language: "go"},
+			{Path: `pkg\multi\covered_root.go`, Language: "go"},
+			{Path: `pkg\multi\uncovered_root.go`, Language: "go"},
+			{Path: "pkg/multi/service_pb2.py", Language: "python"},
+			{Path: "pkg/multi/service_pb2_grpc.py", Language: "python"},
+			{Path: "pkg/multi/schema.pb.ts", Language: "typescript"},
+			{Path: "pkg/multi/form.designer.cs", Language: "csharp"},
+			{Path: "pkg/multi/model.g.dart", Language: "dart"},
+		},
+		Nodes: []codegraph.Node{
+			{ID: "cr", Kind: "struct", Name: "CoveredRoot", Path: `pkg\multi\covered_root.go`, Line: 5, Exported: true, CrossFileInDegree: 5},
+			{ID: "ur", Kind: "struct", Name: "UncoveredRootSvc", Path: `pkg\multi\uncovered_root.go`, Line: 5, Exported: true, CrossFileInDegree: 4},
+			{ID: "gen1", Kind: "class", Name: "Pb2Stub", Path: "pkg/multi/service_pb2.py", Line: 5, Exported: true, CrossFileInDegree: 10},
+			{ID: "gen2", Kind: "class", Name: "GrpcStub", Path: "pkg/multi/service_pb2_grpc.py", Line: 5, Exported: true, CrossFileInDegree: 10},
+			{ID: "gen3", Kind: "class", Name: "PbTsStub", Path: "pkg/multi/schema.pb.ts", Line: 5, Exported: true, CrossFileInDegree: 10},
+			{ID: "gen4", Kind: "class", Name: "DesignerStub", Path: "pkg/multi/form.designer.cs", Line: 5, Exported: true, CrossFileInDegree: 10},
+			{ID: "gen5", Kind: "class", Name: "DartGenStub", Path: "pkg/multi/model.g.dart", Line: 5, Exported: true, CrossFileInDegree: 10},
+		},
+	}
+
+	modules := buildBusinessModuleViews([]domain.Pattern{*biz}, nav, "zh-CN")
+	require.Len(t, modules, 1)
+	require.False(t, modules[0].UncoveredIndex.BySubpackage, "when all subpackages are covered and only root files remain, BySubpackage must fall back to false")
+	require.Len(t, modules[0].UncoveredIndex.Entries, 1)
+	require.Equal(t, "uncovered_root.go", modules[0].UncoveredIndex.Entries[0].Label)
+	require.Equal(t, "UncoveredRootSvc", modules[0].UncoveredIndex.Entries[0].Symbols[0].Name)
+}

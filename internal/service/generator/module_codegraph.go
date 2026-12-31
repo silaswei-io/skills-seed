@@ -53,14 +53,12 @@ type moduleCodeGraphMetrics struct {
 }
 
 type rankedExportedCandidate struct {
-	name      string
-	relPath   string
-	filePath  string
-	line      int
-	score     int
-	inDegree  int
-	isType    bool
-	isFactory bool
+	name     string
+	relPath  string
+	filePath string
+	line     int
+	score    int
+	inDegree int
 }
 
 // populateModuleCodeGraphIndexes 基于已有 opts.Navigation（.codegraph 索引）为每个业务模块补全
@@ -98,7 +96,7 @@ func buildModuleCodeGraphMetrics(nav *codegraph.Index) moduleCodeGraphMetrics {
 
 	fileSet := make(map[string]bool, len(nav.Files))
 	for _, f := range nav.Files {
-		norm := cleanCodeGraphRelPath(f.Path)
+		norm := pathx.CleanRelative(f.Path)
 		if isEligibleModuleCodeGraphFile(norm) {
 			fileSet[norm] = true
 		}
@@ -106,7 +104,7 @@ func buildModuleCodeGraphMetrics(nav *codegraph.Index) moduleCodeGraphMetrics {
 
 	nodeByID := make(map[string]codegraph.Node, len(nav.Nodes))
 	for _, n := range nav.Nodes {
-		norm := cleanCodeGraphRelPath(n.Path)
+		norm := pathx.CleanRelative(n.Path)
 		if n.ID != "" {
 			nodeByID[n.ID] = n
 		}
@@ -138,8 +136,8 @@ func buildModuleCodeGraphMetrics(nav *codegraph.Index) moduleCodeGraphMetrics {
 	}
 
 	for _, dep := range nav.Dependencies {
-		src := cleanCodeGraphRelPath(dep.Source)
-		dst := cleanCodeGraphRelPath(dep.Target)
+		src := pathx.CleanRelative(dep.Source)
+		dst := pathx.CleanRelative(dep.Target)
 		if src == "" || dst == "" || src == dst {
 			continue
 		}
@@ -164,8 +162,8 @@ func buildModuleCodeGraphMetrics(nav *codegraph.Index) moduleCodeGraphMetrics {
 		if !srcOK || !dstOK {
 			continue
 		}
-		srcPath := cleanCodeGraphRelPath(src.Path)
-		dstPath := cleanCodeGraphRelPath(dst.Path)
+		srcPath := pathx.CleanRelative(src.Path)
+		dstPath := pathx.CleanRelative(dst.Path)
 		if srcPath == "" || dstPath == "" || srcPath == dstPath {
 			continue
 		}
@@ -197,7 +195,7 @@ func assignFilesToLongestModulePrefix(modules []businessModuleGroup, files []str
 	owned := make([][]string, len(modules))
 	validPrefixes := make([]string, len(modules))
 	for i, mod := range modules {
-		p := cleanCodeGraphRelPath(mod.SourcePath)
+		p := pathx.CleanRelative(mod.SourcePath)
 		if p == "" || p == "general" || p == "root" {
 			continue
 		}
@@ -224,7 +222,7 @@ func assignFilesToLongestModulePrefix(modules []businessModuleGroup, files []str
 }
 
 func buildSingleModuleCodeGraphIndex(module businessModuleGroup, files []string, metrics moduleCodeGraphMetrics) moduleCodeGraphIndex {
-	modPrefix := cleanCodeGraphRelPath(module.SourcePath)
+	modPrefix := pathx.CleanRelative(module.SourcePath)
 	if modPrefix == "" || len(files) == 0 {
 		return moduleCodeGraphIndex{}
 	}
@@ -319,6 +317,17 @@ func buildSingleModuleCodeGraphIndex(module businessModuleGroup, files []string,
 		omitted = len(entries) - moduleCodeGraphMaxEntries
 		entries = entries[:moduleCodeGraphMaxEntries]
 	}
+	// 当全部直属子包均已被覆盖、实际仅剩模块根目录未覆盖文件时，退回扁平文件视图避免误展示子包标题与省略文案。
+	if bySubpackage {
+		hasSubpackageEntry := false
+		for _, entry := range entries {
+			if entry.IsSubpackage {
+				hasSubpackageEntry = true
+				break
+			}
+		}
+		bySubpackage = hasSubpackageEntry
+	}
 	return moduleCodeGraphIndex{
 		BySubpackage: bySubpackage,
 		Entries:      entries,
@@ -330,12 +339,12 @@ func collectModuleCoveredFiles(module businessModuleGroup) map[string]bool {
 	covered := make(map[string]bool)
 	addPattern := func(pat domain.Pattern) {
 		for _, ev := range pat.EvidenceLocations {
-			if p := cleanCodeGraphRelPath(pathx.CleanEvidenceLocationPath(ev.Path)); p != "" {
+			if p := pathx.CleanEvidenceLocationPath(ev.Path); p != "" {
 				covered[p] = true
 			}
 		}
 		if pat.BusinessMethod != nil {
-			if p := cleanCodeGraphRelPath(pathx.CleanEvidenceLocationPath(pat.BusinessMethod.DisplayLocation())); p != "" {
+			if p := pathx.CleanEvidenceLocationPath(pat.BusinessMethod.DisplayLocation()); p != "" {
 				covered[p] = true
 			}
 		}
@@ -419,9 +428,10 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 		}
 
 		// 先识别同文件内已导出容器类型（struct/class/interface/trait/protocol/component），
-		// 以便把同名方法、通用动词方法（如 Handle/Run/Execute）及同文件构造工厂函数（如 NewFoo/createFoo）
-		// 的跨文件引用热度统一聚合回所属入口类型，避免工厂函数反压本体或产生重复项。
+		// 以便把同名方法、通用动词方法（如 Handle/Run/Execute）及同文件构造工厂函数
+		// （含 PascalCase/camelCase 与 Python/Rust snake_case）的跨文件引用热度统一聚合回所属入口类型。
 		typeIdxByLower := make(map[string]int)
+		typeIdxByIdent := make(map[string]int)
 		fileCandidates := make([]rankedExportedCandidate, 0, len(nodes))
 		var standaloneMethods []codegraph.Node
 		var factoryFunctions []codegraph.Node
@@ -452,7 +462,8 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 			}
 
 			isType := isCodeGraphContainerKind(n.Kind)
-			score := scoreCodeGraphCandidate(n.Kind, inDeg, outDeg, fileIn, false)
+			lowPriorityAccessor := n.Kind == "function" && inDeg == 0 && isAccessorPrefixedName(name)
+			score := scoreCodeGraphCandidate(n.Kind, inDeg, outDeg, fileIn, false, lowPriorityAccessor)
 
 			lower := strings.ToLower(name)
 			if existingIdx, dup := typeIdxByLower[lower]; dup && isType {
@@ -470,32 +481,35 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 				line:     n.Line,
 				score:    score,
 				inDegree: inDeg,
-				isType:   isType,
 			})
 			if isType {
 				typeIdxByLower[lower] = idx
+				if ident := canonicalFactoryIdent(name); ident != "" {
+					if _, exists := typeIdxByIdent[ident]; !exists {
+						typeIdxByIdent[ident] = idx
+					}
+				}
 			}
 		}
 
-		// 若构造工厂函数（New<T>/create<T>/make<T>）对应的导出类型 <T> 位于同文件，
+		// 若构造工厂函数（New<T>/create<T>/make<T>/new_<t>/create_<t>/make_<t>）对应的导出类型 <T> 位于同文件，
 		// 将工厂调用热度折叠进 <T>；若 <T> 未导出或不在本文件，则保留该工厂函数为独立导出入口。
 		for _, fn := range factoryFunctions {
 			name := strings.TrimSpace(fn.Name)
 			inDeg := max(fn.CrossFileInDegree, metrics.inCallsByNode[fn.ID])
 			outDeg := metrics.outCallsByNode[fn.ID]
-			if targetIdx, matched := matchFactoryTargetTypeIndex(name, typeIdxByLower); matched {
+			if targetIdx, matched := matchFactoryTargetTypeIndex(name, typeIdxByIdent); matched {
 				fileCandidates[targetIdx].inDegree += inDeg
 				fileCandidates[targetIdx].score += inDeg*10 + min(outDeg, 10)*2
 				continue
 			}
 			fileCandidates = append(fileCandidates, rankedExportedCandidate{
-				name:      name,
-				relPath:   relPath,
-				filePath:  f,
-				line:      fn.Line,
-				score:     scoreCodeGraphCandidate(fn.Kind, inDeg, outDeg, fileIn, true),
-				inDegree:  inDeg,
-				isFactory: true,
+				name:     name,
+				relPath:  relPath,
+				filePath: f,
+				line:     fn.Line,
+				score:    scoreCodeGraphCandidate(fn.Kind, inDeg, outDeg, fileIn, true, false),
+				inDegree: inDeg,
 			})
 		}
 
@@ -508,7 +522,8 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 				parent = ""
 			}
 
-			// 若方法属于同文件已导出的容器类型，把其跨文件热度并入父类型，避免生成 Handle/同名方法重复项。
+			// 先完成方法向同文件已导出父类型的热度折叠（含 Get*/Set*/Is*/Has* 与 Handle 等业务方法），
+			// 再仅对未折叠的裸方法过滤纯样板方法（String/Error/toString/hashCode/equals/__str__/__repr__）。
 			if parent != "" {
 				if parentIdx, ok := typeIdxByLower[strings.ToLower(parent)]; ok {
 					fileCandidates[parentIdx].inDegree += inDeg
@@ -517,7 +532,7 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 				}
 			}
 
-			if isTrivialCodeGraphMethodName(name) {
+			if isBoilerplateMethodName(name) {
 				continue
 			}
 			displayName := name
@@ -527,12 +542,13 @@ func collectExportedCandidates(files []string, relPrefix string, metrics moduleC
 				}
 				displayName = parent + "." + name
 			}
+			lowPriorityAccessor := inDeg == 0 && isAccessorPrefixedName(name)
 			fileCandidates = append(fileCandidates, rankedExportedCandidate{
 				name:     displayName,
 				relPath:  relPath,
 				filePath: f,
 				line:     m.Line,
-				score:    scoreCodeGraphCandidate(m.Kind, inDeg, outDeg, fileIn, false),
+				score:    scoreCodeGraphCandidate(m.Kind, inDeg, outDeg, fileIn, false, lowPriorityAccessor),
 				inDegree: inDeg,
 			})
 		}
@@ -546,6 +562,7 @@ func pickTopExportedSymbols(candidates []rankedExportedCandidate, limit int, pre
 	if len(candidates) == 0 || limit <= 0 {
 		return nil
 	}
+	// 严格全序比较（score DESC -> inDegree DESC -> filePath ASC -> line ASC -> name ASC），杜绝非传递比较环。
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].score != candidates[j].score {
 			return candidates[i].score > candidates[j].score
@@ -553,13 +570,13 @@ func pickTopExportedSymbols(candidates []rankedExportedCandidate, limit int, pre
 		if candidates[i].inDegree != candidates[j].inDegree {
 			return candidates[i].inDegree > candidates[j].inDegree
 		}
-		if candidates[i].filePath == candidates[j].filePath && candidates[i].line != candidates[j].line {
+		if candidates[i].filePath != candidates[j].filePath {
+			return candidates[i].filePath < candidates[j].filePath
+		}
+		if candidates[i].line != candidates[j].line {
 			return candidates[i].line < candidates[j].line
 		}
-		if candidates[i].name != candidates[j].name {
-			return candidates[i].name < candidates[j].name
-		}
-		return candidates[i].relPath < candidates[j].relPath
+		return candidates[i].name < candidates[j].name
 	})
 
 	selected := make([]rankedExportedCandidate, 0, limit)
@@ -606,7 +623,7 @@ func pickTopExportedSymbols(candidates []rankedExportedCandidate, limit int, pre
 	return selected
 }
 
-func scoreCodeGraphCandidate(kind string, inDeg, outDeg, fileIn int, isFactory bool) int {
+func scoreCodeGraphCandidate(kind string, inDeg, outDeg, fileIn int, isFactory, lowPriorityAccessor bool) int {
 	kindWeight := 4
 	switch kind {
 	case "route", "component":
@@ -614,13 +631,20 @@ func scoreCodeGraphCandidate(kind string, inDeg, outDeg, fileIn int, isFactory b
 	case "struct", "class", "interface", "trait", "protocol":
 		kindWeight = 10
 	case "function":
-		if isFactory {
+		switch {
+		case lowPriorityAccessor:
+			kindWeight = 3
+		case isFactory:
 			kindWeight = 6
-		} else {
+		default:
 			kindWeight = 9
 		}
 	case "method":
-		kindWeight = 5
+		if lowPriorityAccessor {
+			kindWeight = 2
+		} else {
+			kindWeight = 5
+		}
 	}
 	return inDeg*10 + min(outDeg, 10)*2 + min(fileIn, 8)*3 + kindWeight
 }
@@ -639,20 +663,14 @@ func isExcludedCodeGraphEntryNode(path string, n codegraph.Node, graphIn, fileIn
 		CrossFileInDegree:        max(n.CrossFileInDegree, graphIn),
 		FileHasExternalImporters: fileIn > 0,
 	}
-	if sourcecode.IsProcessEntrypointSymbol(path, sym) || sourcecode.IsStandaloneScriptEntrypointSymbol(path, sym) {
-		return true
-	}
-	if (n.Kind == "function" || n.Kind == "method") && isTrivialCodeGraphMethodName(n.Name) {
-		return true
-	}
-	return false
+	return sourcecode.IsProcessEntrypointSymbol(path, sym) || sourcecode.IsStandaloneScriptEntrypointSymbol(path, sym)
 }
 
 func isEligibleModuleCodeGraphFile(path string) bool {
 	if path == "" || path == "." || path == ".." || strings.HasPrefix(path, "../") {
 		return false
 	}
-	if sourcecode.DeterministicExcludeReason(path) != "" {
+	if sourcecode.DeterministicExcludeReason(path) != "" || sourcecode.IsContractOrGeneratedEvidencePath(path) {
 		return false
 	}
 	if sourcecode.IsDocument(path) || sourcecode.IsProcedureSource(path) || sourcecode.IsDeclarativeContractOrTemplate(path) {
@@ -692,16 +710,22 @@ func isLikelyFactoryFunctionName(name string) bool {
 	return false
 }
 
-func matchFactoryTargetTypeIndex(fnName string, typeIdxByLower map[string]int) (int, bool) {
+// canonicalFactoryIdent 将符号名归一化为去下划线小写键，使 snake_case 工厂函数
+// （如 Python create_rate_guard、Rust new_key_store）可准确折叠回 PascalCase 类型（RateGuard、KeyStore）。
+func canonicalFactoryIdent(raw string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "_", "")
+}
+
+func matchFactoryTargetTypeIndex(fnName string, typeIdxByIdent map[string]int) (int, bool) {
 	fn := strings.ToLower(strings.TrimSpace(fnName))
-	if fn == "" || len(typeIdxByLower) == 0 {
+	if fn == "" || len(typeIdxByIdent) == 0 {
 		return 0, false
 	}
 	for _, prefix := range []string{"new_", "create_", "make_", "new", "create", "make"} {
 		if strings.HasPrefix(fn, prefix) {
-			target := strings.TrimPrefix(fn, prefix)
+			target := canonicalFactoryIdent(strings.TrimPrefix(fn, prefix))
 			if target != "" {
-				if idx, ok := typeIdxByLower[target]; ok {
+				if idx, ok := typeIdxByIdent[target]; ok {
 					return idx, true
 				}
 			}
@@ -712,12 +736,12 @@ func matchFactoryTargetTypeIndex(fnName string, typeIdxByLower map[string]int) (
 
 func isFactoryOfType(fnName, typeName string) bool {
 	fn := strings.ToLower(strings.TrimSpace(fnName))
-	ty := strings.ToLower(strings.TrimSpace(typeName))
-	if fn == "" || ty == "" || fn == ty {
+	ty := canonicalFactoryIdent(typeName)
+	if fn == "" || ty == "" || canonicalFactoryIdent(fn) == ty {
 		return false
 	}
-	for _, prefix := range []string{"new", "new_", "create", "create_", "make", "make_"} {
-		if fn == prefix+ty {
+	for _, prefix := range []string{"new_", "create_", "make_", "new", "create", "make"} {
+		if strings.HasPrefix(fn, prefix) && canonicalFactoryIdent(strings.TrimPrefix(fn, prefix)) == ty {
 			return true
 		}
 	}
@@ -728,7 +752,7 @@ func isGenericEntryMethodName(name string) bool {
 	return genericModuleSignalSymbols[strings.ToLower(strings.TrimSpace(name))]
 }
 
-func isTrivialCodeGraphMethodName(name string) bool {
+func isBoilerplateMethodName(name string) bool {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return true
@@ -737,6 +761,14 @@ func isTrivialCodeGraphMethodName(name string) bool {
 	case "String", "GoString", "Error", "TableName", "Reset", "ProtoMessage", "Descriptor",
 		"toString", "hashCode", "equals", "__str__", "__repr__":
 		return true
+	}
+	return false
+}
+
+func isAccessorPrefixedName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
 	}
 	lower := strings.ToLower(trimmed)
 	for _, prefix := range []string{"get", "set", "is", "has"} {
@@ -748,16 +780,4 @@ func isTrivialCodeGraphMethodName(name string) bool {
 		}
 	}
 	return false
-}
-
-func cleanCodeGraphRelPath(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	cleaned := strings.Trim(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(trimmed)), "./"), "/")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return ""
-	}
-	return cleaned
 }
