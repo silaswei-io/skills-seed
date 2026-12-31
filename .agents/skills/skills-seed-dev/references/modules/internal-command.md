@@ -26,3 +26,14 @@
 **已验证入口**: `internal/command/rule/command.go:49` - Cmd
 
 ---
+
+## 未覆盖子包与导出入口（CodeGraph）
+
+以下直属子包与入口尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `commandutil/` — `ConsoleStepRunner`（`console_step_runner.go`）、`LockConfiguredMode`（`state.go`）
+- `auth/` — `RunInteractiveWizard`（`command.go`）、`Cmd`（`command.go`）
+- `workflow/` — `Cmd`（`command.go`）
+- `update/` — `Cmd`（`command.go`）、`Updater`（`command.go`）
+- `workspace/` — `Cmd`（`command.go`）、`Dependencies`（`command.go`）
+- `status/` — `Cmd`（`command.go`）

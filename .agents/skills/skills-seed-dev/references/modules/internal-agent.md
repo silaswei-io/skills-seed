@@ -32,3 +32,20 @@
 **已验证入口**: `internal/agent/retry.go:193` - RunRetryingCall
 
 ---
+
+## 未覆盖子包与导出入口（CodeGraph）
+
+以下直属子包与入口尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `runtime_task.go` — `RuntimeSlug`、`RuntimeTask`
+- `llm/` — `Agent`（`client.go`）、`GlobalLimiterStatus`（`limiter.go`）
+- `result.go` — `RequireResult`
+- `call_budget.go` — `WithCallBudget`、`CallBudgetLimit`
+- `aicontract/` — `StructuredOutputSchemaWithOptions`（`schema.go`）、`StructuredOutputValidator`（`validate.go`）
+- `reasoning_effort.go` — `WithMinimumReasoningEffort`、`EffectiveReasoningEffort`
+- `types.go` — `AnalyzeCurrentCodebaseBatchRequest`、`AnalyzeCurrentDeltaBatchRequest`
+- `runtime_label.go` — `RuntimePromptInputPrefix`、`AnalyzeCurrentCodebaseBatchOperation`
+- `parser/` — `ParseOptimizeContentResult`（`results.go`）、`ContractValidator`（`contract.go`）
+- `diagnostic_error.go` — `NewInvocationDiagnosticError`、`NewResultContractError`
+
+- 另有 8 个未覆盖子包已省略，按需执行 `skills-seed codegraph query` 检索。

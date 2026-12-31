@@ -31,3 +31,18 @@
 **已验证入口**: `internal/service/skilloutput/readiness.go:31` - AuditReadiness
 
 ---
+
+## 未覆盖子包与导出入口（CodeGraph）
+
+以下直属子包与入口尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `workspace/` — `WorkspaceGenerator`（`service.go`）、`WorkspaceGenerateOptions`（`types.go`）
+- `analyzer/` — `AnalyzerService`（`service.go`）、`EngineeringKnowledgeRevisionWithExcludes`（`engineering_knowledge.go`）
+- `generator/` — `GeneratorService`（`service.go`）、`ScanCollector`（`types.go`）
+- `navigation/` — `Hash`（`service.go`）、`SnapshotPath`（`service.go`）
+- `repositoryscopeconfig/` — `KnowledgeScope`（`scope.go`）、`WorkspaceProjectDirs`（`scope.go`）
+- `patternnorm/` — `Service`（`service.go`）、`DefaultAdmissionPolicy`（`types.go`）
+- `learncurrent/` — `EffectiveSemanticMode`（`api.go`）、`PreviewSemanticDryRun`（`semantic_dryrun.go`）
+- `syncflow/` — `ShouldGenerateAfterLearn`（`service.go`）、`Service`（`service.go`）
+- `selfupdate/` — `Service`（`service.go`）、`New`（`service.go`）
+- `knowledge/` — `Reset`（`reset.go`）、`AllScope`（`reset.go`）

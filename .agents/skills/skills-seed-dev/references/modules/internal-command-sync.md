@@ -44,3 +44,9 @@
 - `internal/command/sync/command.go:346` - syncLearn
 
 ---
+
+## 未覆盖导出入口（CodeGraph）
+
+以下同目录文件尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `generate.go` — `RunGenerateWorkspaceRoot`、`RunGenerateChild`

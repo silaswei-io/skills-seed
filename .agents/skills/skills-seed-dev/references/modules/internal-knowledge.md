@@ -42,3 +42,12 @@
 **已验证入口**: `internal/knowledge/verified.go:20` - VerifyProjectKnowledge
 
 ---
+
+## 未覆盖子包与导出入口（CodeGraph）
+
+以下直属子包与入口尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `business.go` — `SplitIdentifierWords`、`TitleFromWords`
+- `patternview/` — `WithSources`（`patternview.go`）、`Relate`（`relation.go`）
+- `maintained/` — `Provider`（`provider.go`）、`WithScopedRules`（`provider.go`）
+- `claim.go` — `ClaimGroups`、`ClaimFromPattern`

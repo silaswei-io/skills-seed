@@ -2,6 +2,24 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.1.1]
+
+> 发布日期：2026-12-31
+
+### 统一模块视图收敛同目录跨分类模式与外层检索反哺
+
+- **模块页紧凑收敛同目录非 `business` 已学模式（零 LLM）**：将 `plan_builder.go` 与 `module_index.go` 统一收口到同一模块视图模型（`buildBusinessModuleViews`），在保持原有 `CategoryBusiness` 正文与标题锚点不变的前提下，自动收集同 `scope_path` 下的活跃非 `business` 模式（如 `middleware`/`api`/`database`/`error`/`utils`），按目标分类模板（`default` ClaimGroup 标题 / `utils` 换行归一化标题）生成精确单行交叉引用（含首个源码位置与高区分度符号、不复制正文），并对称渲染于中英文模块详情页。
+- **跨分类与未覆盖信号受控反哺外层 `SKILL.md`**：将同目录跨分类模式及未覆盖关键入口按总宽预算与安全净化规则（先剥离反引号与折叠空白再拆分 `](`，避免合成断链）反哺进外层 `SKILL.md` 模块知识直达检索表，同时收紧「等 N 项」计数语序，使盲查也能 1 跳直达对应模块页且不撑大 `SKILL.md`。
+
+### 模块页确定性 CodeGraph 未覆盖子包与导出入口补全
+
+- **多语言通用确定性目录补全（零 LLM）**：新增 `internal/service/generator/module_codegraph.go`，仅消费已有 `.codegraph` 导航索引，按最长模块前缀排除独立子模块并过滤已覆盖文件/子包及多语言测试/生成/契约文件，仅对未覆盖项生成克制上限（最多 10 行 + 省略计数）的紧凑入口索引——多直属子目录按直属子包 1 行列出 Top 1–2 导出入口及相对文件，扁平目录按文件 1 行列出核心导出入口；全部动态字段严格走 CommonMark `mdCode`/`mdLinkText`。
+- **热度折叠与严格全序确定性**：跨语言将同文件方法及构造工厂函数（含 `New<T>`/`create<T>`/`make<T>` 与 Python/Rust `snake_case` 工厂 `create_*`/`new_*`/`make_*`）的跨文件引用热度统一折叠回所属导出类型；保留多语言 `get`/`set`/`is`/`has` 业务导出函数与高入度方法（仅 `inDeg == 0` 温和降权并仅过滤未折叠纯样板方法），以严格全序排序保障重复运行字节级确定性。
+
+### `module_pack.go` 多子包轮询保底采样
+
+- **避免大子包垄断采样配额（零额外 LLM 成本）**：在 `internal/service/learncurrent/module_pack.go` 引入 `rebalanceMultiSubpackageRanking`，当单模块包含多个直属子包且候选文件数超出详细采样上限时，先按直属子包 round-robin 各保底 1 个最高分入口文件，剩余配额再按原得分顺序回填，在不放宽文件/字节硬上限、不增加 LLM 费用的前提下显著改善多子包模块覆盖均衡性。
+
 ## [v1.1.0]
 
 > 发布日期：2026-12-30

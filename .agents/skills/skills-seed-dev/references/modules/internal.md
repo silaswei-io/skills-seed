@@ -42,3 +42,21 @@
 - `internal/repositoryscope/scope.go:23` - Scope
 
 ---
+
+## 同目录其他已学模式
+
+同源码目录下归属其他分类的活跃模式，按链接查阅对应分类页：
+
+- `utils` [runtimefiles 统一运行时文件命名与安全片段](../patterns/utils.md#runtimefiles-统一运行时文件命名与安全片段) — `internal/runtimefiles/naming.go:65`（`SafePart`）
+
+## 未覆盖子包与导出入口（CodeGraph）
+
+以下直属子包与入口尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `i18n/` — `Get`（`i18n.go`）、`GetWithParams`（`i18n.go`）
+- `infra/` — `Repository`（`config/repository.go`）、`Layout`（`storage/layout/layout.go`）
+- `terminal/` — `Palette`（`ui/style.go`）、`Diagnostic`（`logger/logger.go`）
+- `utils/` — `CleanEvidenceLocationPath`（`pathx/pathx.go`）、`UniqueNonEmpty`（`stringx/stringx.go`）
+- `runtimecontext/` — `WithSeedPath`（`context.go`）、`SeedPath`（`context.go`）
+- `metadata/` — `HashOrUnavailable`（`metadata.go`）、`SkillsTemplatesHash`（`metadata.go`）
+- `container/` — `Container`（`container.go`）、`NewContainerWithOptions`（`container.go`）

@@ -43,3 +43,16 @@
 - `internal/sourcecode/file_kind.go:316` - IsEngineeringKnowledge
 
 ---
+
+## 同目录其他已学模式
+
+同源码目录下归属其他分类的活跃模式，按链接查阅对应分类页：
+
+- `utils` [符号查找与 kind 兼容规则](../patterns/utils.md#符号查找与-kind-兼容规则) — `internal/sourcecode/symbols.go:273`（`FindSymbol`）
+
+## 未覆盖导出入口（CodeGraph）
+
+以下同目录文件尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `profile_entries.go` — `Verifier`
+- `zero_symbol.go` — `MatchZeroSymbolLineWindow`

@@ -33,3 +33,13 @@
 **已验证入口**: `internal/service/skilloutput/output.go:20` - ReplaceWithinRoot
 
 ---
+
+## 未覆盖导出入口（CodeGraph）
+
+以下同目录文件尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `manifest.go` — `ReadManifest`、`ManifestPath`
+- `symlinks.go` — `ValidateLinkDirs`、`SyncManagedSymlinks`
+- `readiness.go` — `LocalMarkdownLinkTargets`、`AllocateGFMHeadingAnchor`
+- `quality_audit.go` — `QualityAudit`、`AuditGeneratedQuality`
+- `markdown_fence.go` — `DetectCodeFenceStart`、`IsCodeFenceClose`

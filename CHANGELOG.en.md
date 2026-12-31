@@ -2,6 +2,24 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## [v1.1.1]
+
+> Released: 2026-12-31
+
+### Unified Module Views, Cross-Category References & `SKILL.md` Signal Feedback
+
+- **Zero-LLM cross-category references in module pages**: Consolidated `plan_builder.go` and `module_index.go` onto a single module view model (`buildBusinessModuleViews`). While keeping existing `CategoryBusiness` content and heading anchors untouched, each `references/modules/<slug>.md` now gathers active non-`business` patterns under the same `scope_path` (such as `middleware`, `api`, `database`, `error`, and `utils`) into compact single-line cross-references with exact target-template anchors (ClaimGroup headings for `default`, newline-normalized headings for `utils`), primary source locations, and distinctive symbols without duplicating prose, rendered symmetrically in Chinese and English templates.
+- **Width-bounded `SKILL.md` retrieval feedback**: Surfaces high-signal cross-category patterns and uncovered entry hints in the outer `SKILL.md` Module Knowledge Retrieval Table under strict row-width budgets and multi-pass sanitization (splitting `](` after backtick stripping and whitespace normalization to prevent synthesized broken links), with the truncation count placed directly after business titles so blind lookups reach the right module in one hop without bloating `SKILL.md`.
+
+### Deterministic CodeGraph Uncovered Subpackage & Entry Completion
+
+- **Language-agnostic deterministic entry index (zero LLM)**: Added `internal/service/generator/module_codegraph.go` consuming only the existing `.codegraph` navigation index. It assigns files by longest module prefix to avoid duplicating dedicated child modules, filters out already-covered files/subpackages and multilingual test/generated/contract artifacts, and appends a compact capped list (up to 10 lines plus omission notice) of uncovered entries—one line per direct subpackage with Top 1–2 exported entries and relative paths for multi-subpackage modules, or one line per file for flat modules—rendering every dynamic field through CommonMark `mdCode`/`mdLinkText`.
+- **Cross-language heat folding & strict deterministic ordering**: Folds cross-file call heat from same-file methods and factory constructors (including `New<T>`/`create<T>`/`make<T>` and Python/Rust `snake_case` factories via `canonicalFactoryIdent`) into their exported container types; retains exported `get`/`set`/`is`/`has` functions and high-in-degree methods (downweighting only zero-in-degree accessors and filtering only unfolded boilerplate methods), with strict total ordering for byte-level determinism.
+
+### Multi-Subpackage Round-Robin Guarantee in `module_pack.go`
+
+- **Balanced sampling without extra LLM cost**: Added `rebalanceMultiSubpackageRanking` in `internal/service/learncurrent/module_pack.go` so multi-subpackage modules exceeding the detailed sampling limit first guarantee one highest-scoring entry file per direct subpackage via round-robin and then backfill remaining slots in score order—preventing large subpackages from monopolizing sampling quotas without relaxing byte/file caps or adding LLM calls.
+
 ## [v1.1.0]
 
 > Released: 2026-12-30

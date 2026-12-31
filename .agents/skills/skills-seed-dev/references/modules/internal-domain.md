@@ -57,3 +57,20 @@
 - `internal/domain/profile_cleaner.go:207` - moduleIdentityKey
 
 ---
+
+## 未覆盖导出入口（CodeGraph）
+
+以下同目录文件尚未被上方已学模式覆盖，按跨文件引用与导出重要度排序（改动前先读源码或执行 `skills-seed codegraph query` 核对）：
+
+- `pattern.go` — `AllowsHardConstraint`、`RetainedPatterns`
+- `file_analysis.go` — `FileAnalysisScope`、`FileAnalysisRecord`
+- `profile.go` — `IsRouteableBusinessMethod`、`ProjectProfile`
+- `fingerprint.go` — `InputFingerprintDecision`、`PrepareInputFingerprint`
+- `knowledge_change.go` — `KnowledgeChange`、`KnowledgeFocusAction`
+- `errors.go` — `DomainError`、`ErrorCode`
+- `models.go` — `FileInfo`、`PatternStats`
+- `workspace.go` — `WorkspaceProject`、`WorkspaceProfile`
+- `spec_mapper.go` — `NewProjectSpecFromProfile`、`WorkspaceProjectOverride`
+- `repository.go` — `PatternRepository`、`PatternMutation`
+
+- 另有 5 个未覆盖文件已省略，按需执行 `skills-seed codegraph query` 检索。
